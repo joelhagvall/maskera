@@ -2,6 +2,8 @@ import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { describe, expect, it } from "vitest"
 import {
+  AGENT_SCENE,
+  CODE_SCENE,
   HERO_SCENE,
   HERO_SCENE_WIDTH,
   heroScenePath,
@@ -71,22 +73,41 @@ describe("hero scene", () => {
     },
   )
 
-  it("derives the restore key from the prompt and its masked form", () => {
+  it("derives the restore key from each hero scene's prompt and masked form", () => {
     expect(restoreMap(HERO_SCENE.prompt, HERO_SCENE.masked)).toEqual({
       "[NAMN_1]": "Bo Ek",
       "[PERSONNUMMER_1]": "781101-2397",
       "[PLATS_1]": "Boden",
-      "[NAMN_2]": "Liv",
-      "[BANKGIRO_1]": "991-2346",
+      "[NAMN_2]": "Liv Ek",
+      "[TELEFON_1]": "070-174 06 12",
     })
     expect(placeholderCount(HERO_SCENE.masked)).toBe(5)
+
+    expect(restoreMap(AGENT_SCENE.prompt, AGENT_SCENE.masked)).toEqual({
+      "[NAMN_1]": "Bo Ek",
+      "[PERSONNUMMER_1]": "781101-2397",
+      "[PLATS_1]": "Boden",
+      "[NAMN_2]": "Liv Ek",
+      "[EPOST_1]": "liv.ek@example.com",
+    })
+    expect(placeholderCount(AGENT_SCENE.masked)).toBe(5)
+
+    expect(restoreMap(CODE_SCENE.prompt, CODE_SCENE.masked)).toEqual({
+      "[NAMN_1]": "Bo Ek",
+      "[EPOST_1]": "bo.ek@example.com",
+      "[TELEFON_1]": "070-174 06 12",
+      "[BANKGIRO_1]": "991-2346",
+    })
+    expect(placeholderCount(CODE_SCENE.masked)).toBe(4)
   })
 
   it("replies only with placeholders the model was given", () => {
-    const map = restoreMap(HERO_SCENE.prompt, HERO_SCENE.masked)
-    const used = HERO_SCENE.reply.match(/\[[A-ZÅÄÖ_]+_\d+\]/g) ?? []
-    expect(used.length).toBeGreaterThan(0)
-    for (const token of used) expect(map).toHaveProperty([token])
+    for (const scene of [AGENT_SCENE, CODE_SCENE]) {
+      const map = restoreMap(scene.prompt, scene.masked)
+      const used = scene.reply.match(/\[[A-ZÅÄÖ_]+_\d+\]/g) ?? []
+      expect(used.length).toBeGreaterThan(0)
+      for (const token of used) expect(map).toHaveProperty([token])
+    }
   })
 
   it("keeps the link-preview sample a prefix of the hero scene with the same placeholders", () => {

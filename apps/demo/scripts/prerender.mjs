@@ -15,7 +15,7 @@ import { htmlToMarkdown } from "./html-to-markdown.mjs"
 const root = fileURLToPath(new URL("..", import.meta.url))
 const dist = join(root, "dist")
 
-const { renderRoute, routeInfo } = await import(
+const { heroPreviewPath, renderRoute, routeInfo } = await import(
   pathToFileURL(join(root, "dist-ssr", "entry-server.js")).href
 )
 
@@ -64,7 +64,7 @@ for (const file of htmlFiles(dist)) {
   if (styles.length === 0) throw new Error(`no stylesheet link found in ${file}`)
   const heroPreload =
     pathname === "/" || pathname === "/en"
-      ? '\n    <link rel="preload" as="image" href="/hero/extension-preview-myndighet.webp" fetchpriority="high" />'
+      ? `\n    <link rel="preload" as="image" href="${heroPreviewPath}" fetchpriority="high" />`
       : ""
   html = html.replace(
     "</head>",

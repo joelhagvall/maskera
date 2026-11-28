@@ -11,6 +11,7 @@ import { Security } from "./components/Security"
 import { Services } from "./components/Services"
 import { TestData } from "./components/TestData"
 import { Transparency } from "./components/Transparency"
+import { HERO_SCENE, heroScenePath } from "./heroScenes"
 import { localeFromPath, setActiveLocale } from "./i18n"
 import { getViewMeta, viewUrl } from "./meta"
 import { markdownPathFor } from "./paths"
@@ -43,6 +44,8 @@ registerViews({
 // injected into that route's dist shell, so every page paints its content
 // from the served HTML instead of waiting for the JS bundle. main.tsx
 // hydrates the markup on load.
+export const heroPreviewPath = heroScenePath(HERO_SCENE.id)
+
 export function renderRoute(pathname: string): string {
   // The copy proxy and viewPaths read the module-level active locale during
   // render, so it must track the route being rendered.

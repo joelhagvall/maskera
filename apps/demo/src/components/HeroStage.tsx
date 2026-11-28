@@ -1,7 +1,8 @@
 import type { ReactNode } from "react"
 import {
   AGENT_CONNECTOR,
-  AGENT_FILES,
+  AGENT_SCENE,
+  CODE_SCENE,
   HERO_SCENE,
   HERO_SCENE_WIDTH,
   HERO_STAGES,
@@ -195,7 +196,7 @@ function BrowserScene({ lazy = false }: { lazy?: boolean }) {
  */
 function AgentScene() {
   const agent = copy.header.stage.agent
-  const map = restoreMap(HERO_SCENE.prompt, HERO_SCENE.masked)
+  const map = restoreMap(AGENT_SCENE.prompt, AGENT_SCENE.masked)
   return (
     <div className="hero-window stage-window">
       <div className="stage-window-bar" aria-hidden="true">
@@ -227,29 +228,29 @@ function AgentScene() {
             tool="maskera_read_file"
             status={agent.maskedCount.replace(
               "{count}",
-              String(placeholderCount(HERO_SCENE.masked)),
+              String(placeholderCount(AGENT_SCENE.masked)),
             )}
           >
             <p className="agent-connector-label">{agent.request}</p>
             <dl className="agent-connector-args">
               <dt>{AGENT_CONNECTOR.readArg}</dt>
-              <dd>{AGENT_FILES.read}</dd>
+              <dd>{AGENT_SCENE.files.read}</dd>
             </dl>
             <p className="agent-connector-label">{agent.modelSees}</p>
             <p className="agent-connector-result">
-              <RedactedText text={HERO_SCENE.masked} />
+              <RedactedText text={AGENT_SCENE.masked} />
             </p>
           </ConnectorCall>
           <p className="agent-reply">{agent.plan}</p>
           <ConnectorCall tool="maskera_write_file" status={agent.writeRestored} />
           <div className="agent-diff">
-            <p className="agent-diff-head">{AGENT_FILES.write}</p>
+            <p className="agent-diff-head">{AGENT_SCENE.files.write}</p>
             <p className="agent-diff-line">
               <span className="agent-diff-gutter" aria-hidden="true">
                 +
               </span>
               <span>
-                <RestoredText text={HERO_SCENE.reply} map={map} />
+                <RestoredText text={AGENT_SCENE.reply} map={map} />
               </span>
             </p>
           </div>
@@ -314,7 +315,7 @@ function ConnectorCall({
 /** The npm package in your own code: the calls, what the model gets, and the reply restored. */
 function CodeScene() {
   const code = copy.header.stage.code
-  const map = restoreMap(HERO_SCENE.prompt, HERO_SCENE.masked)
+  const map = restoreMap(CODE_SCENE.prompt, CODE_SCENE.masked)
   return (
     <div className="hero-window stage-window">
       <div className="stage-window-bar" aria-hidden="true">
@@ -338,11 +339,11 @@ function CodeScene() {
         <div className="hero-code-output">
           <p className="agent-tool-label">{code.outputLabel}</p>
           <p className="hero-code-text">
-            <RedactedText text={HERO_SCENE.masked} />
+            <RedactedText text={CODE_SCENE.masked} />
           </p>
           <p className="agent-tool-label">{code.restoredLabel}</p>
           <p className="hero-code-text">
-            <RestoredText text={HERO_SCENE.reply} map={map} />
+            <RestoredText text={CODE_SCENE.reply} map={map} />
           </p>
         </div>
       </div>

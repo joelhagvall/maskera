@@ -1,10 +1,11 @@
 import { TOKEN_RE } from "./segments"
 
 /**
- * The hero stage shows one task in three places: the browser extension, an AI
- * agent behind the local proxy, and the npm package in your own code. All
- * three use the same sentence and the same placeholders, so the visitor sees
- * one engine everywhere.
+ * The hero stage shows three different real-world Swedish use cases, one per
+ * surface: employment law (LAS) in the browser extension, a statutory pay
+ * audit in an AI agent reading and writing local files, and an urgent SaaS
+ * support pipeline in your own code. Every example's `masked` text is verified
+ * against the real model by `pnpm check:claims`.
  *
  * The browser scene is a real capture of the extension (fictional test data),
  * rendered and checked against the real model by maskera-extension
@@ -13,19 +14,41 @@ import { TOKEN_RE } from "./segments"
  * the sibling checkout exists and reads `height` back from the image file.
  */
 export const HERO_SCENE = {
-  id: "myndighet",
-  height: 794,
+  id: "juridik",
+  height: 834,
   prompt:
-    "Bo Ek (781101-2397) i Boden har sökt bostadsanpassning för att kunna bo kvar. Dottern Liv ringde i dag. Ersättningen betalas till bankgiro 991-2346. Skriv beslutet.",
+    "Bo Ek (781101-2397) i Boden sades upp efter 9 år utan omplaceringsutredning. Muntlig varning i mars, ingen skriftlig. Vilka brott mot LAS riskerar skadestånd? Ombud: Liv Ek (070-174 06 12).",
   masked:
-    "[NAMN_1] ([PERSONNUMMER_1]) i [PLATS_1] har sökt bostadsanpassning för att kunna bo kvar. Dottern [NAMN_2] ringde i dag. Ersättningen betalas till bankgiro [BANKGIRO_1]. Skriv beslutet.",
-  /**
-   * The simulated model reply in the agent scene, written with the
-   * placeholders the model saw. Swedish in both locales: it is the AI's
-   * output on Swedish data, like restoreDemo.replies.
-   */
+    "[NAMN_1] ([PERSONNUMMER_1]) i [PLATS_1] sades upp efter 9 år utan omplaceringsutredning. Muntlig varning i mars, ingen skriftlig. Vilka brott mot LAS riskerar skadestånd? Ombud: [NAMN_2] ([TELEFON_1]).",
+} as const
+
+/**
+ * The AI-agent hero scene: HR reads a local payroll file through
+ * `maskera_read_file` and writes a negotiation brief locally through
+ * `maskera_write_file`. Swedish in both locales: it is the AI's input and
+ * output on Swedish data, like restoreDemo.replies.
+ */
+export const AGENT_SCENE = {
+  files: { read: "loner-2026.csv", write: "rapport.md" },
+  prompt:
+    "Bo Ek (781101-2397), projektledare i Boden: 51 800 kr/mån (median för lika arbete: 47 000 kr). Kontakt HR: Liv Ek (liv.ek@example.com).",
+  masked:
+    "[NAMN_1] ([PERSONNUMMER_1]), projektledare i [PLATS_1]: 51 800 kr/mån (median för lika arbete: 47 000 kr). Kontakt HR: [NAMN_2] ([EPOST_1]).",
   reply:
-    "Beslut: [NAMN_1] ([PERSONNUMMER_1]) i [PLATS_1] beviljas bostadsanpassning så att han kan bo kvar. Ersättningen betalas till bankgiro [BANKGIRO_1].",
+    "Avvikelse > 3 % i [PLATS_1]: [NAMN_1] ([PERSONNUMMER_1]) ligger 4 800 kr/mån över medianen för lika arbete. Underlag skickas till HR: [NAMN_2] ([EPOST_1]).",
+} as const
+
+/**
+ * The developer-code hero scene: a SaaS support pipeline masks an urgent
+ * customer email locally before LLM triage and restores the draft reply.
+ */
+export const CODE_SCENE = {
+  prompt:
+    "Bo Ek (bo.ek@example.com, 070-174 06 12): Dubbeldragning 4 900 kr på faktura till bankgiro 991-2346. Säger upp avtalet i dag om det inte löses före kl 15.",
+  masked:
+    "[NAMN_1] ([EPOST_1], [TELEFON_1]): Dubbeldragning 4 900 kr på faktura till bankgiro [BANKGIRO_1]. Säger upp avtalet i dag om det inte löses före kl 15.",
+  reply:
+    "Prioritet: akut (risk för uppsägning). Återbetala 4 900 kr från bankgiro [BANKGIRO_1], ring [NAMN_1] på [TELEFON_1] före kl 15 och skicka kreditnota till [EPOST_1].",
 } as const
 
 /**
@@ -35,12 +58,9 @@ export const HERO_SCENE = {
  * with HERO_SCENE.
  */
 export const OG_SAMPLE = {
-  prompt: "Bo Ek (781101-2397) i Boden har sökt bostadsanpassning.",
-  masked: "[NAMN_1] ([PERSONNUMMER_1]) i [PLATS_1] har sökt bostadsanpassning.",
+  prompt: "Bo Ek (781101-2397) i Boden sades upp efter 9 år.",
+  masked: "[NAMN_1] ([PERSONNUMMER_1]) i [PLATS_1] sades upp efter 9 år.",
 } as const
-
-/** The files the agent scene reads and writes through Maskera's MCP tools. */
-export const AGENT_FILES = { read: "ärende.txt", write: "beslut.md" } as const
 
 /**
  * Identifiers the agent scene shows verbatim, as an agent prints them: the

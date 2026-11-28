@@ -8,6 +8,8 @@ describe("site claims", () => {
     const claims = collectSiteClaims({ scenes, i18n })
     const where = claims.map((claim: { where: string }) => claim.where)
     expect(where).toContain("heroScenes HERO_SCENE")
+    expect(where).toContain("heroScenes AGENT_SCENE")
+    expect(where).toContain("heroScenes CODE_SCENE")
     expect(where).toContain("heroScenes OG_SAMPLE")
     for (const locale of ["sv", "en"]) {
       expect(where).toContain(`${locale} developerApi.codeExample`)

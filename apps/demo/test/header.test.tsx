@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url"
 import { fireEvent, render, screen, within } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest"
 import { Header } from "../src/components/Header"
-import { HERO_SCENE } from "../src/heroScenes"
+import { AGENT_SCENE, CODE_SCENE } from "../src/heroScenes"
 import copy from "../src/i18n/sv.json"
 
 const stage = copy.header.stage
@@ -49,16 +49,16 @@ describe("Header", () => {
     }
   })
 
-  it("shows the same masked sentence in the agent and code scenes", () => {
+  it("shows each surface's masked sentence in the agent and code scenes", () => {
     const { container } = renderHeader()
-    for (const id of ["agent", "code"]) {
-      const scene = container.querySelector(`[data-stage="${id}"]`)
-      expect(scene?.textContent).toContain(HERO_SCENE.masked)
-    }
-    // The agent scene names no single agent in its window, only in the note.
     const agentScene = container.querySelector('[data-stage="agent"]')
+    expect(agentScene?.textContent).toContain(AGENT_SCENE.masked)
+    // The agent scene names no single agent in its window, only in the note.
     expect(agentScene?.textContent).toContain(stage.agent.worksWith)
     expect(agentScene?.textContent).toContain(stage.agent.maskedCount.replace("{count}", "5"))
+
+    const codeScene = container.querySelector('[data-stage="code"]')
+    expect(codeScene?.textContent).toContain(CODE_SCENE.masked)
   })
 
   it("shows the agent run as calls to real @maskera/mcp tools", () => {

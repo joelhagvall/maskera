@@ -45,6 +45,16 @@ export function collectSiteClaims({ scenes, i18n }) {
       masked: scenes.HERO_SCENE.masked,
     },
     {
+      where: "heroScenes AGENT_SCENE",
+      input: scenes.AGENT_SCENE.prompt,
+      masked: scenes.AGENT_SCENE.masked,
+    },
+    {
+      where: "heroScenes CODE_SCENE",
+      input: scenes.CODE_SCENE.prompt,
+      masked: scenes.CODE_SCENE.masked,
+    },
+    {
       where: "heroScenes OG_SAMPLE",
       input: scenes.OG_SAMPLE.prompt,
       masked: scenes.OG_SAMPLE.masked,
