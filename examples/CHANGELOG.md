@@ -1,5 +1,12 @@
 # maskera-examples
 
+## 0.0.25
+
+### Patch Changes
+
+- Updated dependencies
+  - @maskera/core@0.9.2
+
 ## 0.0.24
 
 ### Patch Changes

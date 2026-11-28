@@ -1,5 +1,15 @@
 # @maskera/core
 
+## 0.9.2
+
+### Patch Changes
+
+- Speed up masking across browser and Node runtimes without changing detection output:
+
+  - `maskera`: add safe browser WebGPU (`device: "auto"`) fallback to WASM, zero-PII SHA-256 LRU chunk span cache, linear paragraph-aware chunking for long texts, letterless chunk fast-skip, token-ID decode caching, and lazy `safeLower()`.
+  - `@maskera/core`: replace per-window regex parsing in `isPersonnummerShape`/`isSamordningsnummerShape` with direct char-code parsing, skip short digit runs in `checksumWindowDetector`, and fast-exit `email` when `@` is absent.
+  - `@maskera/mcp`: restrict Swedish hyphenated compound probing to local context windows around uncovered candidates instead of re-scanning the entire document, and auto-select local `q8` weights on Node CPU when present.
+
 ## 0.9.1
 
 ### Patch Changes
