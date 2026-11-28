@@ -87,11 +87,23 @@ fp32 = OUT / "model.onnx"
 onnx.save(model, fp32)
 print(f"   fp32: {mb(fp32):.1f} MB")
 
-# Same recipe as quantize_combo.py, except the fp32 projection is excluded.
+# Same recipe as quantize_combo.py, except the fp32 embedding projection AND the
+# tiny 768x9 token classifier head (~27 KB fp32) stay in fp32 so 4-bit rounding
+# noise never corrupts final PER/LOC/ORG/ADR decision margins.
+exclude_nodes = [PROJ_NODE]
+for node in model.graph.node:
+    if node.op_type == "MatMul" and (
+        "classifier" in node.name.lower()
+        or any("classifier" in inp.lower() for inp in node.input)
+    ):
+        exclude_nodes.append(node.name)
+exclude_nodes = sorted(set(exclude_nodes))
+print(f"   keeping fp32 MatMuls: {exclude_nodes}")
+
 tmp = OUT / "_embed_int8.onnx"
 quantize_dynamic(fp32, tmp, op_types_to_quantize=["Gather"], weight_type=QuantType.QInt8)
 q = MatMulNBitsQuantizer(onnx.load(tmp), block_size=32, is_symmetric=True,
-                         nodes_to_exclude=[PROJ_NODE])
+                         nodes_to_exclude=exclude_nodes)
 q.process()
 q4 = OUT / "onnx" / "model_q4.onnx"
 q.model.save_model_to_file(str(q4), use_external_data_format=False)

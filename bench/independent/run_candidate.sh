@@ -100,3 +100,17 @@ if [ "$WITH_SEALED" -eq 1 ]; then
     --preds tmp/indep/sealed_preds \
     --out tmp/indep/sealed_score.json
 fi
+
+if [ -f "training/record_experiment.mjs" ]; then
+  SEALED_ARG=""
+  if [ "$WITH_SEALED" -eq 1 ] && [ -f "tmp/indep/sealed_score.json" ]; then
+    SEALED_ARG="--sealed tmp/indep/sealed_score.json"
+  fi
+  # shellcheck disable=SC2086
+  node training/record_experiment.mjs \
+    --event eval-done \
+    --tag "$TAG" \
+    --model "$MODEL_PATH/$MODEL" \
+    --score "$SCORE_OUT" \
+    $SEALED_ARG || true
+fi

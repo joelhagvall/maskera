@@ -100,6 +100,9 @@ PARAGRAPH_TRAIN_ROWS=${PARAGRAPH_TRAIN_ROWS:-4000}
 PARAGRAPH_VAL_ROWS=${PARAGRAPH_VAL_ROWS:-300}
 STRUCTURED_FORM_TRAIN_ROWS=${STRUCTURED_FORM_TRAIN_ROWS:-9000}
 STRUCTURED_FORM_VAL_ROWS=${STRUCTURED_FORM_VAL_ROWS:-700}
+V23_PROSE_CONTRAST_TRAIN_ROWS=${V23_PROSE_CONTRAST_TRAIN_ROWS:-0}
+V23_PROSE_CONTRAST_VAL_ROWS=${V23_PROSE_CONTRAST_VAL_ROWS:-0}
+LLM_CLEAN_LC_AUG=${LLM_CLEAN_LC_AUG:-}
 
 export LLM_PROSE_FILE=${LLM_PROSE_FILE:-"data/llm_prose_pool_v22f.json"}
 export LLM_CLEAN_TRAIN_ROWS=${LLM_CLEAN_TRAIN_ROWS:-16000}
@@ -120,6 +123,8 @@ export CLEAN_PROSE_NEG_TRAIN_ROWS CLEAN_PROSE_NEG_VAL_ROWS
 export MIXED_PRECISION_TRAIN_ROWS MIXED_PRECISION_VAL_ROWS
 export PARAGRAPH_TRAIN_ROWS PARAGRAPH_VAL_ROWS
 export STRUCTURED_FORM_TRAIN_ROWS STRUCTURED_FORM_VAL_ROWS
+export V23_PROSE_CONTRAST_TRAIN_ROWS V23_PROSE_CONTRAST_VAL_ROWS
+export LLM_CLEAN_LC_AUG
 
 export MASKERA_PRECISION=${MASKERA_PRECISION:-auto}
 export MASKERA_TRAIN_BATCH=${MASKERA_TRAIN_BATCH:-32}
@@ -181,11 +186,15 @@ export MASKERA_TEACHERS="$TEACHER_LIST"
 export MASKERA_SUBWORD_DROPOUT=1.0
 export MASKERA_DROPOUT_VOCAB="$TEACHER_TRIMMED"
 
+export BUILD_SOUP=${BUILD_SOUP:-0}
+
 CANDIDATES=""
 if [ -d "student-v21-shipped-onnx" ]; then
   CANDIDATES="student-v21-shipped-onnx"
 fi
 
+SOUP_SOURCES=""
+SOUP_COUNT=0
 echo "=== [4/5] Distill and export ${STUDENT_LAYERS}L rank-${EMBED_RANK} ${VOCAB_SIZE}-vocab ${CANDIDATE_PREFIX} students ($STUDENT_SEEDS) ==="
 for seed in $STUDENT_SEEDS; do
   sdir="student-${CANDIDATE_PREFIX}-s${seed}"
@@ -212,8 +221,33 @@ for seed in $STUDENT_SEEDS; do
     fi
     rm -rf -- "${sdir}-trimmed"
   fi
+  if [ -f "$sdir/privacy-attestation.json" ]; then
+    SOUP_SOURCES="$SOUP_SOURCES $sdir"
+    SOUP_COUNT=$((SOUP_COUNT + 1))
+  fi
   CANDIDATES="$CANDIDATES $odir"
 done
+
+if [ "$BUILD_SOUP" = "1" ] && [ "$SOUP_COUNT" -ge 2 ]; then
+  sdir="student-${CANDIDATE_PREFIX}-soup"
+  raw_odir="${sdir}-raw-onnx"
+  odir="${sdir}-onnx"
+  echo "--- Building uniform Model Soup $sdir from $SOUP_COUNT student seeds ---"
+  # shellcheck disable=SC2086
+  $PY model_soup.py "$sdir" $SOUP_SOURCES
+  $PY trim_vocab.py "$sdir" "${sdir}-trimmed" "$VOCAB_SIZE"
+  rm -rf -- "$raw_odir" "$odir"
+  if [ "$EMBED_RANK" -gt 0 ]; then
+    $PY export_onnx.py "${sdir}-trimmed" "$raw_odir"
+    $PY factorize_embeddings.py "$raw_odir" "$odir" "$EMBED_RANK"
+    rm -rf -- "$raw_odir"
+  else
+    $PY export_onnx.py "${sdir}-trimmed" "$odir"
+    $PY quantize_combo.py "$odir"
+  fi
+  rm -rf -- "${sdir}-trimmed"
+  CANDIDATES="$CANDIDATES $odir"
+fi
 
 echo "=== [5/5] Build JS runtime and grade baseline vs ${CANDIDATE_PREFIX} candidates ==="
 cd "$ROOT"

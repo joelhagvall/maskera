@@ -105,6 +105,14 @@ const LLM_CONTRAST_TRAIN_ROWS = Number(process.env.LLM_CONTRAST_TRAIN_ROWS ?? 0)
 const LLM_CONTRAST_VAL_ROWS = Number(process.env.LLM_CONTRAST_VAL_ROWS ?? 0)
 const STRUCTURED_FORM_TRAIN_ROWS = Number(process.env.STRUCTURED_FORM_TRAIN_ROWS ?? 0)
 const STRUCTURED_FORM_VAL_ROWS = Number(process.env.STRUCTURED_FORM_VAL_ROWS ?? 0)
+// v23: opt-in 8-way balanced prose contrast targeting genitive LOC/ORG, sentence-initial
+// entities, Swedish provinces & global places, 1:1 institutional vs non-ORG acronyms,
+// and clean Swedish blog / medical-journal / tricky-editorial negative prose.
+const V23_PROSE_CONTRAST_TRAIN_ROWS = Number(process.env.V23_PROSE_CONTRAST_TRAIN_ROWS ?? 0)
+const V23_PROSE_CONTRAST_VAL_ROWS = Number(process.env.V23_PROSE_CONTRAST_VAL_ROWS ?? 0)
+// Optional separate lowercase share for LLM_CLEAN rows (defaults to LC_AUG when unset).
+const LLM_CLEAN_LC_AUG_RAW = (process.env.LLM_CLEAN_LC_AUG ?? "").trim()
+const LLM_CLEAN_LC_AUG = LLM_CLEAN_LC_AUG_RAW === "" ? null : Number(LLM_CLEAN_LC_AUG_RAW)
 
 for (const [name, value] of [
   ["LC_AUG", LC_AUG],
@@ -146,9 +154,27 @@ for (const [name, value] of [
   ["LLM_CONTRAST_VAL_ROWS", LLM_CONTRAST_VAL_ROWS],
   ["STRUCTURED_FORM_TRAIN_ROWS", STRUCTURED_FORM_TRAIN_ROWS],
   ["STRUCTURED_FORM_VAL_ROWS", STRUCTURED_FORM_VAL_ROWS],
+  ["V23_PROSE_CONTRAST_TRAIN_ROWS", V23_PROSE_CONTRAST_TRAIN_ROWS],
+  ["V23_PROSE_CONTRAST_VAL_ROWS", V23_PROSE_CONTRAST_VAL_ROWS],
 ]) {
   if (!Number.isInteger(value) || value < 0) {
     throw new Error(`${name} must be a non-negative integer; got ${value}`)
+  }
+}
+if (
+  LLM_CLEAN_LC_AUG !== null &&
+  (!Number.isFinite(LLM_CLEAN_LC_AUG) || LLM_CLEAN_LC_AUG < 0 || LLM_CLEAN_LC_AUG + UC_AUG >= 1)
+) {
+  throw new Error(`LLM_CLEAN_LC_AUG must be in [0, 1 - UC_AUG); got ${LLM_CLEAN_LC_AUG_RAW}`)
+}
+for (const [name, value] of [
+  ["V23_PROSE_CONTRAST_TRAIN_ROWS", V23_PROSE_CONTRAST_TRAIN_ROWS],
+  ["V23_PROSE_CONTRAST_VAL_ROWS", V23_PROSE_CONTRAST_VAL_ROWS],
+]) {
+  if (value % 8 !== 0) {
+    throw new Error(
+      `${name} must be divisible by 8 (one row per v23 prose-contrast subfamily); got ${value}`,
+    )
   }
 }
 for (const [name, value] of [
@@ -5106,19 +5132,19 @@ let llmSlottedValDuplicates = 0
 let llmContrastTrainDuplicates = 0
 let llmContrastValDuplicates = 0
 
-function applyLlmCasing(tokens, tags, preserveSentenceStartWord = false) {
+function applyLlmCasing(tokens, tags, preserveSentenceStartWord = false, lcShare = LC_AUG) {
   if (!tokens.length) return
   const r = rand()
-  if (r < LC_AUG) {
+  if (r < lcShare) {
     for (let k = 0; k < tokens.length; k++) tokens[k] = tokens[k].toLowerCase()
-  } else if (r < LC_AUG + UC_AUG) {
+  } else if (r < lcShare + UC_AUG) {
     for (let k = 0; k < tokens.length; k++) tokens[k] = tokens[k].toUpperCase()
   } else if (!preserveSentenceStartWord && chance(0.15) && tags[0] === "O") {
     tokens[0] = tokens[0].toLowerCase()
   }
 }
 
-function instantiateLlmProse(template, homoWord = null, forceCase = null) {
+function instantiateLlmProse(template, homoWord = null, forceCase = null, lcShare = LC_AUG) {
   const tokens = []
   const tags = []
   const slotValues = {
@@ -5129,8 +5155,10 @@ function instantiateLlmProse(template, homoWord = null, forceCase = null) {
     PER_LAST_GEN: () => ({ text: genitive(pick(LAST)), tag: "PER" }),
     PER_FIRST: () => ({ text: pick(FIRST), tag: "PER" }),
     LOC1: () => ({ text: place(), tag: "LOC" }),
+    LOC1_GEN: () => ({ text: v23Genitive(v23PickLoc()), tag: "LOC" }),
     LOC2: () => ({ text: place(), tag: "LOC" }),
     ORG1: () => ({ text: org(), tag: "ORG" }),
+    ORG1_GEN: () => ({ text: v23Genitive(v23PickOrg()), tag: "ORG" }),
     ORG2: () => ({ text: org(), tag: "ORG" }),
     ADR1: () => ({ text: address(), tag: "ADR" }),
     HOMO_PER: () => ({ text: homoWord ?? pick(FIRST), tag: "PER" }),
@@ -5177,7 +5205,7 @@ function instantiateLlmProse(template, homoWord = null, forceCase = null) {
   } else if (forceCase === "upper") {
     for (let k = 0; k < tokens.length; k++) tokens[k] = tokens[k].toUpperCase()
   } else {
-    applyLlmCasing(tokens, tags, homoWord !== null)
+    applyLlmCasing(tokens, tags, homoWord !== null, lcShare)
   }
   return { tokens, tags }
 }
@@ -5311,11 +5339,12 @@ if (totalLlmRows > 0) {
   const cleanTrainSents = splitSentences(cleanTrainT)
   const cleanValSents = splitSentences(cleanValT)
 
+  const cleanLcShare = LLM_CLEAN_LC_AUG ?? LC_AUG
   const buildCleanLlmDoc = (cleanPool, cleanSents) => {
     // 62% single short natural Swedish sentences (matching short clean news/chat sentences)
     // + 38% full 2-4 sentence paragraphs (never concatenate two long paragraphs).
-    if (chance(0.62)) return instantiateLlmProse(pick(cleanSents))
-    return instantiateLlmProse(pick(cleanPool))
+    if (chance(0.62)) return instantiateLlmProse(pick(cleanSents), null, null, cleanLcShare)
+    return instantiateLlmProse(pick(cleanPool), null, null, cleanLcShare)
   }
 
   llmCleanTrainDuplicates = appendLlmRows(
@@ -5551,6 +5580,911 @@ if (STRUCTURED_FORM_TRAIN_ROWS > 0 || STRUCTURED_FORM_VAL_ROWS > 0) {
   appendLlmRows(valPath, STRUCTURED_FORM_VAL_ROWS, buildStructuredFormExample, "form-val")
 }
 
+// v23: 8-way balanced prose contrast targeting measured v22 structural gaps:
+//   0. Genitive LOC prose (Swedish cities, provinces, countries, global cities)
+//   1. Genitive ORG prose (companies, authorities, media, parties, acronyms)
+//   2. Sentence-initial LOC / ORG / PER declarative prose (recovers sent_start drop)
+//   3. Swedish provinces, counties & broader world places (LOC recall breadth)
+//   4. 1:1 balanced institutional ORG acronyms vs non-ORG technical/medical/currency acronyms
+//   5. Clean Swedish informal blog / everyday diary prose (ALL-O, mostly cased)
+//   6. Clean Swedish medical journal / clinical article prose with eponyms & drugs (ALL-O)
+//   7. Clean Swedish editorial / cultural / legal / science prose with tricky capitalized O-nouns
+const V23_WORLD_PLACES = [
+  "Washington",
+  "Moskva",
+  "Peking",
+  "Chicago",
+  "Los Angeles",
+  "Boston",
+  "San Francisco",
+  "Sydney",
+  "Toronto",
+  "Genève",
+  "Lissabon",
+  "Dublin",
+  "Aten",
+  "Istanbul",
+  "Bangkok",
+  "Singapore",
+  "Kairo",
+  "Nairobi",
+  "Iran",
+  "Irak",
+  "Syrien",
+  "Israel",
+  "Vietnam",
+  "Thailand",
+  "Indonesien",
+  "Filippinerna",
+  "Nigeria",
+  "Kenya",
+  "Marocko",
+  "Chile",
+  "Colombia",
+  "Peru",
+  "Kroatien",
+  "Serbien",
+  "Rumänien",
+  "Bulgarien",
+  "Slovakien",
+  "Slovenien",
+  "Taiwan",
+  "Kalifornien",
+  "Texas",
+  "Bayern",
+  "Atlanten",
+  "Stilla havet",
+  "Arktis",
+  "Mälardalen",
+  "Öresund",
+  "Västra Götaland",
+  "Skåne län",
+  "Stockholms län",
+  "Norrbottens län",
+  "Östergötlands län",
+]
+const V23_INSTITUTIONAL_ORGS = [
+  "EU",
+  "FN",
+  "NATO",
+  "WHO",
+  "IMF",
+  "OECD",
+  "WTO",
+  "UNESCO",
+  "UNICEF",
+  "SVT",
+  "SR",
+  "TV4",
+  "TT",
+  "BBC",
+  "CNN",
+  "DN",
+  "SvD",
+  "KTH",
+  "SLU",
+  "SCB",
+  "SMHI",
+  "MSB",
+  "IVO",
+  "SKR",
+  "SÄPO",
+  "FMV",
+  "LO",
+  "TCO",
+  "Saco",
+  "FIFA",
+  "UEFA",
+  "SOK",
+  "IOC",
+  "SHL",
+  "NHL",
+  "NBA",
+  "Röda Korset",
+  "Amnesty",
+  "Greenpeace",
+  "Rädda Barnen",
+  "Svenska Akademien",
+  "Nobelstiftelsen",
+  "Sveriges Radio",
+  "Sveriges Television",
+  "Handelshögskolan",
+  "Uppsala universitet",
+  "Linköpings universitet",
+  "Örebro universitet",
+  "Malmö universitet",
+  "EU-kommissionen",
+  "Europaparlamentet",
+  "Läkare utan gränser",
+]
+const V23_NON_ORG_ACRONYMS = [
+  "PDF",
+  "API",
+  "URL",
+  "SQL",
+  "CSV",
+  "JSON",
+  "HTML",
+  "CSS",
+  "RAM",
+  "CPU",
+  "GPU",
+  "USB",
+  "GPS",
+  "SMS",
+  "PIN",
+  "VIP",
+  "FAQ",
+  "VD",
+  "HR",
+  "IT",
+  "PR",
+  "AI",
+  "ML",
+  "BNP",
+  "KPI",
+  "MOMS",
+  "OBS",
+  "TV",
+  "DVD",
+  "CD",
+  "PC",
+  "LED",
+  "EKG",
+  "MRI",
+  "CT",
+  "DNA",
+  "RNA",
+  "HIV",
+  "BMI",
+  "KOL",
+  "ADHD",
+  "PTSD",
+  "NSAID",
+  "SSRI",
+  "HLR",
+  "IVA",
+  "BVC",
+  "MVC",
+  "SFI",
+  "LSS",
+  "GDPR",
+  "NDA",
+  "SLA",
+  "ROI",
+  "B2B",
+  "B2C",
+  "SEK",
+  "EUR",
+  "USD",
+  "GBP",
+  "NOK",
+  "DKK",
+  "VM",
+  "EM",
+  "SM",
+  "OS",
+  "CV",
+  "PM",
+]
+const V23_LOC_GEN_NOUNS = [
+  "kollektivtrafik",
+  "arbetsmarknad",
+  "bostadsmarknad",
+  "infrastruktur",
+  "ekonomi",
+  "energiförsörjning",
+  "skärgård",
+  "kuststräcka",
+  "kulturliv",
+  "näringsliv",
+  "utrikespolitik",
+  "hamnverksamhet",
+  "sjukvård",
+  "skolväsende",
+  "befolkning",
+  "exportsektor",
+  "turism",
+  "järnvägsnät",
+  "cykelvägar",
+  "klimatpolitik",
+]
+const V23_ORG_GEN_NOUNS = [
+  "kvartalsrapport",
+  "årsredovisning",
+  "nya riktlinjer",
+  "senaste beslut",
+  "prognos",
+  "styrelse",
+  "ledning",
+  "satsning",
+  "upphandling",
+  "granskning",
+  "förslag",
+  "medlemmar",
+  "kunder",
+  "anställda",
+  "tjänster",
+  "budget",
+  "utredning",
+  "rapport",
+  "talesperson",
+  "pressmeddelande",
+]
+const V23_PROSE_TIME = [
+  "under hösten",
+  "under våren",
+  "under året",
+  "inför nästa kvartal",
+  "sedan årsskiftet",
+  "under senaste månaden",
+  "efter sommaren",
+  "inför vintern",
+  "de kommande veckorna",
+  "under det gångna året",
+  "i år",
+  "nästa månad",
+]
+const V23_MED_EPONYMS = [
+  "Alzheimers sjukdom",
+  "Parkinsons sjukdom",
+  "Crohns sjukdom",
+  "Sjögrens syndrom",
+  "Downs syndrom",
+  "Addisons sjukdom",
+  "Cushings syndrom",
+  "Graves sjukdom",
+  "Hashimotos tyreoidit",
+  "Hodgkins lymfom",
+  "Marfans syndrom",
+  "Raynauds fenomen",
+  "Tourettes syndrom",
+  "Bells pares",
+  "Menières sjukdom",
+  "Pagets sjukdom",
+  "Wilsons sjukdom",
+  "Huntingtons sjukdom",
+  "Kawasaki sjukdom",
+  "Guillain-Barrés syndrom",
+]
+const V23_MED_DRUGS = [
+  "metformin",
+  "omeprazol",
+  "ibuprofen",
+  "paracetamol",
+  "atorvastatin",
+  "enalapril",
+  "metoprolol",
+  "warfarin",
+  "apixaban",
+  "sertralin",
+  "citalopram",
+  "amoxicillin",
+  "penicillin",
+  "prednisolon",
+  "insulin",
+  "acetylsalicylsyra",
+  "statiner",
+  "betablockerare",
+  "antibiotika",
+  "antikoagulantia",
+  "SSRI",
+  "NSAID",
+  "ACE-hämmare",
+]
+const V23_MED_TERMS = [
+  "hemoglobinvärdet",
+  "blodtrycket",
+  "hjärtfrekvensen",
+  "lungfunktionen",
+  "levervärdena",
+  "njurfunktionen",
+  "kreatininnivån",
+  "CRP",
+  "HbA1c",
+  "EKG",
+  "MR",
+  "DT",
+  "ultraljud",
+  "biopsi",
+  "artros",
+  "hypertoni",
+  "förmaksflimmer",
+  "hjärtsvikt",
+  "pneumoni",
+  "sepsis",
+  "anemi",
+  "migrän",
+  "epilepsi",
+  "astma",
+  "KOL",
+  "celiaki",
+  "hypotyreos",
+  "osteoporos",
+  "trombos",
+  "ulcerös kolit",
+  "reumatoid artrit",
+]
+const V23_BLOG_PEOPLE = [
+  "morsan",
+  "farsan",
+  "syrran",
+  "brorsan",
+  "kompisen",
+  "grannen",
+  "kollegan",
+  "gänget",
+  "familjen",
+  "barnen",
+  "katten",
+  "hunden",
+  "kusinen",
+  "vännerna",
+  "chefen",
+  "tränaren",
+]
+const V23_BLOG_ACTIVITIES = [
+  "tog en lång promenad i regnet",
+  "drack alldeles för mycket kaffe",
+  "kollade tre avsnitt av en ny serie",
+  "lagade pasta med rostade tomater",
+  "städade ur garderoben hela förmiddagen",
+  "gick till gymmet trots trötta ben",
+  "handlade mat inför hela helgen",
+  "bakade kanelbullar som blev lite brända",
+  "läste halva boken i soffan",
+  "fixade cykeln ute på gården",
+  "lyssnade på en intressant podd på bussen",
+  "tog en lugn fika efter jobbet",
+  "planerade semestern vid köksbordet",
+  "rensade gamla lådor i källaren",
+  "sov ut ordentligt efter en lång vecka",
+  "testade ett nytt recept på linssoppa",
+]
+const V23_BLOG_OPINIONS = [
+  "men det kändes ändå helt rätt i efterhand",
+  "och kvällen blev mycket mysigare än väntat",
+  "vilket var precis vad humöret behövde",
+  "fast vädret slog om redan vid lunch",
+  "så nu känns allt äntligen i fas igen",
+  "trots att mobilen ringde oavbrutet",
+  "och kaffet smakade ovanligt gott idag",
+  "utan att behöva stressa det minsta",
+  "medan regnet smattrade mot fönstret",
+  "innan det blev dags att hoppa i säng",
+  "fast skorna blev genomblöta på hemvägen",
+  "så morgondagen ser redan lite ljusare ut",
+]
+const V23_EDITORIAL_CAP_NON_ENTITIES = [
+  "Julen",
+  "Påsken",
+  "Midsommar",
+  "Valborg",
+  "Nyårsafton",
+  "Nobelpriset",
+  "Augustpriset",
+  "Melodifestivalen",
+  "Vasaloppet",
+  "Folkhemmet",
+  "Kalla kriget",
+  "Medeltiden",
+  "Renässansen",
+  "Upplysningen",
+  "Romantiken",
+  "Modernismen",
+  "Grundlagen",
+  "Arbetsmiljölagen",
+  "Skollagen",
+  "Offentlighetsprincipen",
+  "Budgetpropositionen",
+  "Vårbudgeten",
+  "Höstbudgeten",
+  "Kollektivavtalet",
+  "Svenska",
+  "Engelska",
+  "Tyska",
+  "Franska",
+  "Spanska",
+  "Finska",
+  "Samiska",
+  "Latin",
+]
+const V23_NATURE_HOMO_NOUNS = [
+  "björkskogen",
+  "granbarren",
+  "sjöstranden",
+  "bergskedjan",
+  "ekbacken",
+  "lövskogen",
+  "ängsmarken",
+  "forsen",
+  "holmen",
+  "viken",
+  "udden",
+  "kullen",
+  "backen",
+  "lunden",
+  "skogen",
+  "stranden",
+  "berget",
+  "stormen",
+  "frosten",
+  "svanen",
+  "falken",
+  "björnen",
+  "räven",
+  "vargen",
+  "örnen",
+  "stenen",
+  "stigen",
+  "brodern",
+]
+
+function v23Genitive(name) {
+  if (/^[A-ZÅÄÖ0-9-]{2,6}$/.test(name)) {
+    return /[SXZ]$/.test(name) ? name : `${name}:s`
+  }
+  return genitive(name)
+}
+
+function v23PickLoc() {
+  const r = rand()
+  if (r < 0.35) return pick(CITIES)
+  if (r < 0.6) return pick(REGIONS)
+  if (r < 0.8) return pick(COUNTRIES_AND_REGIONS)
+  return pick(V23_WORLD_PLACES)
+}
+
+function v23PickOrg() {
+  const r = rand()
+  if (r < 0.38) return pick(V23_INSTITUTIONAL_ORGS)
+  if (r < 0.68) return pick(ORGS)
+  if (r < 0.86) return pick(AUTHORITIES)
+  return pick(COURTS)
+}
+
+function v23BuildSegments(segments, lcShare = LC_AUG, ucShare = UC_AUG) {
+  const tokens = []
+  const tags = []
+  for (const [text, tag] of segments) {
+    if (tag === "O") {
+      for (const t of tokenizeFiller(text)) {
+        tokens.push(t)
+        tags.push("O")
+      }
+    } else {
+      text
+        .trim()
+        .split(/\s+/)
+        .forEach((w, idx) => {
+          tokens.push(w)
+          tags.push(`${idx === 0 ? "B" : "I"}-${tag}`)
+        })
+    }
+  }
+  if (tokens.length) {
+    const r = rand()
+    if (r < lcShare) {
+      for (let k = 0; k < tokens.length; k++) tokens[k] = tokens[k].toLowerCase()
+    } else if (r < lcShare + ucShare) {
+      for (let k = 0; k < tokens.length; k++) tokens[k] = tokens[k].toUpperCase()
+    }
+  }
+  return { tokens, tags }
+}
+
+function buildV23LocGenitive() {
+  const loc1 = v23PickLoc()
+  const loc2 = v23PickLoc()
+  const g1 = v23Genitive(loc1)
+  const noun1 = pick(V23_LOC_GEN_NOUNS)
+  const noun2 = pick(V23_LOC_GEN_NOUNS)
+  const time = pick(V23_PROSE_TIME)
+  const tpl = Math.floor(rand() * 8)
+  const segments =
+    tpl === 0
+      ? [
+          ["Utvecklingen inom", "O"],
+          [g1, "LOC"],
+          [`${noun1} har diskuterats flitigt ${time}.`, "O"],
+        ]
+      : tpl === 1
+        ? [
+            [g1, "LOC"],
+            [`${noun1} visar tecken på stark återhämtning jämfört med`, "O"],
+            [v23Genitive(loc2), "LOC"],
+            [`${noun2}.`, "O"],
+          ]
+        : tpl === 2
+          ? [
+              ["En ny kartläggning granskar", "O"],
+              [g1, "LOC"],
+              [`${noun1} och behovet av investeringar ${time}.`, "O"],
+            ]
+          : tpl === 3
+            ? [
+                ["Flera bedömare pekar på hur", "O"],
+                [g1, "LOC"],
+                [`${noun1} påverkas av förändringarna i`, "O"],
+                [loc2, "LOC"],
+                [".", "O"],
+              ]
+            : tpl === 4
+              ? [
+                  ["Debatten om", "O"],
+                  [g1, "LOC"],
+                  [`${noun1} fortsätter efter beskedet ${time}.`, "O"],
+                ]
+              : tpl === 5
+                ? [
+                    ["Under mötet presenterades siffror för", "O"],
+                    [g1, "LOC"],
+                    [`${noun1} samt framtidsutsikterna i`, "O"],
+                    [loc2, "LOC"],
+                    [".", "O"],
+                  ]
+                : tpl === 6
+                  ? [
+                      [g1, "LOC"],
+                      [`${noun1} står inför stora beslut ${time}.`, "O"],
+                    ]
+                  : [
+                      ["Rapporten lyfter fram skillnaderna mellan", "O"],
+                      [g1, "LOC"],
+                      [`${noun1} och läget i`, "O"],
+                      [loc2, "LOC"],
+                      [".", "O"],
+                    ]
+  return v23BuildSegments(segments)
+}
+
+function buildV23OrgGenitive() {
+  const org1 = v23PickOrg()
+  const org2 = v23PickOrg()
+  const g1 = v23Genitive(org1)
+  const noun1 = pick(V23_ORG_GEN_NOUNS)
+  const noun2 = pick(V23_ORG_GEN_NOUNS)
+  const time = pick(V23_PROSE_TIME)
+  const tpl = Math.floor(rand() * 8)
+  const segments =
+    tpl === 0
+      ? [
+          ["Enligt", "O"],
+          [g1, "ORG"],
+          [`${noun1} väntas förändringarna träda i kraft ${time}.`, "O"],
+        ]
+      : tpl === 1
+        ? [
+            [g1, "ORG"],
+            [`${noun1} fick blandade reaktioner från både`, "O"],
+            [org2, "ORG"],
+            ["och branschen i stort.", "O"],
+          ]
+        : tpl === 2
+          ? [
+              ["Kritiken riktar sig främst mot", "O"],
+              [g1, "ORG"],
+              [`${noun1} som presenterades ${time}.`, "O"],
+            ]
+          : tpl === 3
+            ? [
+                ["Flera punkter i", "O"],
+                [g1, "ORG"],
+                [`${noun1} stämmer överens med`, "O"],
+                [v23Genitive(org2), "ORG"],
+                [`${noun2}.`, "O"],
+              ]
+            : tpl === 4
+              ? [
+                  ["Resultatet i", "O"],
+                  [g1, "ORG"],
+                  [`${noun1} överträffade förväntningarna ${time}.`, "O"],
+                ]
+              : tpl === 5
+                ? [
+                    [g1, "ORG"],
+                    [`${noun1} kommer att granskas vidare av`, "O"],
+                    [org2, "ORG"],
+                    [".", "O"],
+                  ]
+                : tpl === 6
+                  ? [
+                      ["Det framgår tydligt av", "O"],
+                      [g1, "ORG"],
+                      [`${noun1} att resurserna behöver fördelas om ${time}.`, "O"],
+                    ]
+                  : [
+                      ["Efter genomgången av", "O"],
+                      [g1, "ORG"],
+                      [`${noun1} beslutades om ny tidsplan ${time}.`, "O"],
+                    ]
+  return v23BuildSegments(segments)
+}
+
+function buildV23SentenceInitialEntity() {
+  const loc = v23PickLoc()
+  const org1 = v23PickOrg()
+  const per = person()
+  const time = pick(V23_PROSE_TIME)
+  const tpl = Math.floor(rand() * 9)
+  const segments =
+    tpl === 0
+      ? [
+          [loc, "LOC"],
+          [`har ${time} beslutat om ökade satsningar på infrastruktur och kollektivtrafik.`, "O"],
+        ]
+      : tpl === 1
+        ? [
+            [loc, "LOC"],
+            [`lockar fler besökare än väntat ${time}, visar ny statistik.`, "O"],
+          ]
+        : tpl === 2
+          ? [
+              [loc, "LOC"],
+              ["och", "O"],
+              [v23PickLoc(), "LOC"],
+              [`inleder ett gemensamt projekt ${time}.`, "O"],
+            ]
+          : tpl === 3
+            ? [
+                [org1, "ORG"],
+                [`meddelar att den nya tjänsten lanseras successivt ${time}.`, "O"],
+              ]
+            : tpl === 4
+              ? [
+                  [org1, "ORG"],
+                  [`redovisar högre efterfrågan i sin senaste genomgång ${time}.`, "O"],
+                ]
+              : tpl === 5
+                ? [
+                    [org1, "ORG"],
+                    ["samarbetar med", "O"],
+                    [v23PickOrg(), "ORG"],
+                    ["kring nya riktlinjer i", "O"],
+                    [loc, "LOC"],
+                    [".", "O"],
+                  ]
+                : tpl === 6
+                  ? [
+                      [per, "PER"],
+                      [`konstaterar i sin analys att utvecklingen vänt ${time}.`, "O"],
+                    ]
+                  : tpl === 7
+                    ? [
+                        [per, "PER"],
+                        ["tillträder som ny ansvarig hos", "O"],
+                        [org1, "ORG"],
+                        [`${time}.`, "O"],
+                      ]
+                    : [
+                        [pick(LAST), "PER"],
+                        ["betonar att samarbetet med", "O"],
+                        [org1, "ORG"],
+                        ["i", "O"],
+                        [loc, "LOC"],
+                        ["fungerat väl.", "O"],
+                      ]
+  return v23BuildSegments(segments, 0.2, 0.04)
+}
+
+function buildV23GeoBreadth() {
+  const r1 = chance(0.5) ? pick(REGIONS) : pick(V23_WORLD_PLACES)
+  const r2 = chance(0.5) ? pick(V23_WORLD_PLACES) : pick(COUNTRIES_AND_REGIONS)
+  const time = pick(V23_PROSE_TIME)
+  const tpl = Math.floor(rand() * 7)
+  const segments =
+    tpl === 0
+      ? [
+          ["Flera företag i", "O"],
+          [r1, "LOC"],
+          [`planerar att utöka verksamheten mot`, "O"],
+          [r2, "LOC"],
+          [`${time}.`, "O"],
+        ]
+      : tpl === 1
+        ? [
+            ["Resandet mellan", "O"],
+            [r1, "LOC"],
+            ["och", "O"],
+            [r2, "LOC"],
+            [`har ökat tydligt ${time}.`, "O"],
+          ]
+        : tpl === 2
+          ? [
+              ["Under konferensen i", "O"],
+              [r1, "LOC"],
+              ["diskuterades energifrågor med deltagare från", "O"],
+              [r2, "LOC"],
+              [".", "O"],
+            ]
+          : tpl === 3
+            ? [
+                ["Vädret över", "O"],
+                [r1, "LOC"],
+                ["väntas bli mildare än normalt under hela veckan.", "O"],
+              ]
+            : tpl === 4
+              ? [
+                  ["En ny utställning om kulturarvet i", "O"],
+                  [r1, "LOC"],
+                  [`öppnar för allmänheten ${time}.`, "O"],
+                ]
+              : tpl === 5
+                ? [
+                    ["Exporten från", "O"],
+                    [r1, "LOC"],
+                    ["till", "O"],
+                    [r2, "LOC"],
+                    [`steg kraftigt ${time}.`, "O"],
+                  ]
+                : [
+                    ["Kommunerna i", "O"],
+                    [r1, "LOC"],
+                    ["har begärt mer stöd efter ovädret i", "O"],
+                    [r2, "LOC"],
+                    [".", "O"],
+                  ]
+  return v23BuildSegments(segments)
+}
+
+function buildV23AcronymContrast() {
+  const time = pick(V23_PROSE_TIME)
+  if (chance(0.5)) {
+    const orgAcr = pick(V23_INSTITUTIONAL_ORGS)
+    const loc = v23PickLoc()
+    const tpl = Math.floor(rand() * 7)
+    const segments =
+      tpl === 0
+        ? [
+            ["Nya siffror från", "O"],
+            [orgAcr, "ORG"],
+            [`visar en tydlig förändring ${time}.`, "O"],
+          ]
+        : tpl === 1
+          ? [
+              ["Beslutet togs av", "O"],
+              [orgAcr, "ORG"],
+              ["efter överläggningar i", "O"],
+              [loc, "LOC"],
+              [".", "O"],
+            ]
+          : tpl === 2
+            ? [
+                ["Enligt en granskning från", "O"],
+                [orgAcr, "ORG"],
+                [`krävs nya rutiner ${time}.`, "O"],
+              ]
+            : tpl === 3
+              ? [
+                  ["Företrädare för", "O"],
+                  [orgAcr, "ORG"],
+                  ["välkomnar förslaget som lades fram i", "O"],
+                  [loc, "LOC"],
+                  [".", "O"],
+                ]
+              : tpl === 4
+                ? [
+                    [orgAcr, "ORG"],
+                    [`har publicerat en uppdaterad rapport om utvecklingen ${time}.`, "O"],
+                  ]
+                : tpl === 5
+                  ? [
+                      ["Uppgifterna bekräftas av", "O"],
+                      [orgAcr, "ORG"],
+                      ["i en kommentar under dagen.", "O"],
+                    ]
+                  : [
+                      ["Samarbetet mellan", "O"],
+                      [orgAcr, "ORG"],
+                      ["och", "O"],
+                      [pick(V23_INSTITUTIONAL_ORGS), "ORG"],
+                      [`förlängs ${time}.`, "O"],
+                    ]
+    return v23BuildSegments(segments, 0.22, 0.04)
+  }
+  const acr1 = pick(V23_NON_ORG_ACRONYMS)
+  const acr2 = pick(V23_NON_ORG_ACRONYMS)
+  const templates = [
+    `Dokumentet exporterades som ${acr1} innan det granskades enligt gällande rutin.`,
+    `Systemet stödjer både ${acr1} och ${acr2} utan extra tillägg i konfigurationen.`,
+    `I sammanställningen jämförs ${acr1} mot föregående kvartals ${acr2} ${time}.`,
+    `Personalen kontrollerade ${acr1} direkt på plats och följde upp med ${acr2}.`,
+    `Det är viktigt att kraven kring ${acr1} och ${acr2} dokumenteras tydligt.`,
+    `Under genomgången nämndes ${acr1} flera gånger i samband med ${acr2}.`,
+    `Kostnaden anges i ${acr1} medan den tekniska specifikationen använder ${acr2}.`,
+    `Utbildningen omfattar både grundläggande ${acr1} och praktisk hantering av ${acr2}.`,
+  ]
+  return v23BuildSegments([[pick(templates), "O"]], 0.16, 0.03)
+}
+
+function buildV23CleanBlogEveryday() {
+  const p1 = pick(V23_BLOG_PEOPLE)
+  const p2 = pick(V23_BLOG_PEOPLE)
+  const act1 = pick(V23_BLOG_ACTIVITIES)
+  const act2 = pick(V23_BLOG_ACTIVITIES)
+  const op = pick(V23_BLOG_OPINIONS)
+  const day = pick(["måndag", "tisdag", "onsdag", "torsdag", "fredag", "lördag", "söndag"])
+  const templates = [
+    `Igår ${act1} tillsammans med ${p1}, ${op}.`,
+    `På ${day} kväll ${act1} och sedan ${act2}.`,
+    `Hade egentligen tänkt vila men ${p1} hörde av sig så vi ${act1}.`,
+    `Det blev en riktigt skön ${day} när jag och ${p1} ${act1}, ${op}.`,
+    `Ibland är det bäst att bara ta dagen som den kommer, särskilt när ${p1} och ${p2} redan ${act2}.`,
+    `Vaknade tidigt i morse, ${act1} och skickade en snabb uppdatering till ${p1}.`,
+    `Efter jobbet på ${day} ${act1}, ${op}.`,
+    `Både ${p1} och ${p2} tyckte det var en bra idé, så vi ${act1}.`,
+  ]
+  return v23BuildSegments([[pick(templates), "O"]], 0.18, 0.02)
+}
+
+function buildV23CleanMedicalJournal() {
+  const epo = pick(V23_MED_EPONYMS)
+  const drug1 = pick(V23_MED_DRUGS)
+  const drug2 = pick(V23_MED_DRUGS)
+  const term1 = pick(V23_MED_TERMS)
+  const term2 = pick(V23_MED_TERMS)
+  const age = pick(["38", "46", "54", "62", "71", "79"])
+  const pct = pick(["12", "18", "24", "35", "42", "65"])
+  const templates = [
+    `I en översikt av ${epo} bedömdes effekten av ${drug1} jämfört med ${drug2} vid uppföljning.`,
+    `Hos patienter med misstänkt ${epo} rekommenderas kontroll av ${term1} samt ${term2}.`,
+    `Behandling med ${drug1} minskade symtomen vid ${term2} hos ${pct} procent av deltagarna.`,
+    `Vid utredning av ${term1} och ${term2} bör doseringen av ${drug1} vägas mot biverkningsrisken.`,
+    `Differentialdiagnoser vid långvariga besvär inkluderar ${epo} samt obehandlad ${term2}.`,
+    `En ${age}-årig patient med känd ${epo} följdes upp med regelbunden mätning av ${term1}.`,
+    `Kombinationen av ${drug1} och ${drug2} utvärderades i relation till ${term1} och ${term2}.`,
+    `Tidig diagnostik av ${epo} med stöd av ${term1} förbättrar prognosen avsevärt.`,
+  ]
+  return v23BuildSegments([[pick(templates), "O"]], 0.1, 0.02)
+}
+
+function buildV23CleanEditorialTricky() {
+  const cap1 = pick(V23_EDITORIAL_CAP_NON_ENTITIES)
+  const cap2 = pick(V23_EDITORIAL_CAP_NON_ENTITIES)
+  const nat1 = pick(V23_NATURE_HOMO_NOUNS)
+  const nat2 = pick(V23_NATURE_HOMO_NOUNS)
+  const time = pick(V23_PROSE_TIME)
+  const templates = [
+    `${cap1} har länge varit en återkommande punkt i samhällsdebatten kring ${cap2}.`,
+    `Många förknippar ${cap1} med traditioner som sträcker sig tillbaka till ${cap2}.`,
+    `I den nya utredningen granskas hur ${cap1} samspelar med reglerna i ${cap2}.`,
+    `Längs ${nat1} syntes tydliga spår av väderomslaget, särskilt nära ${nat2}.`,
+    `Föreläsningen tog upp skillnaderna mellan ${cap1} och ${cap2} ${time}.`,
+    `Vandringen gick förbi ${nat1} vidare mot ${nat2} innan mörkret föll.`,
+    `Diskussionen om ${cap1} väckte stort intresse bland deltagarna ${time}.`,
+    `Utan skötsel av både ${nat1} och ${nat2} förändras landskapet snabbt över tid.`,
+  ]
+  return v23BuildSegments([[pick(templates), "O"]], 0.1, 0.02)
+}
+
+const V23_PROSE_CONTRAST_SUBFAMILIES = [
+  buildV23LocGenitive,
+  buildV23OrgGenitive,
+  buildV23SentenceInitialEntity,
+  buildV23GeoBreadth,
+  buildV23AcronymContrast,
+  buildV23CleanBlogEveryday,
+  buildV23CleanMedicalJournal,
+  buildV23CleanEditorialTricky,
+]
+
+let v23ProseContrastTrainDuplicates = 0
+let v23ProseContrastValDuplicates = 0
+if (V23_PROSE_CONTRAST_TRAIN_ROWS > 0 || V23_PROSE_CONTRAST_VAL_ROWS > 0) {
+  v23ProseContrastTrainDuplicates = appendSubfamilySet(
+    trainPath,
+    V23_PROSE_CONTRAST_TRAIN_ROWS,
+    V23_PROSE_CONTRAST_SUBFAMILIES,
+    "v23-prose-contrast",
+  )
+  v23ProseContrastValDuplicates = appendSubfamilySet(
+    valPath,
+    V23_PROSE_CONTRAST_VAL_ROWS,
+    V23_PROSE_CONTRAST_SUBFAMILIES,
+    "v23-prose-contrast",
+  )
+}
+
 function fileDescription(path, rows) {
   const bytes = readFileSync(path)
   return { rows, sha256: createHash("sha256").update(bytes).digest("hex") }
@@ -5567,7 +6501,8 @@ const extraTrainRows =
   LLM_CLEAN_TRAIN_ROWS +
   LLM_SLOTTED_TRAIN_ROWS +
   LLM_CONTRAST_TRAIN_ROWS +
-  STRUCTURED_FORM_TRAIN_ROWS
+  STRUCTURED_FORM_TRAIN_ROWS +
+  V23_PROSE_CONTRAST_TRAIN_ROWS
 const extraValRows =
   CLINICAL_CONTRAST_VAL_ROWS +
   HOMOGRAPH_CONTRAST_VAL_ROWS +
@@ -5579,7 +6514,8 @@ const extraValRows =
   LLM_CLEAN_VAL_ROWS +
   LLM_SLOTTED_VAL_ROWS +
   LLM_CONTRAST_VAL_ROWS +
-  STRUCTURED_FORM_VAL_ROWS
+  STRUCTURED_FORM_VAL_ROWS +
+  V23_PROSE_CONTRAST_VAL_ROWS
 const v20Config =
   extraTrainRows > 0 || extraValRows > 0
     ? {
@@ -5599,6 +6535,9 @@ const v20Config =
         PARAGRAPH_VAL_ROWS > 0 ||
         STRUCTURED_FORM_TRAIN_ROWS > 0 ||
         STRUCTURED_FORM_VAL_ROWS > 0 ||
+        V23_PROSE_CONTRAST_TRAIN_ROWS > 0 ||
+        V23_PROSE_CONTRAST_VAL_ROWS > 0 ||
+        LLM_CLEAN_LC_AUG !== null ||
         totalLlmRows > 0
           ? {
               casedHomographTrainRows: CASED_HOMOGRAPH_TRAIN_ROWS,
@@ -5622,6 +6561,15 @@ const v20Config =
                     structuredFormTrainRows: STRUCTURED_FORM_TRAIN_ROWS,
                     structuredFormValidationRows: STRUCTURED_FORM_VAL_ROWS,
                   }
+                : {}),
+              ...(V23_PROSE_CONTRAST_TRAIN_ROWS > 0 || V23_PROSE_CONTRAST_VAL_ROWS > 0
+                ? {
+                    v23ProseContrastTrainRows: V23_PROSE_CONTRAST_TRAIN_ROWS,
+                    v23ProseContrastValidationRows: V23_PROSE_CONTRAST_VAL_ROWS,
+                  }
+                : {}),
+              ...(LLM_CLEAN_LC_AUG !== null
+                ? { llmCleanLowercaseAugmentation: LLM_CLEAN_LC_AUG }
                 : {}),
               ...(totalLlmRows > 0
                 ? {
@@ -5707,6 +6655,7 @@ console.log(
     `${cleanProseTrainDuplicates + cleanProseValDuplicates} clean-prose / ` +
     `${mixedPrecisionTrainDuplicates + mixedPrecisionValDuplicates} mixed-precision / ` +
     `${paragraphTrainDuplicates + paragraphValDuplicates} paragraph / ` +
+    `${v23ProseContrastTrainDuplicates + v23ProseContrastValDuplicates} v23-prose / ` +
     `${llmCleanTrainDuplicates + llmCleanValDuplicates + llmSlottedTrainDuplicates + llmSlottedValDuplicates + llmContrastTrainDuplicates + llmContrastValDuplicates} llm duplicates`,
 )
 console.log(

@@ -130,11 +130,11 @@ def main() -> None:
     prefix = args.prefix
     models = sorted(
         p.name
-        for p in (workdir / "training").glob(f"student-{prefix}-s*-onnx")
-        if (p / "onnx/model_q4.onnx").is_file()
+        for p in (workdir / "training").glob(f"student-{prefix}-*-onnx")
+        if (p / "onnx/model_q4.onnx").is_file() and not p.name.endswith("-raw-onnx")
     )
     if not models:
-        sys.exit(f"No student-{prefix}-s*-onnx/onnx/model_q4.onnx artifacts produced.")
+        sys.exit(f"No student-{prefix}-*-onnx/onnx/model_q4.onnx artifacts produced.")
 
     tar_out = f"/content/{prefix}-artifacts.tar.gz"
     tar_targets = [
@@ -144,7 +144,7 @@ def main() -> None:
         *[f"training/{m}" for m in models],
     ]
     run(
-        f"tar --exclude='student-{prefix}-s*-onnx/model.onnx' -czf {shlex.quote(tar_out)} "
+        f"tar --exclude='student-{prefix}-*-onnx/model.onnx' -czf {shlex.quote(tar_out)} "
         + " ".join(shlex.quote(t) for t in tar_targets),
         cwd=workdir,
         env=env,

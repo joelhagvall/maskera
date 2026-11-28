@@ -18,6 +18,8 @@ PRESET=""
 PROSE_FILE=""
 POLL_SECS=45
 STOP_AFTER=0
+ATTACH=0
+FORCE=0
 DRY_RUN_SNAPSHOT=""
 
 while [ $# -gt 0 ]; do
@@ -28,6 +30,8 @@ while [ $# -gt 0 ]; do
     --prose) PROSE_FILE="$2"; shift 2 ;;
     --poll) POLL_SECS="$2"; shift 2 ;;
     --stop) STOP_AFTER=1; shift 1 ;;
+    --attach) ATTACH=1; shift 1 ;;
+    --force) FORCE=1; shift 1 ;;
     --dry-run-snapshot) DRY_RUN_SNAPSHOT="$2"; shift 2 ;;
     -h|--help)
       sed -n '2,10p' "$0"
@@ -45,7 +49,7 @@ build_snapshot() {
     cd "$REPO"
     {
       git ls-files | grep -v '^apps/demo/public/models/' | grep -v '^bench/\.venv/'
-      for extra in training/run_gpu_sweep.sh training/colab_runner.py training/gen_llm_prose.py training/gen_llm_prose_expand.py; do
+      for extra in training/run_gpu_sweep.sh training/colab_runner.py training/model_soup.py training/gen_llm_prose.py training/gen_llm_prose_expand.py training/gen_llm_prose_v23.py; do
         [ -f "$extra" ] && echo "$extra"
       done
       if [ -n "$PRESET" ] && [ -f "$PRESET" ]; then
@@ -75,22 +79,26 @@ mkdir -p "$REPO/training/.tmp"
 SRC_TAR="$REPO/training/.tmp/${PREFIX}-src.tar.gz"
 LOCAL_TAR="$REPO/training/.tmp/${PREFIX}-artifacts.tar.gz"
 
-echo "== Packaging minimal repo snapshot for $PREFIX =="
-rm -f "$SRC_TAR"
-build_snapshot "$SRC_TAR"
-ls -lh "$SRC_TAR"
+if [ "$ATTACH" -eq 0 ]; then
+  if [ "$FORCE" -eq 0 ] && [ -f "$REPO/training/record_experiment.mjs" ]; then
+    node "$REPO/training/record_experiment.mjs" --event check-duplicate --prefix "$PREFIX" ${PRESET:+--preset "$PRESET"}
+  fi
+  echo "== Packaging minimal repo snapshot for $PREFIX =="
+  rm -f "$SRC_TAR"
+  build_snapshot "$SRC_TAR"
+  ls -lh "$SRC_TAR"
 
-echo "== Uploading snapshot to $SESSION =="
-colab upload -s "$SESSION" "$SRC_TAR" /content/maskera-src.tar.gz
-colab upload -s "$SESSION" "$REPO/training/colab_runner.py" /content/colab_runner.py
+  echo "== Uploading snapshot to $SESSION =="
+  colab upload -s "$SESSION" "$SRC_TAR" /content/maskera-src.tar.gz
+  colab upload -s "$SESSION" "$REPO/training/colab_runner.py" /content/colab_runner.py
 
-PRESET_ARG=""
-if [ -n "$PRESET" ]; then
-  PRESET_ARG="--preset $PRESET"
-fi
+  PRESET_ARG=""
+  if [ -n "$PRESET" ]; then
+    PRESET_ARG="--preset $PRESET"
+  fi
 
-echo "== Launching detached sweep '$PREFIX' on $SESSION =="
-colab ssh -s "$SESSION" -- "cat > /content/run_${PREFIX}.sh << 'EOF'
+  echo "== Launching detached sweep '$PREFIX' on $SESSION =="
+  colab ssh -s "$SESSION" -- "cat > /content/run_${PREFIX}.sh << 'EOF'
 #!/bin/bash
 set -e
 python3 /content/colab_runner.py --prefix ${PREFIX} ${PRESET_ARG}
@@ -99,8 +107,14 @@ chmod +x /content/run_${PREFIX}.sh
 rm -f /content/${PREFIX}-artifacts.tar.gz /content/${PREFIX}.done /content/${PREFIX}.rc /content/${PREFIX}.log
 setsid bash -c '/content/run_${PREFIX}.sh > /content/${PREFIX}.log 2>&1; echo \$? > /content/${PREFIX}.rc; touch /content/${PREFIX}.done' < /dev/null > /dev/null 2>&1 &"
 
-sleep 12
-colab ssh -s "$SESSION" -- "tail -n 25 /content/${PREFIX}.log || true"
+  sleep 12
+  colab ssh -s "$SESSION" -- "tail -n 25 /content/${PREFIX}.log || true"
+  if [ -f "$REPO/training/record_experiment.mjs" ]; then
+    node "$REPO/training/record_experiment.mjs" --event sweep-start --prefix "$PREFIX" ${PRESET:+--preset "$PRESET"} --session "$SESSION" || true
+  fi
+else
+  echo "== Attaching to running detached sweep '$PREFIX' on $SESSION =="
+fi
 
 echo "== Polling every ${POLL_SECS}s until remote sweep completes =="
 while true; do
@@ -139,6 +153,10 @@ fi
 ls -lh "$LOCAL_TAR"
 tar -xzf "$LOCAL_TAR" -C "$REPO"
 rm -f "$SRC_TAR"
+
+if [ -f "$REPO/training/record_experiment.mjs" ] && [ -f "$REPO/training/.tmp/${PREFIX}-sweep-report.json" ]; then
+  node "$REPO/training/record_experiment.mjs" --event sweep-done --prefix "$PREFIX" --report "$REPO/training/.tmp/${PREFIX}-sweep-report.json" || true
+fi
 
 if [ "$STOP_AFTER" -eq 1 ]; then
   echo "== Stopping Colab session $SESSION =="
