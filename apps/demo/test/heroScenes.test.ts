@@ -110,13 +110,13 @@ describe("hero scene", () => {
     }
   })
 
-  it("keeps the link-preview sample a prefix of the hero scene with the same placeholders", () => {
-    expect(HERO_SCENE.prompt.startsWith(OG_SAMPLE.prompt.replace(/\.$/, ""))).toBe(true)
-    expect(HERO_SCENE.masked.startsWith(OG_SAMPLE.masked.replace(/\.$/, ""))).toBe(true)
-    const hero = restoreMap(HERO_SCENE.prompt, HERO_SCENE.masked)
-    for (const [token, value] of Object.entries(restoreMap(OG_SAMPLE.prompt, OG_SAMPLE.masked))) {
-      expect(hero[token], token).toBe(value)
-    }
+  it("derives the restore key for the link-preview sample without guessing", () => {
+    expect(restoreMap(OG_SAMPLE.prompt, OG_SAMPLE.masked)).toEqual({
+      "[NAMN_1]": "Bo Ek",
+      "[PERSONNUMMER_1]": "781101-2397",
+      "[PLATS_1]": "Boden",
+    })
+    expect(placeholderCount(OG_SAMPLE.masked)).toBe(3)
   })
 
   it("refuses a masked text that does not match its prompt", () => {

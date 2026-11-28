@@ -52,14 +52,13 @@ export const CODE_SCENE = {
 } as const
 
 /**
- * The home page's link-preview sample: the start of HERO_SCENE, short enough
- * for one line on a 1200 px card. `masked` is what `maskera-mcp guard
- * --redact` returns for `prompt`; test/heroScenes.test.ts keeps both in step
- * with HERO_SCENE.
+ * The home page's link-preview sample: a standalone high-impact Swedish prompt
+ * sized for a 1200 px social card. `masked` is verified against the real NER
+ * model by `pnpm check:claims`.
  */
 export const OG_SAMPLE = {
-  prompt: "Bo Ek (781101-2397) i Boden sades upp efter 9 år.",
-  masked: "[NAMN_1] ([PERSONNUMMER_1]) i [PLATS_1] sades upp efter 9 år.",
+  prompt: "Korsläs 4 års journaler för Bo Ek (781101-2397, Boden): vad missar vi?",
+  masked: "Korsläs 4 års journaler för [NAMN_1] ([PERSONNUMMER_1], [PLATS_1]): vad missar vi?",
 } as const
 
 /**

@@ -75,7 +75,7 @@ function homeCardHtml(modules, locale) {
   .row { padding: 18px 24px; }
   .row + .row { border-top: 1px solid #e4e4e7; background: #fafafa; }
   .label { font-size: 19px; color: #71717a; margin-bottom: 6px; }
-  .text { font-size: 27px; line-height: 1.4; letter-spacing: -0.01em; white-space: nowrap; }
+  .text { font-size: 24px; line-height: 1.45; letter-spacing: -0.01em; }
   mark { color: inherit; background: var(--pii-hl); box-shadow: inset 0 -3px 0 var(--pii); border-radius: 3px; padding: 0 2px; }
   .token { color: var(--pii); background: var(--pii-bg); font-weight: 600; border-radius: 3px; padding: 0 5px; }
   </style></head><body>
