@@ -13,6 +13,29 @@ import { InputCard } from "./InputCard"
 import { OutputCard } from "./OutputCard"
 import { RestoreDemo } from "./RestoreDemo"
 
+export type RestoreVisibilityState = "hidden" | "visible" | "holding_visible"
+
+/**
+ * Pure hysteresis state machine for the restore card: stays visible while the
+ * worker is still answering for a new text (interim rules-only output can be
+ * empty before NER adds names), and hides once a non-pending result has no
+ * tokens to restore.
+ */
+export function transitionRestoreVisibility(
+  state: RestoreVisibilityState,
+  input: { hasTokens: boolean; pending: boolean },
+): RestoreVisibilityState {
+  if (input.hasTokens) return "visible"
+  if (input.pending) {
+    return state === "visible" || state === "holding_visible" ? "holding_visible" : "hidden"
+  }
+  return "hidden"
+}
+
+export function isRestoreVisible(state: RestoreVisibilityState): boolean {
+  return state === "visible" || state === "holding_visible"
+}
+
 export interface DemoWorkspaceProps {
   go: (next: View) => void
   goSection: (next: View, anchor: string) => void
@@ -70,15 +93,18 @@ export function DemoWorkspace({
     [deferredText, ner.result.redactions],
   )
 
-  // The restore section shows when there is something to restore. While the
-  // model is still answering for a new text, keep the last settled visibility:
-  // the interim rules-only result can be empty (Svensk kontext has only names
-  // the model finds), and hiding the section for that moment makes the page
-  // jump. Settled visibility is updated during render, not in an effect.
-  const hasRestore = Object.keys(ner.result.map).length > 0
-  const [restoreSettled, setRestoreSettled] = useState(hasRestore)
-  if (!ner.pending && restoreSettled !== hasRestore) setRestoreSettled(hasRestore)
-  const showRestore = hasRestore || (ner.pending && restoreSettled)
+  const hasTokens = Object.keys(ner.result.map).length > 0
+  const [restoreVisibility, setRestoreVisibility] = useState<RestoreVisibilityState>(() =>
+    hasTokens ? "visible" : "hidden",
+  )
+  const nextRestoreVisibility = transitionRestoreVisibility(restoreVisibility, {
+    hasTokens,
+    pending: ner.pending,
+  })
+  if (nextRestoreVisibility !== restoreVisibility) {
+    setRestoreVisibility(nextRestoreVisibility)
+  }
+  const showRestore = isRestoreVisible(nextRestoreVisibility)
 
   useEffect(() => {
     if (!requestedScenarioId) return

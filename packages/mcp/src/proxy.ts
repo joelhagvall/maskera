@@ -2272,8 +2272,10 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
     approvalMode: options.approvalMode ?? "automatic",
   }
   const mcpSessionStore = new McpSessionStore((sessionId) => {
-    vault.clearOwner(`mcp:${sessionId}`)
-    approvals.clearOwner(`mcp:${sessionId}`)
+    const owner = `mcp:${sessionId}`
+    vault.clearOwner(owner)
+    approvals.clearOwner(owner)
+    mcpServerInstance?.clearOwner(owner)
   })
   const messageTokensBySession = new Map<string, Set<string>>()
   const externalToolTokensBySession = new Map<string, Set<string>>()
@@ -2484,6 +2486,7 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
       }
       vault.clearAll()
       approvals.clearAll()
+      mcpServerInstance?.clearAllOwners()
       engine.clearCache()
       inspector.clear()
       messageTokensBySession.clear()
@@ -3254,6 +3257,12 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
   boundPort = actualPort
   boundUrl = `http://${host}:${actualPort}`
 
+  type ProxyLifecycleState =
+    | { phase: "listening" }
+    | { phase: "closing"; promise: Promise<void> }
+    | { phase: "closed" }
+  let lifecycle: ProxyLifecycleState = { phase: "listening" }
+
   return {
     host,
     port: actualPort,
@@ -3271,12 +3280,22 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
       sessions: vault.list().length,
     }),
     close: async () => {
-      unsubscribeApprovals()
-      inspector.closeAll()
-      await new Promise<void>((resolveClose, rejectClose) => {
-        server.close((err) => (err ? rejectClose(err) : resolveClose()))
-      })
-      await auditChain
+      if (lifecycle.phase === "closed") return
+      if (lifecycle.phase === "closing") return lifecycle.promise
+      const closingPromise = (async () => {
+        try {
+          unsubscribeApprovals()
+          inspector.closeAll()
+          await new Promise<void>((resolveClose, rejectClose) => {
+            server.close((err) => (err ? rejectClose(err) : resolveClose()))
+          })
+          await auditChain
+        } finally {
+          lifecycle = { phase: "closed" }
+        }
+      })()
+      lifecycle = { phase: "closing", promise: closingPromise }
+      return closingPromise
     },
   }
 }

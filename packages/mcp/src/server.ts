@@ -672,10 +672,19 @@ export interface MaskeraMcpOptions extends MaskeraMcpPolicy {
   onToolCall?: (event: ToolCallTelemetry) => void
 }
 
+export type ClientHandshakeState =
+  | { status: "uninitialized" }
+  | { status: "initialized"; protocolVersion: string; supportsElicitation: boolean }
+
 export interface MaskeraMcpServer {
   handleMessage(raw: unknown, policyOverride?: MaskeraMcpPolicy): Promise<JsonRpcResponse | null>
+  getClientState(owner?: string): ClientHandshakeState
+  clearOwner(owner: string): void
+  clearAllOwners(): void
   readonly vault: SessionVault
 }
+
+const MAX_CLIENT_SESSIONS = 500
 
 export function createMaskeraMcpServer(options: MaskeraMcpOptions = {}): MaskeraMcpServer {
   const engine = options.engine ?? createMaskeraEngine()
@@ -688,11 +697,33 @@ export function createMaskeraMcpServer(options: MaskeraMcpOptions = {}): Maskera
   const requestElicitation = options.requestElicitation
   const onToolCall = options.onToolCall
 
-  let clientSupportsElicitation = false
+  const clientSessions = new Map<string, ClientHandshakeState>()
   const ownerPathAliases = new Map<
     string,
     { toAlias: Map<string, string>; toReal: Map<string, string> }
   >()
+
+  function getClientHandshake(owner: string): ClientHandshakeState {
+    return clientSessions.get(owner) ?? { status: "uninitialized" }
+  }
+
+  function setClientInitialized(
+    owner: string,
+    protocolVersion: string,
+    supportsElicitation: boolean,
+  ): void {
+    if (clientSessions.has(owner)) {
+      clientSessions.delete(owner)
+    } else if (clientSessions.size >= MAX_CLIENT_SESSIONS) {
+      const oldest = clientSessions.keys().next().value
+      if (oldest !== undefined) clientSessions.delete(oldest)
+    }
+    clientSessions.set(owner, {
+      status: "initialized",
+      protocolVersion,
+      supportsElicitation,
+    })
+  }
 
   function getPathAliasBucket(owner: string) {
     let bucket = ownerPathAliases.get(owner)
@@ -943,7 +974,12 @@ export function createMaskeraMcpServer(options: MaskeraMcpOptions = {}): Maskera
     }
 
     if (policy.approvalMode === "native") {
-      if (!requestElicitation || !clientSupportsElicitation) {
+      const handshake = getClientHandshake(policy.sessionOwner)
+      if (
+        !requestElicitation ||
+        handshake.status !== "initialized" ||
+        !handshake.supportsElicitation
+      ) {
         return toolError(
           `Approval mode "native" requires an MCP client with elicitation support. Reconnect with approval_mode=browser or write restored output directly via maskera_write_file.`,
         )
@@ -1379,6 +1415,17 @@ export function createMaskeraMcpServer(options: MaskeraMcpOptions = {}): Maskera
 
   return {
     vault,
+    getClientState(owner?: string): ClientHandshakeState {
+      return getClientHandshake(owner ?? options.sessionOwner ?? "default")
+    },
+    clearOwner(owner: string): void {
+      clientSessions.delete(owner)
+      ownerPathAliases.delete(owner)
+    },
+    clearAllOwners(): void {
+      clientSessions.clear()
+      ownerPathAliases.clear()
+    },
     async handleMessage(
       raw: unknown,
       policyOverride?: MaskeraMcpPolicy,
@@ -1420,13 +1467,14 @@ export function createMaskeraMcpServer(options: MaskeraMcpOptions = {}): Maskera
       if (req.method === "initialize") {
         const params = asObject(req.params)
         const clientCaps = asObject(params.capabilities)
-        clientSupportsElicitation = Boolean("elicitation" in clientCaps && clientCaps.elicitation)
+        const supportsElicitation = Boolean("elicitation" in clientCaps && clientCaps.elicitation)
         const requested =
           typeof params.protocolVersion === "string" ? params.protocolVersion : undefined
         const protocolVersion =
           requested && (SUPPORTED_PROTOCOLS as readonly string[]).includes(requested)
             ? requested
             : SUPPORTED_PROTOCOLS[0]
+        setClientInitialized(policy.sessionOwner, protocolVersion, supportsElicitation)
         return {
           jsonrpc: "2.0",
           id,

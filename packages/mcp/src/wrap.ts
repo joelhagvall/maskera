@@ -167,12 +167,19 @@ export async function runWrap(options: WrapOptions): Promise<WrapResult> {
       env: childEnv,
     })
 
-    const forwardSigInt = () => {
-      if (!child.killed) child.kill("SIGINT")
+    type WrappedChildState =
+      | { phase: "running" }
+      | { phase: "exited"; exitCode: number; signal: NodeJS.Signals | null }
+      | { phase: "failed"; error: Error }
+
+    let childState: WrappedChildState = { phase: "running" }
+
+    const forwardSignal = (sig: NodeJS.Signals) => {
+      if (childState.phase !== "running") return
+      if (!child.killed) child.kill(sig)
     }
-    const forwardSigTerm = () => {
-      if (!child.killed) child.kill("SIGTERM")
-    }
+    const forwardSigInt = () => forwardSignal("SIGINT")
+    const forwardSigTerm = () => forwardSignal("SIGTERM")
     process.on("SIGINT", forwardSigInt)
     process.on("SIGTERM", forwardSigTerm)
 
@@ -180,16 +187,23 @@ export async function runWrap(options: WrapOptions): Promise<WrapResult> {
       exitCode: number
       signal: NodeJS.Signals | null
     }>((resolveExit, rejectExit) => {
-      child.on("error", rejectExit)
-      child.on("exit", (code, sig) => {
-        resolveExit({
-          exitCode: code ?? (sig ? 1 : 0),
-          signal: sig,
-        })
+      const cleanupSignals = () => {
+        process.off("SIGINT", forwardSigInt)
+        process.off("SIGTERM", forwardSigTerm)
+      }
+      child.on("error", (err) => {
+        if (childState.phase !== "running") return
+        childState = { phase: "failed", error: err }
+        cleanupSignals()
+        rejectExit(err)
       })
-    }).finally(() => {
-      process.off("SIGINT", forwardSigInt)
-      process.off("SIGTERM", forwardSigTerm)
+      child.on("exit", (code, sig) => {
+        if (childState.phase !== "running") return
+        const resolvedCode = code ?? (sig ? 1 : 0)
+        childState = { phase: "exited", exitCode: resolvedCode, signal: sig }
+        cleanupSignals()
+        resolveExit({ exitCode: resolvedCode, signal: sig })
+      })
     })
 
     const session = running.stats()

@@ -27,10 +27,18 @@ export function CopyButton({
   label?: string
   copiedLabel?: string
 }) {
-  const [copied, setCopied] = useState(false)
+  type CopyLifecycle = "idle" | "copied"
+  const [status, setStatus] = useState<CopyLifecycle>("idle")
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const mountedRef = useRef(true)
 
-  useEffect(() => () => clearTimeout(timer.current), [])
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      clearTimeout(timer.current)
+    }
+  }, [])
 
   const copy = async () => {
     try {
@@ -38,10 +46,15 @@ export function CopyButton({
     } catch {
       return // clipboard unavailable (permissions/insecure context): keep quiet
     }
-    setCopied(true)
+    if (!mountedRef.current) return
+    setStatus("copied")
     clearTimeout(timer.current)
-    timer.current = setTimeout(() => setCopied(false), 1500)
+    timer.current = setTimeout(() => {
+      if (mountedRef.current) setStatus("idle")
+    }, 1500)
   }
+
+  const copied = status === "copied"
 
   const idleText = label ?? strings.copyButton.copy
   const doneText = copiedLabel ?? strings.copyButton.copied

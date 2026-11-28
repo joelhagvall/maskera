@@ -17,14 +17,9 @@ import {
   SUPPORTED_CLIENTS,
 } from "./install"
 import { startMaskeraProxy } from "./proxy"
-import {
-  createMaskeraMcpServer,
-  type ElicitationRequest,
-  type ElicitationResponse,
-  SERVER_NAME,
-  SERVER_VERSION,
-} from "./server"
+import { createMaskeraMcpServer, SERVER_NAME, SERVER_VERSION } from "./server"
 import { runService, type ServiceAction } from "./service"
+import { createStdioMcpTransport } from "./stdio"
 import { openUrlInBrowser, runWrap } from "./wrap"
 
 type Subcommand = "mcp" | "proxy" | "wrap" | "guard" | "install" | "doctor" | "service"
@@ -819,7 +814,10 @@ async function main(): Promise<void> {
     if (args.openInspector) {
       openUrlInBrowser(running.inspectorUrl)
     }
+    let shutdownState: "running" | "shutting_down" = "running"
     const shutdown = () => {
+      if (shutdownState !== "running") return
+      shutdownState = "shutting_down"
       void running.close().finally(() => process.exit(0))
     }
     process.on("SIGINT", shutdown)
@@ -828,26 +826,14 @@ async function main(): Promise<void> {
   }
 
   // Default: MCP stdio server with bidirectional elicitation support.
-  let nextServerReqId = 1
-  const pendingClientResponses = new Map<
-    string,
-    { resolve: (value: ElicitationResponse) => void; reject: (err: Error) => void }
-  >()
-
-  const requestElicitation = (req: ElicitationRequest): Promise<ElicitationResponse> => {
-    const id = `maskera_elicit_${nextServerReqId++}`
-    return new Promise<ElicitationResponse>((resolveReq, rejectReq) => {
-      pendingClientResponses.set(id, { resolve: resolveReq, reject: rejectReq })
-      process.stdout.write(
-        `${JSON.stringify({
-          jsonrpc: "2.0",
-          id,
-          method: "elicitation/create",
-          params: req,
-        })}\n`,
-      )
-    })
-  }
+  const transport = createStdioMcpTransport({
+    writeStdout: (line) => {
+      process.stdout.write(line)
+    },
+    writeStderr: (line) => {
+      process.stderr.write(line)
+    },
+  })
 
   const server = createMaskeraMcpServer({
     engine,
@@ -857,101 +843,18 @@ async function main(): Promise<void> {
     allowRawRestore: args.allowRawRestore,
     readOnly: args.readOnly,
     approvalMode: args.approvalMode,
-    requestElicitation,
+    requestElicitation: (req) => transport.requestElicitation(req),
   })
   // Warm up ONNX in the background while the MCP client completes initialize/tools/list.
   engine.warmup()
-  let chain = Promise.resolve()
   const rl = createInterface({ input: process.stdin, crlfDelay: Number.POSITIVE_INFINITY })
 
   rl.on("line", (line) => {
-    const trimmed = line.trim()
-    if (!trimmed) return
-    let parsed: unknown
-    try {
-      parsed = JSON.parse(trimmed)
-    } catch {
-      chain = chain.then(() => {
-        process.stdout.write(
-          `${JSON.stringify({
-            jsonrpc: "2.0",
-            id: null,
-            error: { code: -32700, message: "Parse error" },
-          })}\n`,
-        )
-      })
-      return
-    }
-
-    // Handle responses to server-initiated requests (such as elicitation/create)
-    // immediately outside the request chain so in-flight calls never deadlock.
-    if (
-      parsed &&
-      typeof parsed === "object" &&
-      !Array.isArray(parsed) &&
-      !("method" in parsed) &&
-      typeof (parsed as { id?: unknown }).id === "string"
-    ) {
-      const resp = parsed as { id: string; result?: unknown; error?: { message?: string } }
-      const pending = pendingClientResponses.get(resp.id)
-      if (pending) {
-        pendingClientResponses.delete(resp.id)
-        if (resp.error) {
-          pending.resolve({ action: "cancel" })
-        } else {
-          const resultObj =
-            resp.result && typeof resp.result === "object"
-              ? (resp.result as Record<string, unknown>)
-              : {}
-          const action =
-            resultObj.action === "accept" ||
-            resultObj.action === "decline" ||
-            resultObj.action === "cancel"
-              ? resultObj.action
-              : "cancel"
-          const content =
-            resultObj.content &&
-            typeof resultObj.content === "object" &&
-            !Array.isArray(resultObj.content)
-              ? (resultObj.content as Record<string, unknown>)
-              : undefined
-          pending.resolve({ action, content })
-        }
-        return
-      }
-    }
-
-    chain = chain.then(async () => {
-      try {
-        const response = await server.handleMessage(parsed)
-        if (response) {
-          process.stdout.write(`${JSON.stringify(response)}\n`)
-        }
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err)
-        process.stderr.write(`[maskera-mcp] internal error: ${message}\n`)
-        const maybeId =
-          parsed && typeof parsed === "object" && !Array.isArray(parsed)
-            ? (parsed as { id?: unknown }).id
-            : undefined
-        if (typeof maybeId === "string" || typeof maybeId === "number" || maybeId === null) {
-          process.stdout.write(
-            `${JSON.stringify({
-              jsonrpc: "2.0",
-              id: maybeId,
-              error: { code: -32603, message: "Internal error" },
-            })}\n`,
-          )
-        }
-      }
-    })
+    transport.handleLine(line, (msg) => server.handleMessage(msg))
   })
 
   rl.on("close", () => {
-    for (const pending of pendingClientResponses.values()) {
-      pending.resolve({ action: "cancel" })
-    }
-    pendingClientResponses.clear()
+    transport.close()
   })
 }
 

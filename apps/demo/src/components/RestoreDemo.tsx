@@ -1,5 +1,5 @@
 import type { RedactResult } from "@maskera/core"
-import { useMemo, useState } from "react"
+import { useMemo, useReducer } from "react"
 import copy from "../i18n"
 import { RestoredText, TokenHighlight } from "../segments"
 import { OverlayEditor } from "./OverlayEditor"
@@ -207,6 +207,40 @@ export function sampleAiReply(map: Record<string, string>, scenarioId?: string):
     .join(" ")
 }
 
+export type RestoreDraftSource = { kind: "auto" } | { kind: "custom"; text: string }
+
+export interface RestoreDemoState {
+  view: "restored" | "reply"
+  draft: RestoreDraftSource
+}
+
+export type RestoreDemoEvent =
+  | { type: "SHOW_RESTORED" }
+  | { type: "SHOW_REPLY" }
+  | { type: "EDIT_DRAFT"; text: string }
+  | { type: "RESET_DRAFT" }
+
+export const INITIAL_RESTORE_DEMO_STATE: RestoreDemoState = {
+  view: "restored",
+  draft: { kind: "auto" },
+}
+
+export function reduceRestoreDemo(
+  state: RestoreDemoState,
+  event: RestoreDemoEvent,
+): RestoreDemoState {
+  switch (event.type) {
+    case "SHOW_RESTORED":
+      return state.view === "restored" ? state : { ...state, view: "restored" }
+    case "SHOW_REPLY":
+      return state.view === "reply" ? state : { ...state, view: "reply" }
+    case "EDIT_DRAFT":
+      return { ...state, draft: { kind: "custom", text: event.text } }
+    case "RESET_DRAFT":
+      return state.draft.kind === "auto" ? state : { ...state, draft: { kind: "auto" } }
+  }
+}
+
 /**
  * Step three of the demo: the AI answers with the placeholders still in place,
  * and maskera swaps the originals back in locally, using the key that never
@@ -217,17 +251,24 @@ export function sampleAiReply(map: Record<string, string>, scenarioId?: string):
 export function RestoreDemo({ result, scenarioId }: { result: RedactResult; scenarioId?: string }) {
   const { map } = result
   const auto = useMemo(() => sampleAiReply(map, scenarioId), [map, scenarioId])
-  // null = untouched (mirror the generated sample); a string = the visitor's edit.
-  const [draft, setDraft] = useState<string | null>(null)
-  const [showReply, setShowReply] = useState(false)
-  const reply = draft ?? auto
+  const [state, dispatch] = useReducer(reduceRestoreDemo, INITIAL_RESTORE_DEMO_STATE)
+  const reply = state.draft.kind === "custom" ? state.draft.text : auto
+  const showingReply = state.view === "reply"
 
   const toggle = (
     <span className="try-toggle" role="group" aria-label={copy.restoreDemo.stepTitle}>
-      <button type="button" aria-pressed={!showReply} onClick={() => setShowReply(false)}>
+      <button
+        type="button"
+        aria-pressed={!showingReply}
+        onClick={() => dispatch({ type: "SHOW_RESTORED" })}
+      >
         {copy.restoreDemo.showRestored}
       </button>
-      <button type="button" aria-pressed={showReply} onClick={() => setShowReply(true)}>
+      <button
+        type="button"
+        aria-pressed={showingReply}
+        onClick={() => dispatch({ type: "SHOW_REPLY" })}
+      >
         {copy.restoreDemo.showReply}
       </button>
     </span>
@@ -242,17 +283,17 @@ export function RestoreDemo({ result, scenarioId }: { result: RedactResult; scen
         </>
       }
       action={
-        showReply && draft !== null ? (
-          <button type="button" className="clear" onClick={() => setDraft(null)}>
+        showingReply && state.draft.kind === "custom" ? (
+          <button type="button" className="clear" onClick={() => dispatch({ type: "RESET_DRAFT" })}>
             {copy.restoreDemo.resetExample}
           </button>
         ) : null
       }
     >
-      {showReply ? (
+      {showingReply ? (
         <OverlayEditor
           value={reply}
-          onChange={setDraft}
+          onChange={(text) => dispatch({ type: "EDIT_DRAFT", text })}
           name="ai-response"
           ariaLabel={copy.restoreDemo.replyAria}
           className="editor reply-editor"

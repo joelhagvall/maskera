@@ -6,8 +6,10 @@ import {
   createMaskeraMcpServer,
   createModelProgressLogger,
   createSseRestorer,
+  createStdioMcpTransport,
   type ModelLoadEvent,
   renderInspectorHtml,
+  startMaskeraProxy,
 } from "../src/index"
 
 describe("ApprovalBroker explicit state machine", () => {
@@ -248,5 +250,190 @@ describe("renderInspectorHtml explicit UI state", () => {
     expect(html).toContain('selfTest: { phase: "idle" }')
     expect(html).toContain('expansion: { mode: "auto" }')
     expect(html).toContain("function transition(event)")
+  })
+})
+
+describe("StdioMcpTransport explicit open/closed state machine", () => {
+  it("cancels both pending and post-close elicitations immediately without hanging", async () => {
+    const stdout: string[] = []
+    const stderr: string[] = []
+    const transport = createStdioMcpTransport({
+      writeStdout: (line) => stdout.push(line),
+      writeStderr: (line) => stderr.push(line),
+    })
+
+    expect(transport.phase).toBe("open")
+    const inFlight = transport.requestElicitation({
+      message: "Release PII?",
+      requestedSchema: { type: "object" },
+    })
+    expect(stdout).toHaveLength(1)
+    expect(stdout[0]).toContain('"method":"elicitation/create"')
+
+    // Closing stdin cancels in-flight elicitation and transitions to closed
+    transport.close()
+    transport.close() // idempotent
+    expect(transport.phase).toBe("closed")
+    expect(await inFlight).toEqual({ action: "cancel" })
+
+    // Any subsequent elicitation after EOF resolves immediately to cancel without writing
+    const afterClose = await transport.requestElicitation({
+      message: "Too late",
+      requestedSchema: { type: "object" },
+    })
+    expect(afterClose).toEqual({ action: "cancel" })
+    expect(stdout).toHaveLength(1)
+    expect(stderr).toHaveLength(0)
+  })
+
+  it("resolves elicitation response outside the sequential request chain without deadlocking", async () => {
+    const stdout: string[] = []
+    const transport = createStdioMcpTransport({
+      writeStdout: (line) => stdout.push(line),
+      writeStderr: () => {},
+    })
+
+    const server = createMaskeraMcpServer({
+      engine: createMaskeraEngine({ defaultMode: "rules" }),
+      approvalMode: "native",
+      requestElicitation: (req) => transport.requestElicitation(req),
+    })
+
+    transport.handleLine(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: { capabilities: { elicitation: {} } },
+      }),
+      (msg) => server.handleMessage(msg),
+    )
+    await transport.whenIdle()
+
+    transport.handleLine(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/call",
+        params: {
+          name: "maskera_restore",
+          arguments: { text: "Hej [NAMN_1]", map: { "[NAMN_1]": "Anna" } },
+        },
+      }),
+      (msg) => server.handleMessage(msg),
+    )
+
+    // Wait one tick so the server emits elicitation/create
+    await new Promise((r) => setTimeout(r, 10))
+    const elicitLine = stdout.find((l) => l.includes('"method":"elicitation/create"'))
+    expect(elicitLine).toBeDefined()
+    const elicitId = (JSON.parse(elicitLine ?? "{}") as { id: string }).id
+
+    // Client responds while tools/call is still blocked on chain
+    transport.handleLine(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: elicitId,
+        result: { action: "accept", content: { confirm: true } },
+      }),
+      (msg) => server.handleMessage(msg),
+    )
+    await transport.whenIdle()
+
+    const replyLine = stdout.find((l) => l.includes('"id":2'))
+    expect(replyLine).toBeDefined()
+    expect(replyLine).toContain("Hej Anna")
+  })
+})
+
+describe("MaskeraMcpServer per-owner handshake isolation", () => {
+  it("isolates elicitation capability across concurrent HTTP session owners and cleans up on clearOwner", async () => {
+    const elicitCalls: string[] = []
+    const server = createMaskeraMcpServer({
+      engine: createMaskeraEngine({ defaultMode: "rules" }),
+      approvalMode: "native",
+      requestElicitation: async (req) => {
+        elicitCalls.push(req.message)
+        return { action: "accept", content: { confirm: true } }
+      },
+    })
+
+    expect(server.getClientState("mcp:session-a")).toEqual({ status: "uninitialized" })
+
+    await server.handleMessage(
+      {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: { protocolVersion: "2025-11-25", capabilities: { elicitation: {} } },
+      },
+      { sessionOwner: "mcp:session-a" },
+    )
+    await server.handleMessage(
+      {
+        jsonrpc: "2.0",
+        id: 2,
+        method: "initialize",
+        params: { protocolVersion: "2025-11-25", capabilities: {} },
+      },
+      { sessionOwner: "mcp:session-b" },
+    )
+
+    expect(server.getClientState("mcp:session-a")).toEqual({
+      status: "initialized",
+      protocolVersion: "2025-11-25",
+      supportsElicitation: true,
+    })
+    expect(server.getClientState("mcp:session-b")).toEqual({
+      status: "initialized",
+      protocolVersion: "2025-11-25",
+      supportsElicitation: false,
+    })
+
+    // Session A must still succeed even after Session B initialized without elicitation
+    const resA = await server.handleMessage(
+      {
+        jsonrpc: "2.0",
+        id: 3,
+        method: "tools/call",
+        params: {
+          name: "maskera_restore",
+          arguments: { text: "[NAMN_1]", map: { "[NAMN_1]": "Anna" } },
+        },
+      },
+      { sessionOwner: "mcp:session-a" },
+    )
+    expect((resA?.result as { isError?: boolean } | undefined)?.isError).not.toBe(true)
+    expect(elicitCalls).toHaveLength(1)
+
+    // Session B must be rejected because it did not advertise elicitation
+    const resB = await server.handleMessage(
+      {
+        jsonrpc: "2.0",
+        id: 4,
+        method: "tools/call",
+        params: {
+          name: "maskera_restore",
+          arguments: { text: "[NAMN_1]", map: { "[NAMN_1]": "Anna" } },
+        },
+      },
+      { sessionOwner: "mcp:session-b" },
+    )
+    expect((resB?.result as { isError?: boolean } | undefined)?.isError).toBe(true)
+
+    // Disposing owner resets handshake state
+    server.clearOwner("mcp:session-a")
+    expect(server.getClientState("mcp:session-a")).toEqual({ status: "uninitialized" })
+  })
+})
+
+describe("startMaskeraProxy idempotent close lifecycle", () => {
+  it("handles concurrent and repeated close() calls without ERR_SERVER_NOT_RUNNING", async () => {
+    const running = await startMaskeraProxy({
+      port: 0,
+      defaultMode: "rules",
+    })
+    await Promise.all([running.close(), running.close()])
+    await expect(running.close()).resolves.toBeUndefined()
   })
 })

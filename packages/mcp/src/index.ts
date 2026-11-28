@@ -59,6 +59,7 @@ export {
   startMaskeraProxy,
 } from "./proxy"
 export {
+  type ClientHandshakeState,
   createMaskeraMcpServer,
   type ElicitationRequest,
   type ElicitationResponse,
@@ -88,6 +89,12 @@ export {
   type McpPromptDefinition,
   renderMaskeraPrompt,
 } from "./skill-content"
+export {
+  createStdioMcpTransport,
+  type StdioMcpTransport,
+  type StdioMcpTransportOptions,
+  type StdioTransportPhase,
+} from "./stdio"
 export { type SessionSummary, SessionVault } from "./vault"
 export {
   openUrlInBrowser,

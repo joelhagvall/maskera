@@ -2,7 +2,10 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { App } from "../src/App"
+import { CopyButton } from "../src/components/CopyButton"
+import { isRestoreVisible, transitionRestoreVisibility } from "../src/components/DemoWorkspace"
 import { HeroStage } from "../src/components/HeroStage"
+import { INITIAL_RESTORE_DEMO_STATE, reduceRestoreDemo } from "../src/components/RestoreDemo"
 import { Services } from "../src/components/Services"
 import copy from "../src/i18n/sv.json"
 import { AUTO_ADVANCE_MS, reduceAutoAdvance } from "../src/useAutoAdvance"
@@ -203,5 +206,71 @@ describe("View chunk loader state machine", () => {
       loadSpy.mockRestore()
       getLoadedSpy.mockRestore()
     }
+  })
+})
+
+describe("DemoWorkspace restore visibility and RestoreDemo mode state machines", () => {
+  it("holds restore visibility while pending and hides only after a settled empty result", () => {
+    let state = transitionRestoreVisibility("hidden", { hasTokens: false, pending: true })
+    expect(state).toBe("hidden")
+    expect(isRestoreVisible(state)).toBe(false)
+
+    state = transitionRestoreVisibility(state, { hasTokens: true, pending: false })
+    expect(state).toBe("visible")
+    expect(isRestoreVisible(state)).toBe(true)
+
+    // Switching to a text whose interim rules-only result has 0 tokens while NER is pending
+    state = transitionRestoreVisibility(state, { hasTokens: false, pending: true })
+    expect(state).toBe("holding_visible")
+    expect(isRestoreVisible(state)).toBe(true)
+
+    // Settling with 0 tokens hides it
+    state = transitionRestoreVisibility(state, { hasTokens: false, pending: false })
+    expect(state).toBe("hidden")
+    expect(isRestoreVisible(state)).toBe(false)
+  })
+
+  it("preserves custom draft across RestoreDemo view switches and resets back to auto", () => {
+    let state = INITIAL_RESTORE_DEMO_STATE
+    state = reduceRestoreDemo(state, { type: "SHOW_REPLY" })
+    state = reduceRestoreDemo(state, { type: "EDIT_DRAFT", text: "Eget svar [NAMN_1]" })
+    expect(state).toEqual({
+      view: "reply",
+      draft: { kind: "custom", text: "Eget svar [NAMN_1]" },
+    })
+
+    state = reduceRestoreDemo(state, { type: "SHOW_RESTORED" })
+    expect(state).toEqual({
+      view: "restored",
+      draft: { kind: "custom", text: "Eget svar [NAMN_1]" },
+    })
+
+    state = reduceRestoreDemo(state, { type: "RESET_DRAFT" })
+    expect(state).toEqual({
+      view: "restored",
+      draft: { kind: "auto" },
+    })
+  })
+
+  it("CopyButton ignores late clipboard resolution after unmount", async () => {
+    let resolveCopy: (() => void) | null = null
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: () =>
+          new Promise<void>((resolve) => {
+            resolveCopy = resolve
+          }),
+      },
+    })
+
+    const { unmount } = render(<CopyButton text="hej" className="copy-btn" />)
+    fireEvent.click(screen.getByRole("button"))
+    unmount()
+
+    await act(async () => {
+      resolveCopy?.()
+      await Promise.resolve()
+    })
   })
 })
