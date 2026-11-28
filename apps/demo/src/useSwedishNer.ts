@@ -78,7 +78,7 @@ export interface SwedishNer {
 const ANSWER_LIMIT = 64
 const NO_PREWARM: readonly string[] = []
 /** Typing pause before a new text is sent to the model. */
-const DEBOUNCE_MS = 250
+const DEBOUNCE_MS = 80
 
 function normalizeActivation(activation: ModelActivation | number): ModelActivation {
   if (typeof activation === "number") {
@@ -247,7 +247,23 @@ export function transitionNerMachine(
         scheduler: { tag: "idle" },
         prewarmQueue: [...event.prewarm],
       }
-      return scheduleUserText(readyState, event.currentText, effects)
+      if (event.currentText && !readyState.answers.has(event.currentText)) {
+        const id = readyState.nextJobId + 1
+        effects.push({ type: "post_job", id, text: event.currentText })
+        return {
+          state: {
+            ...readyState,
+            nextJobId: id,
+            scheduler: {
+              tag: "running",
+              job: { id, kind: "user", text: event.currentText },
+              queuedUser: null,
+            },
+          },
+          effects,
+        }
+      }
+      return pumpPrewarm(readyState, effects)
     }
 
     case "WORKER_ERROR":

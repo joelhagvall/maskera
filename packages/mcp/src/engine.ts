@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto"
+import { existsSync } from "node:fs"
+import { join } from "node:path"
 import {
   canonicalize,
   clinicalPrecisionFilter,
@@ -180,11 +182,15 @@ export function normalizeMixedScriptHomoglyphs(text: string): {
   return { text: normalized, changed }
 }
 
+const COMPOUND_WINDOW_RADIUS = 120
+
 /**
  * Detects proper-noun prefixes in Swedish hyphenated compounds such as
  * `Eriksson-ärendet` or `Lindqvist-kontot` when the base pass missed them.
- * Replaces only the candidate `-` with a space (strictly 1-to-1 offset
- * preserving) and keeps only NAMN/ORG/PLATS spans overlapping the prefix.
+ * Probes only minimal merged sentence/line context windows around uncovered
+ * candidates (rather than re-running NER over the entire document), replaces
+ * only the candidate `-` with a space (1-to-1 offset preserving), and keeps
+ * only NAMN/ORG/PLATS spans covering the prefix.
  */
 async function detectHyphenatedCompoundPrefixes(
   text: string,
@@ -211,29 +217,57 @@ async function detectHyphenatedCompoundPrefixes(
   }
   if (candidates.length === 0) return []
 
-  const chars = text.split("")
-  for (const c of candidates) {
-    chars[c.hyphenIndex] = " "
+  // Build minimal merged context windows around candidates so a single
+  // hyphenated word in a 20 KB prompt probes ~200 chars instead of 20 KB.
+  type ProbeWindow = {
+    start: number
+    end: number
+    items: Array<{ prefixStart: number; prefixEnd: number; hyphenIndex: number }>
   }
-  const probeText = chars.join("")
-  const probeRes = await redactWithNer(probeText, {
-    recognizer: ner,
-    detectors: [...detectors],
-    profile,
-  })
+  const windows: ProbeWindow[] = []
+  for (const c of candidates) {
+    let winStart = Math.max(0, c.prefixStart - COMPOUND_WINDOW_RADIUS)
+    while (winStart > 0 && WORD_CHAR.test(text[winStart - 1] ?? "")) winStart--
+    let winEnd = Math.min(text.length, c.hyphenIndex + 1 + COMPOUND_WINDOW_RADIUS)
+    while (winEnd < text.length && WORD_CHAR.test(text[winEnd] ?? "")) winEnd++
+
+    const prev = windows[windows.length - 1]
+    if (prev && winStart <= prev.end + 40) {
+      prev.end = Math.max(prev.end, winEnd)
+      prev.items.push(c)
+    } else {
+      windows.push({ start: winStart, end: winEnd, items: [c] })
+    }
+  }
 
   const extra: Detection[] = []
-  for (const r of probeRes.redactions) {
-    if (!COMPOUND_NER_LABELS.has(r.label)) continue
-    for (const c of candidates) {
-      if (r.start <= c.prefixStart && r.end >= c.prefixEnd && r.end <= c.hyphenIndex) {
-        extra.push({
-          start: c.prefixStart,
-          end: c.prefixEnd,
-          label: r.label,
-          value: text.slice(c.prefixStart, c.prefixEnd),
-        })
-        break
+  for (const win of windows) {
+    const slice = text.slice(win.start, win.end)
+    const chars = slice.split("")
+    for (const c of win.items) {
+      chars[c.hyphenIndex - win.start] = " "
+    }
+    const probeText = chars.join("")
+    const probeRes = await redactWithNer(probeText, {
+      recognizer: ner,
+      detectors: [...detectors],
+      profile,
+    })
+
+    for (const r of probeRes.redactions) {
+      if (!COMPOUND_NER_LABELS.has(r.label)) continue
+      const absStart = win.start + r.start
+      const absEnd = win.start + r.end
+      for (const c of win.items) {
+        if (absStart <= c.prefixStart && absEnd >= c.prefixEnd && absEnd <= c.hyphenIndex) {
+          extra.push({
+            start: c.prefixStart,
+            end: c.prefixEnd,
+            label: r.label,
+            value: text.slice(c.prefixStart, c.prefixEnd),
+          })
+          break
+        }
       }
     }
   }
@@ -320,9 +354,13 @@ export function createMaskeraEngine(options: EngineOptions = {}): MaskeraEngine 
 
   // On Node CPU, int8 (`q8`, 56 MB) is ~2.5x faster than q4 (4.9 ms vs 12.3 ms
   // per text on Apple Silicon) and ships sha256-pinned on Hugging Face.
-  // Preserve q4 default when a caller supplies a custom localModelPath that
-  // may only bundle model_q4.onnx unless dtype is specified explicitly.
-  const dtype = options.nerOptions?.dtype ?? (options.nerOptions?.localModelPath ? "q4" : "q8")
+  // When a localModelPath is supplied, use q8 if model_quantized.onnx exists
+  // locally; otherwise fall back to q4 for bundles that only ship model_q4.onnx.
+  const localPath = options.nerOptions?.localModelPath
+  const hasLocalQ8 =
+    typeof localPath === "string" &&
+    existsSync(join(localPath, model, "onnx", "model_quantized.onnx"))
+  const dtype = options.nerOptions?.dtype ?? (localPath && !hasLocalQ8 ? "q4" : "q8")
 
   type NerLifecycle =
     | { phase: "idle"; recognizer: NerRecognizer | null }

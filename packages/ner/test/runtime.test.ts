@@ -205,4 +205,74 @@ describe("Transformers runtime integration", () => {
       await rm(dir, { recursive: true, force: true })
     }
   })
+
+  it("skips ONNX inference for letterless chunks and reuses the zero-PII chunk cache", async () => {
+    const pipeCalls: string[] = []
+    transformers.pipeline.mockImplementationOnce(async () => {
+      const pipe = vi.fn(async (chunk: string) => {
+        pipeCalls.push(chunk)
+        const idx = chunk.indexOf("Anna")
+        if (idx < 0) return []
+        return [{ entity: "B-PER", word: "Anna", index: 1, start: idx, end: idx + 4, score: 0.99 }]
+      }) as ReturnType<typeof vi.fn> & {
+        tokenizer?: { encode: (text: string) => number[] }
+      }
+      // Mirror Transformers.js's class-method tokenizer where `encode` reads
+      // `this`, so extracting an unbound method fails fast in unit tests.
+      pipe.tokenizer = {
+        _bound: true,
+        encode(this: { _bound?: boolean }, s: string) {
+          if (!this?._bound)
+            throw new TypeError("Cannot read properties of undefined (reading '_tokenizer')")
+          return new Array(Math.ceil(s.length / 4) + 2).fill(0)
+        },
+      } as { encode: (text: string) => number[] }
+      return pipe
+    })
+
+    const recognizer = createNerRecognizer()
+    // No letters -> never invokes the model
+    expect(await recognizer.detect("19900101-2385 / 070-174 06 58")).toEqual([])
+    expect(pipeCalls).toHaveLength(0)
+
+    // First call runs the model; second identical call hits the zero-PII chunk cache
+    const first = await recognizer.detect("Kontakta Anna idag.")
+    const second = await recognizer.detect("Kontakta Anna idag.")
+    expect(first).toEqual([{ start: 9, end: 13, value: "Anna", label: "NAMN" }])
+    expect(second).toEqual(first)
+    expect(pipeCalls).toHaveLength(1)
+
+    // Multi-paragraph document exceeding MAX_TOKENS: editing only the last
+    // paragraph reuses cached prefix chunks and only invokes the model on the
+    // modified tail chunk.
+    pipeCalls.length = 0
+    const paraA = `${"Vanlig svensk text om projektet utan namn. ".repeat(35)}Anna är med.`
+    const paraB = `${"Ytterligare text om budget och planering. ".repeat(35)}Slut.`
+    const paraC1 = "Sista stycket med Anna först."
+    const paraC2 = "Sista stycket med Anna ändrat."
+
+    await recognizer.detect(`${paraA}\n\n${paraB}\n\n${paraC1}`)
+    const initialCalls = pipeCalls.length
+    expect(initialCalls).toBeGreaterThanOrEqual(2)
+
+    pipeCalls.length = 0
+    const edited = await recognizer.detect(`${paraA}\n\n${paraB}\n\n${paraC2}`)
+    expect(pipeCalls).toHaveLength(1)
+    expect(pipeCalls[0]).toContain("ändrat")
+    expect(edited.filter((d) => d.value === "Anna")).toHaveLength(2)
+  })
+
+  it("falls back to wasm when browser device=auto fails to initialize", async () => {
+    const origVersions = process.versions
+    vi.stubGlobal("process", { ...process, versions: {} })
+    try {
+      transformers.pipeline.mockRejectedValueOnce(new Error("WebGPU adapter unavailable"))
+      await createNerRecognizer().ready
+      expect(transformers.pipeline).toHaveBeenCalledTimes(2)
+      expect(transformers.pipeline.mock.calls[0]?.[2]?.device).toBe("auto")
+      expect(transformers.pipeline.mock.calls[1]?.[2]?.device).toBe("wasm")
+    } finally {
+      vi.stubGlobal("process", { ...process, versions: origVersions })
+    }
+  })
 })

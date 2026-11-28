@@ -132,7 +132,7 @@ type MatchWithIndices = RegExpMatchArray & {
 const DIGIT_RUN = /\d(?:[\d+-]|[ \t\u00a0\u1680]{1,2}(?=[\d+-]))*\d|\d/g
 
 const isDigit = (code: number) => code >= 48 && code <= 57
-const WS = /\s/
+const isHorizontalWs = (code: number) => code === 32 || code === 9 || code === 160 || code === 5760
 
 /**
  * Find identifiers by sliding a window over every digit run, with no
@@ -175,6 +175,7 @@ function checksumWindowDetector(
   widths: readonly number[],
   validate: (digits: string) => boolean,
 ): Detector {
+  const minWidth = Math.min(...widths)
   return {
     label,
     detect(input: string): RawMatch[] {
@@ -182,6 +183,7 @@ function checksumWindowDetector(
       DIGIT_RUN.lastIndex = 0
       for (const run of input.matchAll(DIGIT_RUN)) {
         const text = run[0]
+        if (text.length < minWidth) continue
         const base = run.index
         if (base === undefined) continue
         // Absolute offset of each digit, so a separator inside the run stays
@@ -193,18 +195,20 @@ function checksumWindowDetector(
         let gapSpaced = false
         let anySpaced = false
         for (let i = 0; i < text.length; i++) {
-          if (isDigit(text.charCodeAt(i))) {
+          const code = text.charCodeAt(i)
+          if (isDigit(code)) {
             offsets.push(base + i)
             spaced.push(gapSpaced)
             digits += text[i]
             gapSpaced = false
-          } else if (WS.test(text[i] as string)) {
+          } else if (isHorizontalWs(code)) {
             gapSpaced = true
             anySpaced = true
           }
         }
+        if (digits.length < minWidth) continue
         let i = 0
-        while (i < digits.length) {
+        while (i + minWidth <= digits.length) {
           let width = 0
           for (const w of widths) {
             if (i + w > digits.length) continue
@@ -315,6 +319,7 @@ const EMAIL_ALNUM = /[\p{L}\p{N}]/u
 export const email: Detector = {
   label: "EPOST",
   detect(input: string): RawMatch[] {
+    if (!input.includes("@")) return []
     const out: RawMatch[] = []
     EMAIL_PATTERN.lastIndex = 0
     for (const m of input.matchAll(EMAIL_PATTERN)) {

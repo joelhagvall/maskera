@@ -1376,6 +1376,28 @@ describe("Security audit regression guards", () => {
     const compoundRes = await engine.redact(compoundText, { mode: "auto" })
     expect(compoundRes.result.text).toBe("Vi hanterar [NAMN_1]-ärendet idag.")
     expect(compoundRes.result.restore(compoundRes.result.text)).toBe(compoundText)
+
+    // Compound probing on a large document must probe only a local window around
+    // the candidate, never re-running NER over the entire document.
+    const seenLengths: number[] = []
+    const baseStub = stubRecognizer([{ value: "Lindqvist", label: "NAMN" }])
+    const countingRecognizer: NerRecognizer = {
+      ready: Promise.resolve(),
+      async detect(text: string) {
+        seenLengths.push(text.length)
+        // Simulate base pass missing the hyphenated form, while the un-hyphenated
+        // probe window catches "Lindqvist".
+        if (text.includes("Lindqvist-ärendet")) return []
+        return baseStub.detect(text)
+      },
+    }
+    const bigEngine = createMaskeraEngine({ defaultMode: "auto", recognizer: countingRecognizer })
+    const bigText = `${"Vanlig svensk text utan namn. ".repeat(300)}Vi hanterar Lindqvist-ärendet idag.${" Mer vanlig text.".repeat(300)}`
+    const bigRes = await bigEngine.redact(bigText, { mode: "auto" })
+    expect(bigRes.result.text).toContain("Vi hanterar [NAMN_1]-ärendet idag.")
+    expect(seenLengths).toHaveLength(2)
+    expect(seenLengths[0]).toBe(bigText.length)
+    expect(seenLengths[1]).toBeLessThan(600)
   })
 
   it("redacts PII in filenames across list/search/read/write while preserving code paths and owner isolation", async () => {

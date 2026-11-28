@@ -26,9 +26,66 @@ export function luhnValid(digits: string): boolean {
  * a leap year, so even YY = 00 is right until 2100). A 12-digit form passes
  * the full year and gets the exact Gregorian rule.
  */
+const DAYS_IN_MONTH = [31, 0, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31] as const
+
 function daysInMonth(year: number, month: number): number {
   if (month === 2) return year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0) ? 29 : 28
-  return [31, 0, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1] as number
+  return DAYS_IN_MONTH[month - 1] as number
+}
+
+function isAsciiDigit(code: number): boolean {
+  return code >= 48 && code <= 57
+}
+
+function allDigits(value: string, start: number, end: number): boolean {
+  for (let i = start; i < end; i++) {
+    if (!isAsciiDigit(value.charCodeAt(i))) return false
+  }
+  return true
+}
+
+/**
+ * Parse the date prefix of a 10- or 12-digit Swedish personal/coordination
+ * identifier (optional `-`/`+` before the last 4 digits) without regex
+ * allocations, since `checksumWindowDetector` invokes this per window step.
+ */
+function parsePnrShape(value: string): { year: number; month: number; day: number } | null {
+  const len = value.length
+  let sepIdx = -1
+  let hasCentury = false
+  if (len === 10) {
+    if (!allDigits(value, 0, 10)) return null
+  } else if (len === 11) {
+    sepIdx = 6
+  } else if (len === 12) {
+    hasCentury = true
+    if (!allDigits(value, 0, 12)) return null
+  } else if (len === 13) {
+    hasCentury = true
+    sepIdx = 8
+  } else {
+    return null
+  }
+
+  if (sepIdx !== -1) {
+    const sep = value.charCodeAt(sepIdx)
+    if (sep !== 45 && sep !== 43) return null // '-' or '+'
+    if (!allDigits(value, 0, sepIdx) || !allDigits(value, sepIdx + 1, len)) return null
+  }
+
+  const d = (i: number) => value.charCodeAt(i) - 48
+  if (hasCentury) {
+    return {
+      year: d(0) * 1000 + d(1) * 100 + d(2) * 10 + d(3),
+      month: d(4) * 10 + d(5),
+      day: d(6) * 10 + d(7),
+    }
+  }
+  return {
+    year: d(0) * 10 + d(1),
+    month: d(2) * 10 + d(3),
+    day: d(4) * 10 + d(5),
+  }
 }
 
 /**
@@ -47,26 +104,19 @@ function daysInMonth(year: number, month: number): number {
  * month), which is what keeps order ids and account numbers from masking.
  */
 export function isPersonnummerShape(value: string): boolean {
-  const m = value.match(/^(\d{2})?(\d{2})(\d{2})(\d{2})[-+]?(\d{4})$/)
-  if (!m) return false
-  // Groups: 1=century? 2=YY 3=MM 4=DD 5=birth+check
-  const year = Number((m[1] ?? "") + m[2])
-  const month = Number(m[3])
-  const day = Number(m[4])
+  const parsed = parsePnrShape(value)
+  if (!parsed) return false
   // Day can be 1-31 (personnummer); samordningsnummer adds 60, handled separately.
-  if (month < 1 || month > 12) return false
-  return day >= 1 && day <= daysInMonth(year, month)
+  if (parsed.month < 1 || parsed.month > 12) return false
+  return parsed.day >= 1 && parsed.day <= daysInMonth(parsed.year, parsed.month)
 }
 
 /** Samordningsnummer shape: like `isPersonnummerShape` but day has +60. */
 export function isSamordningsnummerShape(value: string): boolean {
-  const m = value.match(/^(\d{2})?(\d{2})(\d{2})(\d{2})[-+]?(\d{4})$/)
-  if (!m) return false
-  const year = Number((m[1] ?? "") + m[2])
-  const month = Number(m[3])
-  const day = Number(m[4])
-  if (month < 1 || month > 12) return false
-  return day >= 61 && day - 60 <= daysInMonth(year, month)
+  const parsed = parsePnrShape(value)
+  if (!parsed) return false
+  if (parsed.month < 1 || parsed.month > 12) return false
+  return parsed.day >= 61 && parsed.day - 60 <= daysInMonth(parsed.year, parsed.month)
 }
 
 /**

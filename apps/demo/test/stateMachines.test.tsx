@@ -42,19 +42,16 @@ describe("NER worker explicit state machine", () => {
       currentText: "Anna Lind",
     })
     expect(ready.state.phase).toEqual({ tag: "ready" })
-    expect(ready.state.scheduler).toEqual({ tag: "debouncing", text: "Anna Lind" })
-    expect(ready.effects).toEqual([{ type: "schedule_debounce", text: "Anna Lind" }])
+    expect(ready.state.scheduler).toEqual({
+      tag: "running",
+      job: { id: 1, kind: "user", text: "Anna Lind" },
+      queuedUser: null,
+    })
+    expect(ready.effects).toEqual([{ type: "post_job", id: 1, text: "Anna Lind" }])
     expect(deriveIsAnalyzing(ready.state)).toBe(true)
 
-    const dispatched = transitionNerMachine(ready.state, {
-      type: "DEBOUNCE_FIRED",
-      text: "Anna Lind",
-    })
-    expect(dispatched.state.scheduler.tag).toBe("running")
-    expect(dispatched.effects).toEqual([{ type: "post_job", id: 1, text: "Anna Lind" }])
-
     // Error during an in-flight job must reset scheduler to idle and cancel pending timers
-    const errored = transitionNerMachine(dispatched.state, { type: "WORKER_ERROR" })
+    const errored = transitionNerMachine(ready.state, { type: "WORKER_ERROR" })
     expect(errored.state.phase).toEqual({ tag: "error" })
     expect(errored.state.scheduler).toEqual({ tag: "idle" })
     expect(errored.effects).toEqual([{ type: "cancel_debounce" }])
@@ -68,7 +65,6 @@ describe("NER worker explicit state machine", () => {
       prewarm: [],
       currentText: "Text A",
     }).state
-    state = transitionNerMachine(state, { type: "DEBOUNCE_FIRED", text: "Text A" }).state
     state = transitionNerMachine(state, { type: "TEXT_CHANGED", text: "Text B" }).state
     state = transitionNerMachine(state, { type: "DEBOUNCE_FIRED", text: "Text B" }).state
 

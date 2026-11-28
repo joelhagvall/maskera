@@ -61,8 +61,7 @@ describe("useSwedishNer model activation", () => {
     act(() => FakeWorker.instances[0].emit({ type: "ready" }))
     expect(result.current.status).toBe("ready")
     expect(result.current.analyzing).toBe(true)
-
-    act(() => vi.advanceTimersByTime(250))
+    // Initial text dispatches immediately on worker ready without waiting for the typing debounce.
     expect(FakeWorker.instances[0].postMessage).toHaveBeenCalledWith({
       id: expect.any(Number),
       text: "Anna Karlsson",

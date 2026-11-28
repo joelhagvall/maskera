@@ -71,8 +71,24 @@ export default defineConfig({
           : routeInputs,
     },
   },
-  // host: true exposes the dev server on the LAN so you can open it on a phone
-  server: { port: 5180, open: true, host: true },
+  // host: true exposes the dev server on the LAN so you can open it on a phone.
+  // COOP+COEP enables crossOriginIsolated so ONNX Runtime WASM fallback uses
+  // SharedArrayBuffer multi-threading (same headers as vercel.json).
+  server: {
+    port: 5180,
+    open: true,
+    host: true,
+    headers: {
+      "Cross-Origin-Opener-Policy": "same-origin",
+      "Cross-Origin-Embedder-Policy": "require-corp",
+    },
+  },
+  preview: {
+    headers: {
+      "Cross-Origin-Opener-Policy": "same-origin",
+      "Cross-Origin-Embedder-Policy": "require-corp",
+    },
+  },
   // Transformers.js / onnxruntime-web don't play well with esbuild prebundling.
   optimizeDeps: { exclude: ["@huggingface/transformers"] },
   // The NER worker dynamic-imports Transformers.js, which needs code

@@ -75,7 +75,7 @@ const recognizerPromise = (async () => {
     allowLocalModels: true,
     allowRemoteModels: false,
     dtype: "q4",
-    device: "wasm",
+    device: "auto",
     // The monorepo carries the body-cancel fix for Transformers.js 4.2's
     // local metadata probe, so the demo can safely show native byte progress.
     // Registry consumers default to coarse start/ready events instead.

@@ -351,6 +351,12 @@ export interface NerOptions {
    * files to hash); a mismatch throws and refuses to load.
    */
   verifyModelIntegrity?: boolean
+  /**
+   * Max entries in the recognizer's zero-PII chunk span cache (stores only
+   * SHA-256 digests and relative `{ start, end, label }` offsets, never raw
+   * PII text). Default: `256`. Set to `0` to disable caching.
+   */
+  maxCacheEntries?: number
 }
 
 export interface NerRecognizer {
@@ -398,7 +404,9 @@ export function createNerRecognizer(options: NerOptions = {}): NerRecognizer {
     allowLocalModels,
     nativeLocalProgress = false,
     verifyModelIntegrity = true,
+    maxCacheEntries = 256,
   } = options
+  const cacheLimit = Math.max(0, Math.floor(maxCacheEntries))
 
   // Scores are probabilities in [0, 1]. An invalid threshold (NaN above all,
   // since `avg >= NaN` is always false) would silently drop EVERY model
@@ -556,9 +564,10 @@ export function createNerRecognizer(options: NerOptions = {}): NerRecognizer {
           await verifyCachedModelFiles(t.env)
 
           try {
-            const pipe = await t.pipeline("token-classification", model, {
+            const isNode = typeof runtimeProcess?.versions?.node === "string"
+            const pipelineOptions = (targetDevice: "wasm" | "webgpu" | "cpu" | "auto") => ({
               dtype,
-              device,
+              device: targetDevice,
               cache_dir: cacheDir,
               revision,
               // Transformers.js 4.2 implements progress totals by probing
@@ -571,6 +580,18 @@ export function createNerRecognizer(options: NerOptions = {}): NerRecognizer {
                   ? (p: unknown) => onProgress(p as NerProgressEvent)
                   : undefined,
             })
+            let pipe: import("@huggingface/transformers").TokenClassificationPipeline
+            if (!isNode && device === "auto") {
+              try {
+                pipe = await t.pipeline("token-classification", model, pipelineOptions("auto"))
+              } catch {
+                // Fall back cleanly to WASM if WebGPU adapter/session init
+                // fails on an unsupported or flaky browser GPU driver.
+                pipe = await t.pipeline("token-classification", model, pipelineOptions("wasm"))
+              }
+            } else {
+              pipe = await t.pipeline("token-classification", model, pipelineOptions(device))
+            }
             if (coarseLocalProgress) {
               onProgress({ status: "ready", name: model, progress: 100 })
             }
@@ -594,9 +615,141 @@ export function createNerRecognizer(options: NerOptions = {}): NerRecognizer {
   // BERT's positional embeddings stop at 512 tokens; longer inputs make the
   // ONNX runtime throw, which would fail the whole redaction (and a fallback
   // to rules-only would silently leak every free-text name). Inputs that do
-  // not fit are split at whitespace with an overlap wide enough that an
-  // entity cut by one seam appears whole in the neighbouring chunk.
+  // not fit are split at paragraph/sentence/whitespace boundaries with an
+  // overlap wide enough that an entity cut by one seam appears whole in the
+  // neighbouring chunk.
   const MAX_TOKENS = 480
+  type CachedChunkSpan = { readonly start: number; readonly end: number; readonly label: PiiLabel }
+  const chunkCache = new Map<string, readonly CachedChunkSpan[]>()
+  const decodedTokenCache = new Map<number, string>()
+
+  type PipeTokenizer = {
+    encode?: (s: string) => ArrayLike<number>
+    decode?: (ids: number[], options?: { skip_special_tokens?: boolean }) => string
+  }
+
+  const runLeafChunk = async (
+    pipe: import("@huggingface/transformers").TokenClassificationPipeline,
+    tokenizer: PipeTokenizer | undefined,
+    chunk: string,
+    ids: ArrayLike<number> | undefined,
+    offset: number,
+    out: Detection[],
+  ): Promise<void> => {
+    // reconstruct() requires LETTER.test(joined) and > 1 code point, so a
+    // chunk with no letters at all can never yield a valid detection.
+    if (chunk.length < 2 || !LETTER.test(chunk)) return
+
+    let cacheKey: string | null = null
+    if (cacheLimit > 0) {
+      cacheKey = sha256Hex(chunk)
+      const cached = chunkCache.get(cacheKey)
+      if (cached) {
+        chunkCache.delete(cacheKey)
+        chunkCache.set(cacheKey, cached)
+        for (const s of cached) {
+          out.push({
+            start: s.start + offset,
+            end: s.end + offset,
+            label: s.label,
+            value: chunk.slice(s.start, s.end),
+          })
+        }
+        return
+      }
+    }
+
+    const raw = await pipe(chunk, { aggregation_strategy: "none" })
+    enrichWithOffsets(tokenizer?.decode, ids, chunk, raw, decodedTokenCache)
+    const reconstructed = reconstruct(chunk, raw, labelMap, minScore)
+    if (cacheKey) {
+      if (chunkCache.size >= cacheLimit) {
+        const oldest = chunkCache.keys().next().value
+        if (oldest !== undefined) chunkCache.delete(oldest)
+      }
+      chunkCache.set(
+        cacheKey,
+        reconstructed.map((d) => ({ start: d.start, end: d.end, label: d.label })),
+      )
+    }
+    for (const d of reconstructed) {
+      out.push({ ...d, start: d.start + offset, end: d.end + offset })
+    }
+  }
+
+  const runOverLimitBlock = async (
+    pipe: import("@huggingface/transformers").TokenClassificationPipeline,
+    tokenizer: PipeTokenizer & { encode: (s: string) => ArrayLike<number> },
+    block: string,
+    offset: number,
+    out: Detection[],
+  ): Promise<void> => {
+    // For very long single blocks (> ~2x MAX_TOKENS), step forward in linear
+    // O(N) windows anchored at sentence/whitespace boundaries instead of
+    // recursively halving: avoids O(N log N) re-tokenizations and keeps prefix
+    // chunk boundaries stable when text is appended or edited near the end.
+    const OVERLAP = 100
+    let cursor = 0
+    while (cursor < block.length) {
+      const remaining = block.length - cursor
+      // When the remaining tail fits in <= 2 chunks, finish with a direct leaf
+      // check or balanced splitPoint (preserving midpoint overlap behaviour).
+      if (remaining <= MAX_TOKENS * 5) {
+        const tail = block.slice(cursor)
+        const tailIds = tokenizer.encode(tail)
+        if (tailIds.length <= MAX_TOKENS) {
+          await runLeafChunk(pipe, tokenizer, tail, tailIds, offset + cursor, out)
+          return
+        }
+        if (tailIds.length <= MAX_TOKENS * 2) {
+          const { leftEnd, rightStart } = splitPoint(tail)
+          await runChunk(pipe, tail.slice(0, leftEnd), offset + cursor, out)
+          await runChunk(pipe, tail.slice(rightStart), offset + cursor + rightStart, out)
+          return
+        }
+      }
+
+      // Estimate a window that targets ~MAX_TOKENS tokens without encoding the
+      // rest of the document.
+      const sampleEnd = Math.min(block.length, cursor + 400)
+      const sampleIds = tokenizer.encode(block.slice(cursor, sampleEnd))
+      const charsPerToken = (sampleEnd - cursor) / Math.max(1, sampleIds.length - 2)
+      const targetLen = Math.min(
+        remaining,
+        Math.max(64, Math.floor((MAX_TOKENS - 16) * Math.min(charsPerToken, 6))),
+      )
+      let end = snapChunkEnd(block, cursor, cursor + targetLen)
+      let slice = block.slice(cursor, end)
+      let ids = tokenizer.encode(slice)
+
+      // Shrink if token density exceeded the estimate.
+      while (ids.length > MAX_TOKENS && end - cursor > 1) {
+        const ratio = (MAX_TOKENS - 8) / ids.length
+        const nextLen = Math.max(1, Math.min(end - cursor - 1, Math.floor((end - cursor) * ratio)))
+        end = snapChunkEnd(block, cursor, cursor + nextLen)
+        if (end <= cursor) end = cursor + nextLen
+        slice = block.slice(cursor, end)
+        ids = tokenizer.encode(slice)
+      }
+
+      await runLeafChunk(pipe, tokenizer, slice, ids, offset + cursor, out)
+      if (end >= block.length) return
+
+      const chunkLen = end - cursor
+      // If we ended cleanly on a sentence boundary (`. `, `! `, `? `, `\n`),
+      // no entity spans the cut, so zero overlap is needed; otherwise keep
+      // the standard seam overlap so entities crossing the cut appear whole.
+      const cleanSentenceCut = endsAtSentenceBoundary(block, end)
+      let nextCursor = cleanSentenceCut
+        ? skipSpaces(block, end)
+        : end - Math.min(OVERLAP, Math.floor(chunkLen / 4))
+      if (!cleanSentenceCut) {
+        nextCursor = snapOverlapStart(block, cursor + 1, nextCursor)
+      }
+      if (nextCursor <= cursor) nextCursor = end
+      cursor = nextCursor
+    }
+  }
 
   const runChunk = async (
     pipe: import("@huggingface/transformers").TokenClassificationPipeline,
@@ -604,32 +757,71 @@ export function createNerRecognizer(options: NerOptions = {}): NerRecognizer {
     offset: number,
     out: Detection[],
   ): Promise<void> => {
-    const tokenizer = (
-      pipe as unknown as {
-        tokenizer?: {
-          encode?: (s: string) => ArrayLike<number>
-          decode?: (ids: number[], options?: { skip_special_tokens?: boolean }) => string
-        }
-      }
-    ).tokenizer
-    // encode() uses the same defaults the pipeline's own tokenizer call does
-    // (special tokens on; a single-text batch pads to itself, i.e. not at
-    // all), so ids[k] here is exactly the token the pipeline reports as
-    // `index: k` — that alignment is what the offset enrichment below relies
-    // on.
-    const ids = tokenizer?.encode?.(chunk)
-    const fits = !ids || chunk.length === 0 || ids.length <= MAX_TOKENS
-    if (fits) {
-      const raw = await pipe(chunk, { aggregation_strategy: "none" })
-      enrichWithOffsets(tokenizer?.decode, ids, chunk, raw)
-      for (const d of reconstruct(chunk, raw, labelMap, minScore)) {
-        out.push({ ...d, start: d.start + offset, end: d.end + offset })
-      }
+    if (chunk.length < 2 || !LETTER.test(chunk)) return
+    const tokenizer = (pipe as unknown as { tokenizer?: PipeTokenizer }).tokenizer
+    if (!tokenizer?.encode) {
+      await runLeafChunk(pipe, tokenizer, chunk, undefined, offset, out)
       return
     }
-    const { leftEnd, rightStart } = splitPoint(chunk)
-    await runChunk(pipe, chunk.slice(0, leftEnd), offset, out)
-    await runChunk(pipe, chunk.slice(rightStart), offset + rightStart, out)
+    const encTok = tokenizer as PipeTokenizer & { encode: (s: string) => ArrayLike<number> }
+
+    // Fast path for normal-sized inputs: single encode, single pass.
+    if (chunk.length <= MAX_TOKENS * 5) {
+      // encode() uses the same defaults the pipeline's own tokenizer call does
+      // (special tokens on; a single-text batch pads to itself, i.e. not at
+      // all), so ids[k] here is exactly the token the pipeline reports as
+      // `index: k` -- that alignment is what the offset enrichment below relies
+      // on.
+      const ids = encTok.encode(chunk)
+      if (ids.length <= MAX_TOKENS) {
+        await runLeafChunk(pipe, encTok, chunk, ids, offset, out)
+        return
+      }
+    }
+
+    // For multi-paragraph documents that exceed MAX_TOKENS, pack whole
+    // paragraphs left-to-right up to MAX_TOKENS so chunk boundaries stay
+    // deterministic when later paragraphs are edited or appended, maximizing
+    // zero-PII chunk cache hits without splitting entities across paragraphs.
+    const paragraphs = splitParagraphSpans(chunk)
+    if (paragraphs.length > 1) {
+      let groupStart = -1
+      let groupEnd = -1
+      let groupIds: ArrayLike<number> | undefined
+      const flushGroup = async () => {
+        if (groupStart < 0) return
+        const slice = chunk.slice(groupStart, groupEnd)
+        await runLeafChunk(pipe, encTok, slice, groupIds, offset + groupStart, out)
+        groupStart = -1
+        groupEnd = -1
+        groupIds = undefined
+      }
+      for (const para of paragraphs) {
+        if (groupStart >= 0) {
+          const merged = chunk.slice(groupStart, para.end)
+          const mergedIds = encTok.encode(merged)
+          if (mergedIds.length <= MAX_TOKENS) {
+            groupEnd = para.end
+            groupIds = mergedIds
+            continue
+          }
+          await flushGroup()
+        }
+        const paraSlice = chunk.slice(para.start, para.end)
+        const paraIds = paraSlice.length <= MAX_TOKENS * 5 ? encTok.encode(paraSlice) : undefined
+        if (paraIds && paraIds.length <= MAX_TOKENS) {
+          groupStart = para.start
+          groupEnd = para.end
+          groupIds = paraIds
+        } else {
+          await runOverLimitBlock(pipe, encTok, paraSlice, offset + para.start, out)
+        }
+      }
+      await flushGroup()
+      return
+    }
+
+    await runOverLimitBlock(pipe, encTok, chunk, offset, out)
   }
 
   return {
@@ -728,14 +920,19 @@ export function reconstruct(
   labelMap: LabelMap,
   minScore: number,
 ): Detection[] {
-  const lower = safeLower(text)
+  if (tokens.length === 0) return []
+  let lowerCache: string | null = null
+  const getLower = () => {
+    if (lowerCache === null) lowerCache = safeLower(text)
+    return lowerCache
+  }
   const out: Detection[] = []
   let cursor = 0
   // Position evidence for locateGroup: the index of the previously processed
   // token, and whether `cursor` sits exactly at that token's true end. When
   // both are known and the next group head carries the VERY next index (no
   // dropped O tokens in between), wordpiece construction means only
-  // whitespace can separate the two tokens — so locateGroup must not hop over
+  // whitespace can separate the two tokens -- so locateGroup must not hop over
   // untokenised content to reach an earlier, identically spelled occurrence.
   let prevIndex: number | null = null
   let cursorExact = false
@@ -749,7 +946,7 @@ export function reconstruct(
     }
     const tag = tok.entity ?? tok.entity_group ?? ""
     if (!tag || tag === "O") {
-      const nextCursor = advancePastToken(text, lower, tok, cursor)
+      const nextCursor = advancePastToken(text, getLower, tok, cursor)
       cursorExact = nextCursor !== cursor
       cursor = nextCursor
       prevIndex = typeof tok.index === "number" ? tok.index : null
@@ -826,7 +1023,7 @@ export function reconstruct(
       const span =
         spanFromOffsets(group, text.length) ??
         locateGroup(text, text, group, cursor, false, adjacentToPrev) ??
-        locateGroup(text, lower, group, cursor, true, adjacentToPrev)
+        locateGroup(text, getLower(), group, cursor, true, adjacentToPrev)
       if (span) {
         located = true
         let start = span.start
@@ -927,7 +1124,7 @@ export function reconstruct(
     if (!located) {
       let exact = true
       for (const part of group) {
-        const nextCursor = advancePastToken(text, lower, part, cursor)
+        const nextCursor = advancePastToken(text, getLower, part, cursor)
         if (nextCursor === cursor) exact = false // a part could not be placed
         cursor = nextCursor
       }
@@ -1047,7 +1244,7 @@ export function locateTokenStream(
   text: string,
   pieces: readonly string[],
 ): Array<{ start: number; end: number } | null> | null {
-  const lower = safeLower(text)
+  let lower: string | null = null
   const spans: Array<{ start: number; end: number } | null> = []
   let cursor = 0
   for (const piece of pieces) {
@@ -1056,7 +1253,10 @@ export function locateTokenStream(
       continue
     }
     let at = text.indexOf(piece, cursor)
-    if (at < 0) at = lower.indexOf(safeLower(piece), cursor)
+    if (at < 0) {
+      if (lower === null) lower = safeLower(text)
+      at = lower.indexOf(safeLower(piece), cursor)
+    }
     if (at < 0 || at - cursor > MAX_PIECE_GAP) return null
     for (let k = cursor; k < at; k++) {
       if (!WHITESPACE.test(text[k] as string)) return null
@@ -1068,37 +1268,29 @@ export function locateTokenStream(
   return spans
 }
 
-/**
- * Attach exact `start`/`end` offsets to the pipeline's raw tokens.
- *
- * Transformers.js 4.2's TokenClassificationPipeline never emits start/end
- * ("// TODO: Add support for start and end" in the dist) and its tokenizer
- * exposes no offset mapping either (no return_offsets_mapping anywhere in
- * 4.2.0), which is exactly why reconstruct falls back to searching for the
- * surface string — and a surface search cannot tell the first "Anna" from
- * the second when the model only tagged the second. What the pipeline DOES
- * emit is `index`, the token's position in the encoding, and the tokenizer
- * can replay that encoding: encode() yields the same ids (same defaults, a
- * single-text batch is never padded, and runChunk pre-splits below the
- * truncation limit), and decode([id], skip_special_tokens) is verbatim how
- * the pipeline derived each `word`. {@link locateTokenStream} then pins every
- * token — O tokens included — to its true occurrence, and spanFromOffsets
- * wins over the surface search for the enriched tokens.
- *
- * Strictly additive: any replay failure (no decode() on the tokenizer, an
- * unlocatable piece) abandons the enrichment and leaves the tokens on the
- * legacy search they use today, rather than guessing.
- */
+const MAX_DECODED_TOKEN_CACHE = 65_536
+
 function enrichWithOffsets(
   decode: ((ids: number[], options?: { skip_special_tokens?: boolean }) => string) | undefined,
   ids: ArrayLike<number> | undefined,
   chunk: string,
   raw: RawToken[],
+  decodedTokenCache?: Map<number, string>,
 ): void {
   if (!decode || !ids || ids.length === 0 || raw.length === 0) return
-  let pieces: string[]
+  const pieces: string[] = new Array(ids.length)
   try {
-    pieces = Array.from(ids, (id) => decode([id], { skip_special_tokens: true }))
+    for (let k = 0; k < ids.length; k++) {
+      const id = ids[k] as number
+      let piece = decodedTokenCache?.get(id)
+      if (piece === undefined) {
+        piece = decode([id], { skip_special_tokens: true })
+        if (decodedTokenCache && decodedTokenCache.size < MAX_DECODED_TOKEN_CACHE) {
+          decodedTokenCache.set(id, piece)
+        }
+      }
+      pieces[k] = piece
+    }
   } catch {
     return // a tokenizer that cannot decode single ids gets no enrichment
   }
@@ -1158,7 +1350,12 @@ function spanFromOffsets(group: RawToken[], length: number): { start: number; en
  * let that piece drag the cursor to some later "asa" and skip every real entity
  * in between. Failing to advance is always safe; overshooting is not.
  */
-function advancePastToken(text: string, lower: string, token: RawToken, cursor: number): number {
+function advancePastToken(
+  text: string,
+  getLower: () => string,
+  token: RawToken,
+  cursor: number,
+): number {
   const end = token.end
   if (typeof end === "number" && Number.isInteger(end) && end > cursor && end <= text.length) {
     return end
@@ -1166,7 +1363,7 @@ function advancePastToken(text: string, lower: string, token: RawToken, cursor: 
   const piece = pieceOf(token)
   if (!piece) return cursor
   let at = text.indexOf(piece, cursor)
-  if (at < 0) at = lower.indexOf(safeLower(piece), cursor)
+  if (at < 0) at = getLower().indexOf(safeLower(piece), cursor)
   if (at < 0 || at - cursor > MAX_PIECE_GAP) return cursor
   for (let k = cursor; k < at; k++) {
     if (!WHITESPACE.test(text[k] as string)) return cursor
@@ -1293,6 +1490,153 @@ export function splitPoint(chunk: string): { leftEnd: number; rightStart: number
   // Fall back to the exact middle, which always leaves both sides shorter.
   if (mid + overlap >= chunk.length || mid <= overlap) mid = half
   return { leftEnd: mid + overlap, rightStart: mid - overlap }
+}
+
+function splitParagraphSpans(text: string): Array<{ start: number; end: number }> {
+  const spans: Array<{ start: number; end: number }> = []
+  const sep = /\r?\n[ \t]*\r?\n+/g
+  let last = 0
+  for (let m = sep.exec(text); m !== null; m = sep.exec(text)) {
+    if (m.index > last) spans.push({ start: last, end: m.index })
+    last = m.index + m[0].length
+  }
+  if (last < text.length) spans.push({ start: last, end: text.length })
+  return spans
+}
+
+/**
+ * Snap a proposed chunk end back to the nearest sentence boundary (`. `, `! `,
+ * `? `, `\n`) within 200 chars, else the nearest whitespace within 200 chars.
+ */
+function snapChunkEnd(text: string, start: number, proposedEnd: number): number {
+  if (proposedEnd >= text.length) return text.length
+  const floor = Math.max(start + 1, proposedEnd - 200)
+  let wsFallback = -1
+  for (let i = proposedEnd; i > floor; i--) {
+    const ch = text[i - 1] ?? ""
+    if (ch === "\n") return i
+    if ((ch === "." || ch === "!" || ch === "?") && WHITESPACE.test(text[i] ?? "")) {
+      return i
+    }
+    if (wsFallback < 0 && WHITESPACE.test(text[i] ?? "")) {
+      wsFallback = i
+    }
+  }
+  return wsFallback > start ? wsFallback : proposedEnd
+}
+
+function endsAtSentenceBoundary(text: string, end: number): boolean {
+  if (end <= 0 || end >= text.length) return true
+  const prev = text[end - 1] ?? ""
+  if (prev === "\n") return true
+  return (prev === "." || prev === "!" || prev === "?") && WHITESPACE.test(text[end] ?? "")
+}
+
+function skipSpaces(text: string, index: number): number {
+  let i = index
+  while (i < text.length && WHITESPACE.test(text[i] ?? "")) i++
+  return i
+}
+
+function snapOverlapStart(text: string, minIndex: number, proposedStart: number): number {
+  if (proposedStart <= minIndex) return minIndex
+  const ceil = Math.min(text.length, proposedStart + 40)
+  for (let i = proposedStart; i < ceil; i++) {
+    if (WHITESPACE.test(text[i] ?? "")) return i + 1
+  }
+  return proposedStart
+}
+
+const SHA256_K = new Uint32Array([
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+])
+const SHA256_W = new Uint32Array(64)
+const UTF8_ENCODER = new TextEncoder()
+
+/**
+ * Synchronous, zero-dependency FIPS 180-4 SHA-256 hex digest for the zero-PII
+ * chunk span cache. Works identically in Node and browser Web Workers.
+ */
+function sha256Hex(input: string): string {
+  const bytes = UTF8_ENCODER.encode(input)
+  const bitLen = bytes.length * 8
+  const paddedLen = Math.ceil((bytes.length + 9) / 64) * 64
+  const padded = new Uint8Array(paddedLen)
+  padded.set(bytes)
+  padded[bytes.length] = 0x80
+  const view = new DataView(padded.buffer)
+  view.setUint32(paddedLen - 8, Math.floor(bitLen / 0x100000000), false)
+  view.setUint32(paddedLen - 4, bitLen >>> 0, false)
+
+  let h0 = 0x6a09e667
+  let h1 = 0xbb67ae85
+  let h2 = 0x3c6ef372
+  let h3 = 0xa54ff53a
+  let h4 = 0x510e527f
+  let h5 = 0x9b05688c
+  let h6 = 0x1f83d9ab
+  let h7 = 0x5be0cd19
+
+  for (let off = 0; off < paddedLen; off += 64) {
+    for (let i = 0; i < 16; i++) SHA256_W[i] = view.getUint32(off + i * 4, false)
+    for (let i = 16; i < 64; i++) {
+      const w15 = SHA256_W[i - 15] as number
+      const w2 = SHA256_W[i - 2] as number
+      const s0 = ((w15 >>> 7) | (w15 << 25)) ^ ((w15 >>> 18) | (w15 << 14)) ^ (w15 >>> 3)
+      const s1 = ((w2 >>> 17) | (w2 << 15)) ^ ((w2 >>> 19) | (w2 << 13)) ^ (w2 >>> 10)
+      SHA256_W[i] = ((SHA256_W[i - 16] as number) + s0 + (SHA256_W[i - 7] as number) + s1) >>> 0
+    }
+    let a = h0
+    let b = h1
+    let c = h2
+    let d = h3
+    let e = h4
+    let f = h5
+    let g = h6
+    let h = h7
+    for (let i = 0; i < 64; i++) {
+      const S1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7))
+      const ch = (e & f) ^ (~e & g)
+      const t1 = (h + S1 + ch + (SHA256_K[i] as number) + (SHA256_W[i] as number)) >>> 0
+      const S0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10))
+      const maj = (a & b) ^ (a & c) ^ (b & c)
+      const t2 = (S0 + maj) >>> 0
+      h = g
+      g = f
+      f = e
+      e = (d + t1) >>> 0
+      d = c
+      c = b
+      b = a
+      a = (t1 + t2) >>> 0
+    }
+    h0 = (h0 + a) >>> 0
+    h1 = (h1 + b) >>> 0
+    h2 = (h2 + c) >>> 0
+    h3 = (h3 + d) >>> 0
+    h4 = (h4 + e) >>> 0
+    h5 = (h5 + f) >>> 0
+    h6 = (h6 + g) >>> 0
+    h7 = (h7 + h) >>> 0
+  }
+
+  return (
+    h0.toString(16).padStart(8, "0") +
+    h1.toString(16).padStart(8, "0") +
+    h2.toString(16).padStart(8, "0") +
+    h3.toString(16).padStart(8, "0") +
+    h4.toString(16).padStart(8, "0") +
+    h5.toString(16).padStart(8, "0") +
+    h6.toString(16).padStart(8, "0") +
+    h7.toString(16).padStart(8, "0")
+  )
 }
 
 /**
@@ -1939,6 +2283,8 @@ export interface RedactWithNerOptions extends Pick<RedactOptions, "placeholder">
   detectionFilter?: HybridDetectionFilter
 }
 
+const HYBRID_WORD_CHAR = /[\p{L}\p{N}]/u
+
 /**
  * Hybrid redaction: run the deterministic rule detectors AND the NER model,
  * then merge everything through core's stable-placeholder / overlap engine.
@@ -1975,7 +2321,6 @@ export async function redactWithNer(
   // glues a name to the e-mail local-part that follows it, and dropping the
   // whole span would leak the name. Clip away the rule intervals and keep
   // whatever meaningful segments remain.
-  const WORD_CHAR = /[\p{L}\p{N}]/u
   // Clip by interval subtraction against the rule spans, sorted once, rather
   // than re-walking the whole segment list per rule span: that list grows by
   // one per overlapping rule, so the nested version was quadratic in the rule
@@ -1997,8 +2342,8 @@ export async function redactWithNer(
     }
     if (cursor < d.end) segments.push([cursor, d.end])
     for (let [s, e] of segments) {
-      while (s < e && !WORD_CHAR.test(input[s] ?? "")) s++
-      while (e > s && !WORD_CHAR.test(input[e - 1] ?? "")) e--
+      while (s < e && !HYBRID_WORD_CHAR.test(input[s] ?? "")) s++
+      while (e > s && !HYBRID_WORD_CHAR.test(input[e - 1] ?? "")) e--
       if (e - s <= 1) continue
       const value = input.slice(s, e)
       // A CLIPPED remnant is often the keyword stuck to the structured value
