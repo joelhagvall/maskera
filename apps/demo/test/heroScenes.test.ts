@@ -9,6 +9,8 @@ import {
   placeholderCount,
   restoreMap,
 } from "../src/heroScenes"
+import en from "../src/i18n/en.json"
+import sv from "../src/i18n/sv.json"
 
 /**
  * The browser scene is captured by maskera-extension `bun run capture:hero`.
@@ -98,5 +100,26 @@ describe("hero scene", () => {
 
   it("refuses a masked text that does not match its prompt", () => {
     expect(() => restoreMap("Ring Bo.", "Mejla [NAMN_1].")).toThrow()
+  })
+
+  it("restores every context example on the site without guessing", () => {
+    for (const copy of [sv, en]) {
+      for (const example of copy.accuracy.contextExamples) {
+        expect(() => restoreMap(example.input, example.masked), example.input).not.toThrow()
+      }
+    }
+  })
+
+  it("refuses placeholders that line up with the prompt in more than one way", () => {
+    expect(() =>
+      restoreMap("Bo Ek 781101-2397 i Boden.", "[NAMN_1] [PERSONNUMMER_1] i [PLATS_1]."),
+    ).toThrow(/more than one way/)
+    expect(
+      restoreMap("Bo Ek (781101-2397) i Boden.", "[NAMN_1] ([PERSONNUMMER_1]) i [PLATS_1]."),
+    ).toEqual({
+      "[NAMN_1]": "Bo Ek",
+      "[PERSONNUMMER_1]": "781101-2397",
+      "[PLATS_1]": "Boden",
+    })
   })
 })

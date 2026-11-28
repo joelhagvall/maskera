@@ -74,15 +74,25 @@ function tokensOf(masked: string): RegExpExecArray[] {
  */
 export function restoreMap(prompt: string, masked: string): Record<string, string> {
   const tokens = tokensOf(masked)
-  let pattern = ""
-  let last = 0
-  for (const token of tokens) {
-    pattern += `${escapeRegExp(masked.slice(last, token.index))}(.+?)`
-    last = token.index + token[0].length
+  const linePattern = (capture: string) => {
+    let pattern = ""
+    let last = 0
+    for (const token of tokens) {
+      pattern += `${escapeRegExp(masked.slice(last, token.index))}${capture}`
+      last = token.index + token[0].length
+    }
+    return new RegExp(`^${pattern}${escapeRegExp(masked.slice(last))}$`)
   }
-  pattern += escapeRegExp(masked.slice(last))
-  const match = new RegExp(`^${pattern}$`).exec(prompt)
+  const match = linePattern("(.+?)").exec(prompt)
   if (!match) throw new Error("masked text does not line up with its prompt")
+  // Two placeholders with only a space between them ("[NAMN_1] [PERSONNUMMER_1]"
+  // for "Bo Ek 781101-2397") can be split more than one way. The text alone
+  // cannot say where one ends, so refuse rather than restore "Bo" and
+  // "Ek 781101-2397".
+  const greedy = linePattern("(.+)").exec(prompt)
+  if (greedy?.some((value, i) => value !== match[i])) {
+    throw new Error("masked text lines up with its prompt in more than one way")
+  }
   const map: Record<string, string> = {}
   tokens.forEach((token, index) => {
     const value = match[index + 1]
