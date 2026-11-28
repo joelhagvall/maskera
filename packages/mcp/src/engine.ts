@@ -20,6 +20,7 @@ import {
 } from "maskera"
 
 export type MaskMode = "auto" | "rules"
+export type NerPhase = "idle" | "loading" | "ready" | "failed"
 
 export interface ModelLoadEvent {
   phase: "loading" | "ready" | "error"
@@ -74,6 +75,7 @@ export interface MaskeraEngine {
     defaultMode: MaskMode
     model: string
     revision: string
+    nerPhase: NerPhase
     nerLoaded: boolean
     nerError: string | null
     cacheSize: number
@@ -316,10 +318,20 @@ export function createMaskeraEngine(options: EngineOptions = {}): MaskeraEngine 
     (model === MASKERA_SV_NER_MODEL ? MASKERA_SV_NER_REVISION : undefined)
   const maxCacheEntries = Math.max(0, options.maxCacheEntries ?? DEFAULT_MAX_CACHE_ENTRIES)
 
-  let recognizer: NerRecognizer | null = options.recognizer ?? null
-  let nerLoaded = false
-  let nerError: string | null = null
-  let warmupStarted = false
+  // On Node CPU, int8 (`q8`, 56 MB) is ~2.5x faster than q4 (4.9 ms vs 12.3 ms
+  // per text on Apple Silicon) and ships sha256-pinned on Hugging Face.
+  // Preserve q4 default when a caller supplies a custom localModelPath that
+  // may only bundle model_q4.onnx unless dtype is specified explicitly.
+  const dtype = options.nerOptions?.dtype ?? (options.nerOptions?.localModelPath ? "q4" : "q8")
+
+  type NerLifecycle =
+    | { phase: "idle"; recognizer: NerRecognizer | null }
+    | { phase: "loading"; recognizer: NerRecognizer; startedAt: number; attempt: number }
+    | { phase: "ready"; recognizer: NerRecognizer }
+    | { phase: "failed"; recognizer: NerRecognizer; error: string }
+
+  let lifecycle: NerLifecycle = { phase: "idle", recognizer: options.recognizer ?? null }
+  let loadAttempt = 0
 
   // Zero-PII LRU cache: keys are SHA-256 hashes, values are only numeric
   // span offsets and labels. Replays static system prompts, tool schemas, and
@@ -329,43 +341,48 @@ export function createMaskeraEngine(options: EngineOptions = {}): MaskeraEngine 
   let cacheHits = 0
   let cacheMisses = 0
 
-  function getRecognizer(): NerRecognizer {
-    if (!recognizer) {
-      // On Node CPU, int8 (`q8`, 56 MB) is ~2.5x faster than q4 (4.9 ms vs 12.3 ms
-      // per text on Apple Silicon) and ships sha256-pinned on Hugging Face.
-      // Preserve q4 default when a caller supplies a custom localModelPath that
-      // may only bundle model_q4.onnx unless dtype is specified explicitly.
-      const dtype = options.nerOptions?.dtype ?? (options.nerOptions?.localModelPath ? "q4" : "q8")
-      const loadStartedAt = Date.now()
-      options.onModelStatus?.({ phase: "loading", model, dtype })
-      recognizer = createNerRecognizer({
+  function ensureRecognizerLoading(): NerRecognizer {
+    if (lifecycle.phase === "loading" || lifecycle.phase === "ready") {
+      return lifecycle.recognizer
+    }
+    const recognizer =
+      lifecycle.recognizer ??
+      createNerRecognizer({
         ...options.nerOptions,
         model,
         revision,
         dtype,
       })
-      void recognizer.ready.then(
-        () => {
-          nerLoaded = true
-          nerError = null
+    loadAttempt += 1
+    const attempt = loadAttempt
+    const startedAt = Date.now()
+    lifecycle = { phase: "loading", recognizer, startedAt, attempt }
+    options.onModelStatus?.({ phase: "loading", model, dtype })
+
+    void recognizer.ready.then(
+      () => {
+        if (lifecycle.phase === "loading" && lifecycle.attempt === attempt) {
+          lifecycle = { phase: "ready", recognizer }
           options.onModelStatus?.({
             phase: "ready",
             model,
-            elapsedMs: Date.now() - loadStartedAt,
+            elapsedMs: Date.now() - startedAt,
           })
-        },
-        (err) => {
-          const message = err instanceof Error ? err.message : String(err)
-          nerError = message
+        }
+      },
+      (err) => {
+        const message = err instanceof Error ? err.message : String(err)
+        if (lifecycle.phase === "loading" && lifecycle.attempt === attempt) {
+          lifecycle = { phase: "failed", recognizer, error: message }
           options.onModelStatus?.({
             phase: "error",
             model,
-            elapsedMs: Date.now() - loadStartedAt,
+            elapsedMs: Date.now() - startedAt,
             error: message,
           })
-        },
-      )
-    }
+        }
+      },
+    )
     return recognizer
   }
 
@@ -411,19 +428,9 @@ export function createMaskeraEngine(options: EngineOptions = {}): MaskeraEngine 
 
   return {
     warmup() {
-      if (defaultMode !== "auto" || warmupStarted || nerLoaded) return
-      warmupStarted = true
-      const ner = getRecognizer()
-      void ner.ready.then(
-        () => {
-          nerLoaded = true
-          nerError = null
-        },
-        (err) => {
-          warmupStarted = false
-          nerError = err instanceof Error ? err.message : String(err)
-        },
-      )
+      if (defaultMode !== "auto") return
+      if (lifecycle.phase === "loading" || lifecycle.phase === "ready") return
+      ensureRecognizerLoading()
     },
 
     clearCache() {
@@ -518,8 +525,8 @@ export function createMaskeraEngine(options: EngineOptions = {}): MaskeraEngine 
         }
       }
 
+      const ner = ensureRecognizerLoading()
       try {
-        const ner = getRecognizer()
         // Run NER on the canonicalized + mixed-script homoglyph-folded view so
         // invisible characters (ZWSP, soft hyphens, bidi controls), non-NFKC
         // forms, and Cyrillic confusables cannot split wordpieces and bypass
@@ -562,8 +569,13 @@ export function createMaskeraEngine(options: EngineOptions = {}): MaskeraEngine 
                     : []
                 }),
               )
-        nerLoaded = true
-        nerError = null
+        if (lifecycle.phase === "loading") {
+          const elapsedMs = Date.now() - lifecycle.startedAt
+          lifecycle = { phase: "ready", recognizer: ner }
+          options.onModelStatus?.({ phase: "ready", model, elapsedMs })
+        } else if (lifecycle.phase !== "ready") {
+          lifecycle = { phase: "ready", recognizer: ner }
+        }
         if (cacheKey) {
           if (spanCache.size >= maxCacheEntries) {
             const oldest = spanCache.keys().next().value
@@ -581,7 +593,13 @@ export function createMaskeraEngine(options: EngineOptions = {}): MaskeraEngine 
         return { result, modeUsed: "hybrid" }
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err)
-        nerError = message
+        if (lifecycle.phase === "loading") {
+          const elapsedMs = Date.now() - lifecycle.startedAt
+          lifecycle = { phase: "failed", recognizer: ner, error: message }
+          options.onModelStatus?.({ phase: "error", model, elapsedMs, error: message })
+        } else {
+          lifecycle = { phase: "failed", recognizer: ner, error: message }
+        }
         // Fail loudly in auto mode rather than silently dropping free-text
         // names when the caller asked for full hybrid NER protection.
         throw new Error(
@@ -595,8 +613,9 @@ export function createMaskeraEngine(options: EngineOptions = {}): MaskeraEngine 
         defaultMode,
         model,
         revision: revision ?? "local",
-        nerLoaded,
-        nerError,
+        nerPhase: lifecycle.phase,
+        nerLoaded: lifecycle.phase === "ready",
+        nerError: lifecycle.phase === "failed" ? lifecycle.error : null,
         cacheSize: spanCache.size,
         cacheHits,
         cacheMisses,
@@ -619,36 +638,49 @@ function downloadSize(dtype: string | undefined): string {
   return mb ? `, ~${mb} MB on first run` : ""
 }
 
+type ProgressLoggerState =
+  | { tag: "quiet" }
+  | { tag: "delayed"; timer: ReturnType<typeof setTimeout> }
+  | { tag: "announced" }
+
 export function createModelProgressLogger(
   write: (line: string) => void = (line) => process.stderr.write(`${line}\n`),
   delayMs = 350,
 ): (event: ModelLoadEvent) => void {
-  let timer: ReturnType<typeof setTimeout> | null = null
-  let announcedLoading = false
+  let state: ProgressLoggerState = { tag: "quiet" }
 
   return (event) => {
-    if (event.phase === "loading") {
-      if (timer) clearTimeout(timer)
-      announcedLoading = false
-      timer = setTimeout(() => {
-        announcedLoading = true
-        write(
-          `[maskera] Loading Swedish ONNX model (${event.model}${downloadSize(event.dtype)}, cached locally)...`,
-        )
-      }, delayMs)
-      timer.unref?.()
-      return
-    }
-    if (timer) {
-      clearTimeout(timer)
-      timer = null
-    }
-    if (event.phase === "ready" && announcedLoading) {
-      write(`[maskera] Swedish ONNX model ready (${event.elapsedMs ?? 0}ms).`)
-      announcedLoading = false
-    } else if (event.phase === "error" && announcedLoading) {
-      write(`[maskera] Swedish ONNX model load failed: ${event.error ?? "unknown error"}`)
-      announcedLoading = false
+    switch (event.phase) {
+      case "loading": {
+        if (state.tag === "delayed") clearTimeout(state.timer)
+        const timer = setTimeout(() => {
+          state = { tag: "announced" }
+          write(
+            `[maskera] Loading Swedish ONNX model (${event.model}${downloadSize(event.dtype)}, cached locally)...`,
+          )
+        }, delayMs)
+        timer.unref?.()
+        state = { tag: "delayed", timer }
+        return
+      }
+      case "ready": {
+        if (state.tag === "delayed") {
+          clearTimeout(state.timer)
+        } else if (state.tag === "announced") {
+          write(`[maskera] Swedish ONNX model ready (${event.elapsedMs ?? 0}ms).`)
+        }
+        state = { tag: "quiet" }
+        return
+      }
+      case "error": {
+        if (state.tag === "delayed") {
+          clearTimeout(state.timer)
+        } else if (state.tag === "announced") {
+          write(`[maskera] Swedish ONNX model load failed: ${event.error ?? "unknown error"}`)
+        }
+        state = { tag: "quiet" }
+        return
+      }
     }
   }
 }

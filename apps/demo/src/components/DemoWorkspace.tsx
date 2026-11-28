@@ -4,7 +4,7 @@ import { invalidPersonnummer } from "../hints"
 import copy, { activeLocale } from "../i18n"
 import { navClick, type View, viewPaths } from "../routing"
 import { getScenarios, type Scenario } from "../scenarios"
-import { useSwedishNer } from "../useSwedishNer"
+import { type ModelActivation, useSwedishNer } from "../useSwedishNer"
 import { useWhenNear } from "../useWhenNear"
 import { Controls } from "./Controls"
 import { Header } from "./Header"
@@ -43,13 +43,16 @@ export function DemoWorkspace({
   const active = scenarios.find((scenario) => scenario.id === activeId) ?? scenarios[0]
   const [text, setText] = useState<string>(active.text)
   const [mapOpen, setMapOpen] = useState(false)
-  // 0 until the visitor heads for the demo: the model (about 40 MB) is only
-  // fetched when the demo comes within 200 px of the viewport or is used. The
-  // demo sits about 1 500 px down, so a 1080p or 1440p window does not
+  // Dormant until the visitor heads for the demo: the model (about 40 MB) is
+  // only fetched when the demo comes within 200 px of the viewport or is used.
+  // The demo sits about 1 500 px down, so a 1080p or 1440p window does not
   // trigger it on load.
-  const [modelActivation, setModelActivation] = useState(0)
+  const [modelActivation, setModelActivation] = useState<ModelActivation>({ status: "dormant" })
   const activateModel = useCallback(
-    () => setModelActivation((current) => (current === 0 ? 1 : current)),
+    () =>
+      setModelActivation((current) =>
+        current.status === "dormant" ? { status: "active", attempt: 1 } : current,
+      ),
     [],
   )
   const demoRef = useWhenNear(activateModel, "200px 0px")
@@ -99,7 +102,10 @@ export function DemoWorkspace({
   }
 
   function retryModel() {
-    setModelActivation((current) => current + 1)
+    setModelActivation((current) => ({
+      status: "active",
+      attempt: current.status === "active" ? current.attempt + 1 : 1,
+    }))
   }
 
   return (
@@ -116,6 +122,7 @@ export function DemoWorkspace({
         <Controls
           activeId={activeId}
           onPick={pick}
+          phase={ner.phase}
           status={ner.status}
           progress={ner.progress}
           analyzing={ner.analyzing}

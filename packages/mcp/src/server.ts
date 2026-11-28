@@ -1124,6 +1124,9 @@ export function createMaskeraMcpServer(options: MaskeraMcpOptions = {}): Maskera
         if (resumed.status === "not_found") {
           return finish(toolError(`Unknown approval request_id "${requestId}".`))
         }
+        if (resumed.status === "failed") {
+          return finish(toolError(`Approval request "${requestId}" failed: ${resumed.error}`))
+        }
         if (resumed.status === "completed") {
           return finish(
             toolOk({

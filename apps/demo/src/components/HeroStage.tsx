@@ -47,7 +47,7 @@ export function HeroStage() {
   const stage = copy.header.stage
   // Phones give each scene its own height (styles.css), so a switch there
   // would move the page under the reader: no rotation at that width.
-  const { index, select, playing, toggle, hold } = useAutoAdvance(HERO_STAGES.length, {
+  const { index, select, playing, toggle, setHold } = useAutoAdvance(HERO_STAGES.length, {
     stillOn: "(max-width: 720px)",
   })
   const scenes: Record<Stage, ReactNode> = {
@@ -59,10 +59,14 @@ export function HeroStage() {
   return (
     <figure
       className="hero-product"
-      onMouseEnter={() => hold(true)}
-      onMouseLeave={() => hold(false)}
-      onFocus={() => hold(true)}
-      onBlur={() => hold(false)}
+      onMouseEnter={() => setHold("hover", true)}
+      onMouseLeave={() => setHold("hover", false)}
+      onFocus={() => setHold("focus", true)}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+          setHold("focus", false)
+        }
+      }}
     >
       <figcaption className="hero-scene-bar">
         <div className="tabs" role="group" aria-label={stage.label}>

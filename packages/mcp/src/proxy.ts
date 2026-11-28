@@ -1270,6 +1270,134 @@ export function restoreLlmResponseBody(
   return clone
 }
 
+type StreamChannelDescriptor =
+  | { protocol: "anthropic"; kind: "text"; index: number }
+  | { protocol: "anthropic"; kind: "thinking"; index: number }
+  | { protocol: "openai_chat"; kind: "text"; choiceIndex: number }
+  | { protocol: "openai_chat"; kind: "reasoning"; choiceIndex: number }
+  | { protocol: "openai_chat"; kind: "reasoning_plain"; choiceIndex: number }
+  | { protocol: "openai_responses"; kind: "text"; outputIndex: number; contentIndex: number }
+  | { protocol: "openai_responses"; kind: "reasoning"; outputIndex: number; summaryIndex: number }
+
+type ToolChannelDescriptor =
+  | { protocol: "anthropic"; kind: "tool_json"; index: number }
+  | { protocol: "openai_chat"; kind: "tool_args"; choiceIndex: number; toolIndex: number }
+  | { protocol: "openai_responses"; kind: "tool_args"; outputIndex: number }
+
+type SseChannelDescriptor = StreamChannelDescriptor | ToolChannelDescriptor
+
+type ToolChannelState =
+  | { mode: "passthrough"; toolName: string }
+  | { mode: "buffering_execute"; toolName: string; raw: string }
+  | { mode: "streaming"; toolName: string | null; restorer: StreamingRestorer }
+  | { mode: "closed"; toolName: string | null }
+
+type ActiveSseChannel =
+  | { category: "stream"; descriptor: StreamChannelDescriptor; restorer: StreamingRestorer }
+  | { category: "tool"; descriptor: ToolChannelDescriptor; state: ToolChannelState }
+
+interface SseFrameState {
+  buffer: string
+  pendingCr: boolean
+}
+
+function channelKey(d: SseChannelDescriptor): string {
+  switch (d.protocol) {
+    case "anthropic":
+      return `anthropic:${d.kind}:${d.index}`
+    case "openai_chat":
+      return d.kind === "tool_args"
+        ? `openai_chat:tool_args:${d.choiceIndex}:${d.toolIndex}`
+        : `openai_chat:${d.kind}:${d.choiceIndex}`
+    case "openai_responses":
+      switch (d.kind) {
+        case "text":
+          return `openai_responses:text:${d.outputIndex}:${d.contentIndex}`
+        case "reasoning":
+          return `openai_responses:reasoning:${d.outputIndex}:${d.summaryIndex}`
+        case "tool_args":
+          return `openai_responses:tool_args:${d.outputIndex}`
+      }
+  }
+}
+
+function formatChannelEvent(descriptor: SseChannelDescriptor, payload: string): string {
+  switch (descriptor.protocol) {
+    case "anthropic":
+      switch (descriptor.kind) {
+        case "text":
+          return `event: content_block_delta\ndata: ${JSON.stringify({
+            type: "content_block_delta",
+            index: descriptor.index,
+            delta: { type: "text_delta", text: payload },
+          })}`
+        case "thinking":
+          return `event: content_block_delta\ndata: ${JSON.stringify({
+            type: "content_block_delta",
+            index: descriptor.index,
+            delta: { type: "thinking_delta", thinking: payload },
+          })}`
+        case "tool_json":
+          return `event: content_block_delta\ndata: ${JSON.stringify({
+            type: "content_block_delta",
+            index: descriptor.index,
+            delta: { type: "input_json_delta", partial_json: payload },
+          })}`
+      }
+      break
+    case "openai_chat":
+      switch (descriptor.kind) {
+        case "text":
+          return `data: ${JSON.stringify({
+            choices: [{ index: descriptor.choiceIndex, delta: { content: payload } }],
+          })}`
+        case "reasoning":
+          return `data: ${JSON.stringify({
+            choices: [{ index: descriptor.choiceIndex, delta: { reasoning_content: payload } }],
+          })}`
+        case "reasoning_plain":
+          return `data: ${JSON.stringify({
+            choices: [{ index: descriptor.choiceIndex, delta: { reasoning: payload } }],
+          })}`
+        case "tool_args":
+          return `data: ${JSON.stringify({
+            choices: [
+              {
+                index: descriptor.choiceIndex,
+                delta: {
+                  tool_calls: [{ index: descriptor.toolIndex, function: { arguments: payload } }],
+                },
+              },
+            ],
+          })}`
+      }
+      break
+    case "openai_responses":
+      switch (descriptor.kind) {
+        case "text":
+          return `event: response.output_text.delta\ndata: ${JSON.stringify({
+            type: "response.output_text.delta",
+            output_index: descriptor.outputIndex,
+            content_index: descriptor.contentIndex,
+            delta: payload,
+          })}`
+        case "reasoning":
+          return `event: response.reasoning_summary_text.delta\ndata: ${JSON.stringify({
+            type: "response.reasoning_summary_text.delta",
+            output_index: descriptor.outputIndex,
+            summary_index: descriptor.summaryIndex,
+            delta: payload,
+          })}`
+        case "tool_args":
+          return `event: response.function_call_arguments.delta\ndata: ${JSON.stringify({
+            type: "response.function_call_arguments.delta",
+            output_index: descriptor.outputIndex,
+            delta: payload,
+          })}`
+      }
+  }
+}
+
 /**
  * Transforms an SSE (`text/event-stream`) stream from Anthropic or OpenAI,
  * incrementally restoring Maskera placeholders even when split across chunks.
@@ -1279,175 +1407,146 @@ export function createSseRestorer(
   options: { reasoningExcludedTokens?: ReadonlySet<string> } = {},
 ) {
   const reasoningMap = filterMapExcluding(map, options.reasoningExcludedTokens)
-  const streams = new Map<string, StreamingRestorer>()
-  // Track active tool names so proxy placeholders never overwrite MCP vault
-  // placeholders inside `maskera_write_file`, `maskera_restore`, or OpenCode's
-  // Code Mode `execute` calls targeting Maskera MCP tools.
-  const toolNames = new Map<string, string>()
-  const bufferedToolArgs = new Map<string, string>()
+  const channels = new Map<string, ActiveSseChannel>()
+  const frame: SseFrameState = { buffer: "", pendingCr: false }
 
-  const getStream = (
-    key: string,
-    escapeForJsonString = false,
+  function pushStream(
+    descriptor: StreamChannelDescriptor,
+    chunk: string,
     useReasoningMap = false,
-  ): StreamingRestorer => {
-    let r = streams.get(key)
-    if (!r) {
-      r = new StreamingRestorer(useReasoningMap ? reasoningMap : map, { escapeForJsonString })
-      streams.set(key, r)
+  ): string {
+    const key = channelKey(descriptor)
+    let entry = channels.get(key)
+    if (entry?.category !== "stream") {
+      entry = {
+        category: "stream",
+        descriptor,
+        restorer: new StreamingRestorer(useReasoningMap ? reasoningMap : map),
+      }
+      channels.set(key, entry)
     }
-    return r
+    return entry.restorer.push(chunk)
   }
 
-  function flushStream(key: string): string {
-    const r = streams.get(key)
-    if (!r) return ""
-    streams.delete(key)
-    return r.flush()
+  function closeStream(descriptor: StreamChannelDescriptor): string {
+    const key = channelKey(descriptor)
+    const entry = channels.get(key)
+    if (entry?.category !== "stream") return ""
+    channels.delete(key)
+    return entry.restorer.flush()
   }
 
-  function flushBufferedToolArgs(key: string): string {
-    const raw = bufferedToolArgs.get(key)
-    if (raw === undefined) return ""
-    bufferedToolArgs.delete(key)
-    const name = toolNames.get(key)
-    if (shouldSkipToolArgRestore(name, raw)) return raw
-    return restoreJsonEncodedText(raw, map)
+  function createToolState(toolName: string): ToolChannelState {
+    if (isMaskeraVaultToolName(toolName)) {
+      return { mode: "passthrough", toolName }
+    }
+    if (toolName === "execute") {
+      return { mode: "buffering_execute", toolName, raw: "" }
+    }
+    return {
+      mode: "streaming",
+      toolName,
+      restorer: new StreamingRestorer(map, { escapeForJsonString: true }),
+    }
+  }
+
+  function setToolName(descriptor: ToolChannelDescriptor, toolName: string): void {
+    const key = channelKey(descriptor)
+    const existing = channels.get(key)
+    if (existing?.category === "tool" && existing.state.toolName === toolName) {
+      return
+    }
+    channels.set(key, {
+      category: "tool",
+      descriptor,
+      state: createToolState(toolName),
+    })
+  }
+
+  function pushToolDelta(descriptor: ToolChannelDescriptor, delta: string): string {
+    const key = channelKey(descriptor)
+    let entry = channels.get(key)
+    if (entry?.category !== "tool") {
+      entry = {
+        category: "tool",
+        descriptor,
+        state: {
+          mode: "streaming",
+          toolName: null,
+          restorer: new StreamingRestorer(map, { escapeForJsonString: true }),
+        },
+      }
+      channels.set(key, entry)
+    }
+    switch (entry.state.mode) {
+      case "passthrough":
+        return delta
+      case "buffering_execute":
+        entry.state.raw += delta
+        return ""
+      case "streaming":
+        return entry.state.restorer.push(delta)
+      case "closed":
+        return delta
+    }
+  }
+
+  function flushToolState(state: ToolChannelState): string {
+    switch (state.mode) {
+      case "passthrough":
+      case "closed":
+        return ""
+      case "buffering_execute":
+        if (!state.raw) return ""
+        return shouldSkipToolArgRestore(state.toolName, state.raw)
+          ? state.raw
+          : restoreJsonEncodedText(state.raw, map)
+      case "streaming":
+        return state.restorer.flush()
+    }
+  }
+
+  function closeTool(
+    descriptor: ToolChannelDescriptor,
+    retainNameUntilItemDone = false,
+  ): { tail: string; toolName: string | null } {
+    const key = channelKey(descriptor)
+    const entry = channels.get(key)
+    if (entry?.category !== "tool") return { tail: "", toolName: null }
+    const toolName = entry.state.toolName
+    const tail = flushToolState(entry.state)
+    if (retainNameUntilItemDone) {
+      entry.state = { mode: "closed", toolName }
+    } else {
+      channels.delete(key)
+    }
+    return { tail, toolName }
+  }
+
+  function consumeToolName(descriptor: ToolChannelDescriptor): string | null {
+    const key = channelKey(descriptor)
+    const entry = channels.get(key)
+    if (entry?.category !== "tool") return null
+    const name = entry.state.toolName
+    channels.delete(key)
+    return name
   }
 
   function drainRemainingStreams(): string[] {
-    const events: string[] = []
-    for (const key of [...bufferedToolArgs.keys()]) {
-      const full = flushBufferedToolArgs(key)
-      if (!full) continue
-      if (key.startsWith("openai_chat_tool:")) {
-        const [, cIdx, tIdx] = key.split(":")
-        events.push(
-          `data: ${JSON.stringify({
-            choices: [
-              {
-                index: Number(cIdx ?? 0),
-                delta: {
-                  tool_calls: [{ index: Number(tIdx ?? 0), function: { arguments: full } }],
-                },
-              },
-            ],
-          })}`,
-        )
-      } else if (key.startsWith("anth_json:")) {
-        const idx = Number(key.split(":")[1] ?? 0)
-        events.push(
-          `event: content_block_delta\ndata: ${JSON.stringify({
-            type: "content_block_delta",
-            index: idx,
-            delta: { type: "input_json_delta", partial_json: full },
-          })}`,
-        )
-      } else if (key.startsWith("resp_args:")) {
-        const outputIdx = Number(key.split(":")[1] ?? 0)
-        events.push(
-          `event: response.function_call_arguments.delta\ndata: ${JSON.stringify({
-            type: "response.function_call_arguments.delta",
-            output_index: outputIdx,
-            delta: full,
-          })}`,
-        )
+    const toolEvents: string[] = []
+    const streamEvents: string[] = []
+    for (const [key, entry] of [...channels.entries()]) {
+      channels.delete(key)
+      if (entry.category === "tool") {
+        const tail = flushToolState(entry.state)
+        if (tail) toolEvents.push(formatChannelEvent(entry.descriptor, tail))
+      } else {
+        const tail = entry.restorer.flush()
+        if (tail) streamEvents.push(formatChannelEvent(entry.descriptor, tail))
       }
     }
-    for (const key of [...streams.keys()]) {
-      const tail = flushStream(key)
-      if (!tail) continue
-      if (key.startsWith("openai_chat_text:")) {
-        const idx = Number(key.split(":")[1] ?? 0)
-        events.push(
-          `data: ${JSON.stringify({ choices: [{ index: idx, delta: { content: tail } }] })}`,
-        )
-      } else if (key.startsWith("openai_chat_tool:")) {
-        const [, cIdx, tIdx] = key.split(":")
-        events.push(
-          `data: ${JSON.stringify({
-            choices: [
-              {
-                index: Number(cIdx ?? 0),
-                delta: {
-                  tool_calls: [{ index: Number(tIdx ?? 0), function: { arguments: tail } }],
-                },
-              },
-            ],
-          })}`,
-        )
-      } else if (key.startsWith("anth_text:")) {
-        const idx = Number(key.split(":")[1] ?? 0)
-        events.push(
-          `event: content_block_delta\ndata: ${JSON.stringify({
-            type: "content_block_delta",
-            index: idx,
-            delta: { type: "text_delta", text: tail },
-          })}`,
-        )
-      } else if (key.startsWith("anth_thinking:")) {
-        const idx = Number(key.split(":")[1] ?? 0)
-        events.push(
-          `event: content_block_delta\ndata: ${JSON.stringify({
-            type: "content_block_delta",
-            index: idx,
-            delta: { type: "thinking_delta", thinking: tail },
-          })}`,
-        )
-      } else if (key.startsWith("anth_json:")) {
-        const idx = Number(key.split(":")[1] ?? 0)
-        events.push(
-          `event: content_block_delta\ndata: ${JSON.stringify({
-            type: "content_block_delta",
-            index: idx,
-            delta: { type: "input_json_delta", partial_json: tail },
-          })}`,
-        )
-      } else if (key.startsWith("resp_text:")) {
-        const [, outputIdx, contentIdx] = key.split(":")
-        events.push(
-          `event: response.output_text.delta\ndata: ${JSON.stringify({
-            type: "response.output_text.delta",
-            output_index: Number(outputIdx ?? 0),
-            content_index: Number(contentIdx ?? 0),
-            delta: tail,
-          })}`,
-        )
-      } else if (key.startsWith("openai_chat_reasoning:")) {
-        const idx = Number(key.split(":")[1] ?? 0)
-        events.push(
-          `data: ${JSON.stringify({ choices: [{ index: idx, delta: { reasoning_content: tail } }] })}`,
-        )
-      } else if (key.startsWith("openai_chat_reasoning_plain:")) {
-        const idx = Number(key.split(":")[1] ?? 0)
-        events.push(
-          `data: ${JSON.stringify({ choices: [{ index: idx, delta: { reasoning: tail } }] })}`,
-        )
-      } else if (key.startsWith("resp_reasoning:")) {
-        const [, outputIdx, summaryIdx] = key.split(":")
-        events.push(
-          `event: response.reasoning_summary_text.delta\ndata: ${JSON.stringify({
-            type: "response.reasoning_summary_text.delta",
-            output_index: Number(outputIdx ?? 0),
-            summary_index: Number(summaryIdx ?? 0),
-            delta: tail,
-          })}`,
-        )
-      } else if (key.startsWith("resp_args:")) {
-        const outputIdx = Number(key.split(":")[1] ?? 0)
-        events.push(
-          `event: response.function_call_arguments.delta\ndata: ${JSON.stringify({
-            type: "response.function_call_arguments.delta",
-            output_index: outputIdx,
-            delta: tail,
-          })}`,
-        )
-      }
-    }
-    return events
+    return [...toolEvents, ...streamEvents]
   }
-
-  let sseBuffer = ""
 
   function processEventBlock(block: string): string {
     const lines = block.split("\n")
@@ -1482,81 +1581,67 @@ export function createSseRestorer(
 
       // 1) Anthropic Messages SSE events
       if (parsed.type === "content_block_start" && isPlainObject(parsed.content_block)) {
-        const idx = typeof parsed.index === "number" ? parsed.index : 0
+        const index = typeof parsed.index === "number" ? parsed.index : 0
         if (
           parsed.content_block.type === "tool_use" &&
           typeof parsed.content_block.name === "string"
         ) {
-          toolNames.set(`anth_json:${idx}`, parsed.content_block.name)
+          setToolName(
+            { protocol: "anthropic", kind: "tool_json", index },
+            parsed.content_block.name,
+          )
         }
         outLines.push(`data: ${JSON.stringify(parsed)}`)
         continue
       }
 
       if (parsed.type === "content_block_delta" && isPlainObject(parsed.delta)) {
-        const idx = typeof parsed.index === "number" ? parsed.index : 0
+        const index = typeof parsed.index === "number" ? parsed.index : 0
         if (parsed.delta.type === "text_delta" && typeof parsed.delta.text === "string") {
-          parsed.delta.text = getStream(`anth_text:${idx}`).push(parsed.delta.text)
+          parsed.delta.text = pushStream(
+            { protocol: "anthropic", kind: "text", index },
+            parsed.delta.text,
+          )
         } else if (
           parsed.delta.type === "thinking_delta" &&
           typeof parsed.delta.thinking === "string"
         ) {
-          parsed.delta.thinking = getStream(`anth_thinking:${idx}`, false, true).push(
+          parsed.delta.thinking = pushStream(
+            { protocol: "anthropic", kind: "thinking", index },
             parsed.delta.thinking,
+            true,
           )
         } else if (
           parsed.delta.type === "input_json_delta" &&
           typeof parsed.delta.partial_json === "string"
         ) {
-          const key = `anth_json:${idx}`
-          const name = toolNames.get(key)
-          if (isMaskeraVaultToolName(name)) {
-            // Preserve MCP vault placeholders untouched for Maskera's own tools.
-          } else if (name === "execute") {
-            bufferedToolArgs.set(key, (bufferedToolArgs.get(key) ?? "") + parsed.delta.partial_json)
-            parsed.delta.partial_json = ""
-          } else {
-            parsed.delta.partial_json = getStream(key, true).push(parsed.delta.partial_json)
-          }
+          parsed.delta.partial_json = pushToolDelta(
+            { protocol: "anthropic", kind: "tool_json", index },
+            parsed.delta.partial_json,
+          )
         }
         outLines.push(`data: ${JSON.stringify(parsed)}`)
         continue
       }
 
       if (parsed.type === "content_block_stop") {
-        const idx = typeof parsed.index === "number" ? parsed.index : 0
-        const textTail = flushStream(`anth_text:${idx}`)
-        if (textTail) {
-          extraEvents.push(
-            `event: content_block_delta\ndata: ${JSON.stringify({
-              type: "content_block_delta",
-              index: idx,
-              delta: { type: "text_delta", text: textTail },
-            })}`,
-          )
+        const index = typeof parsed.index === "number" ? parsed.index : 0
+        const textDesc: StreamChannelDescriptor = { protocol: "anthropic", kind: "text", index }
+        const textTail = closeStream(textDesc)
+        if (textTail) extraEvents.push(formatChannelEvent(textDesc, textTail))
+
+        const thinkingDesc: StreamChannelDescriptor = {
+          protocol: "anthropic",
+          kind: "thinking",
+          index,
         }
-        const thinkingTail = flushStream(`anth_thinking:${idx}`)
-        if (thinkingTail) {
-          extraEvents.push(
-            `event: content_block_delta\ndata: ${JSON.stringify({
-              type: "content_block_delta",
-              index: idx,
-              delta: { type: "thinking_delta", thinking: thinkingTail },
-            })}`,
-          )
-        }
-        const jsonKey = `anth_json:${idx}`
-        const jsonTail = flushBufferedToolArgs(jsonKey) || flushStream(jsonKey)
-        toolNames.delete(jsonKey)
-        if (jsonTail) {
-          extraEvents.push(
-            `event: content_block_delta\ndata: ${JSON.stringify({
-              type: "content_block_delta",
-              index: idx,
-              delta: { type: "input_json_delta", partial_json: jsonTail },
-            })}`,
-          )
-        }
+        const thinkingTail = closeStream(thinkingDesc)
+        if (thinkingTail) extraEvents.push(formatChannelEvent(thinkingDesc, thinkingTail))
+
+        const toolDesc: ToolChannelDescriptor = { protocol: "anthropic", kind: "tool_json", index }
+        const { tail: jsonTail } = closeTool(toolDesc)
+        if (jsonTail) extraEvents.push(formatChannelEvent(toolDesc, jsonTail))
+
         outLines.push(`data: ${JSON.stringify(parsed)}`)
         continue
       }
@@ -1565,110 +1650,89 @@ export function createSseRestorer(
       if (Array.isArray(parsed.choices)) {
         for (const choice of parsed.choices) {
           if (!isPlainObject(choice)) continue
-          const cIdx = typeof choice.index === "number" ? choice.index : 0
+          const choiceIndex = typeof choice.index === "number" ? choice.index : 0
           const delta = choice.delta
           if (isPlainObject(delta)) {
             if (typeof delta.content === "string") {
-              delta.content = getStream(`openai_chat_text:${cIdx}`).push(delta.content)
+              delta.content = pushStream(
+                { protocol: "openai_chat", kind: "text", choiceIndex },
+                delta.content,
+              )
             }
             if (typeof delta.reasoning_content === "string") {
-              delta.reasoning_content = getStream(
-                `openai_chat_reasoning:${cIdx}`,
-                false,
+              delta.reasoning_content = pushStream(
+                { protocol: "openai_chat", kind: "reasoning", choiceIndex },
+                delta.reasoning_content,
                 true,
-              ).push(delta.reasoning_content)
+              )
             }
             if (typeof delta.reasoning === "string") {
-              delta.reasoning = getStream(`openai_chat_reasoning_plain:${cIdx}`, false, true).push(
+              delta.reasoning = pushStream(
+                { protocol: "openai_chat", kind: "reasoning_plain", choiceIndex },
                 delta.reasoning,
+                true,
               )
             }
             if (Array.isArray(delta.tool_calls)) {
               for (const call of delta.tool_calls) {
                 if (!isPlainObject(call)) continue
-                const tIdx = typeof call.index === "number" ? call.index : 0
-                const key = `openai_chat_tool:${cIdx}:${tIdx}`
+                const toolIndex = typeof call.index === "number" ? call.index : 0
+                const toolDesc: ToolChannelDescriptor = {
+                  protocol: "openai_chat",
+                  kind: "tool_args",
+                  choiceIndex,
+                  toolIndex,
+                }
                 if (isPlainObject(call.function)) {
                   if (typeof call.function.name === "string" && call.function.name) {
-                    toolNames.set(key, call.function.name)
+                    setToolName(toolDesc, call.function.name)
                   }
                   if (typeof call.function.arguments === "string") {
-                    const name = toolNames.get(key)
-                    if (isMaskeraVaultToolName(name)) {
-                      // Preserve MCP vault placeholders untouched.
-                    } else if (name === "execute") {
-                      bufferedToolArgs.set(
-                        key,
-                        (bufferedToolArgs.get(key) ?? "") + call.function.arguments,
-                      )
-                      call.function.arguments = ""
-                    } else {
-                      call.function.arguments = getStream(key, true).push(call.function.arguments)
-                    }
+                    call.function.arguments = pushToolDelta(toolDesc, call.function.arguments)
                   }
                 }
               }
             }
           }
           if (typeof choice.finish_reason === "string" && choice.finish_reason.length > 0) {
-            const textTail = flushStream(`openai_chat_text:${cIdx}`)
+            const textTail = closeStream({ protocol: "openai_chat", kind: "text", choiceIndex })
             if (textTail) {
               if (!isPlainObject(choice.delta)) choice.delta = {}
               const d = choice.delta as Record<string, unknown>
               d.content = (typeof d.content === "string" ? d.content : "") + textTail
             }
-            const reasoningTail = flushStream(`openai_chat_reasoning:${cIdx}`)
+            const reasoningTail = closeStream({
+              protocol: "openai_chat",
+              kind: "reasoning",
+              choiceIndex,
+            })
             if (reasoningTail) {
               if (!isPlainObject(choice.delta)) choice.delta = {}
               const d = choice.delta as Record<string, unknown>
               d.reasoning_content =
                 (typeof d.reasoning_content === "string" ? d.reasoning_content : "") + reasoningTail
             }
-            const reasoningPlainTail = flushStream(`openai_chat_reasoning_plain:${cIdx}`)
+            const reasoningPlainTail = closeStream({
+              protocol: "openai_chat",
+              kind: "reasoning_plain",
+              choiceIndex,
+            })
             if (reasoningPlainTail) {
               if (!isPlainObject(choice.delta)) choice.delta = {}
               const d = choice.delta as Record<string, unknown>
               d.reasoning =
                 (typeof d.reasoning === "string" ? d.reasoning : "") + reasoningPlainTail
             }
-            const toolPrefix = `openai_chat_tool:${cIdx}:`
-            for (const key of [...bufferedToolArgs.keys()]) {
-              if (!key.startsWith(toolPrefix)) continue
-              const tIdx = Number(key.slice(toolPrefix.length) || 0)
-              const fullArgs = flushBufferedToolArgs(key)
-              toolNames.delete(key)
-              if (!fullArgs) continue
-              extraEvents.push(
-                `data: ${JSON.stringify({
-                  choices: [
-                    {
-                      index: cIdx,
-                      delta: {
-                        tool_calls: [{ index: tIdx, function: { arguments: fullArgs } }],
-                      },
-                    },
-                  ],
-                })}`,
-              )
-            }
-            for (const key of [...streams.keys()]) {
-              if (!key.startsWith(toolPrefix)) continue
-              const tIdx = Number(key.slice(toolPrefix.length) || 0)
-              const toolTail = flushStream(key)
-              toolNames.delete(key)
-              if (!toolTail) continue
-              extraEvents.push(
-                `data: ${JSON.stringify({
-                  choices: [
-                    {
-                      index: cIdx,
-                      delta: {
-                        tool_calls: [{ index: tIdx, function: { arguments: toolTail } }],
-                      },
-                    },
-                  ],
-                })}`,
-              )
+            for (const [key, entry] of [...channels.entries()]) {
+              if (
+                entry.category === "tool" &&
+                entry.descriptor.protocol === "openai_chat" &&
+                entry.descriptor.choiceIndex === choiceIndex
+              ) {
+                channels.delete(key)
+                const tail = flushToolState(entry.state)
+                if (tail) extraEvents.push(formatChannelEvent(entry.descriptor, tail))
+              }
             }
           }
         }
@@ -1679,30 +1743,36 @@ export function createSseRestorer(
       // 3) OpenAI Responses API SSE events
       if (parsed.type === "response.output_item.added" && isPlainObject(parsed.item)) {
         if (parsed.item.type === "function_call" && typeof parsed.item.name === "string") {
-          toolNames.set(`resp_args:${String(parsed.output_index ?? 0)}`, parsed.item.name)
+          const outputIndex = typeof parsed.output_index === "number" ? parsed.output_index : 0
+          setToolName(
+            { protocol: "openai_responses", kind: "tool_args", outputIndex },
+            parsed.item.name,
+          )
         }
         outLines.push(`data: ${JSON.stringify(parsed)}`)
         continue
       }
       if (parsed.type === "response.output_text.delta" && typeof parsed.delta === "string") {
-        const key = `resp_text:${String(parsed.output_index ?? 0)}:${String(parsed.content_index ?? 0)}`
-        parsed.delta = getStream(key).push(parsed.delta)
+        const outputIndex = typeof parsed.output_index === "number" ? parsed.output_index : 0
+        const contentIndex = typeof parsed.content_index === "number" ? parsed.content_index : 0
+        parsed.delta = pushStream(
+          { protocol: "openai_responses", kind: "text", outputIndex, contentIndex },
+          parsed.delta,
+        )
         outLines.push(`data: ${JSON.stringify(parsed)}`)
         continue
       }
       if (parsed.type === "response.output_text.done") {
-        const key = `resp_text:${String(parsed.output_index ?? 0)}:${String(parsed.content_index ?? 0)}`
-        const tail = flushStream(key)
-        if (tail) {
-          extraEvents.push(
-            `event: response.output_text.delta\ndata: ${JSON.stringify({
-              type: "response.output_text.delta",
-              output_index: parsed.output_index ?? 0,
-              content_index: parsed.content_index ?? 0,
-              delta: tail,
-            })}`,
-          )
+        const outputIndex = typeof parsed.output_index === "number" ? parsed.output_index : 0
+        const contentIndex = typeof parsed.content_index === "number" ? parsed.content_index : 0
+        const desc: StreamChannelDescriptor = {
+          protocol: "openai_responses",
+          kind: "text",
+          outputIndex,
+          contentIndex,
         }
+        const tail = closeStream(desc)
+        if (tail) extraEvents.push(formatChannelEvent(desc, tail))
         if (typeof parsed.text === "string") {
           parsed.text = restorePlainText(parsed.text, map)
         }
@@ -1713,24 +1783,26 @@ export function createSseRestorer(
         parsed.type === "response.reasoning_summary_text.delta" &&
         typeof parsed.delta === "string"
       ) {
-        const key = `resp_reasoning:${String(parsed.output_index ?? 0)}:${String(parsed.summary_index ?? 0)}`
-        parsed.delta = getStream(key).push(parsed.delta)
+        const outputIndex = typeof parsed.output_index === "number" ? parsed.output_index : 0
+        const summaryIndex = typeof parsed.summary_index === "number" ? parsed.summary_index : 0
+        parsed.delta = pushStream(
+          { protocol: "openai_responses", kind: "reasoning", outputIndex, summaryIndex },
+          parsed.delta,
+        )
         outLines.push(`data: ${JSON.stringify(parsed)}`)
         continue
       }
       if (parsed.type === "response.reasoning_summary_text.done") {
-        const key = `resp_reasoning:${String(parsed.output_index ?? 0)}:${String(parsed.summary_index ?? 0)}`
-        const tail = flushStream(key)
-        if (tail) {
-          extraEvents.push(
-            `event: response.reasoning_summary_text.delta\ndata: ${JSON.stringify({
-              type: "response.reasoning_summary_text.delta",
-              output_index: parsed.output_index ?? 0,
-              summary_index: parsed.summary_index ?? 0,
-              delta: tail,
-            })}`,
-          )
+        const outputIndex = typeof parsed.output_index === "number" ? parsed.output_index : 0
+        const summaryIndex = typeof parsed.summary_index === "number" ? parsed.summary_index : 0
+        const desc: StreamChannelDescriptor = {
+          protocol: "openai_responses",
+          kind: "reasoning",
+          outputIndex,
+          summaryIndex,
         }
+        const tail = closeStream(desc)
+        if (tail) extraEvents.push(formatChannelEvent(desc, tail))
         if (typeof parsed.text === "string") {
           parsed.text = restorePlainText(parsed.text, map)
         }
@@ -1741,35 +1813,26 @@ export function createSseRestorer(
         parsed.type === "response.function_call_arguments.delta" &&
         typeof parsed.delta === "string"
       ) {
-        const key = `resp_args:${String(parsed.output_index ?? 0)}`
-        const name = toolNames.get(key)
-        if (isMaskeraVaultToolName(name)) {
-          // Preserve MCP vault placeholders untouched for Maskera's own tools.
-        } else if (name === "execute") {
-          bufferedToolArgs.set(key, (bufferedToolArgs.get(key) ?? "") + parsed.delta)
-          parsed.delta = ""
-        } else {
-          parsed.delta = getStream(key, true).push(parsed.delta)
-        }
+        const outputIndex = typeof parsed.output_index === "number" ? parsed.output_index : 0
+        parsed.delta = pushToolDelta(
+          { protocol: "openai_responses", kind: "tool_args", outputIndex },
+          parsed.delta,
+        )
         outLines.push(`data: ${JSON.stringify(parsed)}`)
         continue
       }
       if (parsed.type === "response.function_call_arguments.done") {
-        const key = `resp_args:${String(parsed.output_index ?? 0)}`
-        const name = toolNames.get(key)
-        const tail = flushBufferedToolArgs(key) || flushStream(key)
-        if (tail) {
-          extraEvents.push(
-            `event: response.function_call_arguments.delta\ndata: ${JSON.stringify({
-              type: "response.function_call_arguments.delta",
-              output_index: parsed.output_index ?? 0,
-              delta: tail,
-            })}`,
-          )
+        const outputIndex = typeof parsed.output_index === "number" ? parsed.output_index : 0
+        const desc: ToolChannelDescriptor = {
+          protocol: "openai_responses",
+          kind: "tool_args",
+          outputIndex,
         }
+        const { tail, toolName } = closeTool(desc, true)
+        if (tail) extraEvents.push(formatChannelEvent(desc, tail))
         if (
           typeof parsed.arguments === "string" &&
-          !shouldSkipToolArgRestore(name, parsed.arguments)
+          !shouldSkipToolArgRestore(toolName, parsed.arguments)
         ) {
           parsed.arguments = restoreJsonEncodedText(parsed.arguments, map)
         }
@@ -1792,9 +1855,13 @@ export function createSseRestorer(
       }
       if (parsed.type === "response.output_item.done" && isPlainObject(parsed.item)) {
         const item = parsed.item
-        const key = `resp_args:${String(parsed.output_index ?? 0)}`
-        const name = typeof item.name === "string" ? item.name : toolNames.get(key)
-        toolNames.delete(key)
+        const outputIndex = typeof parsed.output_index === "number" ? parsed.output_index : 0
+        const trackedName = consumeToolName({
+          protocol: "openai_responses",
+          kind: "tool_args",
+          outputIndex,
+        })
+        const name = typeof item.name === "string" ? item.name : trackedName
         if (typeof item.arguments === "string" && !shouldSkipToolArgRestore(name, item.arguments)) {
           item.arguments = restoreJsonEncodedText(item.arguments, map)
         }
@@ -1831,33 +1898,31 @@ export function createSseRestorer(
     return extraEvents.length > 0 ? `${extraEvents.join("\n\n")}\n\n${joined}` : joined
   }
 
-  let pendingCr = false
-
   return {
     push(chunk: string): string {
-      let text = pendingCr ? `\r${chunk}` : chunk
-      pendingCr = text.endsWith("\r")
-      if (pendingCr) text = text.slice(0, -1)
-      sseBuffer += text.replace(/\r\n/g, "\n").replace(/\r/g, "\n")
+      let text = frame.pendingCr ? `\r${chunk}` : chunk
+      frame.pendingCr = text.endsWith("\r")
+      if (frame.pendingCr) text = text.slice(0, -1)
+      frame.buffer += text.replace(/\r\n/g, "\n").replace(/\r/g, "\n")
       let out = ""
       for (;;) {
-        const sep = sseBuffer.indexOf("\n\n")
+        const sep = frame.buffer.indexOf("\n\n")
         if (sep < 0) break
-        const block = sseBuffer.slice(0, sep)
-        sseBuffer = sseBuffer.slice(sep + 2)
+        const block = frame.buffer.slice(0, sep)
+        frame.buffer = frame.buffer.slice(sep + 2)
         out += `${processEventBlock(block)}\n\n`
       }
       return out
     },
     flush(): string {
-      if (pendingCr) {
-        sseBuffer += "\n"
-        pendingCr = false
+      if (frame.pendingCr) {
+        frame.buffer += "\n"
+        frame.pendingCr = false
       }
       const parts: string[] = []
-      if (sseBuffer) {
-        parts.push(processEventBlock(sseBuffer))
-        sseBuffer = ""
+      if (frame.buffer) {
+        parts.push(processEventBlock(frame.buffer))
+        frame.buffer = ""
       }
       const drained = drainRemainingStreams()
       if (drained.length > 0) {
@@ -2118,6 +2183,60 @@ function parseScopedMcpPolicy(
   return { allowRawRestore, readOnly, approvalMode }
 }
 
+type ScopedMcpPolicy = Required<Omit<MaskeraMcpPolicy, "sessionOwner">>
+
+type McpSessionLookup =
+  | { status: "active"; policy: ScopedMcpPolicy }
+  | { status: "closed" }
+  | { status: "unknown" }
+
+class McpSessionStore {
+  private readonly active = new Map<string, ScopedMcpPolicy>()
+  private readonly closed = new Set<string>()
+  private readonly maxActive: number
+  private readonly maxClosed: number
+  private readonly onDispose: (sessionId: string) => void
+
+  constructor(
+    onDispose: (sessionId: string) => void,
+    options: { maxActive?: number; maxClosed?: number } = {},
+  ) {
+    this.onDispose = onDispose
+    this.maxActive = options.maxActive ?? 200
+    this.maxClosed = options.maxClosed ?? 500
+  }
+
+  open(policy: ScopedMcpPolicy): string {
+    const id = `mcp_${randomUUID().slice(0, 16)}`
+    if (this.active.size >= this.maxActive) {
+      const oldest = this.active.keys().next().value
+      if (oldest !== undefined) {
+        this.close(oldest)
+      }
+    }
+    this.closed.delete(id)
+    this.active.set(id, policy)
+    return id
+  }
+
+  lookup(id: string): McpSessionLookup {
+    const policy = this.active.get(id)
+    if (policy) return { status: "active", policy }
+    if (this.closed.has(id)) return { status: "closed" }
+    return { status: "unknown" }
+  }
+
+  close(id: string): void {
+    this.active.delete(id)
+    this.closed.add(id)
+    this.onDispose(id)
+    if (this.closed.size > this.maxClosed) {
+      const first = this.closed.values().next().value
+      if (first !== undefined) this.closed.delete(first)
+    }
+  }
+}
+
 /**
  * Starts a local, harness-agnostic LLM HTTP reverse proxy.
  *
@@ -2147,13 +2266,15 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
   const openaiUpstream = options.openaiUpstream ?? DEFAULT_OPENAI_UPSTREAM
   const auditLogPath = options.auditLogPath
   const log = options.onLog ?? (() => {})
-  const baseMcpPolicy: Required<Omit<MaskeraMcpPolicy, "sessionOwner">> = {
+  const baseMcpPolicy: ScopedMcpPolicy = {
     allowRawRestore: options.allowRawRestore ?? true,
     readOnly: options.readOnly ?? false,
     approvalMode: options.approvalMode ?? "automatic",
   }
-  const mcpSessions = new Map<string, Required<Omit<MaskeraMcpPolicy, "sessionOwner">>>()
-  const closedMcpSessions = new Set<string>()
+  const mcpSessionStore = new McpSessionStore((sessionId) => {
+    vault.clearOwner(`mcp:${sessionId}`)
+    approvals.clearOwner(`mcp:${sessionId}`)
+  })
   const messageTokensBySession = new Map<string, Set<string>>()
   const externalToolTokensBySession = new Map<string, Set<string>>()
 
@@ -2542,14 +2663,7 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
 
       if (method === "DELETE") {
         if (incomingSessionId) {
-          mcpSessions.delete(incomingSessionId)
-          closedMcpSessions.add(incomingSessionId)
-          vault.clearOwner(`mcp:${incomingSessionId}`)
-          approvals.clearOwner(`mcp:${incomingSessionId}`)
-          if (closedMcpSessions.size > 500) {
-            const first = closedMcpSessions.values().next().value
-            if (first !== undefined) closedMcpSessions.delete(first)
-          }
+          mcpSessionStore.close(incomingSessionId)
         }
         res.writeHead(204, INSPECTOR_SECURITY_HEADERS)
         res.end()
@@ -2580,7 +2694,10 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
         return
       }
 
-      if (incomingSessionId && closedMcpSessions.has(incomingSessionId)) {
+      const incomingSessionState = incomingSessionId
+        ? mcpSessionStore.lookup(incomingSessionId)
+        : null
+      if (incomingSessionState?.status === "closed") {
         res.writeHead(404, {
           ...INSPECTOR_SECURITY_HEADERS,
           "content-type": "application/json; charset=utf-8",
@@ -2610,7 +2727,7 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
 
       const messages = Array.isArray(parsedMcp) ? parsedMcp : [parsedMcp]
       const isInit = messages.some((m) => isPlainObject(m) && m.method === "initialize")
-      if (!isInit && incomingSessionId && !mcpSessions.has(incomingSessionId)) {
+      if (!isInit && incomingSessionState?.status === "unknown") {
         res.writeHead(404, {
           ...INSPECTOR_SECURITY_HEADERS,
           "content-type": "application/json; charset=utf-8",
@@ -2620,23 +2737,11 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
       }
 
       const sessionBasePolicy =
-        (incomingSessionId ? mcpSessions.get(incomingSessionId) : undefined) ?? baseMcpPolicy
+        incomingSessionState?.status === "active" ? incomingSessionState.policy : baseMcpPolicy
       const effectivePolicy = parseScopedMcpPolicy(urlPath, sessionBasePolicy)
       const mcpServer = getMcpServer()
 
-      let responseSessionId = incomingSessionId
-      if (isInit) {
-        responseSessionId = `mcp_${randomUUID().slice(0, 16)}`
-        if (mcpSessions.size >= 200) {
-          const oldest = mcpSessions.keys().next().value
-          if (oldest !== undefined) {
-            mcpSessions.delete(oldest)
-            vault.clearOwner(`mcp:${oldest}`)
-            approvals.clearOwner(`mcp:${oldest}`)
-          }
-        }
-        mcpSessions.set(responseSessionId, effectivePolicy)
-      }
+      const responseSessionId = isInit ? mcpSessionStore.open(effectivePolicy) : incomingSessionId
 
       const sessionOwner = responseSessionId ? `mcp:${responseSessionId}` : "mcp:stateless"
       const scopedPolicy: MaskeraMcpPolicy = { ...effectivePolicy, sessionOwner }

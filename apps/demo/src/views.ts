@@ -24,10 +24,57 @@ export interface ViewComponents {
   industries: FunctionComponent<{ go: (next: View) => void; onTryScenario: (id: string) => void }>
 }
 
-const loaded: Partial<ViewComponents> = {}
-const inflight: Partial<Record<View, Promise<unknown>>> = {}
+export type ViewLoadState<K extends View = View> =
+  | { status: "unloaded" }
+  | { status: "loading"; promise: Promise<ViewComponents[K]> }
+  | { status: "loaded"; component: ViewComponents[K] }
+  | { status: "failed"; error: unknown }
 
-const importers: { [K in View]: () => Promise<ViewComponents[K]> } = {
+type ViewImporters = { [K in View]: () => Promise<ViewComponents[K]> }
+
+export function createViewRegistry(viewImporters: ViewImporters) {
+  const entries = new Map<View, Exclude<ViewLoadState, { status: "unloaded" }>>()
+
+  function getState<K extends View>(view: K): ViewLoadState<K> {
+    return (entries.get(view) as ViewLoadState<K> | undefined) ?? { status: "unloaded" }
+  }
+
+  function load<K extends View>(view: K): Promise<ViewComponents[K]> {
+    const current = getState(view)
+    if (current.status === "loaded") return Promise.resolve(current.component)
+    if (current.status === "loading") return current.promise
+
+    const promise = viewImporters[view]().then(
+      (component) => {
+        entries.set(view, { status: "loaded", component })
+        return component
+      },
+      (error: unknown) => {
+        entries.set(view, { status: "failed", error })
+        throw error
+      },
+    )
+    entries.set(view, { status: "loading", promise })
+    return promise
+  }
+
+  function register(components: Partial<ViewComponents>): void {
+    for (const [view, component] of Object.entries(components) as Array<
+      [View, ViewComponents[View] | undefined]
+    >) {
+      if (component) entries.set(view, { status: "loaded", component })
+    }
+  }
+
+  function getLoaded<K extends View>(view: K): ViewComponents[K] | undefined {
+    const current = getState(view)
+    return current.status === "loaded" ? current.component : undefined
+  }
+
+  return { load, register, getLoaded, getState }
+}
+
+const importers: ViewImporters = {
   demo: () => import("./components/DemoWorkspace").then((m) => m.DemoWorkspace),
   docs: () => import("./components/Docs").then((m) => m.DocsOverview),
   docsMcp: () => import("./components/Docs").then((m) => m.DocsMcp),
@@ -45,24 +92,20 @@ const importers: { [K in View]: () => Promise<ViewComponents[K]> } = {
   industries: () => import("./components/Industries").then((m) => m.Industries),
 }
 
+const registry = createViewRegistry(importers)
+
 export function loadView<K extends View>(view: K): Promise<ViewComponents[K]> {
-  const existing = loaded[view]
-  if (existing) return Promise.resolve(existing)
-  const pending = inflight[view] as Promise<ViewComponents[K]> | undefined
-  if (pending) return pending
-  const request = importers[view]().then((component) => {
-    loaded[view] = component
-    delete inflight[view]
-    return component
-  })
-  inflight[view] = request
-  return request
+  return registry.load(view)
 }
 
 export function registerViews(components: Partial<ViewComponents>) {
-  Object.assign(loaded, components)
+  registry.register(components)
 }
 
 export function getLoadedView<K extends View>(view: K): ViewComponents[K] | undefined {
-  return loaded[view]
+  return registry.getLoaded(view)
+}
+
+export function getViewLoadState<K extends View>(view: K): ViewLoadState<K> {
+  return registry.getState(view)
 }

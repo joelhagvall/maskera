@@ -1,9 +1,18 @@
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { Footer } from "./components/Footer"
 import { DEMO_ANCHOR } from "./constants"
 import copy from "./i18n"
 import { useRoute, type View } from "./routing"
 import { getLoadedView, loadView } from "./views"
+
+type AnchorJumpState = { status: "idle" } | { status: "pending"; view: View; id: string }
+
+interface NavigationIntent {
+  readonly view: View
+  readonly anchorId?: string
+  readonly scenarioId?: string
+  readonly skipScrollRestoration?: boolean
+}
 
 // initialView is the build-time prerender's route (entry-server.tsx); the
 // browser leaves it undefined and derives the view from the URL as before.
@@ -11,9 +20,10 @@ export function App({ initialView }: { initialView?: View }) {
   // The section to jump to and the page it is on. Keyed by page, so a jump
   // waits until that page is shown instead of firing on the page being left
   // while the next page's chunk still loads.
-  const [anchor, setAnchor] = useState<{ view: View; id: string } | null>(null)
+  const [anchorJump, setAnchorJump] = useState<AnchorJumpState>({ status: "idle" })
   const [requestedScenarioId, setRequestedScenarioId] = useState<string | null>(null)
   const [, setLoadedTick] = useState(0)
+  const navSeqRef = useRef(0)
   const { view, navigate } = useRoute(initialView)
 
   // If browser history (popstate) lands on a route whose chunk has not been
@@ -21,9 +31,11 @@ export function App({ initialView }: { initialView?: View }) {
   useEffect(() => {
     if (getLoadedView(view)) return
     let active = true
-    void loadView(view).then(() => {
-      if (active) setLoadedTick((n) => n + 1)
-    })
+    void loadView(view)
+      .then(() => {
+        if (active) setLoadedTick((n) => n + 1)
+      })
+      .catch(() => {})
     return () => {
       active = false
     }
@@ -33,38 +45,56 @@ export function App({ initialView }: { initialView?: View }) {
   // link) as soon as it is set, not on view change: navigate() is a no-op
   // when the target view is already active, and the jump must work then too.
   useEffect(() => {
-    if (!anchor || anchor.view !== view || !getLoadedView(view)) return
-    document.getElementById(anchor.id)?.scrollIntoView()
-    setAnchor(null)
-  }, [anchor, view])
+    if (anchorJump.status !== "pending" || anchorJump.view !== view || !getLoadedView(view)) return
+    document.getElementById(anchorJump.id)?.scrollIntoView()
+    setAnchorJump({ status: "idle" })
+  }, [anchorJump, view])
 
   const consumeRequestedScenario = useCallback(() => {
     setRequestedScenarioId(null)
   }, [])
 
   // Preload the destination chunk before committing pushState so in-app view
-  // transitions never flash a blank screen.
-  const go = useCallback(
-    (next: View, options?: { skipScrollRestoration?: boolean }) => {
-      if (getLoadedView(next)) {
-        navigate(next, options)
+  // transitions never flash a blank screen, while guarding against stale
+  // async chunks overwriting a newer navigation click.
+  const commitIntent = useCallback(
+    (intent: NavigationIntent) => {
+      const seq = ++navSeqRef.current
+      const apply = () => {
+        if (navSeqRef.current !== seq) return
+        if (intent.scenarioId) setRequestedScenarioId(intent.scenarioId)
+        setAnchorJump(
+          intent.anchorId
+            ? { status: "pending", view: intent.view, id: intent.anchorId }
+            : { status: "idle" },
+        )
+        navigate(intent.view, { skipScrollRestoration: intent.skipScrollRestoration })
+      }
+      if (getLoadedView(intent.view)) {
+        apply()
         return
       }
-      void loadView(next).then(() => {
-        navigate(next, options)
-      })
+      void loadView(intent.view)
+        .then(apply)
+        .catch(() => {})
     },
     [navigate],
+  )
+
+  const go = useCallback(
+    (next: View, options?: { skipScrollRestoration?: boolean }) => {
+      commitIntent({ view: next, skipScrollRestoration: options?.skipScrollRestoration })
+    },
+    [commitIntent],
   )
 
   // Navigate to a section on another page: the anchor effect above scrolls
   // to it once the page is rendered.
   const goSection = useCallback(
     (next: View, id: string) => {
-      setAnchor({ view: next, id })
-      go(next, { skipScrollRestoration: true })
+      commitIntent({ view: next, anchorId: id, skipScrollRestoration: true })
     },
-    [go],
+    [commitIntent],
   )
 
   const goCoverage = useCallback(() => goSection("transparency", "vad-maskeras"), [goSection])
@@ -73,10 +103,14 @@ export function App({ initialView }: { initialView?: View }) {
   // scrolled to the demo itself rather than the top of the home page.
   const goScenario = useCallback(
     (id: string) => {
-      setRequestedScenarioId(id)
-      goSection("demo", DEMO_ANCHOR)
+      commitIntent({
+        view: "demo",
+        anchorId: DEMO_ANCHOR,
+        scenarioId: id,
+        skipScrollRestoration: true,
+      })
     },
-    [goSection],
+    [commitIntent],
   )
   const goContextDemo = useCallback(() => goScenario("kontext"), [goScenario])
   const goDemo = useCallback(() => goSection("demo", DEMO_ANCHOR), [goSection])

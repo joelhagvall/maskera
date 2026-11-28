@@ -401,13 +401,93 @@ export function renderInspectorHtml(info: {
   const stUniq = document.getElementById("st-uniq");
   const stModel = document.getElementById("st-model");
   const SAMPLE_PROMPT = "Skriv ett kort mejl till Anna Lindqvist (provnamn.maskera@example.com, 19900101-2385) och bekräfta mötet.";
-  let items = [];
-  let approvals = [];
-  let lastReceipt = null;
-  let reveal = false;
-  let userToggled = false;
-  const openIds = new Set();
-  const seenIds = new Set();
+  const VISIBLE_APPROVAL_STATUSES = new Set(["pending", "approved", "executing", "declined", "failed"]);
+  const state = {
+    connection: "connecting",
+    items: [],
+    approvals: [],
+    selfTest: { phase: "idle" },
+    vaultView: "hidden",
+    expansion: { mode: "auto" },
+  };
+
+  function isExpanded(itemId, index) {
+    if (state.expansion.mode === "auto") return index === 0;
+    return state.expansion.openIds.has(itemId);
+  }
+
+  function transition(event) {
+    switch (event.type) {
+      case "sse_open":
+        state.connection = "live";
+        return;
+      case "sse_error":
+        state.connection = "reconnecting";
+        return;
+      case "sse_init":
+        state.connection = "live";
+        state.items = event.items || [];
+        state.approvals = event.approvals || [];
+        renderApprovals();
+        render();
+        void refreshStatus();
+        return;
+      case "sse_approvals":
+        state.approvals = event.approvals || [];
+        renderApprovals();
+        void refreshStatus();
+        return;
+      case "sse_request":
+        state.items.unshift(event.item);
+        if (state.items.length > 100) state.items.length = 100;
+        render();
+        void refreshStatus();
+        if (state.vaultView === "revealed") void refreshVault();
+        return;
+      case "cleared":
+        state.items = [];
+        state.approvals = [];
+        state.expansion = { mode: "auto" };
+        renderApprovals();
+        render();
+        void refreshStatus();
+        void refreshVault();
+        return;
+      case "toggle_item": {
+        const openIds =
+          state.expansion.mode === "manual"
+            ? new Set(state.expansion.openIds)
+            : new Set(state.items[0]?.id ? [state.items[0].id] : []);
+        if (event.open) openIds.add(event.id);
+        else openIds.delete(event.id);
+        state.expansion = { mode: "manual", openIds };
+        return;
+      }
+      case "toggle_vault":
+        state.vaultView = state.vaultView === "revealed" ? "hidden" : "revealed";
+        revealBtn.classList.toggle("active", state.vaultView === "revealed");
+        revealBtn.textContent = state.vaultView === "revealed" ? "Dölj originalvärden" : "Visa originalvärden";
+        void refreshVault();
+        return;
+      case "selftest_start":
+        state.selfTest = { phase: "running" };
+        renderReceipt();
+        return;
+      case "selftest_done":
+        state.selfTest = { phase: "done", receipt: event.receipt };
+        renderReceipt();
+        void refreshStatus();
+        return;
+      case "selftest_error":
+        state.selfTest = { phase: "error", message: event.message };
+        renderReceipt();
+        return;
+      case "selftest_close":
+        state.selfTest = { phase: "idle" };
+        renderReceipt();
+        return;
+    }
+  }
 
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
   const highlightTokens = (s) => esc(s).replace(/\\[[A-ZÅÄÖ][A-ZÅÄÖ0-9_]*_\\d+\\]/g, (m) => '<span class="tok">' + m + "</span>");
@@ -423,11 +503,17 @@ export function renderInspectorHtml(info: {
   };
 
   function renderReceipt() {
-    if (!lastReceipt) {
-      receiptRoot.innerHTML = "";
+    selftestBtn.disabled = state.selfTest.phase === "running";
+    selftestBtn.textContent = state.selfTest.phase === "running" ? "Kör självtest..." : "Kör självtest";
+    if (state.selfTest.phase === "idle" || state.selfTest.phase === "running") {
+      if (state.selfTest.phase === "idle") receiptRoot.innerHTML = "";
       return;
     }
-    const r = lastReceipt;
+    if (state.selfTest.phase === "error") {
+      receiptRoot.innerHTML = '<section class="receipt-box"><h2>Självtest misslyckades</h2><p>' + esc(state.selfTest.message) + '</p></section>';
+      return;
+    }
+    const r = state.selfTest.receipt;
     const checksHtml = (r.checks || []).map((c) => {
       const cls = c.status === "fail" ? " fail" : "";
       return '<li><span class="receipt-tag' + cls + '">[' + esc(c.status) + ']</span><span><strong>' + esc(c.name) + ':</strong> ' + esc(c.detail) + '</span></li>';
@@ -453,29 +539,22 @@ export function renderInspectorHtml(info: {
     const closeBtn = document.getElementById("close-receipt-btn");
     if (closeBtn) {
       closeBtn.addEventListener("click", () => {
-        lastReceipt = null;
-        renderReceipt();
+        transition({ type: "selftest_close" });
       });
     }
   }
 
   selftestBtn.addEventListener("click", async () => {
-    selftestBtn.disabled = true;
-    const prevText = selftestBtn.textContent;
-    selftestBtn.textContent = "Kör självtest...";
+    if (state.selfTest.phase === "running") return;
+    transition({ type: "selftest_start" });
     try {
       const r = await fetch("/_maskera/self-test", {
         method: "POST",
         headers: { "x-maskera-action": "self-test" },
       });
-      lastReceipt = await r.json();
-      renderReceipt();
-      await refreshStatus();
+      transition({ type: "selftest_done", receipt: await r.json() });
     } catch (err) {
-      receiptRoot.innerHTML = '<section class="receipt-box"><h2>Självtest misslyckades</h2><p>' + esc(err) + '</p></section>';
-    } finally {
-      selftestBtn.disabled = false;
-      selftestBtn.textContent = prevText;
+      transition({ type: "selftest_error", message: String(err) });
     }
   });
 
@@ -503,7 +582,7 @@ export function renderInspectorHtml(info: {
   }
 
   function renderApprovals() {
-    const visible = (approvals || []).filter((a) => a.status === "pending" || a.status === "approved" || a.status === "declined");
+    const visible = (state.approvals || []).filter((a) => VISIBLE_APPROVAL_STATUSES.has(a.status));
     if (!visible.length) {
       approvalsRoot.innerHTML = "";
       return;
@@ -511,7 +590,7 @@ export function renderInspectorHtml(info: {
     const rows = visible.map((a) => {
       const btns = a.status === "pending"
         ? '<div class="actions"><button type="button" class="primary" data-apr="' + esc(a.id) + '" data-act="approve">Godkänn</button><button type="button" data-apr="' + esc(a.id) + '" data-act="decline">Neka</button></div>'
-        : '<span class="badge">' + esc(a.status) + "</span>";
+        : '<span class="badge' + (a.status === "failed" ? " err" : "") + '">' + esc(a.status) + "</span>";
       return '<div class="approval-row" id="approval-' + esc(a.id) + '"><div><strong>' + esc(a.tool) + '</strong> · ' + esc(a.reason) + '<div class="approval-meta">Förfrågan ' + esc(a.id) + (a.sessionId ? ' · session ' + esc(a.sessionId) : '') + ' · ' + esc(a.placeholderCount) + ' värden</div></div>' + btns + '</div>';
     }).join("");
     approvalsRoot.innerHTML = '<section class="approvals"><h2>Väntande godkännanden (rå PII)</h2>' + rows + "</section>";
@@ -525,7 +604,7 @@ export function renderInspectorHtml(info: {
   }
 
   async function refreshVault() {
-    if (!reveal) { vaultRoot.innerHTML = ""; return; }
+    if (state.vaultView !== "revealed") { vaultRoot.innerHTML = ""; return; }
     try {
       const r = await fetch("/_maskera/vault", { headers: { "x-maskera-reveal": "1" } });
       const d = await r.json();
@@ -537,7 +616,7 @@ export function renderInspectorHtml(info: {
   }
 
   function render() {
-    if (!items.length) {
+    if (!state.items.length) {
       feedEl.innerHTML =
         '<div class="empty"><p class="empty-title">Inga anrop ännu.</p>' +
         'Skicka ett prov från din klient så visas maskeringen här:' +
@@ -555,17 +634,13 @@ export function renderInspectorHtml(info: {
       }
       return;
     }
-    if (seenIds.size === 0 && items[0]?.id) {
-      openIds.add(items[0].id);
-    }
-    for (const it of items) seenIds.add(it.id);
-    feedEl.innerHTML = '<div class="list">' + items.map((it) => {
+    feedEl.innerHTML = '<div class="list">' + state.items.map((it, idx) => {
       const time = formatLocalTime(it.timestamp);
       const tags = Object.entries(it.counts || {}).map(([k, v]) => '<span class="count-tag">' + esc(k) + " ×" + v + "</span>").join("");
       const previews = (it.redactedPreview || []).map((p) => '<pre class="preview">' + highlightTokens(p) + "</pre>").join("");
       const errBlock = it.errorDetail ? '<p class="body-label">Svar från API (fel):</p><pre class="preview err-preview">' + esc(it.errorDetail) + "</pre>" : "";
       const statusCls = it.status >= 200 && it.status < 400 ? "" : " err";
-      const isOpen = openIds.has(it.id);
+      const isOpen = isExpanded(it.id, idx);
       return '<details class="item" data-id="' + esc(it.id) + '"' + (isOpen ? " open" : "") + '>' +
         '<summary><span class="left"><span class="badge' + statusCls + '">' + it.status + '</span><span class="path">' + esc(it.method + " " + it.path) + '</span>' + tags + (it.redactions === 0 ? '<span style="color:var(--muted);font-size:12px">0 PII</span>' : "") + '</span>' +
         '<span class="right"><span>' + (it.streamed ? "SSE" : "JSON") + '</span><span>' + it.durationMs + ' ms</span><span>' + esc(time) + '</span></span></summary>' +
@@ -575,67 +650,36 @@ export function renderInspectorHtml(info: {
       det.addEventListener("toggle", () => {
         const id = det.getAttribute("data-id");
         if (!id) return;
-        userToggled = true;
-        if (det.open) openIds.add(id);
-        else openIds.delete(id);
+        transition({ type: "toggle_item", id, open: det.open });
       });
     }
   }
 
   revealBtn.addEventListener("click", () => {
-    reveal = !reveal;
-    revealBtn.classList.toggle("active", reveal);
-    revealBtn.textContent = reveal ? "Dölj originalvärden" : "Visa originalvärden";
-    void refreshVault();
+    transition({ type: "toggle_vault" });
   });
 
   clearBtn.addEventListener("click", async () => {
     await fetch("/_maskera/clear", { method: "POST", headers: { "x-maskera-action": "clear" } });
-    items = [];
-    approvals = [];
-    userToggled = false;
-    openIds.clear();
-    seenIds.clear();
-    renderApprovals();
-    render();
-    await refreshStatus();
-    await refreshVault();
+    transition({ type: "cleared" });
   });
 
   const es = new EventSource("/_maskera/events");
+  es.addEventListener("open", () => transition({ type: "sse_open" }));
+  es.addEventListener("error", () => transition({ type: "sse_error" }));
   es.addEventListener("init", (ev) => {
     const data = JSON.parse(ev.data);
-    items = data.items || [];
-    approvals = data.approvals || [];
-    renderApprovals();
-    render();
-    void refreshStatus();
+    transition({ type: "sse_init", items: data.items, approvals: data.approvals });
   });
   es.addEventListener("approvals", (ev) => {
     const data = JSON.parse(ev.data);
-    approvals = data.approvals || [];
-    renderApprovals();
-    void refreshStatus();
+    transition({ type: "sse_approvals", approvals: data.approvals });
   });
   es.addEventListener("request", (ev) => {
-    const next = JSON.parse(ev.data);
-    items.unshift(next);
-    if (items.length > 100) items.length = 100;
-    if (!userToggled && openIds.size === 0 && next?.id) openIds.add(next.id);
-    render();
-    void refreshStatus();
-    if (reveal) void refreshVault();
+    transition({ type: "sse_request", item: JSON.parse(ev.data) });
   });
   es.addEventListener("cleared", () => {
-    items = [];
-    approvals = [];
-    userToggled = false;
-    openIds.clear();
-    seenIds.clear();
-    renderApprovals();
-    render();
-    void refreshStatus();
-    void refreshVault();
+    transition({ type: "cleared" });
   });
   void refreshStatus();
 })();

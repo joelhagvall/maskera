@@ -1,7 +1,14 @@
 import { randomUUID } from "node:crypto"
 
 export type ApprovalMode = "automatic" | "browser" | "native"
-export type ApprovalStatus = "pending" | "approved" | "declined" | "expired" | "completed"
+export type ApprovalStatus =
+  | "pending"
+  | "approved"
+  | "executing"
+  | "declined"
+  | "expired"
+  | "completed"
+  | "failed"
 
 export interface ApprovalSummary {
   id: string
@@ -13,18 +20,63 @@ export interface ApprovalSummary {
   createdAt: string
   expiresAt: string
   decidedAt: string | null
+  error?: string
 }
 
+type ApprovalRecordState =
+  | {
+      status: "pending"
+      expiresAtMs: number
+      execute: () => Promise<Record<string, unknown>>
+    }
+  | {
+      status: "approved"
+      expiresAtMs: number
+      decidedAt: string
+      execute: () => Promise<Record<string, unknown>>
+    }
+  | {
+      status: "executing"
+      decidedAt: string
+      inFlight: Promise<ApprovalResumeResult>
+    }
+  | {
+      status: "completed"
+      decidedAt: string
+    }
+  | {
+      status: "failed"
+      decidedAt: string
+      error: string
+    }
+  | {
+      status: "declined"
+      decidedAt: string
+    }
+  | {
+      status: "expired"
+      decidedAt: string | null
+    }
+
 interface ApprovalRecord {
-  owner: string
-  summary: ApprovalSummary
-  expiresAtMs: number
-  execute: (() => Promise<Record<string, unknown>>) | null
+  readonly id: string
+  readonly owner: string
+  readonly tool: string
+  readonly reason: string
+  readonly sessionId: string | null
+  readonly placeholderCount: number
+  readonly createdAt: string
+  readonly expiresAt: string
+  state: ApprovalRecordState
 }
 
 export type ApprovalResumeResult =
   | { status: "completed"; result: Record<string, unknown>; summary: ApprovalSummary }
-  | { status: "pending" | "declined" | "expired" | "not_found"; summary?: ApprovalSummary }
+  | { status: "failed"; error: string; summary: ApprovalSummary }
+  | {
+      status: "pending" | "executing" | "declined" | "expired" | "already_completed" | "not_found"
+      summary?: ApprovalSummary
+    }
 
 const DEFAULT_TTL_MS = 5 * 60 * 1_000
 const MAX_RECORDS = 50
@@ -33,6 +85,23 @@ const DEFAULT_OWNER = "default"
 function normalizeOwner(owner?: string): string {
   const trimmed = owner?.trim()
   return trimmed || DEFAULT_OWNER
+}
+
+function toSummary(record: ApprovalRecord): ApprovalSummary {
+  const { state } = record
+  const decidedAt = state.status === "pending" ? null : state.decidedAt
+  const base: ApprovalSummary = {
+    id: record.id,
+    tool: record.tool,
+    reason: record.reason,
+    sessionId: record.sessionId,
+    placeholderCount: record.placeholderCount,
+    status: state.status,
+    createdAt: record.createdAt,
+    expiresAt: record.expiresAt,
+    decidedAt,
+  }
+  return state.status === "failed" ? { ...base, error: state.error } : base
 }
 
 /**
@@ -52,9 +121,12 @@ export class ApprovalBroker {
   private expireStale(now = Date.now()): void {
     let changed = false
     for (const record of this.records.values()) {
-      if (record.summary.status === "pending" && now >= record.expiresAtMs) {
-        record.summary.status = "expired"
-        record.execute = null
+      if (
+        (record.state.status === "pending" || record.state.status === "approved") &&
+        now >= record.state.expiresAtMs
+      ) {
+        const decidedAt = record.state.status === "approved" ? record.state.decidedAt : null
+        record.state = { status: "expired", decidedAt }
         changed = true
       }
     }
@@ -94,66 +166,91 @@ export class ApprovalBroker {
     }
     const now = Date.now()
     const id = `apr_${randomUUID().slice(0, 12)}`
-    const summary: ApprovalSummary = {
+    const expiresAtMs = now + this.ttlMs
+    const record: ApprovalRecord = {
       id,
+      owner: normalizeOwner(input.owner),
       tool: input.tool,
       reason: input.reason,
       sessionId: input.sessionId ?? null,
       placeholderCount: input.placeholderCount,
-      status: "pending",
       createdAt: new Date(now).toISOString(),
-      expiresAt: new Date(now + this.ttlMs).toISOString(),
-      decidedAt: null,
+      expiresAt: new Date(expiresAtMs).toISOString(),
+      state: {
+        status: "pending",
+        expiresAtMs,
+        execute: input.execute,
+      },
     }
-    this.records.set(id, {
-      owner: normalizeOwner(input.owner),
-      summary,
-      expiresAtMs: now + this.ttlMs,
-      execute: input.execute,
-    })
+    this.records.set(id, record)
     this.notify()
-    return { ...summary }
+    return toSummary(record)
   }
 
   list(): ApprovalSummary[] {
     this.expireStale()
-    return [...this.records.values()].map((r) => ({ ...r.summary })).reverse()
+    return [...this.records.values()].map(toSummary).reverse()
   }
 
   decide(id: string, decision: "approve" | "decline"): ApprovalSummary | null {
     this.expireStale()
     const record = this.records.get(id.trim())
     if (!record) return null
-    if (record.summary.status !== "pending") return { ...record.summary }
-    record.summary.status = decision === "approve" ? "approved" : "declined"
-    record.summary.decidedAt = new Date().toISOString()
-    if (decision === "decline") {
-      record.execute = null
+    if (record.state.status !== "pending") return toSummary(record)
+    const decidedAt = new Date().toISOString()
+    if (decision === "approve") {
+      record.state = {
+        status: "approved",
+        expiresAtMs: record.state.expiresAtMs,
+        decidedAt,
+        execute: record.state.execute,
+      }
+    } else {
+      record.state = { status: "declined", decidedAt }
     }
     this.notify()
-    return { ...record.summary }
+    return toSummary(record)
   }
 
   async resume(id: string, owner?: string): Promise<ApprovalResumeResult> {
     this.expireStale()
-    const record = this.records.get(id.trim())
+    const key = id.trim()
+    const record = this.records.get(key)
     if (!record) return { status: "not_found" }
     if (owner !== undefined && record.owner !== normalizeOwner(owner)) {
       return { status: "not_found" }
     }
-    const { status } = record.summary
-    if (status === "pending" || status === "declined" || status === "expired") {
-      return { status, summary: { ...record.summary } }
+
+    switch (record.state.status) {
+      case "pending":
+      case "executing":
+      case "declined":
+      case "expired":
+        return { status: record.state.status, summary: toSummary(record) }
+      case "completed":
+        return { status: "already_completed", summary: toSummary(record) }
+      case "failed":
+        return { status: "failed", error: record.state.error, summary: toSummary(record) }
+      case "approved": {
+        const { decidedAt, execute } = record.state
+        const inFlight: Promise<ApprovalResumeResult> = (async () => {
+          try {
+            const result = await execute()
+            record.state = { status: "completed", decidedAt }
+            if (this.records.get(key) === record) this.notify()
+            return { status: "completed", result, summary: toSummary(record) }
+          } catch (err) {
+            const error = err instanceof Error ? err.message : String(err)
+            record.state = { status: "failed", decidedAt, error }
+            if (this.records.get(key) === record) this.notify()
+            return { status: "failed", error, summary: toSummary(record) }
+          }
+        })()
+        record.state = { status: "executing", decidedAt, inFlight }
+        this.notify()
+        return await inFlight
+      }
     }
-    if (status === "completed" || !record.execute) {
-      return { status: "expired", summary: { ...record.summary } }
-    }
-    const run = record.execute
-    record.execute = null
-    const result = await run()
-    record.summary.status = "completed"
-    this.notify()
-    return { status: "completed", result, summary: { ...record.summary } }
   }
 
   clearOwner(owner: string): void {
@@ -161,7 +258,6 @@ export class ApprovalBroker {
     let changed = false
     for (const [id, record] of this.records.entries()) {
       if (record.owner === resolvedOwner) {
-        record.execute = null
         this.records.delete(id)
         changed = true
       }

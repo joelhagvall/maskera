@@ -129,7 +129,7 @@ describe("useSwedishNer model activation", () => {
     // The stale result frees the worker: exactly one follow-up, with the
     // latest text only.
     const firstId = (worker.postMessage.mock.calls[0][0] as { id: number }).id
-    act(() => worker.emit({ type: "result", id: firstId, failed: true }))
+    act(() => worker.emit({ type: "result", id: firstId, ok: false }))
     expect(worker.postMessage).toHaveBeenCalledTimes(2)
     expect(worker.postMessage).toHaveBeenLastCalledWith({
       id: expect.any(Number),
@@ -157,6 +157,7 @@ describe("useSwedishNer model activation", () => {
       worker.emit({
         type: "result",
         id: firstId,
+        ok: true,
         text: "[NAMN_1] ska bo i Boden.",
         map: { "[NAMN_1]": "Bo" },
         redactions: [],
@@ -171,14 +172,16 @@ describe("useSwedishNer model activation", () => {
     // A failed inference settles too: the rules stand and nothing stays pending.
     act(() => vi.advanceTimersByTime(250))
     const lastId = (worker.postMessage.mock.calls.at(-1)?.[0] as { id: number }).id
-    act(() => worker.emit({ type: "result", id: lastId, failed: true }))
+    act(() => worker.emit({ type: "result", id: lastId, ok: false }))
     expect(result.current.pending).toBe(false)
     unmount()
   })
 
   function answer(worker: FakeWorker, call: number, map: Record<string, string>) {
     const { id, text } = worker.postMessage.mock.calls[call][0] as { id: number; text: string }
-    act(() => worker.emit({ type: "result", id, text: `masked ${text}`, map, redactions: [] }))
+    act(() =>
+      worker.emit({ type: "result", id, ok: true, text: `masked ${text}`, map, redactions: [] }),
+    )
   }
 
   it("shows a text the model has answered for at once, without another request", () => {

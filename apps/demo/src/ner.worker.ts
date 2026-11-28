@@ -12,11 +12,12 @@ export type NerWorkerMsg =
   | {
       type: "result"
       id: number
-      failed?: boolean
-      text?: string
-      map?: Record<string, string>
-      redactions?: Redaction[]
+      ok: true
+      text: string
+      map: Record<string, string>
+      redactions: Redaction[]
     }
+  | { type: "result"; id: number; ok: false }
 
 // Everything heavy lives here: the Transformers.js import, the WASM runtime
 // and the model itself. The main thread only ever sees plain result objects.
@@ -128,11 +129,12 @@ self.onmessage = async (e: MessageEvent<{ id: number; text: string }>) => {
     postMessage({
       type: "result",
       id,
+      ok: true,
       text: result.text,
       map: result.map,
       redactions: result.redactions,
     } satisfies NerWorkerMsg)
   } catch {
-    postMessage({ type: "result", id, failed: true } satisfies NerWorkerMsg)
+    postMessage({ type: "result", id, ok: false } satisfies NerWorkerMsg)
   }
 }

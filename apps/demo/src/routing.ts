@@ -1,4 +1,4 @@
-import { type MouseEvent, useEffect, useLayoutEffect, useRef, useState } from "react"
+import { type MouseEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { activeLocale, localeFromPath, setActiveLocale, useLocale } from "./i18n"
 import { getViewMeta, getViewPaths, manifestPath, type View, viewPaths, viewUrl } from "./meta"
 import { markdownPathFor } from "./paths"
@@ -6,6 +6,37 @@ import { markdownPathFor } from "./paths"
 // Titles/descriptions live in meta.ts, shared with the generated static HTML
 // shells for the sub-pages (see vite.config.ts).
 export { type View, viewPaths }
+
+export type ScrollPolicy = "none" | "top" | "restore_home"
+
+interface RouteState {
+  readonly view: View
+  readonly homeScrollY: number
+  readonly pendingScroll: ScrollPolicy
+  readonly seq: number
+}
+
+function transitionRoute(
+  current: RouteState,
+  next: View,
+  currentScrollY: number,
+  skipScrollRestoration: boolean,
+): RouteState {
+  const viewChanged = current.view !== next
+  if (!viewChanged) return current
+  const homeScrollY = current.view === "demo" ? currentScrollY : current.homeScrollY
+  const pendingScroll: ScrollPolicy = skipScrollRestoration
+    ? "none"
+    : next === "demo"
+      ? "restore_home"
+      : "top"
+  return {
+    view: next,
+    homeScrollY,
+    pendingScroll,
+    seq: current.seq + 1,
+  }
+}
 
 function setMetaContent(selector: string, content: string) {
   const element = document.querySelector<HTMLMetaElement>(selector)
@@ -72,39 +103,51 @@ export function useRoute(initialView?: View) {
   const locale = useLocale()
   // initialView lets the build-time prerender (entry-server.tsx) pick the
   // route without a window; the browser derives it from the URL.
-  const [view, setView] = useState<View>(
-    () => initialView ?? viewFromPath(window.location.pathname),
-  )
-  const currentViewRef = useRef(view)
-  const homeScrollYRef = useRef(0)
-  const skipScrollRestorationRef = useRef(false)
+  const [route, setRoute] = useState<RouteState>(() => ({
+    view: initialView ?? viewFromPath(window.location.pathname),
+    homeScrollY: 0,
+    pendingScroll: "none",
+    seq: 0,
+  }))
+  const routeRef = useRef(route)
+  const appliedSeqRef = useRef(0)
+
+  const commitRoute = useCallback((next: View, skipScrollRestoration: boolean) => {
+    const updated = transitionRoute(routeRef.current, next, window.scrollY, skipScrollRestoration)
+    if (updated !== routeRef.current) {
+      routeRef.current = updated
+      setRoute(updated)
+    }
+  }, [])
 
   useEffect(() => {
     const onPop = () => {
-      if (currentViewRef.current === "demo") homeScrollYRef.current = window.scrollY
-      skipScrollRestorationRef.current = false
       setActiveLocale(localeFromPath(window.location.pathname))
-      setView(viewFromPath(window.location.pathname))
+      commitRoute(viewFromPath(window.location.pathname), false)
     }
     window.addEventListener("popstate", onPop)
     return () => window.removeEventListener("popstate", onPop)
-  }, [])
+  }, [commitRoute])
 
   // Browser history cannot restore the home position for the new history
-  // entry created by the in-app "back to start" link, so route changes own
-  // scroll restoration. Capture happens before setView replaces the long home
-  // page; otherwise a shorter content page could clamp window.scrollY first.
-  // Only a route change scrolls. The first render is a page load, and the
-  // browser owns that position, including the jump to a #section in the URL
-  // (/tjanster#agenter); StrictMode's repeated effect is not a change either.
+  // entry created by the in-app "back to start" link, so route transitions own
+  // scroll restoration. Only an incremented `seq` scrolls: the initial page
+  // load stays at seq 0 so the browser keeps #section landings and StrictMode's
+  // repeated effect is a no-op.
   useLayoutEffect(() => {
-    const changed = currentViewRef.current !== view
-    currentViewRef.current = view
-    if (changed && !skipScrollRestorationRef.current) {
-      window.scrollTo(0, view === "demo" ? homeScrollYRef.current : 0)
+    if (appliedSeqRef.current === route.seq) return
+    appliedSeqRef.current = route.seq
+    switch (route.pendingScroll) {
+      case "none":
+        return
+      case "top":
+        window.scrollTo(0, 0)
+        return
+      case "restore_home":
+        window.scrollTo(0, route.homeScrollY)
+        return
     }
-    skipScrollRestorationRef.current = false
-  }, [view])
+  }, [route])
 
   useEffect(() => {
     if (!("scrollRestoration" in window.history)) return
@@ -119,22 +162,20 @@ export function useRoute(initialView?: View) {
   // brand: Google indexes the rendered title, so a swap to "maskera" on mount
   // would replace the tagline in search results.
   useEffect(() => {
-    applyViewMeta(view, locale)
-  }, [view, locale])
+    applyViewMeta(route.view, locale)
+  }, [route.view, locale])
 
-  const navigate = (next: View, options?: { skipScrollRestoration?: boolean }) => {
-    const viewChanged = currentViewRef.current !== next
-    if (viewChanged && currentViewRef.current === "demo") {
-      homeScrollYRef.current = window.scrollY
-    }
-    skipScrollRestorationRef.current = viewChanged && options?.skipScrollRestoration === true
-    if (viewFromPath(window.location.pathname) !== next) {
-      window.history.pushState(null, "", getViewPaths(locale)[next])
-    }
-    setView(next)
-  }
+  const navigate = useCallback(
+    (next: View, options?: { skipScrollRestoration?: boolean }) => {
+      if (viewFromPath(window.location.pathname) !== next) {
+        window.history.pushState(null, "", getViewPaths(locale)[next])
+      }
+      commitRoute(next, options?.skipScrollRestoration === true)
+    },
+    [locale, commitRoute],
+  )
 
-  return { view, navigate }
+  return { view: route.view, navigate }
 }
 
 // Wraps an in-app navigation on a real <a href>: plain left-clicks route via

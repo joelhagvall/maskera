@@ -22,6 +22,7 @@ export {
   type MaskeraEngine,
   type MaskMode,
   type ModelLoadEvent,
+  type NerPhase,
   normalizeMixedScriptHomoglyphs,
   type RedactInputOptions,
 } from "./engine"

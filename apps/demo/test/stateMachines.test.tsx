@@ -1,0 +1,207 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
+import { afterEach, describe, expect, it, vi } from "vitest"
+import { App } from "../src/App"
+import { HeroStage } from "../src/components/HeroStage"
+import { Services } from "../src/components/Services"
+import copy from "../src/i18n/sv.json"
+import { AUTO_ADVANCE_MS, reduceAutoAdvance } from "../src/useAutoAdvance"
+import {
+  createInitialNerState,
+  deriveIsAnalyzing,
+  transitionNerMachine,
+} from "../src/useSwedishNer"
+import { createViewRegistry, registerViews, type ViewComponents } from "../src/views"
+
+const stage = copy.header.stage
+
+afterEach(() => {
+  cleanup()
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+  window.history.replaceState(null, "", "/")
+})
+
+describe("NER worker explicit state machine", () => {
+  it("transitions downloading -> initializing -> ready and resets cleanly on WORKER_ERROR", () => {
+    let state = createInitialNerState(true)
+    expect(state.phase).toEqual({ tag: "downloading", progress: 0 })
+
+    state = transitionNerMachine(state, { type: "WORKER_PROGRESS", progress: 55 }).state
+    expect(state.phase).toEqual({ tag: "downloading", progress: 55 })
+
+    state = transitionNerMachine(state, { type: "WORKER_PROGRESS", progress: 100 }).state
+    expect(state.phase).toEqual({ tag: "initializing" })
+
+    const ready = transitionNerMachine(state, {
+      type: "WORKER_READY",
+      prewarm: ["Exempel 1"],
+      currentText: "Anna Lind",
+    })
+    expect(ready.state.phase).toEqual({ tag: "ready" })
+    expect(ready.state.scheduler).toEqual({ tag: "debouncing", text: "Anna Lind" })
+    expect(ready.effects).toEqual([{ type: "schedule_debounce", text: "Anna Lind" }])
+    expect(deriveIsAnalyzing(ready.state)).toBe(true)
+
+    const dispatched = transitionNerMachine(ready.state, {
+      type: "DEBOUNCE_FIRED",
+      text: "Anna Lind",
+    })
+    expect(dispatched.state.scheduler.tag).toBe("running")
+    expect(dispatched.effects).toEqual([{ type: "post_job", id: 1, text: "Anna Lind" }])
+
+    // Error during an in-flight job must reset scheduler to idle and cancel pending timers
+    const errored = transitionNerMachine(dispatched.state, { type: "WORKER_ERROR" })
+    expect(errored.state.phase).toEqual({ tag: "error" })
+    expect(errored.state.scheduler).toEqual({ tag: "idle" })
+    expect(errored.effects).toEqual([{ type: "cancel_debounce" }])
+    expect(deriveIsAnalyzing(errored.state)).toBe(false)
+  })
+
+  it("ignores stale worker results and immediately dispatches a due queued user edit", () => {
+    let state = createInitialNerState(true)
+    state = transitionNerMachine(state, {
+      type: "WORKER_READY",
+      prewarm: [],
+      currentText: "Text A",
+    }).state
+    state = transitionNerMachine(state, { type: "DEBOUNCE_FIRED", text: "Text A" }).state
+    state = transitionNerMachine(state, { type: "TEXT_CHANGED", text: "Text B" }).state
+    state = transitionNerMachine(state, { type: "DEBOUNCE_FIRED", text: "Text B" }).state
+
+    // Wrong job id is ignored
+    const ignored = transitionNerMachine(state, {
+      type: "WORKER_RESULT",
+      msg: { type: "result", id: 999, ok: false },
+    })
+    expect(ignored.state).toBe(state)
+    expect(ignored.effects).toEqual([])
+
+    // Completing job 1 immediately dispatches queued due Text B as job 2
+    const next = transitionNerMachine(state, {
+      type: "WORKER_RESULT",
+      msg: { type: "result", id: 1, ok: false },
+    })
+    expect(next.effects).toEqual([{ type: "post_job", id: 2, text: "Text B" }])
+    expect(next.state.scheduler).toEqual({
+      tag: "running",
+      job: { id: 2, kind: "user", text: "Text B" },
+      queuedUser: null,
+    })
+  })
+})
+
+describe("HeroStage / useAutoAdvance independent hover and focus holds", () => {
+  it("keeps rotation paused while focus remains after mouse leaves, and vice versa", () => {
+    vi.useFakeTimers()
+    vi.stubGlobal("matchMedia", () => ({ matches: false }))
+
+    const { container } = render(<HeroStage />)
+    const figure = container.querySelector(".hero-product") as HTMLElement
+    const firstTab = screen.getByRole("button", { name: stage.tabs.browser })
+    const secondTab = screen.getByRole("button", { name: stage.tabs.agent })
+
+    // Hover + focus active simultaneously
+    fireEvent.mouseEnter(figure)
+    fireEvent.focus(firstTab)
+
+    // Mouse leaves while focus is still inside -> must stay paused
+    fireEvent.mouseLeave(figure)
+    act(() => vi.advanceTimersByTime(AUTO_ADVANCE_MS * 2))
+    expect(firstTab.getAttribute("aria-pressed")).toBe("true")
+
+    // Focus moves to another button inside the same figure -> must stay paused
+    fireEvent.blur(firstTab, { relatedTarget: secondTab })
+    act(() => vi.advanceTimersByTime(AUTO_ADVANCE_MS * 2))
+    expect(firstTab.getAttribute("aria-pressed")).toBe("true")
+
+    // Focus finally leaves the figure -> rotation resumes
+    fireEvent.blur(secondTab, { relatedTarget: document.body })
+    act(() => vi.advanceTimersByTime(AUTO_ADVANCE_MS))
+    expect(secondTab.getAttribute("aria-pressed")).toBe("true")
+  })
+
+  it("reducer blocks ticks while either hold reason is active", () => {
+    let state = reduceAutoAdvance(
+      { mode: "stopped", index: 0, holds: { hover: false, focus: false } },
+      { type: "INIT", autoPlay: true },
+    )
+    state = reduceAutoAdvance(state, { type: "SET_HOLD", reason: "hover", active: true })
+    state = reduceAutoAdvance(state, { type: "SET_HOLD", reason: "focus", active: true })
+    state = reduceAutoAdvance(state, { type: "SET_HOLD", reason: "hover", active: false })
+    expect(reduceAutoAdvance(state, { type: "TICK", count: 3 }).index).toBe(0)
+    state = reduceAutoAdvance(state, { type: "SET_HOLD", reason: "focus", active: false })
+    expect(reduceAutoAdvance(state, { type: "TICK", count: 3 }).index).toBe(1)
+  })
+})
+
+describe("View chunk loader state machine", () => {
+  it("transitions unloaded -> loading -> failed -> loading -> loaded so failures can retry", async () => {
+    let attempts = 0
+    const FakeView = () => null
+    const importers = new Proxy(
+      {},
+      {
+        get: () => async () => {
+          attempts += 1
+          if (attempts === 1) throw new Error("chunk 503")
+          return FakeView
+        },
+      },
+    ) as unknown as Parameters<typeof createViewRegistry>[0]
+
+    const registry = createViewRegistry(importers)
+    expect(registry.getState("about")).toEqual({ status: "unloaded" })
+
+    await expect(registry.load("about")).rejects.toThrow("chunk 503")
+    expect(registry.getState("about").status).toBe("failed")
+    expect(registry.getLoaded("about")).toBeUndefined()
+
+    const loaded = await registry.load("about")
+    expect(loaded).toBe(FakeView)
+    expect(registry.getState("about")).toEqual({ status: "loaded", component: FakeView })
+    expect(attempts).toBe(2)
+  })
+
+  it("prevents a stale slow route chunk from hijacking a newer navigation", async () => {
+    vi.spyOn(window, "scrollTo").mockImplementation(() => {})
+    const viewsMod = await import("../src/views")
+    const AboutStub = () => <main>About stub</main>
+    const PrivacyStub = () => <main>Privacy stub</main>
+    registerViews({ services: Services, about: AboutStub as ViewComponents["about"] })
+    window.history.replaceState(null, "", "/tjanster")
+
+    let resolveSlowPrivacy: ((v: ViewComponents["privacy"]) => void) | null = null
+    const slowPrivacyPromise = new Promise<ViewComponents["privacy"]>((resolve) => {
+      resolveSlowPrivacy = resolve
+    })
+    const loadSpy = vi.spyOn(viewsMod, "loadView").mockImplementation((view) => {
+      if (view === "privacy") return slowPrivacyPromise
+      return Promise.resolve(AboutStub as ViewComponents[typeof view])
+    })
+    const getLoadedSpy = vi.spyOn(viewsMod, "getLoadedView").mockImplementation((view) => {
+      if (view === "services") return Services as ViewComponents[typeof view]
+      if (view === "about") return AboutStub as ViewComponents[typeof view]
+      return undefined
+    })
+
+    try {
+      render(<App />)
+      // Click unloaded slow route first ("Integritetspolicy")
+      fireEvent.click(screen.getByRole("link", { name: copy.navigation.privacyPolicy }))
+      // Before it resolves, click already-loaded route ("Om Maskera")
+      fireEvent.click(screen.getByRole("link", { name: copy.navigation.about }))
+      expect(window.location.pathname).toBe("/om")
+
+      // Now the slow chunk finally resolves: it must NOT hijack the URL back to /integritetspolicy
+      await act(async () => {
+        resolveSlowPrivacy?.(PrivacyStub as ViewComponents["privacy"])
+        await slowPrivacyPromise
+      })
+      expect(window.location.pathname).toBe("/om")
+    } finally {
+      loadSpy.mockRestore()
+      getLoadedSpy.mockRestore()
+    }
+  })
+})
