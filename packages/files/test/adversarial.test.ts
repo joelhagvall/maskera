@@ -2,6 +2,7 @@ import { redact } from "@maskera/core"
 import { zipSync } from "fflate"
 import { describe, expect, it } from "vitest"
 import { extractFileText, redactFile } from "../src/index"
+import { ensurePromiseWithResolvers } from "../src/pdf"
 import { unzipSafely } from "../src/xml"
 
 const enc = new TextEncoder()
@@ -83,5 +84,38 @@ describe("@maskera/files adversarial and fail-closed regressions", () => {
         maxBytes: 128,
       }),
     ).rejects.toThrow(/max 128 bytes/i)
+  })
+
+  it("installs a working Promise.withResolvers polyfill for Node 20 runtimes before pdfjs loads", async () => {
+    const ctor = Promise as PromiseConstructor & {
+      withResolvers?: <T>() => {
+        promise: Promise<T>
+        resolve: (value: T | PromiseLike<T>) => void
+        reject: (reason?: unknown) => void
+      }
+    }
+    const original = ctor.withResolvers
+    try {
+      delete ctor.withResolvers
+      expect(ctor.withResolvers).toBeUndefined()
+      ensurePromiseWithResolvers()
+      const withResolvers = ctor.withResolvers
+      expect(typeof withResolvers).toBe("function")
+      if (!withResolvers) throw new Error("expected Promise.withResolvers polyfill")
+
+      const ok = withResolvers<string>()
+      ok.resolve("pdf-ready")
+      await expect(ok.promise).resolves.toBe("pdf-ready")
+
+      const fail = withResolvers<string>()
+      fail.reject(new Error("boom"))
+      await expect(fail.promise).rejects.toThrow("boom")
+    } finally {
+      if (original) {
+        ctor.withResolvers = original
+      } else {
+        delete ctor.withResolvers
+      }
+    }
   })
 })

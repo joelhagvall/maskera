@@ -88,7 +88,33 @@ export function configurePdfWorker(workerSrc: string): void {
   configuredWorkerSrc = workerSrc
 }
 
+/**
+ * pdfjs-dist v6 calls ES2024 `Promise.withResolvers`, which is missing in
+ * Node 20 and older browser builds. Install a minimal spec-compliant polyfill
+ * once before importing pdf.js so PDF extraction/redaction stays compatible.
+ */
+export function ensurePromiseWithResolvers(): void {
+  const promiseCtor = Promise as PromiseConstructor & {
+    withResolvers?: <T>() => {
+      promise: Promise<T>
+      resolve: (value: T | PromiseLike<T>) => void
+      reject: (reason?: unknown) => void
+    }
+  }
+  if (typeof promiseCtor.withResolvers === "function") return
+  promiseCtor.withResolvers = <T>() => {
+    let resolve!: (value: T | PromiseLike<T>) => void
+    let reject!: (reason?: unknown) => void
+    const promise = new Promise<T>((res, rej) => {
+      resolve = res
+      reject = rej
+    })
+    return { promise, resolve, reject }
+  }
+}
+
 async function loadPdfjs(workerSrcOverride?: string): Promise<PdfjsModule> {
+  ensurePromiseWithResolvers()
   if (!cachedPdfjsPromise) {
     cachedPdfjsPromise = import("pdfjs-dist/legacy/build/pdf.mjs")
   }
