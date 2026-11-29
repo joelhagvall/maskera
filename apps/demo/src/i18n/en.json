@@ -176,6 +176,11 @@
             "a": "ChatGPT, Claude, Gemini, Copilot, Perplexity and Mistral, plus internal AI sites you turn on yourself."
           },
           {
+            "id": "filer",
+            "q": "Can Maskera redact PDF, Word and Excel files?",
+            "a": "Yes, locally on your device in the browser extension, in the demo on maskera.dev and in @maskera/mcp (CLI, MCP server and proxy). In PDF files personal data is burned out of the page image and metadata is stripped; in Word and Excel text, links and sheet names are masked. Scanned image-only PDFs without a text layer need OCR and are blocked instead of sent unmasked."
+          },
+          {
             "id": "webblasare",
             "q": "Which browsers are supported?",
             "a": "Chrome and Edge on desktop, both through the Chrome Web Store. Pro and Team need version 137 or later. Firefox and Safari are coming later."
@@ -1106,7 +1111,7 @@
         "id": "extension",
         "title": "Browser extension",
         "badge": "Free / Pro / Team",
-        "summary": "Mask directly in AI chats such as ChatGPT and Claude.",
+        "summary": "Mask text and attached PDF, Word, Excel and text files directly in AI chats such as ChatGPT and Claude.",
         "cta": "Install"
       },
       {
@@ -1127,9 +1132,9 @@
     "agents": {
       "body": "Maskera sits in front of AI agents such as Claude Code and Codex.",
       "points": [
-        "Proxy: masks everything you type in the chat, in clients that accept a custom API URL.",
-        "MCP server: the agent reads files with the personal data already swapped out.",
-        "Guard: stops a prompt that contains personal data before it is sent."
+        "Proxy: masks everything you type in the chat and attached PDF, Word and Excel documents, in clients that accept a custom API URL.",
+        "MCP server: the agent reads, searches and redacts text, PDF, Word and Excel files locally without seeing raw data.",
+        "Guard and CLI: stops prompts and files with personal data, or writes a redacted copy with maskera-mcp redact."
       ],
       "setupCta": "Get started in the docs",
       "npmCta": "@maskera/mcp on npm"
@@ -1426,13 +1431,18 @@
               ],
               [
                 "maskera_search_files",
-                "Search local UTF-8 files and redact every matching line before returning. Supports searching by placeholders such as [NAMN_1].",
+                "Search local text, PDF, DOCX, and XLSX files and redact every matching line before returning. Supports searching by placeholders such as [NAMN_1].",
                 "No raw personal data reaches the chat."
               ],
               [
                 "maskera_read_file",
-                "Read a local UTF-8 file (max 2 MiB) and return redacted text + session_id.",
+                "Read a local text, PDF, DOCX, or XLSX file and return redacted text + session_id.",
                 "Originals stay in local RAM only."
+              ],
+              [
+                "maskera_redact_file",
+                "Write a redacted copy of a local PDF, DOCX, XLSX, or text file on disk. PDF pages with matches are re-rendered as images and metadata is stripped.",
+                "Hidden in --read-only; blocks scanned PDF pages without a text layer."
               ],
               [
                 "maskera_write_file",
@@ -1518,7 +1528,7 @@
           "title": "Wrap, service, guard, install, and doctor",
           "body": "The wrap command runs everything in one terminal, and service keeps the proxy running in the background (launchd on macOS, systemd on Linux). Use install to configure your client; guard blocks PII in hooks and pipes, and doctor tests the whole chain.",
           "codeLabel": "Terminal",
-          "code": "# Start local proxy + verify + launch agent in one terminal\nnpx -y @maskera/mcp wrap --open -- claude\n\n# Install or check a persistent local background service (127.0.0.1:8787)\nnpx -y @maskera/mcp service install --root . --no-raw-restore\nnpx -y @maskera/mcp service status\n\n# Configure client + guard hook + save zero-PII receipt (maskera-setup-receipt/v1)\nnpx -y @maskera/mcp install claude-code --root . --no-raw-restore \\\n  --apply --with-hook --receipt ./maskera-receipt.json\n\n# Block PII in hooks (exits 2 on match, prints counts only)\necho '{\"prompt\":\"Ring 070-174 06 58\"}' | npx -y @maskera/mcp guard\n\n# Self-test local engine, roots, proxy, and live /mcp\nnpx -y @maskera/mcp doctor --root . --json",
+          "code": "# Start local proxy + verify + launch agent in one terminal\nnpx -y @maskera/mcp wrap --open -- claude\n\n# Install or check a persistent local background service (127.0.0.1:8787)\nnpx -y @maskera/mcp service install --root . --no-raw-restore\nnpx -y @maskera/mcp service status\n\n# Configure client + guard hook + save zero-PII receipt (maskera-setup-receipt/v1)\nnpx -y @maskera/mcp install claude-code --root . --no-raw-restore \\\n  --apply --with-hook --receipt ./maskera-receipt.json\n\n# Redact a PDF, Word, Excel, or text file locally on disk\nnpx -y @maskera/mcp redact journal.pdf -o journal.masked.pdf\nnpx -y @maskera/mcp guard --file journal.pdf\n\n# Block PII in hooks (exits 2 on match, prints counts only)\necho '{\"prompt\":\"Ring 070-174 06 58\"}' | npx -y @maskera/mcp guard\n\n# Self-test local engine, roots, proxy, and live /mcp\nnpx -y @maskera/mcp doctor --root . --json",
           "table": {
             "headers": ["Environment variable", "Default", "Purpose"],
             "rows": [

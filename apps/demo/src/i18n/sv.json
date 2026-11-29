@@ -176,6 +176,11 @@
             "a": "ChatGPT, Claude, Gemini, Copilot, Perplexity och Mistral, plus egna interna AI-sidor som du slår på själv."
           },
           {
+            "id": "filer",
+            "q": "Kan Maskera maskera PDF-, Word- och Excel-filer?",
+            "a": "Ja, lokalt på din enhet i webbläsartillägget, i demon på maskera.dev och i @maskera/mcp (CLI, MCP-server och proxy). I PDF-filer bränns personuppgifterna bort ur bilden och metadata rensas; i Word och Excel maskeras text, länkar och fliknamn. Skannade bild-PDF:er utan textlager kräver OCR och blockeras i stället för att skickas omaskerade."
+          },
+          {
             "id": "webblasare",
             "q": "Vilka webbläsare stöds?",
             "a": "Chrome och Edge på dator, båda via Chrome Web Store. Pro och Team kräver version 137 eller senare. Firefox och Safari kommer senare."
@@ -1106,7 +1111,7 @@
         "id": "extension",
         "title": "Webbläsartillägg",
         "badge": "Gratis / Pro / Team",
-        "summary": "Maskera direkt i AI-chattar som ChatGPT och Claude.",
+        "summary": "Maskera text och bifogade PDF-, Word-, Excel- och textfiler direkt i AI-chattar som ChatGPT och Claude.",
         "cta": "Installera"
       },
       {
@@ -1127,9 +1132,9 @@
     "agents": {
       "body": "Maskera kopplas in framför AI-agenter som Claude Code och Codex.",
       "points": [
-        "Proxy: maskerar allt du skriver i chatten, i klienter där du kan ange egen API-adress.",
-        "MCP-server: agenten läser filer med personuppgifterna redan utbytta.",
-        "Guard: stoppar en prompt med personuppgifter innan den skickas."
+        "Proxy: maskerar allt du skriver i chatten och bifogade PDF-, Word- och Excel-dokument, i klienter där du kan ange egen API-adress.",
+        "MCP-server: agenten läser, söker och maskerar text-, PDF-, Word- och Excel-filer lokalt utan att se rådata.",
+        "Guard och CLI: stoppar prompter och filer med personuppgifter, eller skapar en maskerad kopia med maskera-mcp redact."
       ],
       "setupCta": "Kom igång i dokumentationen",
       "npmCta": "@maskera/mcp på npm"
@@ -1426,13 +1431,18 @@
               ],
               [
                 "maskera_search_files",
-                "Söker i lokala UTF-8-filer och maskerar varje träffrad innan svar. Stöder sökning på platshållare som [NAMN_1].",
+                "Söker i lokala text-, PDF-, DOCX- och XLSX-filer och maskerar varje träffrad innan svar. Stöder sökning på platshållare som [NAMN_1].",
                 "Inga råa personuppgifter når chatten."
               ],
               [
                 "maskera_read_file",
-                "Läser lokal UTF-8-fil (max 2 MiB) och returnerar maskerad text + session_id.",
+                "Läser lokal text-, PDF-, DOCX- eller XLSX-fil och returnerar maskerad text + session_id.",
                 "Original sparas endast i lokalt RAM."
+              ],
+              [
+                "maskera_redact_file",
+                "Skapar en maskerad kopia av en lokal PDF-, DOCX-, XLSX- eller textfil på disk. PDF-sidor med träffar bränns om som bild och metadata rensas.",
+                "Döljs i --read-only; blockerar skannade PDF-sidor utan textlager."
               ],
               [
                 "maskera_write_file",
@@ -1518,7 +1528,7 @@
           "title": "Wrap, service, guard, install och doctor",
           "body": "Kommandot wrap kör allt i en terminal, och service håller proxyn igång i bakgrunden (launchd på macOS, systemd på Linux). Med install konfigurerar du klienten, guard stoppar PII i hooks och pipes, och doctor testar hela kedjan.",
           "codeLabel": "Terminal",
-          "code": "# Starta lokal proxy + verifiera + kör agent i samma terminal\nnpx -y @maskera/mcp wrap --open -- claude\n\n# Installera eller kontrollera lokal bakgrundstjänst (127.0.0.1:8787)\nnpx -y @maskera/mcp service install --root . --no-raw-restore\nnpx -y @maskera/mcp service status\n\n# Konfigurera klient + prompt-hook + spara kvitto (maskera-setup-receipt/v1)\nnpx -y @maskera/mcp install claude-code --root . --no-raw-restore \\\n  --apply --with-hook --receipt ./maskera-receipt.json\n\n# Blockera PII i hooks (exit 2 vid träff, loggar bara antal)\necho '{\"prompt\":\"Ring 070-174 06 58\"}' | npx -y @maskera/mcp guard\n\n# Självtesta lokal motor, rötter, proxy och live /mcp\nnpx -y @maskera/mcp doctor --root . --json",
+          "code": "# Starta lokal proxy + verifiera + kör agent i samma terminal\nnpx -y @maskera/mcp wrap --open -- claude\n\n# Installera eller kontrollera lokal bakgrundstjänst (127.0.0.1:8787)\nnpx -y @maskera/mcp service install --root . --no-raw-restore\nnpx -y @maskera/mcp service status\n\n# Konfigurera klient + prompt-hook + spara kvitto (maskera-setup-receipt/v1)\nnpx -y @maskera/mcp install claude-code --root . --no-raw-restore \\\n  --apply --with-hook --receipt ./maskera-receipt.json\n\n# Maskera en PDF-, Word-, Excel- eller textfil lokalt på disk\nnpx -y @maskera/mcp redact journal.pdf -o journal.masked.pdf\nnpx -y @maskera/mcp guard --file journal.pdf\n\n# Blockera PII i hooks (exit 2 vid träff, loggar bara antal)\necho '{\"prompt\":\"Ring 070-174 06 58\"}' | npx -y @maskera/mcp guard\n\n# Självtesta lokal motor, rötter, proxy och live /mcp\nnpx -y @maskera/mcp doctor --root . --json",
           "table": {
             "headers": ["Miljövariabel", "Standard", "Funktion"],
             "rows": [
