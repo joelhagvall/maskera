@@ -190,20 +190,26 @@ async function getAccessToken() {
   return data.access_token
 }
 
-async function createAndVerifyDraft(accessToken, spec) {
+async function upsertAndVerifyDraft(accessToken, spec) {
   const mime = buildMaskeraMime(spec)
   const raw = Buffer.from(mime, "utf8").toString("base64url")
-  const createResp = await fetch("https://gmail.googleapis.com/gmail/v1/users/me/drafts", {
-    method: "POST",
+  const isUpdate = Boolean(spec.draftId)
+  const url = isUpdate
+    ? `https://gmail.googleapis.com/gmail/v1/users/me/drafts/${encodeURIComponent(spec.draftId)}`
+    : "https://gmail.googleapis.com/gmail/v1/users/me/drafts"
+  const createResp = await fetch(url, {
+    method: isUpdate ? "PUT" : "POST",
     headers: {
       Authorization: `Bearer ${accessToken}`,
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({ message: { raw } }),
+    body: JSON.stringify(isUpdate ? { id: spec.draftId, message: { raw } } : { message: { raw } }),
   })
   const created = await createResp.json()
   if (!createResp.ok || !created.id) {
-    throw new Error(`draft create failed (${createResp.status}): ${JSON.stringify(created)}`)
+    throw new Error(
+      `draft ${isUpdate ? "update" : "create"} failed (${createResp.status}): ${JSON.stringify(created)}`,
+    )
   }
   const getResp = await fetch(
     `https://gmail.googleapis.com/gmail/v1/users/me/drafts/${encodeURIComponent(created.id)}?format=full`,
@@ -217,7 +223,13 @@ async function createAndVerifyDraft(accessToken, spec) {
   if (problems.length > 0) {
     throw new Error(`draft ${created.id} failed readback verification: ${problems.join("; ")}`)
   }
-  return { id: created.id, to: spec.to, subject: spec.subject, verified: true }
+  return {
+    id: created.id,
+    action: isUpdate ? "UPDATED" : "CREATED",
+    to: spec.to,
+    subject: spec.subject,
+    verified: true,
+  }
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
@@ -230,9 +242,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const token = await getAccessToken()
   const results = []
   for (const spec of specs) {
-    const res = await createAndVerifyDraft(token, spec)
+    const res = await upsertAndVerifyDraft(token, spec)
     results.push(res)
-    console.log(`VERIFIED draft ${res.id} -> ${res.to} | ${res.subject}`)
+    console.log(`${res.action} & VERIFIED draft ${res.id} -> ${res.to} | ${res.subject}`)
   }
-  console.log(`Created and verified ${results.length} Maskera Gmail draft(s).`)
+  console.log(`Processed and verified ${results.length} Maskera Gmail draft(s).`)
 }
