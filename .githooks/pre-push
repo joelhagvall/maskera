@@ -6,6 +6,7 @@ node scripts/check-fresh-main.mjs
 node scripts/harness/biome-ratchet.mjs
 node scripts/check-benchmark-sync.mjs
 node scripts/harness/check-product-sync.mjs
+node scripts/harness/check-ecosystem.mjs
 node scripts/qa/check-secrets.mjs
 pnpm run check:tooling
 pnpm run typecheck

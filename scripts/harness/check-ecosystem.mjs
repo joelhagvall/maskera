@@ -61,10 +61,18 @@ export function auditEcosystem(maskeraRoot = ROOT) {
   const bench = JSON.parse(benchRaw)
   const { revision, sha256, bytes } = bench.artifact
 
+  // 0. maskera itself
+  if (!existsSync(join(maskeraRoot, ".githooks", "pre-push"))) {
+    errors.push("maskera: missing .githooks/pre-push")
+  }
+
   // 1. maskera-cloud
   const cloudRoot = join(parent, "maskera-cloud")
   if (existsSync(cloudRoot)) {
     checked.push("maskera-cloud")
+    if (!existsSync(join(cloudRoot, ".githooks", "pre-push"))) {
+      errors.push("maskera-cloud: missing .githooks/pre-push")
+    }
     const vendoredContract = join(cloudRoot, "docs", "maskera-product-contract.json")
     if (readFileSync(vendoredContract, "utf8") !== contractRaw) {
       errors.push("maskera-cloud: docs/maskera-product-contract.json drifted from maskera")
@@ -87,6 +95,9 @@ export function auditEcosystem(maskeraRoot = ROOT) {
   const extRoot = join(parent, "maskera-extension")
   if (existsSync(extRoot)) {
     checked.push("maskera-extension")
+    if (!existsSync(join(extRoot, ".githooks", "pre-push"))) {
+      errors.push("maskera-extension: missing .githooks/pre-push")
+    }
     const vendoredContract = join(extRoot, "docs", "maskera-product-contract.json")
     if (readFileSync(vendoredContract, "utf8") !== contractRaw) {
       errors.push("maskera-extension: docs/maskera-product-contract.json drifted from maskera")
@@ -115,6 +126,9 @@ export function auditEcosystem(maskeraRoot = ROOT) {
   const n8nRoot = join(parent, "n8n-nodes-maskera")
   if (existsSync(n8nRoot)) {
     checked.push("n8n-nodes-maskera")
+    if (!existsSync(join(n8nRoot, ".githooks", "pre-push"))) {
+      errors.push("n8n-nodes-maskera: missing .githooks/pre-push")
+    }
     const n8nPkg = JSON.parse(readFileSync(join(n8nRoot, "package.json"), "utf8"))
     const depCount = Object.keys(n8nPkg.dependencies ?? {}).length
     if (depCount > 0) {
@@ -135,6 +149,9 @@ export function auditEcosystem(maskeraRoot = ROOT) {
   const labsRoot = join(parent, "hagvall-labs")
   if (existsSync(labsRoot)) {
     checked.push("hagvall-labs")
+    if (!existsSync(join(labsRoot, ".githooks", "pre-push"))) {
+      errors.push("hagvall-labs: missing .githooks/pre-push")
+    }
     const seoText = readFileSync(join(labsRoot, "src", "seo.ts"), "utf8")
     const match = seoText.match(/export const maskeraVersion = ['"]([^'"]+)['"]/)
     if (!match || match[1] !== contract.packages.maskera) {
