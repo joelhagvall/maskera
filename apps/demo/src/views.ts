@@ -12,16 +12,27 @@ export interface ViewComponents {
   transparency: FunctionComponent<{ go: (next: View) => void }>
   testdata: FunctionComponent<{ go: (next: View) => void; onTryDemo: () => void }>
   privacy: FunctionComponent<{ go: (next: View) => void }>
-  services: FunctionComponent<{ go: (next: View) => void; onCoverage: () => void }>
+  services: FunctionComponent<{
+    go: (next: View) => void
+    goSection?: (next: View, id: string) => void
+    onCoverage: () => void
+  }>
   accuracy: FunctionComponent<{
     go: (next: View) => void
     onTryContext?: () => void
     onTryDemo?: () => void
   }>
-  security: FunctionComponent<{ go: (next: View) => void }>
+  security: FunctionComponent<{
+    go: (next: View) => void
+    goSection?: (next: View, id: string) => void
+  }>
   about: FunctionComponent<{ go: (next: View) => void }>
   faq: FunctionComponent<{ go: (next: View) => void }>
-  industries: FunctionComponent<{ go: (next: View) => void; onTryScenario: (id: string) => void }>
+  industries: FunctionComponent<{
+    go: (next: View) => void
+    goSection?: (next: View, id: string) => void
+    onTryScenario: (id: string) => void
+  }>
 }
 
 export type ViewLoadState<K extends View = View> =

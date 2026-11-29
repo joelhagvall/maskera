@@ -68,6 +68,13 @@ export function collectSiteClaims({ scenes, i18n }) {
         masked: ex.masked,
       })
     })
+    copy.industries.sections.forEach((sec) => {
+      claims.push({
+        where: `${locale} industries.sections[${sec.id}]`,
+        input: sec.exampleInput,
+        masked: sec.exampleMasked,
+      })
+    })
     for (const example of redactingCodeExamples(copy, "", [])) {
       claims.push({ where: `${locale} ${example.path}`, ...codeExampleClaim(example.code) })
     }

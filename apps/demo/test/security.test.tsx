@@ -10,6 +10,8 @@ describe("Security", () => {
 
     expect(screen.getByRole("heading", { name: copy.security.title })).toBeTruthy()
     expect(screen.getByRole("banner")).toBeTruthy()
+    expect(screen.getByRole("heading", { name: copy.security.dpoTitle })).toBeTruthy()
+    expect(screen.getByRole("button", { name: copy.security.dpoPrintCta })).toBeTruthy()
     expect(screen.getByRole("heading", { name: copy.security.restoreTitle })).toBeTruthy()
     expect(screen.getByRole("heading", { name: copy.security.scopeTitle })).toBeTruthy()
     expect(

@@ -154,12 +154,14 @@ export function App({ initialView }: { initialView?: View }) {
       {TransparencyView && <TransparencyView go={go} />}
       {TestDataView && <TestDataView go={go} onTryDemo={goDemo} />}
       {PrivacyView && <PrivacyView go={go} />}
-      {ServicesView && <ServicesView go={go} onCoverage={goCoverage} />}
+      {ServicesView && <ServicesView go={go} goSection={goSection} onCoverage={goCoverage} />}
       {AccuracyView && <AccuracyView go={go} onTryDemo={goDemo} onTryContext={goContextDemo} />}
-      {SecurityView && <SecurityView go={go} />}
+      {SecurityView && <SecurityView go={go} goSection={goSection} />}
       {AboutView && <AboutView go={go} />}
       {FaqView && <FaqView go={go} />}
-      {IndustriesView && <IndustriesView go={go} onTryScenario={goScenario} />}
+      {IndustriesView && (
+        <IndustriesView go={go} goSection={goSection} onTryScenario={goScenario} />
+      )}
       <Footer go={go} />
     </div>
   )

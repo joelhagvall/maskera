@@ -41,7 +41,16 @@ function PlanCell({ value }: { value: string }) {
  * ids are the old tab hashes (#tillagg, #agenter, #kod, #jamfor), so earlier
  * links still land on the right track.
  */
-export function Services({ go, onCoverage }: { go: (view: View) => void; onCoverage: () => void }) {
+export function Services({
+  go,
+  goSection,
+  onCoverage,
+}: {
+  go: (view: View) => void
+  goSection?: (view: View, id: string) => void
+  onCoverage: () => void
+}) {
+  const jump = (view: View, id: string) => (goSection ? goSection(view, id) : go(view))
   const services = copy.services
   const compare = services.compare
   const track = (id: string) => {
@@ -212,6 +221,13 @@ export function Services({ go, onCoverage }: { go: (view: View) => void; onCover
                   </div>
                   <p className="ext-trial-links">
                     <a href={contactMailto(compare.teamMailSubject)}>{compare.teamInvoiceCta}</a>
+                    <span aria-hidden="true"> · </span>
+                    <a
+                      href={`${viewPaths.security}#dpo`}
+                      onClick={navClick(() => jump("security", "dpo"))}
+                    >
+                      {compare.teamDpoCta}
+                    </a>
                   </p>
                 </div>
               </div>

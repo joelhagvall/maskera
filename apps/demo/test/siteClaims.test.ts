@@ -17,6 +17,9 @@ describe("site claims", () => {
       expect(
         where.filter((w: string) => w.startsWith(`${locale} accuracy.contextExamples`)),
       ).toHaveLength(i18n.copies[locale as "sv" | "en"].accuracy.contextExamples.length)
+      expect(
+        where.filter((w: string) => w.startsWith(`${locale} industries.sections`)),
+      ).toHaveLength(i18n.copies[locale as "sv" | "en"].industries.sections.length)
     }
     for (const claim of claims) expect(claim.masked, claim.where).toMatch(/\[[A-ZÅÄÖ_]+_\d+\]/)
   })

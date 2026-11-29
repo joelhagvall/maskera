@@ -242,39 +242,51 @@
         "scenario": "hr",
         "title": "HR and recruiting",
         "body": "CVs, salary data and references can be reviewed by AI without the candidate's name, personal identity number or contact details.",
-        "masked": "Names, personal identity numbers, email and phone"
+        "masked": "Names, personal identity numbers, email and phone",
+        "exampleInput": "Lönekartläggning enligt diskrimineringslagen (84 anställda): Sara Lindgren (991201-2391, sara.lindgren@example.com, tel 070-174 06 05), projektledare, 51 800 kr/mån (median för lika arbete 47 000 kr). Chef: Per Holmberg, 08-465 004 12. Flagga osakliga skillnader över 3 % och skriv förhandlingsunderlag.",
+        "exampleMasked": "Lönekartläggning enligt diskrimineringslagen (84 anställda): [NAMN_1] ([PERSONNUMMER_1], [EPOST_1], tel [TELEFON_1]), projektledare, 51 800 kr/mån (median för lika arbete 47 000 kr). Chef: [NAMN_2], [TELEFON_2]. Flagga osakliga skillnader över 3 % och skriv förhandlingsunderlag."
       },
       {
         "id": "vard",
         "scenario": "vard",
         "title": "Healthcare",
         "body": "Journal notes and referrals. With the clinical profile in the npm package and the MCP server, diagnoses, doses and measurements stay while the patient is masked.",
-        "masked": "Names, personal identity numbers, addresses and relatives"
+        "masked": "Names, personal identity numbers, addresses and relatives",
+        "exampleInput": "Tre läkare hittar ingen orsak till tröttheten och fallen hos Anna Karlsson (850601-2387, Påhittsgatan 12B, Stockholm). 4 års provsvar: metformin sedan 2022, B12 290 → 220 → 165 → 145 (gräns 140). Vad missar vi? Anhörig: Lars Eriksson (070-174 06 71), anna.karlsson@example.com.",
+        "exampleMasked": "Tre läkare hittar ingen orsak till tröttheten och fallen hos [NAMN_1] ([PERSONNUMMER_1], [ADRESS_1], [PLATS_1]). 4 års provsvar: metformin sedan 2022, B12 290 → 220 → 165 → 145 (gräns 140). Vad missar vi? Anhörig: [NAMN_2] ([TELEFON_1]), [EPOST_1]."
       },
       {
         "id": "juridik",
         "scenario": "juridik",
         "title": "Legal",
         "body": "Client matters, counterparties and payment details are summarised without sending the client or account to the AI.",
-        "masked": "Names, organisation numbers and bankgiro"
+        "masked": "Names, organisation numbers and bankgiro",
+        "exampleInput": "Granska uppsägningen av Johan Andersson (781101-2397) hos Kommun A, org.nr 202100-4748. Anställning 9 år, muntlig varning i mars, uppsagd i november utan omplaceringsutredning. Vilka brott mot LAS riskerar skadestånd? Ombud: advokat Leila Ahmadi, utbetalning bankgiro 991-2346.",
+        "exampleMasked": "Granska uppsägningen av [NAMN_1] ([PERSONNUMMER_1]) hos [ORGANISATION_1], org.nr [ORGANISATIONSNUMMER_1]. Anställning 9 år, muntlig varning i mars, uppsagd i november utan omplaceringsutredning. Vilka brott mot LAS riskerar skadestånd? Ombud: advokat [NAMN_2], utbetalning bankgiro [BANKGIRO_1]."
       },
       {
         "id": "kommun",
         "scenario": "kommun",
         "title": "Public sector",
         "body": "Applications and case handling. Your own formats, such as case numbers, can be added as custom rules.",
-        "masked": "Names, personal identity numbers, addresses and email"
+        "masked": "Names, personal identity numbers, addresses and email",
+        "exampleInput": "Jonas Wikström (20020301 2398, Påhittsvägen 21 i Stockholm, jonas.wikstrom@example.com) fick avslag på bostadsanpassning enligt 8 §. Sambo Elin Bergman intygar fallrisk i trappan. Jämför mot kammarrättsdomar sedan 2020, hitta eventuella brister i avslaget och skriv förslag till omprövning.",
+        "exampleMasked": "[NAMN_1] ([PERSONNUMMER_1], [ADRESS_1] i [PLATS_1], [EPOST_1]) fick avslag på bostadsanpassning enligt 8 §. Sambo [NAMN_2] intygar fallrisk i trappan. Jämför mot kammarrättsdomar sedan 2020, hitta eventuella brister i avslaget och skriv förslag till omprövning."
       },
       {
         "id": "kundsupport",
-        "scenario": "klagomal",
+        "scenario": "support",
         "title": "Customer support",
-        "body": "Tickets and complaints are masked even when the customer writes in capitals.",
-        "masked": "Names, personal identity numbers, card numbers and phone"
+        "body": "Tickets and billing complaints are summarised without customer contact or payment details, while amounts and deadlines stay.",
+        "masked": "Names, phone, card numbers and IBAN",
+        "exampleInput": "Kund Amir Haddad (070-174 06 58): Dubbeldragning 4 900 kr, kortnummer 4242 4242 4242 4242, återbetalningskonto IBAN SE42 8000 0890 1191 4616 8423. Säger upp företagsavtalet i dag om det inte löses före kl 15. Bedöm uppsägningsrisken, prioritera ärendet och skriv svarsutkast.",
+        "exampleMasked": "Kund [NAMN_1] ([TELEFON_1]): Dubbeldragning 4 900 kr, kortnummer [KORTNUMMER_1], återbetalningskonto IBAN [IBAN_1]. Säger upp företagsavtalet i dag om det inte löses före kl 15. Bedöm uppsägningsrisken, prioritera ärendet och skriv svarsutkast."
       }
     ],
     "maskedLabel": "Masked:",
-    "tryCta": "Try the example"
+    "tryCta": "Try the example",
+    "dpoCta": "Brief for IT and DPO",
+    "teamCta": "See the Team plan"
   },
   "restoreDemo": {
     "stepTitle": "The reply, back with you",
@@ -728,6 +740,10 @@
         "label": "Data flow and network"
       },
       {
+        "href": "#dpo",
+        "label": "Brief for IT and DPO"
+      },
+      {
         "href": "#artefakter",
         "label": "Verified model files"
       },
@@ -757,6 +773,41 @@
       "Your text and restoration key are never sent to Maskera. The rule layer has no network dependencies and the AI model runs locally in the browser or your own Node process.",
       "On first use, the npm package downloads the AI model (43 MB) once as a regular static file and caches it locally. You can also host the model files on your own server with no external requests."
     ],
+    "dpoTitle": "Brief for IT and data protection officers",
+    "dpoIntro": "Summary of the six common questions during an internal review of Maskera Team. Print the page or save as PDF for your own ticket.",
+    "dpoTable": {
+      "caption": "Security and GDPR summary for IT and data protection officers",
+      "question": "Question",
+      "answer": "Answer"
+    },
+    "dpoRows": [
+      {
+        "question": "Does text or personal data leave the device?",
+        "answer": "No. All masking and restoration run locally in the browser or your own process. Maskera never receives source text, files or restoration keys."
+      },
+      {
+        "question": "Is a DPA required for masked text?",
+        "answer": "No for masking itself, because no text passes through Maskera's servers. On a Team licence, only the admin account, billing details and any shared protected word list are stored in the customer portal."
+      },
+      {
+        "question": "How is the AI model verified?",
+        "answer": "Source code and model weights are open source (MIT). Every release is pinned to an exact Hugging Face revision and checked with SHA-256 before loading."
+      },
+      {
+        "question": "How is the extension deployed centrally?",
+        "answer": "With the Team plan, the browser extension, offline licence and shared protected word list are deployed centrally through Intune, Jamf or Google Workspace."
+      },
+      {
+        "question": "Licence model and pricing",
+        "answer": "Team costs SEK 249/user/month excl. VAT (minimum 5 users). Pay by card or annual invoice through Hägvall Labs AB (org. no. 559598-0110)."
+      },
+      {
+        "question": "Contact and verification",
+        "answer": "Send questions and invoice requests to hej@maskera.dev. Audit results and independent benchmarks are published openly in this repository."
+      }
+    ],
+    "dpoPrintCta": "Print / save as PDF",
+    "dpoTeamCta": "See the Team plan",
     "artifactsTitle": "Verified model files",
     "artifacts": [
       "Every npm release is pinned to an exact model version on Hugging Face, so weights cannot change quietly without a new package release.",
@@ -1154,7 +1205,8 @@
       "teamDetails": "Minimum 5 users. Pay by card or annual invoice.",
       "teamCta": "Start Team",
       "teamMailSubject": "Maskera Team",
-      "teamInvoiceCta": "Request an annual invoice"
+      "teamInvoiceCta": "Request an annual invoice",
+      "teamDpoCta": "Brief for IT and DPO"
     }
   },
   "extensionInstall": {

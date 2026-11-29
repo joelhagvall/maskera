@@ -35,10 +35,14 @@ describe("Industries page", () => {
     const scenarioIds = copy.scenarios.map((scenario) => scenario.id)
     for (const section of copy.industries.sections) {
       expect(scenarioIds).toContain(section.scenario)
+      expect(section.exampleMasked).toMatch(/\[[A-ZÅÄÖ_]+_\d+\]/)
       fireEvent.click(
         screen.getByRole("link", { name: `${copy.industries.tryCta}: ${section.title} →` }),
       )
       expect(onTryScenario).toHaveBeenLastCalledWith(section.scenario)
     }
+    expect(screen.getByRole("link", { name: copy.industries.dpoCta }).getAttribute("href")).toBe(
+      "/sakerhet#dpo",
+    )
   })
 })

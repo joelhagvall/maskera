@@ -14,6 +14,7 @@ import {
 import { portalUrl } from "../portal"
 import { navClick, type View, viewPaths } from "../routing"
 import { Code } from "./CodeSnippet"
+import { SERVICES_SECTIONS } from "./ExtensionInstall"
 import { PageToc } from "./PageToc"
 import { TopBar } from "./TopBar"
 
@@ -23,7 +24,15 @@ const PRODUCTION_URL = GITHUB + "/blob/main/docs/PRODUCTION.md"
 const AUDIT_URL = GITHUB + "/blob/main/packages/mcp/AUDIT.md"
 const AUDIT_JSON_URL = GITHUB + "/blob/main/packages/mcp/audit-results.json"
 
-export function Security({ go }: { go: (view: View) => void }) {
+export function Security({
+  go,
+  goSection,
+}: {
+  go: (view: View) => void
+  goSection?: (view: View, id: string) => void
+}) {
+  const jump = (view: View, id: string) => (goSection ? goSection(view, id) : go(view))
+
   return (
     <>
       <header>
@@ -40,6 +49,47 @@ export function Security({ go }: { go: (view: View) => void }) {
           <TextSection id="dataflode" title={copy.security.dataFlowTitle}>
             {copy.security.dataFlow}
           </TextSection>
+
+          <section id="dpo" aria-labelledby="dpo-heading" className="dpo-section">
+            <h2 id="dpo-heading">{copy.security.dpoTitle}</h2>
+            <p className="prose-body">{copy.security.dpoIntro}</p>
+            <div className="dpo-table-wrap">
+              <table className="data-table">
+                <caption className="sr-only">{copy.security.dpoTable.caption}</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">{copy.security.dpoTable.question}</th>
+                    <th scope="col">{copy.security.dpoTable.answer}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {copy.security.dpoRows.map((row) => (
+                    <tr key={row.question}>
+                      <th scope="row">{row.question}</th>
+                      <td>{linkify(row.answer, { go })}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="security-actions dpo-actions">
+              <button
+                type="button"
+                className="dpo-print-btn"
+                onClick={() => {
+                  window.print()
+                }}
+              >
+                {copy.security.dpoPrintCta}
+              </button>
+              <a
+                href={`${viewPaths.services}#${SERVICES_SECTIONS.compare}`}
+                onClick={navClick(() => jump("services", SERVICES_SECTIONS.compare))}
+              >
+                {copy.security.dpoTeamCta}
+              </a>
+            </div>
+          </section>
 
           <TextSection id="artefakter" title={copy.security.artifactsTitle}>
             {copy.security.artifacts}

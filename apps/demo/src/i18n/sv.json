@@ -242,39 +242,51 @@
         "scenario": "hr",
         "title": "HR och rekrytering",
         "body": "CV, löneunderlag och referenser kan granskas av AI utan kandidatens namn, personnummer och kontaktuppgifter.",
-        "masked": "Namn, personnummer, e-post och telefon"
+        "masked": "Namn, personnummer, e-post och telefon",
+        "exampleInput": "Lönekartläggning enligt diskrimineringslagen (84 anställda): Sara Lindgren (991201-2391, sara.lindgren@example.com, tel 070-174 06 05), projektledare, 51 800 kr/mån (median för lika arbete 47 000 kr). Chef: Per Holmberg, 08-465 004 12. Flagga osakliga skillnader över 3 % och skriv förhandlingsunderlag.",
+        "exampleMasked": "Lönekartläggning enligt diskrimineringslagen (84 anställda): [NAMN_1] ([PERSONNUMMER_1], [EPOST_1], tel [TELEFON_1]), projektledare, 51 800 kr/mån (median för lika arbete 47 000 kr). Chef: [NAMN_2], [TELEFON_2]. Flagga osakliga skillnader över 3 % och skriv förhandlingsunderlag."
       },
       {
         "id": "vard",
         "scenario": "vard",
         "title": "Vård och omsorg",
         "body": "Journalanteckningar och remisser. Med vårdprofilen i npm-paketet och MCP-servern står diagnoser, doser och mätvärden kvar medan patienten maskeras.",
-        "masked": "Namn, personnummer, adresser och anhöriga"
+        "masked": "Namn, personnummer, adresser och anhöriga",
+        "exampleInput": "Tre läkare hittar ingen orsak till tröttheten och fallen hos Anna Karlsson (850601-2387, Påhittsgatan 12B, Stockholm). 4 års provsvar: metformin sedan 2022, B12 290 → 220 → 165 → 145 (gräns 140). Vad missar vi? Anhörig: Lars Eriksson (070-174 06 71), anna.karlsson@example.com.",
+        "exampleMasked": "Tre läkare hittar ingen orsak till tröttheten och fallen hos [NAMN_1] ([PERSONNUMMER_1], [ADRESS_1], [PLATS_1]). 4 års provsvar: metformin sedan 2022, B12 290 → 220 → 165 → 145 (gräns 140). Vad missar vi? Anhörig: [NAMN_2] ([TELEFON_1]), [EPOST_1]."
       },
       {
         "id": "juridik",
         "scenario": "juridik",
         "title": "Juridik",
         "body": "Klientärenden, motparter och betalningsuppgifter sammanfattas utan att klient eller konto följer med till AI:n.",
-        "masked": "Namn, organisationsnummer och bankgiro"
+        "masked": "Namn, organisationsnummer och bankgiro",
+        "exampleInput": "Granska uppsägningen av Johan Andersson (781101-2397) hos Kommun A, org.nr 202100-4748. Anställning 9 år, muntlig varning i mars, uppsagd i november utan omplaceringsutredning. Vilka brott mot LAS riskerar skadestånd? Ombud: advokat Leila Ahmadi, utbetalning bankgiro 991-2346.",
+        "exampleMasked": "Granska uppsägningen av [NAMN_1] ([PERSONNUMMER_1]) hos [ORGANISATION_1], org.nr [ORGANISATIONSNUMMER_1]. Anställning 9 år, muntlig varning i mars, uppsagd i november utan omplaceringsutredning. Vilka brott mot LAS riskerar skadestånd? Ombud: advokat [NAMN_2], utbetalning bankgiro [BANKGIRO_1]."
       },
       {
         "id": "kommun",
         "scenario": "kommun",
         "title": "Kommun och myndighet",
         "body": "Ansökningar och handläggning. Egna format, som diarienummer, kan läggas till som egna regler.",
-        "masked": "Namn, personnummer, adresser och e-post"
+        "masked": "Namn, personnummer, adresser och e-post",
+        "exampleInput": "Jonas Wikström (20020301 2398, Påhittsvägen 21 i Stockholm, jonas.wikstrom@example.com) fick avslag på bostadsanpassning enligt 8 §. Sambo Elin Bergman intygar fallrisk i trappan. Jämför mot kammarrättsdomar sedan 2020, hitta eventuella brister i avslaget och skriv förslag till omprövning.",
+        "exampleMasked": "[NAMN_1] ([PERSONNUMMER_1], [ADRESS_1] i [PLATS_1], [EPOST_1]) fick avslag på bostadsanpassning enligt 8 §. Sambo [NAMN_2] intygar fallrisk i trappan. Jämför mot kammarrättsdomar sedan 2020, hitta eventuella brister i avslaget och skriv förslag till omprövning."
       },
       {
         "id": "kundsupport",
-        "scenario": "klagomal",
+        "scenario": "support",
         "title": "Kundsupport",
-        "body": "Ärenden och klagomål maskeras även när kunden skriver med versaler.",
-        "masked": "Namn, personnummer, kortnummer och telefon"
+        "body": "Ärenden och klagomål sammanfattas utan kundens kontakt- eller betalningsuppgifter, medan belopp och tidslinje står kvar.",
+        "masked": "Namn, telefon, kortnummer och IBAN",
+        "exampleInput": "Kund Amir Haddad (070-174 06 58): Dubbeldragning 4 900 kr, kortnummer 4242 4242 4242 4242, återbetalningskonto IBAN SE42 8000 0890 1191 4616 8423. Säger upp företagsavtalet i dag om det inte löses före kl 15. Bedöm uppsägningsrisken, prioritera ärendet och skriv svarsutkast.",
+        "exampleMasked": "Kund [NAMN_1] ([TELEFON_1]): Dubbeldragning 4 900 kr, kortnummer [KORTNUMMER_1], återbetalningskonto IBAN [IBAN_1]. Säger upp företagsavtalet i dag om det inte löses före kl 15. Bedöm uppsägningsrisken, prioritera ärendet och skriv svarsutkast."
       }
     ],
     "maskedLabel": "Maskeras:",
-    "tryCta": "Testa exemplet"
+    "tryCta": "Testa exemplet",
+    "dpoCta": "Underlag för IT och dataskyddsombud",
+    "teamCta": "Se Team-planen"
   },
   "restoreDemo": {
     "stepTitle": "Svaret tillbaka hos dig",
@@ -728,6 +740,10 @@
         "label": "Dataflöde och nätverk"
       },
       {
+        "href": "#dpo",
+        "label": "Underlag för IT och DPO"
+      },
+      {
         "href": "#artefakter",
         "label": "Verifierade modellfiler"
       },
@@ -757,6 +773,41 @@
       "Texten och nyckeln med originaluppgifterna skickas aldrig till Maskera. Regellagret har inga nätverksberoenden och AI-modellen körs lokalt i webbläsaren eller i din egen Node-process.",
       "Första gången npm-paketet körs hämtas AI-modellen (43 MB) en gång som en vanlig statisk fil och sparas lokalt. Du kan även lägga modellfilerna på egen server helt utan externa anrop."
     ],
+    "dpoTitle": "Underlag för IT och dataskyddsombud",
+    "dpoIntro": "Sammanfattning av de sex vanligaste frågorna vid intern granskning av Maskera Team. Skriv ut sidan eller spara som PDF för eget ärende.",
+    "dpoTable": {
+      "caption": "Säkerhets- och GDPR-underlag för IT och dataskyddsombud",
+      "question": "Fråga",
+      "answer": "Svar"
+    },
+    "dpoRows": [
+      {
+        "question": "Lämnar text eller personuppgifter enheten?",
+        "answer": "Nej. All maskering och återställning körs lokalt i webbläsaren eller i din egen process. Maskera tar aldrig emot originaltext, filer eller återställningsnycklar."
+      },
+      {
+        "question": "Behövs biträdesavtal (PUB) för det som maskeras?",
+        "answer": "Nej för själva maskeringen, eftersom ingen text passerar Maskeras servrar. Vid Team-licens behandlas enbart administratörskonto, faktureringsuppgifter och eventuell delad skyddad ordlista i kundportalen."
+      },
+      {
+        "question": "Hur verifieras AI-modellen?",
+        "answer": "Källkod och modellvikter är öppna (MIT). Varje version är låst till en exakt revision på Hugging Face och SHA-256-kontrollerad före körning."
+      },
+      {
+        "question": "Hur rullas tillägget ut i organisationen?",
+        "answer": "Med Team-planen rullas webbläsartillägget, offline-licens och delad skyddad ordlista ut centralt via Intune, Jamf eller Google Workspace."
+      },
+      {
+        "question": "Licensmodell och pris",
+        "answer": "Team kostar 249 kr/användare/mån exkl. moms (minst 5 användare). Betalning via kort eller årsfaktura genom Hägvall Labs AB (org.nr 559598-0110)."
+      },
+      {
+        "question": "Kontakt och verifiering",
+        "answer": "Frågor och fakturaförfrågningar skickas till hej@maskera.dev. Granskningsresultat och oberoende tester publiceras öppet i detta arkiv."
+      }
+    ],
+    "dpoPrintCta": "Skriv ut / spara som PDF",
+    "dpoTeamCta": "Se Team-planen",
     "artifactsTitle": "Verifierade modellfiler",
     "artifacts": [
       "Varje npm-version är låst till en exakt modellversion på Hugging Face. Modellen kan alltså inte bytas ut i smyg utan en ny paketversion.",
@@ -1154,7 +1205,8 @@
       "teamDetails": "Minst 5 användare. Betala med kort eller årsfaktura.",
       "teamCta": "Starta Team",
       "teamMailSubject": "Maskera Team",
-      "teamInvoiceCta": "Be om årsfaktura"
+      "teamInvoiceCta": "Be om årsfaktura",
+      "teamDpoCta": "Underlag för IT och DPO"
     }
   },
   "extensionInstall": {
