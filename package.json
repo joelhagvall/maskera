@@ -62,7 +62,8 @@
     "changeset": "changeset",
     "release": "node scripts/harness/release.mjs",
     "check:claims": "pnpm --filter @maskera/demo check:claims",
-    "distribution:drafts": "node scripts/generate-distribution-drafts.mjs"
+    "distribution:drafts": "node scripts/generate-distribution-drafts.mjs",
+    "distribution:carousel": "pnpm --filter @maskera/demo render:carousel"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.5.14",
