@@ -15,6 +15,8 @@
     "test:mcp:pack": "pnpm --filter @maskera/mcp test:pack",
     "test:mcp:all": "pnpm --filter @maskera/mcp build && pnpm --filter @maskera/mcp test && pnpm test:mcp:e2e && pnpm test:mcp:pack",
     "bench:mcp": "pnpm --filter @maskera/mcp bench",
+    "bench:browser": "pnpm --filter @maskera/demo bench:browser",
+    "bench:perf": "node scripts/bench-perf.mjs",
     "audit:quick": "pnpm --filter @maskera/mcp audit:quick",
     "audit:privacy": "pnpm --filter @maskera/mcp audit:privacy",
     "audit:security": "pnpm --filter @maskera/mcp audit:security",
