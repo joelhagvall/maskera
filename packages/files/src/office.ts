@@ -82,6 +82,177 @@ function scrubXlsxCommentAuthors(xml: string): { xml: string; stripped: string[]
   return { xml: next, stripped }
 }
 
+/**
+ * Redacts PII inside external hyperlink targets in OOXML `.rels` files
+ * (e.g. `Target="mailto:anna.testsson@example.com"` created automatically by
+ * Word and Excel whenever an email address or URL is typed).
+ */
+async function redactRelsTargets(
+  archive: Record<string, Uint8Array>,
+  redactFn: TextRedactor,
+): Promise<{ cleared: string[]; originalValues: string[] }> {
+  const cleared: string[] = []
+  const originalValues: string[] = []
+
+  for (const [entryName, raw] of Object.entries(archive)) {
+    if (!entryName.toLowerCase().endsWith(".rels")) continue
+    const xml = decodeUtf8(raw)
+    const relRe = /<Relationship\b[^>]*>/g
+    const patches: Array<{ start: number; end: number; replacement: string }> = []
+
+    let relMatch: RegExpExecArray | null = relRe.exec(xml)
+    while (relMatch !== null) {
+      const tag = relMatch[0]
+      const targetMatch = /\bTarget="([^"]*)"/.exec(tag)
+      if (targetMatch?.[1]) {
+        const rawTarget = unescapeXml(targetMatch[1])
+        const isExternal =
+          /\bTargetMode="External"/i.test(tag) || /^(?:mailto:|tel:|https?:)/i.test(rawTarget)
+        if (isExternal) {
+          const res = await redactFn(rawTarget)
+          if (res.redactions.length > 0) {
+            for (const r of res.redactions) originalValues.push(r.value)
+            const nextTag = tag.replace(/\bTarget="([^"]*)"/, `Target="${escapeXml(res.text)}"`)
+            patches.push({
+              start: relMatch.index,
+              end: relMatch.index + tag.length,
+              replacement: nextTag,
+            })
+          }
+        }
+      }
+      relMatch = relRe.exec(xml)
+    }
+
+    if (patches.length > 0) {
+      let nextXml = xml
+      for (let i = patches.length - 1; i >= 0; i--) {
+        const p = patches[i]
+        if (!p) continue
+        nextXml = nextXml.slice(0, p.start) + p.replacement + nextXml.slice(p.end)
+      }
+      archive[entryName] = encodeUtf8(nextXml)
+      cleared.push(`${entryName}:Target`)
+    }
+  }
+
+  return { cleared, originalValues }
+}
+
+/**
+ * Redacts PII inside Word field instruction nodes (`<w:instrText>`), where
+ * Word stores `HYPERLINK "mailto:..."` and similar field arguments.
+ */
+async function redactDocxInstrText(
+  xml: string,
+  redactFn: TextRedactor,
+): Promise<{ xml: string; originalValues: string[] }> {
+  const originalValues: string[] = []
+  const instrRe = /(<w:instrText(?:\s[^>]*)?>)([\s\S]*?)(<\/w:instrText>)/g
+  const patches: Array<{ start: number; end: number; replacement: string }> = []
+
+  let m: RegExpExecArray | null = instrRe.exec(xml)
+  while (m !== null) {
+    const open = m[1] ?? ""
+    const rawInner = m[2] ?? ""
+    const close = m[3] ?? ""
+    const text = unescapeXml(rawInner)
+    if (text.trim().length > 0) {
+      const res = await redactFn(text)
+      if (res.redactions.length > 0) {
+        for (const r of res.redactions) originalValues.push(r.value)
+        patches.push({
+          start: m.index,
+          end: m.index + m[0].length,
+          replacement: `${open}${escapeXml(res.text)}${close}`,
+        })
+      }
+    }
+    m = instrRe.exec(xml)
+  }
+
+  if (patches.length === 0) return { xml, originalValues }
+  let out = xml
+  for (let i = patches.length - 1; i >= 0; i--) {
+    const p = patches[i]
+    if (!p) continue
+    out = out.slice(0, p.start) + p.replacement + out.slice(p.end)
+  }
+  return { xml: out, originalValues }
+}
+
+/**
+ * Sanitizes a redacted Excel worksheet tab name to satisfy Excel's rules
+ * (max 31 chars, none of `\ / ? * [ ] :`, unique within the workbook).
+ */
+function sanitizeExcelSheetName(raw: string, usedNames: Set<string>): string {
+  let cleaned = raw
+    .replace(/[\\/?*[\]:]/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+  if (!cleaned) cleaned = "Sheet"
+  if (cleaned.length > 31) cleaned = cleaned.slice(0, 31).trim()
+  let candidate = cleaned
+  let suffix = 2
+  while (usedNames.has(candidate.toLowerCase())) {
+    const tag = `_${suffix}`
+    candidate = `${cleaned.slice(0, Math.max(1, 31 - tag.length))}${tag}`
+    suffix += 1
+  }
+  usedNames.add(candidate.toLowerCase())
+  return candidate
+}
+
+/**
+ * Redacts PII inside `<sheet name="..."/>` entries in `xl/workbook.xml`.
+ */
+async function redactXlsxWorkbookSheetNames(
+  archive: Record<string, Uint8Array>,
+  redactFn: TextRedactor,
+): Promise<{ cleared: string[]; originalValues: string[] }> {
+  const wbKey = Object.keys(archive).find((k) => k.toLowerCase() === "xl/workbook.xml")
+  if (!wbKey || !archive[wbKey]) return { cleared: [], originalValues: [] }
+
+  const xml = decodeUtf8(archive[wbKey])
+  const sheetRe = /<sheet\b[^>]*>/g
+  const usedNames = new Set<string>()
+  const patches: Array<{ start: number; end: number; replacement: string }> = []
+  const originalValues: string[] = []
+
+  let m: RegExpExecArray | null = sheetRe.exec(xml)
+  while (m !== null) {
+    const tag = m[0]
+    const nameMatch = /\bname="([^"]*)"/.exec(tag)
+    if (nameMatch?.[1]) {
+      const sheetName = unescapeXml(nameMatch[1])
+      const res = await redactFn(sheetName)
+      if (res.redactions.length > 0) {
+        for (const r of res.redactions) originalValues.push(r.value)
+        const safeName = sanitizeExcelSheetName(res.text, usedNames)
+        const nextTag = tag.replace(/\bname="([^"]*)"/, `name="${escapeXml(safeName)}"`)
+        patches.push({
+          start: m.index,
+          end: m.index + tag.length,
+          replacement: nextTag,
+        })
+      } else {
+        usedNames.add(sheetName.toLowerCase())
+      }
+    }
+    m = sheetRe.exec(xml)
+  }
+
+  if (patches.length === 0) return { cleared: [], originalValues: [] }
+  let nextXml = xml
+  for (let i = patches.length - 1; i >= 0; i--) {
+    const p = patches[i]
+    if (!p) continue
+    nextXml = nextXml.slice(0, p.start) + p.replacement + nextXml.slice(p.end)
+  }
+  archive[wbKey] = encodeUtf8(nextXml)
+  return { cleared: [`${wbKey}:sheetName`], originalValues }
+}
+
 function listDocxTextParts(entryNames: readonly string[]): string[] {
   return entryNames
     .filter((name) => DOCX_TEXT_PART_RE.test(name))
@@ -278,11 +449,21 @@ export async function redactDocx(
 
   for (const part of parts) {
     const partMap = replacementsByPart.get(part.partPath)
-    const nextXml = partMap
+    let nextXml = partMap
       ? applyXmlContainerReplacements(part.xml, part.containers, partMap)
       : part.xml
+    const instr = await redactDocxInstrText(nextXml, redactFn)
+    if (instr.originalValues.length > 0) {
+      nextXml = instr.xml
+      metadataCleared.push(`${part.partPath}:w:instrText`)
+      metadataValues.push(...instr.originalValues)
+    }
     updatedArchive[part.partPath] = encodeUtf8(nextXml)
   }
+
+  const relsRes = await redactRelsTargets(updatedArchive, redactFn)
+  metadataCleared.push(...relsRes.cleared)
+  metadataValues.push(...relsRes.originalValues)
 
   return {
     bytes: zipFiles(updatedArchive),
@@ -580,6 +761,14 @@ export async function redactXlsx(
     }
     updatedArchive[part.partPath] = encodeUtf8(nextXml)
   }
+
+  const wbRes = await redactXlsxWorkbookSheetNames(updatedArchive, redactFn)
+  metadataCleared.push(...wbRes.cleared)
+  metadataValues.push(...wbRes.originalValues)
+
+  const relsRes = await redactRelsTargets(updatedArchive, redactFn)
+  metadataCleared.push(...relsRes.cleared)
+  metadataValues.push(...relsRes.originalValues)
 
   return {
     bytes: zipFiles(updatedArchive),

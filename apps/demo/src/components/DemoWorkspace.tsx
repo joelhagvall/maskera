@@ -176,13 +176,18 @@ export function DemoWorkspace({
     setText("")
   }
 
+  const waitingForModel =
+    loadedFile !== null &&
+    ner.status !== "error" &&
+    (ner.status === "loading" || ner.status === "idle" || ner.pending)
+
   async function handleDownloadFile() {
-    if (!loadedFile) return
+    if (!loadedFile || waitingForModel) return
     setDownloadingFile(true)
     setDownloadError(null)
     try {
       const mod = await import("../fileRedaction")
-      const precomputed = text === loadedFile.text ? ner.result : null
+      const precomputed = text === loadedFile.text && !ner.pending ? ner.result : null
       const output = await mod.buildRedactedBrowserFile(loadedFile, precomputed)
       if (lastDownloadUrlRef.current) {
         URL.revokeObjectURL(lastDownloadUrlRef.current)
@@ -259,6 +264,7 @@ export function DemoWorkspace({
             onCoverage={onCoverage}
             canDownloadFile={loadedFile !== null}
             downloadingFile={downloadingFile}
+            waitingForModel={waitingForModel}
             downloadError={downloadError}
             onDownloadFile={handleDownloadFile}
           />

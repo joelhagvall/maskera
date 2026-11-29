@@ -87,6 +87,7 @@
     "coverageLink": "Vad maskeras?",
     "downloadFile": "Ladda ner maskerad fil",
     "downloadingFile": "Skapar maskerad fil…",
+    "waitingForModel": "Väntar på AI-modellen…",
     "downloadError": "Kunde inte skapa den maskerade filen.",
     "fileVerifiedNote": "Filen skapas lokalt i webbläsaren och verifieras mot kvarvarande personuppgifter före nedladdning."
   },

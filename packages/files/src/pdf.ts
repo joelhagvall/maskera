@@ -16,7 +16,14 @@ interface PdfTextItemLike {
   width: number
   height: number
   transform: number[]
+  fontName?: string
   hasEOL?: boolean
+}
+
+interface PdfTextStyleLike {
+  fontFamily?: string
+  ascent?: number
+  descent?: number
 }
 
 interface TrackedPdfItem {
@@ -28,6 +35,9 @@ interface TrackedPdfItem {
   x2: number
   y2: number
   fontHeight: number
+  fontFamily: string
+  width: number
+  transform: [number, number, number, number, number, number]
   isHorizontal: boolean
 }
 
@@ -156,7 +166,10 @@ function computeItemBounds(item: PdfTextItemLike): {
   return { x1, y1, x2, y2, fontHeight, isHorizontal: false }
 }
 
-function buildPageTextAndMap(rawItems: readonly unknown[]): {
+function buildPageTextAndMap(
+  rawItems: readonly unknown[],
+  styles?: Record<string, PdfTextStyleLike>,
+): {
   text: string
   items: TrackedPdfItem[]
 } {
@@ -176,6 +189,8 @@ function buildPageTextAndMap(rawItems: readonly unknown[]): {
     const bounds = computeItemBounds(raw)
     const baselineY = raw.transform[5] ?? 0
     const leftX = raw.transform[4] ?? 0
+    const style = raw.fontName ? styles?.[raw.fontName] : undefined
+    const fontFamily = style?.fontFamily || "sans-serif"
 
     if (text.length > 0) {
       const lineChanged =
@@ -194,6 +209,11 @@ function buildPageTextAndMap(rawItems: readonly unknown[]): {
     const start = text.length
     text += raw.str
     const end = text.length
+    const [a = 12, b = 0, c = 0, d = 12, e = 0, f = 0] = raw.transform
+    const itemWidth =
+      typeof raw.width === "number" && raw.width > 0
+        ? raw.width
+        : bounds.fontHeight * 0.55 * Math.max(1, raw.str.length)
 
     items.push({
       str: raw.str,
@@ -204,6 +224,9 @@ function buildPageTextAndMap(rawItems: readonly unknown[]): {
       x2: bounds.x2,
       y2: bounds.y2,
       fontHeight: bounds.fontHeight,
+      fontFamily,
+      width: itemWidth,
+      transform: [a, b, c, d, e, f],
       isHorizontal: bounds.isHorizontal,
     })
 
@@ -373,9 +396,65 @@ function mergeLineBoxes(boxes: readonly PdfRedactionBox[]): PdfRedactionBox[] {
   return merged
 }
 
+/**
+ * Estimates the fractional `[startFrac, endFrac]` span of `str.slice(localStart, localEnd)`
+ * inside a PDF `TextItem`. Uses canvas `measureText` across both the declared
+ * font family and proportional sans/serif fallbacks, taking the conservative
+ * `[min(start), max(end)]` envelope so narrow/wide proportional glyphs (e.g.
+ * `"iiii..."` vs `"WWWW..."`) can never leave PII pixels uncovered.
+ */
+function measureSubspanFractions(
+  ctx: Canvas2DContextLike | null,
+  str: string,
+  localStart: number,
+  localEnd: number,
+  fontFamily: string,
+): { startFrac: number; endFrac: number } {
+  const len = Math.max(1, str.length)
+  if (localStart <= 0 && localEnd >= len) {
+    return { startFrac: 0, endFrac: 1 }
+  }
+
+  const isMonospace = /\bmono/i.test(fontFamily)
+  if (isMonospace || !ctx?.measureText) {
+    return { startFrac: localStart / len, endFrac: localEnd / len }
+  }
+
+  const prefix = str.slice(0, localStart)
+  const uptoEnd = str.slice(0, localEnd)
+  const families = new Set<string>([
+    fontFamily,
+    "Helvetica, Arial, sans-serif",
+    "Times New Roman, Times, serif",
+  ])
+
+  let minStart = 1
+  let maxEnd = 0
+  let measuredAny = false
+
+  ctx.save()
+  for (const family of families) {
+    ctx.font = `100px ${family}`
+    const fullW = ctx.measureText(str).width
+    if (!(fullW > 0)) continue
+    const startW = localStart > 0 ? ctx.measureText(prefix).width : 0
+    const endW = localEnd < len ? ctx.measureText(uptoEnd).width : fullW
+    minStart = Math.min(minStart, Math.max(0, startW / fullW))
+    maxEnd = Math.max(maxEnd, Math.min(1, endW / fullW))
+    measuredAny = true
+  }
+  ctx.restore()
+
+  if (!measuredAny || maxEnd <= minStart) {
+    return { startFrac: localStart / len, endFrac: localEnd / len }
+  }
+  return { startFrac: minStart, endFrac: maxEnd }
+}
+
 function computePageRedactionBoxes(
   items: readonly TrackedPdfItem[],
   pageRedactions: ReadonlyArray<{ start: number; end: number; replacement: string }>,
+  ctx: Canvas2DContextLike | null,
 ): PdfRedactionBox[] {
   const boxes: PdfRedactionBox[] = []
 
@@ -386,13 +465,20 @@ function computePageRedactionBoxes(
       const len = Math.max(1, item.str.length)
       const localStart = Math.max(0, r.start - item.start)
       const localEnd = Math.min(len, r.end - item.start)
-      const padX = Math.max(2, item.fontHeight * 0.18)
-      const padY = Math.max(1.2, item.fontHeight * 0.08)
+      const padX = Math.max(3, item.fontHeight * 0.25)
+      const padY = Math.max(1.5, item.fontHeight * 0.12)
+      const { startFrac, endFrac } = measureSubspanFractions(
+        ctx,
+        item.str,
+        localStart,
+        localEnd,
+        item.fontFamily,
+      )
 
       if (item.isHorizontal) {
         const spanWidth = item.x2 - item.x1
-        const subX1 = item.x1 + (localStart / len) * spanWidth
-        const subX2 = item.x1 + (localEnd / len) * spanWidth
+        const subX1 = item.x1 + startFrac * spanWidth
+        const subX2 = item.x1 + endFrac * spanWidth
         rawForSpan.push({
           x1: subX1 - padX,
           y1: item.y1 - padY,
@@ -401,11 +487,38 @@ function computePageRedactionBoxes(
           replacement: r.replacement,
         })
       } else {
+        const [a, b, c, d, e, f] = item.transform
+        const scaleX = Math.hypot(a, b) || 1
+        const scaleY = Math.hypot(c, d) || 1
+        const ux = a / scaleX
+        const uy = b / scaleX
+        const vx = c / scaleY
+        const vy = d / scaleY
+        const d1 = startFrac * item.width
+        const d2 = endFrac * item.width
+        const asc = item.fontHeight * 1.12
+        const desc = -item.fontHeight * 0.34
+        const corners = [
+          [e + ux * d1 + vx * desc, f + uy * d1 + vy * desc],
+          [e + ux * d2 + vx * desc, f + uy * d2 + vy * desc],
+          [e + ux * d1 + vx * asc, f + uy * d1 + vy * asc],
+          [e + ux * d2 + vx * asc, f + uy * d2 + vy * asc],
+        ] as const
+        let bx1 = Number.POSITIVE_INFINITY
+        let by1 = Number.POSITIVE_INFINITY
+        let bx2 = Number.NEGATIVE_INFINITY
+        let by2 = Number.NEGATIVE_INFINITY
+        for (const [cx, cy] of corners) {
+          if (cx < bx1) bx1 = cx
+          if (cy < by1) by1 = cy
+          if (cx > bx2) bx2 = cx
+          if (cy > by2) by2 = cy
+        }
         rawForSpan.push({
-          x1: item.x1 - padX,
-          y1: item.y1 - padY,
-          x2: item.x2 + padX,
-          y2: item.y2 + padY,
+          x1: bx1 - padX,
+          y1: by1 - padY,
+          x2: bx2 + padX,
+          y2: by2 + padY,
           replacement: r.replacement,
         })
       }
@@ -509,7 +622,10 @@ async function inspectPdfDocument(
   for (let pageNumber = 1; pageNumber <= doc.numPages; pageNumber++) {
     const page = await doc.getPage(pageNumber)
     const textContent = await page.getTextContent()
-    const { text, items } = buildPageTextAndMap(textContent.items)
+    const { text, items } = buildPageTextAndMap(
+      textContent.items,
+      textContent.styles as Record<string, PdfTextStyleLike> | undefined,
+    )
     const rawAnnotations = await page.getAnnotations().catch(() => [])
     const annotations = extractAnnotationTexts(rawAnnotations)
 
@@ -704,9 +820,11 @@ export async function redactPdf(
         }
       }
 
-      const textBoxes = computePageRedactionBoxes(pageInfo.items, localTextRedactions)
-      const allBoxes = [...textBoxes, ...annotBoxes]
-      const shouldBurn = options?.burnAllPdfPages === true || allBoxes.length > 0 || hasAnnotPii
+      const shouldBurn =
+        options?.burnAllPdfPages === true ||
+        localTextRedactions.length > 0 ||
+        annotBoxes.length > 0 ||
+        hasAnnotPii
 
       if (!shouldBurn) {
         const [copied] = await outDoc.copyPages(srcDoc, [i])
@@ -743,6 +861,8 @@ export async function redactPdf(
         canvas: canvas as unknown as HTMLCanvasElement,
       }).promise
 
+      const textBoxes = computePageRedactionBoxes(pageInfo.items, localTextRedactions, ctx)
+      const allBoxes = [...textBoxes, ...annotBoxes]
       drawRedactionOverlay(ctx, renderViewport, allBoxes, style)
 
       const pngBytes = await canvasProvider.toPngBytes(canvas)

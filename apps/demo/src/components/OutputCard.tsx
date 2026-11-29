@@ -33,6 +33,7 @@ export function OutputCard({
   onCoverage,
   canDownloadFile,
   downloadingFile,
+  waitingForModel,
   downloadError,
   onDownloadFile,
 }: {
@@ -46,11 +47,17 @@ export function OutputCard({
   onCoverage: () => void
   canDownloadFile?: boolean
   downloadingFile?: boolean
+  waitingForModel?: boolean
   downloadError?: string | null
   onDownloadFile?: () => void
 }) {
   const unique = Object.keys(result.map).length
   const count = result.redactions.length
+  const downloadLabel = downloadingFile
+    ? copy.outputCard.downloadingFile
+    : waitingForModel
+      ? copy.outputCard.waitingForModel
+      : copy.outputCard.downloadFile
 
   return (
     <TryStep
@@ -69,10 +76,10 @@ export function OutputCard({
               <button
                 type="button"
                 className="clear file-download-btn"
-                disabled={analyzing || downloadingFile}
+                disabled={analyzing || downloadingFile || waitingForModel}
                 onClick={onDownloadFile}
               >
-                {downloadingFile ? copy.outputCard.downloadingFile : copy.outputCard.downloadFile}
+                {downloadLabel}
               </button>
             ) : null}
             {result.text ? <CopyButton text={result.text} className="clear copy" /> : null}

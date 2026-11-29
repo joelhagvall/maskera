@@ -56,4 +56,28 @@ describe("demo file & PDF support", () => {
     )
     expect(onDownloadFile).toHaveBeenCalledTimes(1)
   })
+
+  it("disables masked file download while waiting for the local AI model to finish loading", () => {
+    const onDownloadFile = vi.fn()
+    render(
+      <OutputCard
+        result={redact("Personnummer 19900101-2385")}
+        analyzing={false}
+        invalidPnrs={[]}
+        showMap={false}
+        onToggleMap={() => {}}
+        onCoverage={() => {}}
+        canDownloadFile={true}
+        waitingForModel={true}
+        onDownloadFile={onDownloadFile}
+      />,
+    )
+
+    const btn = screen.getByRole("button", {
+      name: /Väntar på AI-modellen|Waiting for AI model/i,
+    }) as HTMLButtonElement
+    expect(btn.disabled).toBe(true)
+    fireEvent.click(btn)
+    expect(onDownloadFile).not.toHaveBeenCalled()
+  })
 })

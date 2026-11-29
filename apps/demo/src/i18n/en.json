@@ -87,6 +87,7 @@
     "coverageLink": "What gets masked?",
     "downloadFile": "Download masked file",
     "downloadingFile": "Building masked file…",
+    "waitingForModel": "Waiting for AI model…",
     "downloadError": "Could not build the masked file.",
     "fileVerifiedNote": "The file is built locally in your browser and verified against residual PII before download."
   },
