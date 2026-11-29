@@ -180,9 +180,10 @@ export function DemoWorkspace({
     loadedFile !== null &&
     ner.status !== "error" &&
     (ner.status === "loading" || ner.status === "idle" || ner.pending)
+  const modelFailedForFile = loadedFile !== null && ner.status === "error"
 
   async function handleDownloadFile() {
-    if (!loadedFile || waitingForModel) return
+    if (!loadedFile || waitingForModel || modelFailedForFile || ner.status !== "ready") return
     setDownloadingFile(true)
     setDownloadError(null)
     try {
@@ -265,7 +266,10 @@ export function DemoWorkspace({
             canDownloadFile={loadedFile !== null}
             downloadingFile={downloadingFile}
             waitingForModel={waitingForModel}
-            downloadError={downloadError}
+            downloadBlocked={modelFailedForFile}
+            downloadError={
+              downloadError ?? (modelFailedForFile ? copy.outputCard.downloadModelRequired : null)
+            }
             onDownloadFile={handleDownloadFile}
           />
           {showRestore && (

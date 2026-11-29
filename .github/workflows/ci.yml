@@ -38,6 +38,9 @@ jobs:
       - name: Benchmark contract and carriers are synchronized
         run: pnpm check:benchmarks
         if: matrix.node == 24
+      - name: Scan repository for leaked secrets
+        run: pnpm check:secrets
+        if: matrix.node == 24
       - run: pnpm lint
         if: matrix.node == 24
       - run: pnpm build
@@ -49,6 +52,12 @@ jobs:
       - name: Smoke-test the browser AI model
         if: matrix.node == 24
         run: pnpm --filter @maskera/demo test:model
+      - name: Verify real-browser demo masking, file download, and zero-PII network privacy
+        if: matrix.node == 24
+        run: pnpm --filter @maskera/demo test:e2e
+      - name: Enforce performance and bundle-size baselines
+        if: matrix.node == 24
+        run: pnpm test:performance
       - name: Audit demo accessibility
         if: matrix.node == 24
         run: pnpm --filter @maskera/demo audit:a11y

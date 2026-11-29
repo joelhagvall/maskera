@@ -89,6 +89,7 @@
     "downloadingFile": "Skapar maskerad fil…",
     "waitingForModel": "Väntar på AI-modellen…",
     "downloadError": "Kunde inte skapa den maskerade filen.",
+    "downloadModelRequired": "AI-modellen kunde inte laddas. Ladda om modellen för att exportera filen säkert.",
     "fileVerifiedNote": "Filen skapas lokalt i webbläsaren och verifieras mot kvarvarande personuppgifter före nedladdning."
   },
   "copyButton": {

@@ -80,4 +80,30 @@ describe("demo file & PDF support", () => {
     fireEvent.click(btn)
     expect(onDownloadFile).not.toHaveBeenCalled()
   })
+
+  it("blocks masked file download fail-closed when the AI model fails to load", () => {
+    const onDownloadFile = vi.fn()
+    render(
+      <OutputCard
+        result={redact("Personnummer 19900101-2385")}
+        analyzing={false}
+        invalidPnrs={[]}
+        showMap={false}
+        onToggleMap={() => {}}
+        onCoverage={() => {}}
+        canDownloadFile={true}
+        downloadBlocked={true}
+        downloadError="AI-modellen kunde inte laddas. Ladda om modellen för att exportera filen säkert."
+        onDownloadFile={onDownloadFile}
+      />,
+    )
+
+    const btn = screen.getByRole("button", {
+      name: /Ladda ner maskerad fil|Download masked file/i,
+    }) as HTMLButtonElement
+    expect(btn.disabled).toBe(true)
+    expect(screen.getByRole("alert").textContent).toContain("AI-modellen kunde inte laddas")
+    fireEvent.click(btn)
+    expect(onDownloadFile).not.toHaveBeenCalled()
+  })
 })

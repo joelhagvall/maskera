@@ -24,6 +24,14 @@ export function unzipSafely(bytes: Uint8Array): Unzipped {
 
   const files = unzipSync(bytes, {
     filter(file) {
+      if (
+        file.name.includes("\0") ||
+        file.name.startsWith("/") ||
+        file.name.startsWith("\\") ||
+        file.name.split(/[\\/]/).includes("..")
+      ) {
+        throw new Error(`Archive contains unsafe entry path: ${file.name}`)
+      }
       entryCount += 1
       if (entryCount > MAX_ZIP_ENTRIES) {
         throw new Error(`Archive exceeds max allowed entry count (${MAX_ZIP_ENTRIES}).`)
@@ -140,70 +148,76 @@ export function extractXmlTextContainers(
   options?: { separatorTags?: Record<string, string> },
 ): XmlTextContainer[] {
   const escapedContainer = escapeRegexLiteral(containerTag)
-  const containerRe = new RegExp(
-    `<${escapedContainer}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/${escapedContainer}>`,
-    "g",
-  )
-
   const sepTags = options?.separatorTags ?? {}
   const sepTagNames = Object.keys(sepTags)
-  const allTagAlternation = [...textTags, ...sepTagNames].map(escapeRegexLiteral).join("|")
-  // Matches either a self-closing separator tag or an open/close text element.
-  const tokenRe = new RegExp(
-    `<(${allTagAlternation})(?:\\s[^>]*)?\\/>|<(${textTags.map(escapeRegexLiteral).join("|")})(\\s[^>]*)?>([\\s\\S]*?)<\\/\\2>`,
+  const allSelfClosing = [...textTags, ...sepTagNames].map(escapeRegexLiteral).join("|")
+  const textAlt = textTags.map(escapeRegexLiteral).join("|")
+
+  // Stack-based scan handles nested containers (e.g. DOCX <w:p> inside
+  // <w:txbxContent> inside an outer <w:p>) without truncating outer runs or
+  // double-counting inner runs.
+  const scanRe = new RegExp(
+    [
+      `<(${escapedContainer})(?:\\s[^>]*)?>`,
+      `<\\/(${escapedContainer})>`,
+      `<(${allSelfClosing})(?:\\s[^>]*)?\\/>`,
+      `<(${textAlt})(\\s[^>]*)?>([\\s\\S]*?)<\\/\\4>`,
+    ].join("|"),
     "g",
   )
 
+  interface Frame {
+    nodes: XmlTextNodeSpan[]
+    combined: string
+  }
+
   const containers: XmlTextContainer[] = []
-  let containerMatch: RegExpExecArray | null = containerRe.exec(xml)
-  while (containerMatch !== null) {
-    const inner = containerMatch[1] ?? ""
-    const openEndOffset = containerMatch.index + containerMatch[0].indexOf(">") + 1
-    const nodes: XmlTextNodeSpan[] = []
-    let combined = ""
-
-    tokenRe.lastIndex = 0
-    let tok: RegExpExecArray | null = tokenRe.exec(inner)
-    while (tok !== null) {
-      const selfClosingName = tok[1]
-      if (selfClosingName !== undefined) {
-        const sepChar = sepTags[selfClosingName]
-        if (sepChar) {
-          combined += sepChar
-        }
-        tok = tokenRe.exec(inner)
-        continue
+  const stack: Frame[] = []
+  let tok: RegExpExecArray | null = scanRe.exec(xml)
+  while (tok !== null) {
+    if (tok[1] !== undefined) {
+      if (!tok[0].endsWith("/>")) {
+        stack.push({ nodes: [], combined: "" })
       }
+    } else if (tok[2] !== undefined) {
+      const frame = stack.pop()
+      if (frame && frame.nodes.length > 0) {
+        containers.push({ text: frame.combined, nodes: frame.nodes })
+      }
+    } else if (tok[3] !== undefined) {
+      const top = stack[stack.length - 1]
+      const sepChar = sepTags[tok[3]]
+      if (top && sepChar) {
+        top.combined += sepChar
+      }
+    } else if (tok[4] !== undefined) {
+      const top = stack[stack.length - 1]
+      if (top) {
+        const tagName = tok[4]
+        const attrs = tok[5] ?? ""
+        const rawContent = tok[6] ?? ""
+        const openTag = `<${tagName}${attrs}>`
+        const unescaped = unescapeXml(rawContent)
 
-      const tagName = tok[2] ?? ""
-      const attrs = tok[3] ?? ""
-      const rawContent = tok[4] ?? ""
-      const openTag = `<${tagName}${attrs}>`
-      const unescaped = unescapeXml(rawContent)
+        const tagStart = tok.index
+        const contentStart = tagStart + openTag.length
+        const contentEnd = contentStart + rawContent.length
+        const combinedStart = top.combined.length
+        top.combined += unescaped
+        const combinedEnd = top.combined.length
 
-      const tagStart = openEndOffset + tok.index
-      const contentStart = tagStart + openTag.length
-      const contentEnd = contentStart + rawContent.length
-      const combinedStart = combined.length
-      combined += unescaped
-      const combinedEnd = combined.length
-
-      nodes.push({
-        tagStart,
-        contentStart,
-        contentEnd,
-        openTag,
-        text: unescaped,
-        combinedStart,
-        combinedEnd,
-      })
-      tok = tokenRe.exec(inner)
+        top.nodes.push({
+          tagStart,
+          contentStart,
+          contentEnd,
+          openTag,
+          text: unescaped,
+          combinedStart,
+          combinedEnd,
+        })
+      }
     }
-
-    if (nodes.length > 0) {
-      containers.push({ text: combined, nodes })
-    }
-    containerMatch = containerRe.exec(xml)
+    tok = scanRe.exec(xml)
   }
 
   return containers

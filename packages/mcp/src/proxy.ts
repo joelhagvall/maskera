@@ -817,6 +817,19 @@ type ProxyDocumentRedactor = (
   info: { fileName?: string; mimeType?: string },
 ) => Promise<RedactedFileResult>
 
+const REDACTABLE_DOC_MIME_TYPES = new Set([
+  "application/pdf",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+])
+
+function isDeclaredRedactableDocument(fileName: string | undefined, mediaType: string): boolean {
+  const mime = mediaType.split(";")[0]?.trim().toLowerCase() ?? ""
+  if (REDACTABLE_DOC_MIME_TYPES.has(mime)) return true
+  const lowerName = (fileName ?? "").toLowerCase()
+  return lowerName.endsWith(".pdf") || lowerName.endsWith(".docx") || lowerName.endsWith(".xlsx")
+}
+
 async function tryRedactBase64Document(
   encoded: string,
   mediaType: string,
@@ -828,31 +841,46 @@ async function tryRedactBase64Document(
     noteBinary(mediaType)
     return encoded
   }
+  const declaredDoc = isDeclaredRedactableDocument(fileName, mediaType)
+  let bytes: Uint8Array
+  let detected: ReturnType<typeof detectFileFormat>
   try {
     const rawBuf = Buffer.from(encoded, "base64")
     if (rawBuf.byteLength === 0 || rawBuf.byteLength > MAX_BODY_BYTES) {
+      if (declaredDoc) {
+        throw new Error(`Document attachment ${mediaType} is empty or exceeds max size.`)
+      }
       noteBinary(mediaType)
       return encoded
     }
-    const bytes = new Uint8Array(rawBuf.buffer, rawBuf.byteOffset, rawBuf.byteLength)
-    const detected = detectFileFormat(bytes, fileName, mediaType)
-    if (detected.format !== "pdf" && detected.format !== "docx" && detected.format !== "xlsx") {
-      noteBinary(mediaType)
-      return encoded
-    }
-    const res = await redactDocument(bytes, { fileName, mimeType: mediaType })
-    if (!res.verified) {
-      noteBinary(`${mediaType} (unverified)`)
-      return encoded
-    }
-    if (res.scannedPages.length > 0) {
-      noteBinary(`${mediaType} (scanned)`)
-    }
-    return Buffer.from(res.bytes).toString("base64")
-  } catch {
+    bytes = new Uint8Array(rawBuf.buffer, rawBuf.byteOffset, rawBuf.byteLength)
+    detected = detectFileFormat(bytes, fileName, mediaType)
+  } catch (err) {
+    if (declaredDoc) throw err
     noteBinary(mediaType)
     return encoded
   }
+  if (detected.format !== "pdf" && detected.format !== "docx" && detected.format !== "xlsx") {
+    if (declaredDoc) {
+      throw new Error(
+        `Corrupt or unreadable document attachment (${mediaType}); refusing to forward unredacted bytes.`,
+      )
+    }
+    noteBinary(mediaType)
+    return encoded
+  }
+  // Fail closed when redaction of a supported document format throws or leaves
+  // residual PII: never silently forward the raw unredacted document upstream.
+  const res = await redactDocument(bytes, { fileName, mimeType: mediaType })
+  if (!res.verified) {
+    throw new Error(
+      `Document redaction verification failed for ${mediaType}; refusing to forward unredacted attachment.`,
+    )
+  }
+  if (res.scannedPages.length > 0) {
+    noteBinary(`${mediaType} (scanned)`)
+  }
+  return Buffer.from(res.bytes).toString("base64")
 }
 
 async function redactBase64Utf8(
@@ -860,16 +888,19 @@ async function redactBase64Utf8(
   redactString: (text: string, kind: RedactFieldKind) => Promise<string>,
   kind: RedactFieldKind,
 ): Promise<string> {
+  let decoded: string
   try {
     const rawBuf = Buffer.from(encoded, "base64")
     if (rawBuf.includes(0) || rawBuf.byteLength > MAX_BODY_BYTES) return encoded
-    const decoded = new TextDecoder("utf-8", { fatal: true }).decode(rawBuf)
-    const redacted = await redactString(decoded, kind)
-    if (redacted === decoded) return encoded
-    return Buffer.from(redacted, "utf8").toString("base64")
+    decoded = new TextDecoder("utf-8", { fatal: true }).decode(rawBuf)
   } catch {
+    // Non-UTF-8 binary payload (e.g. image/audio); leave bytes untouched here.
     return encoded
   }
+  // Never swallow redaction/NER errors on decoded UTF-8 text: fail closed.
+  const redacted = await redactString(decoded, kind)
+  if (redacted === decoded) return encoded
+  return Buffer.from(redacted, "utf8").toString("base64")
 }
 
 /**

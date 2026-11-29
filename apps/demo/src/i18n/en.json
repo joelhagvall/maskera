@@ -89,6 +89,7 @@
     "downloadingFile": "Building masked file…",
     "waitingForModel": "Waiting for AI model…",
     "downloadError": "Could not build the masked file.",
+    "downloadModelRequired": "The AI model failed to load. Retry the model to export the file safely.",
     "fileVerifiedNote": "The file is built locally in your browser and verified against residual PII before download."
   },
   "copyButton": {

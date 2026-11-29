@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": "2026-11-29",
+  "policy": "Baselines are ratcheted and versioned. Never loosen tolerances, test data, or assertions to hide regressions.",
+  "modelQuality": {
+    "contractPath": "docs/benchmark-release.json",
+    "release": "v22",
+    "model": "maskera-sv-ner-v22",
+    "onnxBytes": 43252027,
+    "blindHoldoutRule": "Independent corpora and sealed holdouts under tmp/indep/sealed_corpora/ are strictly excluded from training and tuning."
+  },
+  "performance": {
+    "core100kbDenseMaxMs": 400,
+    "core100kbCleanMaxMs": 200,
+    "coreReDoS50kbMaxMs": 500,
+    "filesDocxNestedRedactMaxMs": 500,
+    "filesPdfRedactMaxMs": 1500,
+    "mcpCliColdStartMaxMs": 2500,
+    "mcpStreamingRestorer10kChunksMaxMs": 250,
+    "mcpSoakHeapGrowthMaxMb": 120
+  },
+  "bundleBudgetsKb": {
+    "packages/core/dist/index.js": 60,
+    "packages/ner/dist/index.js": 90,
+    "packages/files/dist/index.js": 100,
+    "packages/mcp/dist/cli.js": 450,
+    "apps/demo/dist/entryJs": 450,
+    "apps/demo/dist/entryCss": 90,
+    "maskera-extension/dist/background.js": 120,
+    "maskera-extension/dist/content.js": 160,
+    "maskera-extension/dist/popup.js": 120
+  },
+  "security": {
+    "maxAuditLevel": "high",
+    "zeroRawPiiNetworkEgress": true,
+    "zeroSecretLeaks": true,
+    "requiredDemoHeaders": [
+      "strict-transport-security",
+      "content-security-policy",
+      "x-frame-options",
+      "x-content-type-options"
+    ]
+  },
+  "compatibility": {
+    "nodeMin": "18",
+    "demoBrowsers": ["chromium", "webkit"],
+    "extensionTargets": ["chrome", "edge", "firefox", "safari"]
+  },
+  "productionHealth": {
+    "tlsMinDaysRemaining": 14,
+    "hosts": ["maskera.dev", "app.maskera.dev", "api.maskera.dev"]
+  }
+}

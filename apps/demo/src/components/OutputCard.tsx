@@ -34,6 +34,7 @@ export function OutputCard({
   canDownloadFile,
   downloadingFile,
   waitingForModel,
+  downloadBlocked,
   downloadError,
   onDownloadFile,
 }: {
@@ -48,6 +49,7 @@ export function OutputCard({
   canDownloadFile?: boolean
   downloadingFile?: boolean
   waitingForModel?: boolean
+  downloadBlocked?: boolean
   downloadError?: string | null
   onDownloadFile?: () => void
 }) {
@@ -76,7 +78,7 @@ export function OutputCard({
               <button
                 type="button"
                 className="clear file-download-btn"
-                disabled={analyzing || downloadingFile || waitingForModel}
+                disabled={analyzing || downloadingFile || waitingForModel || downloadBlocked}
                 onClick={onDownloadFile}
               >
                 {downloadLabel}
