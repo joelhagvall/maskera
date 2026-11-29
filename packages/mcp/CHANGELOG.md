@@ -1,5 +1,11 @@
 # @maskera/mcp
 
+## 0.5.1
+
+### Patch Changes
+
+- Fail closed on undecodable or unsupported base64 attachments in the HTTP proxy instead of forwarding raw bytes, escape inspector HTML output against XSS, and add adversarial fail-closed regression tests.
+
 ## 0.5.0
 
 ### Minor Changes
