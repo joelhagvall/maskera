@@ -91,3 +91,13 @@ test("pre-push builds and runs @maskera/mcp E2E, harnesses, and pack when packag
   assert.match(prePush, /pnpm run test:mcp:pack/)
   assert.doesNotMatch(prePush, /test:mcp:harnesses[^\n]*--live/)
 })
+
+test("hooks and release script enforce secret scan, demo privacy E2E and performance baselines", () => {
+  const releaseScript = read("scripts/harness/release.mjs")
+  assert.match(preCommit, /scripts\/qa\/check-secrets\.mjs/)
+  assert.match(prePush, /scripts\/qa\/check-secrets\.mjs/)
+  assert.match(prePush, /pnpm --filter @maskera\/demo test:e2e/)
+  assert.match(prePush, /pnpm run test:performance/)
+  assert.match(releaseScript, /"check:secrets"/)
+  assert.match(releaseScript, /"test:performance"/)
+})

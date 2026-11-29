@@ -6,14 +6,16 @@ node scripts/check-fresh-main.mjs
 node scripts/harness/biome-ratchet.mjs
 node scripts/check-benchmark-sync.mjs
 node scripts/harness/check-product-sync.mjs
+node scripts/qa/check-secrets.mjs
 pnpm run check:tooling
 pnpm run typecheck
 pnpm -r test --sequence.shuffle
 
-# Run pa11y against a fresh local build whenever outgoing commits touch apps/demo.
+# Run pa11y, privacy E2E, prova, claims, perf and MCP harnesses on changed surfaces.
 demo_changed=""
 claims_changed=""
 mcp_changed=""
+perf_changed=""
 while read -r local_ref local_oid remote_ref remote_oid; do
   case "$local_oid" in
     0000000000000000000000000000000000000000) continue ;;
@@ -35,12 +37,16 @@ while read -r local_ref local_oid remote_ref remote_oid; do
   if git diff --name-only "$base" "$local_oid" | grep -q '^packages/mcp/'; then
     mcp_changed=1
   fi
+  if git diff --name-only "$base" "$local_oid" | grep -qE '^(packages/|apps/demo/|docs/qa-baselines\.json)'; then
+    perf_changed=1
+  fi
 done
 
 if [ -n "$demo_changed" ]; then
-  echo "pre-push: apps/demo changed; building, then pa11y and prova on every sitemap page..."
+  echo "pre-push: apps/demo changed; building, then pa11y, privacy E2E and prova on every sitemap page..."
   pnpm --filter @maskera/demo build
   pnpm --filter @maskera/demo audit:a11y
+  pnpm --filter @maskera/demo test:e2e
   # The commit receipt may cover only the pages a session tried; the push checks
   # all of them (sv + en, light + dark, desktop + mobile, overflow + console errors).
   node scripts/harness/prova.mjs --no-build --lang=all --only=
@@ -56,4 +62,9 @@ if [ -n "$mcp_changed" ]; then
   pnpm run test:mcp:e2e
   pnpm run test:mcp:harnesses
   pnpm run test:mcp:pack
+fi
+if [ -n "$perf_changed" ]; then
+  echo "pre-push: packages/demo changed; enforcing performance and bundle-size baselines..."
+  [ -n "$demo_changed" ] || pnpm --filter @maskera/core --filter maskera --filter @maskera/files --filter @maskera/mcp build
+  pnpm run test:performance
 fi
