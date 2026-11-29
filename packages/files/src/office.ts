@@ -24,6 +24,7 @@ const CORE_META_TAGS = [
 ] as const
 
 const APP_META_TAGS = ["Company", "Manager"] as const
+const CUSTOM_META_TAGS = ["vt:lpwstr", "vt:bstr"] as const
 
 const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 const XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -46,7 +47,7 @@ interface PlaceholderMatch {
   token: string
 }
 
-const PLACEHOLDER_RE = /\[[A-Z0-9_]+_\d+\]/g
+const PLACEHOLDER_RE = /\[[A-ZÅÄÖ][A-ZÅÄÖ0-9_]*_\d+\]/g
 
 function countRedactionsByLabel(redactions: readonly Redaction[]): Record<string, number> {
   const counts: Record<string, number> = {}
@@ -59,11 +60,13 @@ function countRedactionsByLabel(redactions: readonly Redaction[]): Record<string
 function scrubDocxReviewAuthors(xml: string): { xml: string; stripped: string[] } {
   const stripped: string[] = []
   const next = xml.replace(
-    /(<w:(?:comment|ins|del|moveFrom|moveTo)\b[^>]*?\bw:author=")([^"]*)(")/g,
-    (_m, open: string, val: string, close: string) => {
+    /(<w:(?:comment|ins|del|moveFrom|moveTo)\b[^>]*?\bw:author=)(?:"([^"]*)"|'([^']*)')/g,
+    (_m, open: string, dq: string | undefined, sq: string | undefined) => {
+      const quote = dq !== undefined ? '"' : "'"
+      const val = dq ?? sq ?? ""
       const cleaned = unescapeXml(val).trim()
       if (cleaned) stripped.push(cleaned)
-      return `${open}${close}`
+      return `${open}${quote}${quote}`
     },
   )
   return { xml: next, stripped }
@@ -103,16 +106,21 @@ async function redactRelsTargets(
     let relMatch: RegExpExecArray | null = relRe.exec(xml)
     while (relMatch !== null) {
       const tag = relMatch[0]
-      const targetMatch = /\bTarget="([^"]*)"/.exec(tag)
-      if (targetMatch?.[1]) {
-        const rawTarget = unescapeXml(targetMatch[1])
+      const targetMatch = /\bTarget=(?:"([^"]*)"|'([^']*)')/.exec(tag)
+      const matchedVal = targetMatch?.[1] ?? targetMatch?.[2]
+      if (matchedVal) {
+        const quote = targetMatch?.[1] !== undefined ? '"' : "'"
+        const rawTarget = unescapeXml(matchedVal)
         const isExternal =
-          /\bTargetMode="External"/i.test(tag) || /^(?:mailto:|tel:|https?:)/i.test(rawTarget)
+          /\bTargetMode=(?:"External"|'External')/i.test(tag) ||
+          /^(?:mailto:|tel:|https?:)/i.test(rawTarget)
         if (isExternal) {
           const res = await redactFn(rawTarget)
           if (res.redactions.length > 0) {
             for (const r of res.redactions) originalValues.push(r.value)
-            const nextTag = tag.replace(/\bTarget="([^"]*)"/, `Target="${escapeXml(res.text)}"`)
+            const replacementAttr = `Target=${quote}${escapeXml(res.text)}${quote}`
+            // Use callback replacement so `$&`/`$1` in URLs never re-inject raw PII.
+            const nextTag = tag.replace(/\bTarget=(?:"([^"]*)"|'([^']*)')/, () => replacementAttr)
             patches.push({
               start: relMatch.index,
               end: relMatch.index + tag.length,
@@ -222,14 +230,17 @@ async function redactXlsxWorkbookSheetNames(
   let m: RegExpExecArray | null = sheetRe.exec(xml)
   while (m !== null) {
     const tag = m[0]
-    const nameMatch = /\bname="([^"]*)"/.exec(tag)
-    if (nameMatch?.[1]) {
-      const sheetName = unescapeXml(nameMatch[1])
+    const nameMatch = /\bname=(?:"([^"]*)"|'([^']*)')/.exec(tag)
+    const matchedName = nameMatch?.[1] ?? nameMatch?.[2]
+    if (matchedName) {
+      const quote = nameMatch?.[1] !== undefined ? '"' : "'"
+      const sheetName = unescapeXml(matchedName)
       const res = await redactFn(sheetName)
       if (res.redactions.length > 0) {
         for (const r of res.redactions) originalValues.push(r.value)
         const safeName = sanitizeExcelSheetName(res.text, usedNames)
-        const nextTag = tag.replace(/\bname="([^"]*)"/, `name="${escapeXml(safeName)}"`)
+        const replacementAttr = `name=${quote}${escapeXml(safeName)}${quote}`
+        const nextTag = tag.replace(/\bname=(?:"([^"]*)"|'([^']*)')/, () => replacementAttr)
         patches.push({
           start: m.index,
           end: m.index + tag.length,
@@ -301,6 +312,14 @@ function extractOfficeMetadata(archive: Record<string, Uint8Array>): {
     Object.assign(metadata, res.found)
     cleared.push(...res.cleared)
     updatedArchive[appKey] = encodeUtf8(res.xml)
+  }
+
+  const customKey = Object.keys(archive).find((k) => k.toLowerCase() === "docprops/custom.xml")
+  if (customKey && archive[customKey]) {
+    const res = scrubXmlMetadata(decodeUtf8(archive[customKey]), CUSTOM_META_TAGS)
+    Object.assign(metadata, res.found)
+    cleared.push(...res.cleared)
+    updatedArchive[customKey] = encodeUtf8(res.xml)
   }
 
   return { metadata, cleared, updatedArchive }
@@ -529,10 +548,10 @@ function extractXlsxCachedFormulaStrings(
   xml: string,
 ): Array<{ contentStart: number; contentEnd: number; text: string }> {
   const out: Array<{ contentStart: number; contentEnd: number; text: string }> = []
-  const cellRe = /<c\b[^>]*\bt="str"[^>]*>([\s\S]*?)<\/c>/g
+  const cellRe = /<c\b[^>]*\bt=(["'])str\1[^>]*>([\s\S]*?)<\/c>/g
   let m: RegExpExecArray | null = cellRe.exec(xml)
   while (m !== null) {
-    const inner = m[1] ?? ""
+    const inner = m[2] ?? ""
     const vMatch = /<v(?:\s[^>]*)?>([\s\S]*?)<\/v>/.exec(inner)
     if (vMatch) {
       const openEnd = m.index + m[0].indexOf(">") + 1

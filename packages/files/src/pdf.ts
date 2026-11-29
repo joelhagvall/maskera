@@ -8,6 +8,7 @@ import type {
   PdfRedactionStyle,
   TextRedactor,
 } from "./types"
+import { unescapeXml } from "./xml"
 
 type PdfjsModule = typeof import("pdfjs-dist/legacy/build/pdf.mjs")
 
@@ -274,6 +275,10 @@ function extractAnnotationTexts(annotations: readonly unknown[]): PdfAnnotationI
     if (typeof rec.url === "string" && rec.url.trim()) {
       snippets.push(rec.url.trim())
     }
+    if (typeof rec.unsafeUrl === "string" && rec.unsafeUrl.trim()) {
+      const unsafe = rec.unsafeUrl.trim()
+      if (!snippets.includes(unsafe)) snippets.push(unsafe)
+    }
     if (typeof rec.fieldValue === "string" && rec.fieldValue.trim()) {
       snippets.push(rec.fieldValue.trim())
     } else if (Array.isArray(rec.fieldValue)) {
@@ -329,6 +334,65 @@ function collectPdfMetadataStrings(meta: {
       const value = info[key]
       if (typeof value === "string" && value.trim()) {
         out[key] = value.trim()
+      }
+    }
+  }
+  if (meta.metadata && typeof meta.metadata === "object") {
+    const metadataObj = meta.metadata as {
+      getAll?: () => Record<string, unknown>
+      getRaw?: () => unknown
+    }
+    let extractedXmp = false
+    if (typeof metadataObj.getAll === "function") {
+      const xmp = metadataObj.getAll()
+      for (const [k, raw] of Object.entries(xmp)) {
+        const values = Array.isArray(raw) ? raw : [raw]
+        const joined = values
+          .filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+          .map((v) => v.trim())
+          .join(" ")
+        if (joined) {
+          out[`xmp:${k}`] = joined
+          extractedXmp = true
+        }
+      }
+    }
+    if (!extractedXmp && typeof metadataObj.getRaw === "function") {
+      const rawXml = metadataObj.getRaw()
+      if (typeof rawXml === "string" && rawXml.trim()) {
+        const stripped = rawXml.replace(/<!--[\s\S]*?-->/g, " ").replace(/<\?[\s\S]*?\?>/g, " ")
+        const fragments: string[] = []
+        const seen = new Set<string>()
+        const pushFragment = (value: string) => {
+          const clean = unescapeXml(value).replace(/\s+/g, " ").trim()
+          if (clean && !seen.has(clean)) {
+            seen.add(clean)
+            fragments.push(clean)
+          }
+        }
+        // Extract element text content between tags.
+        for (const match of stripped.matchAll(/>([^<]+)</g)) {
+          pushFragment(match[1] ?? "")
+        }
+        // Extract non-namespace attribute values (e.g. pdf:Author="..." on rdf:Description).
+        const structuralAttrs = new Set([
+          "xmlns",
+          "rdf:about",
+          "rdf:parsetype",
+          "rdf:resource",
+          "x:xmptk",
+          "xml:lang",
+        ])
+        for (const match of stripped.matchAll(
+          /\b([A-Za-z_][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g,
+        )) {
+          const name = (match[1] ?? "").toLowerCase()
+          if (name.startsWith("xmlns:") || structuralAttrs.has(name)) continue
+          pushFragment(match[2] ?? match[3] ?? "")
+        }
+        if (fragments.length > 0) {
+          out["xmp:raw"] = fragments.join(" ")
+        }
       }
     }
   }
@@ -853,11 +917,19 @@ export async function redactPdf(
         hasAnnotPii
 
       if (!shouldBurn) {
+        // Strip annotations, page-level XMP metadata, actions, and private app data
+        // on the source page BEFORE copyPages() so pdf-lib never copies those
+        // indirect streams/dicts into outDoc.context as orphaned leaking objects.
+        const srcPage = srcDoc.getPage(i)
+        const stripKeys = ["Annots", "AA", "Metadata", "PieceInfo", "B", "StructParents"] as const
+        for (const key of stripKeys) {
+          srcPage.node.delete(PDFName.of(key))
+        }
         const [copied] = await outDoc.copyPages(srcDoc, [i])
         if (copied) {
-          // Strip annotations from copied pages as well so no hidden links or
-          // comments survive outside the text layer.
-          copied.node.delete(PDFName.of("Annots"))
+          for (const key of stripKeys) {
+            copied.node.delete(PDFName.of(key))
+          }
           outDoc.addPage(copied)
         }
         continue

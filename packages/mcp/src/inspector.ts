@@ -113,8 +113,10 @@ export function renderInspectorHtml(info: {
   defaultMode: string
   restoreResponses: boolean
 }): string {
-  const safeUrl = info.url.replace(/[<>&"']/g, "")
-  const safeMcpUrl = (info.mcpUrl ?? `${info.url}/mcp`).replace(/[<>&"']/g, "")
+  const sanitizeInline = (value: string) => value.replace(/[<>&"'`\\\r\n]/g, "")
+  const safeUrl = sanitizeInline(info.url)
+  const safeMcpUrl = sanitizeInline(info.mcpUrl ?? `${info.url}/mcp`)
+  const safeMode = sanitizeInline(info.defaultMode)
   return `<!doctype html>
 <html lang="sv">
 <head>
@@ -366,7 +368,7 @@ export function renderInspectorHtml(info: {
   <header>
     <div>
       <h1>Maskera lokal proxy-inspektör</h1>
-      <p class="sub">Proxy: ${safeUrl} · MCP: ${safeMcpUrl} · läge: ${info.defaultMode} · återställning: ${info.restoreResponses ? "på" : "av"} · enbart i lokalt RAM</p>
+      <p class="sub">Proxy: ${safeUrl} · MCP: ${safeMcpUrl} · läge: ${safeMode} · återställning: ${info.restoreResponses ? "på" : "av"} · enbart i lokalt RAM</p>
     </div>
     <div class="actions">
       <button id="selftest-btn" type="button" class="primary">Kör självtest</button>

@@ -19,12 +19,12 @@ export function TryStep({
   return (
     <li className="try-step">
       <div className="try-head">
-        <span className="try-label">
+        <div className="try-label">
           <span className="try-num" aria-hidden="true">
             {n}
           </span>
           {label}
-        </span>
+        </div>
         {action ? <span className="try-action">{action}</span> : null}
       </div>
       {children}

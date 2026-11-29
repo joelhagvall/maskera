@@ -127,10 +127,10 @@ export function Controls({
 
   return (
     <div className="controls">
-      <div className="tabs" role="group" aria-labelledby="scenario-label">
-        <span className="tabs-label sr-only" id="scenario-label">
+      <fieldset className="tabs">
+        <legend className="tabs-label sr-only" id="scenario-label">
           {copy.controls.examplesLabel}
-        </span>
+        </legend>
         {scenarios.map((s) => {
           const Icon = DOMAIN_ICONS[s.id]
           const own = s.id === "fritext"
@@ -149,7 +149,7 @@ export function Controls({
             </span>
           )
         })}
-      </div>
+      </fieldset>
       <ModelStatus
         phase={phase}
         status={status}

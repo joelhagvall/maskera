@@ -2138,6 +2138,8 @@ function isSameOriginLoopbackRequest(
   if (typeof origin === "string" && origin.trim()) {
     try {
       const parsed = new URL(origin)
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false
+      if (parsed.username || parsed.password) return false
       if (!isLoopbackHost(parsed.host, boundHost, boundPort, true)) return false
       if (boundPort > 0 && parsed.port !== String(boundPort)) return false
       if (req.headers.host && parsed.host.toLowerCase() !== req.headers.host.trim().toLowerCase()) {
@@ -2491,7 +2493,7 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
     if (isInspectorRoute || pathname === "/healthz") {
       if (
         !isLoopbackRemoteAddress(req.socket.remoteAddress) ||
-        !isLoopbackHost(req.headers.host, host, boundPort)
+        !isLoopbackHost(req.headers.host, host, boundPort, true)
       ) {
         res.writeHead(403, {
           ...INSPECTOR_SECURITY_HEADERS,
@@ -2519,11 +2521,27 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
     }
 
     if (method === "GET" && pathname === "/_maskera/events") {
+      if (!isSameOriginLoopbackRequest(req, host, boundPort)) {
+        res.writeHead(403, {
+          ...INSPECTOR_SECURITY_HEADERS,
+          "content-type": "application/json; charset=utf-8",
+        })
+        res.end(JSON.stringify({ error: "Cross-origin inspector event stream is forbidden." }))
+        return
+      }
       inspector.subscribe(res, INSPECTOR_SECURITY_HEADERS)
       return
     }
 
     if (method === "GET" && pathname === "/_maskera/approvals") {
+      if (!isSameOriginLoopbackRequest(req, host, boundPort)) {
+        res.writeHead(403, {
+          ...INSPECTOR_SECURITY_HEADERS,
+          "content-type": "application/json; charset=utf-8",
+        })
+        res.end(JSON.stringify({ error: "Cross-origin inspector approvals read is forbidden." }))
+        return
+      }
       res.writeHead(200, {
         ...INSPECTOR_SECURITY_HEADERS,
         "content-type": "application/json; charset=utf-8",
@@ -2547,7 +2565,17 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
         )
         return
       }
-      const approvalId = decodeURIComponent(approvalMatch[1] ?? "")
+      let approvalId: string
+      try {
+        approvalId = decodeURIComponent(approvalMatch[1] ?? "")
+      } catch {
+        res.writeHead(400, {
+          ...INSPECTOR_SECURITY_HEADERS,
+          "content-type": "application/json; charset=utf-8",
+        })
+        res.end(JSON.stringify({ error: "Malformed approval id." }))
+        return
+      }
       const decision = approvalMatch[2] === "approve" ? "approve" : "decline"
       const updated = approvals.decide(approvalId, decision)
       if (!updated) {
@@ -3167,12 +3195,26 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
       rewroteRequestBody = true
     }
 
+    const connectionHopHeaders = new Set<string>()
+    const rawConnection = req.headers.connection
+    const connList = Array.isArray(rawConnection)
+      ? rawConnection
+      : rawConnection
+        ? [rawConnection]
+        : []
+    for (const entry of connList) {
+      for (const token of entry.split(",")) {
+        const name = token.trim().toLowerCase()
+        if (name) connectionHopHeaders.add(name)
+      }
+    }
     const forwardHeaders = new Headers()
     for (const [k, v] of Object.entries(req.headers)) {
       if (v === undefined) continue
       const lower = k.toLowerCase()
       if (
         HOP_BY_HOP_REQUEST_HEADERS.has(lower) ||
+        connectionHopHeaders.has(lower) ||
         lower === "x-maskera-session" ||
         (rewroteRequestBody && lower === "content-encoding")
       ) {

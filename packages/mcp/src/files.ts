@@ -238,7 +238,7 @@ export function createFileGuard(roots: readonly string[] = [process.cwd()]): Fil
         }
         if (!rootsList.some((root) => isWithinRoot(root, real))) continue
 
-        let info
+        let info: Awaited<ReturnType<typeof stat>>
         try {
           info = await stat(real)
         } catch {

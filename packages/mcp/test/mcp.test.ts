@@ -46,6 +46,13 @@ afterEach(async () => {
   }
 })
 
+function requireResult<T>(response: { result?: unknown } | null | undefined): T {
+  if (!response || response.result === undefined) {
+    throw new Error("Expected JSON-RPC response with result")
+  }
+  return response.result as T
+}
+
 function stubRecognizer(entities: Array<{ value: string; label: string }>): NerRecognizer {
   return {
     ready: Promise.resolve(),
@@ -209,19 +216,17 @@ describe("MaskeraMcpServer JSON-RPC protocol and tools", () => {
     })
 
     const list = await server.handleMessage({ jsonrpc: "2.0", id: 3, method: "tools/list" })
-    const tools = (
-      list?.result as {
-        tools: Array<{
-          name: string
-          outputSchema?: Record<string, unknown>
-          annotations?: {
-            readOnlyHint: boolean
-            destructiveHint: boolean
-            openWorldHint: boolean
-          }
-        }>
-      }
-    ).tools
+    const tools = requireResult<{
+      tools: Array<{
+        name: string
+        outputSchema?: Record<string, unknown>
+        annotations?: {
+          readOnlyHint: boolean
+          destructiveHint: boolean
+          openWorldHint: boolean
+        }
+      }>
+    }>(list).tools
     const toolNames = tools.map((t) => t.name)
     expect(toolNames).toEqual([
       "maskera_redact",
@@ -303,8 +308,9 @@ describe("MaskeraMcpServer JSON-RPC protocol and tools", () => {
       },
     })
 
-    const readPayload = (readRes?.result as { structuredContent: Record<string, unknown> })
-      .structuredContent
+    const readPayload = requireResult<{ structuredContent: Record<string, unknown> }>(
+      readRes,
+    ).structuredContent
     const serializedRead = JSON.stringify(readRes)
     expect(readPayload.mode).toBe("hybrid")
     expect(readPayload.session_id).toBe("klient-session")
@@ -351,8 +357,9 @@ describe("MaskeraMcpServer JSON-RPC protocol and tools", () => {
       method: "tools/call",
       params: { name: "maskera_status", arguments: {} },
     })
-    const status = (statusRes?.result as { structuredContent: Record<string, unknown> })
-      .structuredContent
+    const status = requireResult<{ structuredContent: Record<string, unknown> }>(
+      statusRes,
+    ).structuredContent
     expect(status.active_sessions).toBe(1)
 
     const clearRes = await server.handleMessage({
@@ -365,7 +372,8 @@ describe("MaskeraMcpServer JSON-RPC protocol and tools", () => {
       },
     })
     expect(
-      (clearRes?.result as { structuredContent: { cleared: boolean } }).structuredContent.cleared,
+      requireResult<{ structuredContent: { cleared: boolean } }>(clearRes).structuredContent
+        .cleared,
     ).toBe(true)
   })
 
@@ -482,11 +490,9 @@ describe("MaskeraMcpServer JSON-RPC protocol and tools", () => {
         },
       },
     })
-    const content = (
-      redacted?.result as {
-        structuredContent: { redacted: string; map: Record<string, string> }
-      }
-    ).structuredContent
+    const content = requireResult<{
+      structuredContent: { redacted: string; map: Record<string, string> }
+    }>(redacted).structuredContent
     expect(content.redacted).toBe("Org.nr [ORGANISATIONSNUMMER_1], IBAN [IBAN_1]")
     expect(content.map).toEqual({
       "[ORGANISATIONSNUMMER_1]": "202100-4748",
@@ -503,7 +509,8 @@ describe("MaskeraMcpServer JSON-RPC protocol and tools", () => {
       },
     })
     expect(
-      (restored?.result as { structuredContent: { restored: string } }).structuredContent.restored,
+      requireResult<{ structuredContent: { restored: string } }>(restored).structuredContent
+        .restored,
     ).toBe("Org.nr 202100-4748, IBAN SE42 8000 0890 1191 4616 8423")
   })
   it("caches detected spans across repeated calls without re-running NER and handles warmup safely", async () => {
@@ -588,8 +595,9 @@ describe("MaskeraMcpServer JSON-RPC protocol and tools", () => {
       method: "tools/call",
       params: { name: "maskera_list_files", arguments: {} },
     })
-    const listData = (listed?.result as { structuredContent: { files: Array<{ path: string }> } })
-      .structuredContent
+    const listData = requireResult<{ structuredContent: { files: Array<{ path: string }> } }>(
+      listed,
+    ).structuredContent
     expect(listData.files.map((f) => f.path)).toEqual(["bin.dat", "case.txt"])
 
     const searched = await server.handleMessage({
@@ -604,13 +612,11 @@ describe("MaskeraMcpServer JSON-RPC protocol and tools", () => {
     const serialized = JSON.stringify(searched)
     expect(serialized).not.toContain("19900101-2385")
     expect(serialized).not.toContain("070-174 06 58")
-    const searchData = (
-      searched?.result as {
-        structuredContent: {
-          matches: Array<{ path: string; line: number; redacted_line: string }>
-        }
+    const searchData = requireResult<{
+      structuredContent: {
+        matches: Array<{ path: string; line: number; redacted_line: string }>
       }
-    ).structuredContent
+    }>(searched).structuredContent
     expect(searchData.matches).toEqual([
       { path: "case.txt", line: 1, redacted_line: "Faktura för [PERSONNUMMER_1]" },
       { path: "case.txt", line: 2, redacted_line: "Ring [TELEFON_1] om faktura." },
@@ -626,11 +632,9 @@ describe("MaskeraMcpServer JSON-RPC protocol and tools", () => {
         arguments: { query: "[TELEFON_1]", session_id: "search-1" },
       },
     })
-    const phData = (
-      byPlaceholder?.result as {
-        structuredContent: { matches: Array<{ line: number; redacted_line: string }> }
-      }
-    ).structuredContent
+    const phData = requireResult<{
+      structuredContent: { matches: Array<{ line: number; redacted_line: string }> }
+    }>(byPlaceholder).structuredContent
     expect(phData.matches).toHaveLength(1)
     expect(phData.matches[0]?.line).toBe(2)
     expect(JSON.stringify(byPlaceholder)).not.toContain("070-174 06 58")
@@ -646,7 +650,7 @@ describe("MaskeraMcpServer JSON-RPC protocol and tools", () => {
     })
 
     const list = await server.handleMessage({ jsonrpc: "2.0", id: 60, method: "tools/list" })
-    const names = (list?.result as { tools: Array<{ name: string }> }).tools.map((t) => t.name)
+    const names = requireResult<{ tools: Array<{ name: string }> }>(list).tools.map((t) => t.name)
     expect(names).not.toContain("maskera_restore")
     expect(names).not.toContain("maskera_write_file")
     expect(names).not.toContain("maskera_clear_session")
@@ -660,7 +664,7 @@ describe("MaskeraMcpServer JSON-RPC protocol and tools", () => {
         arguments: { text: "Ring 070-174 06 58", include_map: true },
       },
     })
-    expect((blockedMap?.result as { isError?: boolean }).isError).toBe(true)
+    expect(requireResult<{ isError?: boolean }>(blockedMap).isError).toBe(true)
 
     const blockedWrite = await server.handleMessage({
       jsonrpc: "2.0",
@@ -671,7 +675,7 @@ describe("MaskeraMcpServer JSON-RPC protocol and tools", () => {
         arguments: { path: "x.txt", text: "hi", session_id: "s1" },
       },
     })
-    expect((blockedWrite?.result as { isError?: boolean }).isError).toBe(true)
+    expect(requireResult<{ isError?: boolean }>(blockedWrite).isError).toBe(true)
 
     const promptsList = await server.handleMessage({
       jsonrpc: "2.0",
@@ -679,7 +683,7 @@ describe("MaskeraMcpServer JSON-RPC protocol and tools", () => {
       method: "prompts/list",
     })
     expect(
-      (promptsList?.result as { prompts: Array<{ name: string }> }).prompts.map((p) => p.name),
+      requireResult<{ prompts: Array<{ name: string }> }>(promptsList).prompts.map((p) => p.name),
     ).toEqual(["maskera-workflow", "maskera-redact-file"])
 
     const promptGet = await server.handleMessage({
@@ -688,7 +692,7 @@ describe("MaskeraMcpServer JSON-RPC protocol and tools", () => {
       method: "prompts/get",
       params: { name: "maskera-workflow", arguments: { profile: "clinical" } },
     })
-    const promptText = (promptGet?.result as { messages: Array<{ content: { text: string } }> })
+    const promptText = requireResult<{ messages: Array<{ content: { text: string } }> }>(promptGet)
       .messages[0]?.content.text
     expect(promptText).toContain('Active profile: "clinical"')
 
@@ -698,7 +702,9 @@ describe("MaskeraMcpServer JSON-RPC protocol and tools", () => {
       method: "resources/list",
     })
     expect(
-      (resourcesList?.result as { resources: Array<{ uri: string }> }).resources.map((r) => r.uri),
+      requireResult<{ resources: Array<{ uri: string }> }>(resourcesList).resources.map(
+        (r) => r.uri,
+      ),
     ).toEqual([MASKERA_SKILL_URI, MASKERA_STATUS_URI])
 
     const skillRes = await server.handleMessage({
@@ -707,7 +713,8 @@ describe("MaskeraMcpServer JSON-RPC protocol and tools", () => {
       method: "resources/read",
       params: { uri: MASKERA_SKILL_URI },
     })
-    const skillText = (skillRes?.result as { contents: Array<{ text: string }> }).contents[0]?.text
+    const skillText = requireResult<{ contents: Array<{ text: string }> }>(skillRes).contents[0]
+      ?.text
     expect(skillText).toBe(MASKERA_SKILL_MARKDOWN)
     // Keep the bundled MCP skill verbatim in sync with repo skills/maskera/SKILL.md
     const repoSkillPath = resolve(pkgRoot, "../../skills/maskera/SKILL.md")
@@ -731,7 +738,7 @@ describe("MaskeraMcpServer JSON-RPC protocol and tools", () => {
       method: "tools/list",
     })
     expect(
-      (toolsRes?.result as { tools: Array<{ name: string }> }).tools.map((t) => t.name),
+      requireResult<{ tools: Array<{ name: string }> }>(toolsRes).tools.map((t) => t.name),
     ).toContain("maskera_resume")
 
     await browserServer.handleMessage({
@@ -754,11 +761,9 @@ describe("MaskeraMcpServer JSON-RPC protocol and tools", () => {
       },
     })
     expect(JSON.stringify(paused)).not.toContain("070-174 06 58")
-    const pausedData = (
-      paused?.result as {
-        structuredContent: { status: string; request_id: string; approval_url: string }
-      }
-    ).structuredContent
+    const pausedData = requireResult<{
+      structuredContent: { status: string; request_id: string; approval_url: string }
+    }>(paused).structuredContent
     expect(pausedData.status).toBe("approval_required")
     expect(pausedData.approval_url).toContain("http://127.0.0.1:8787/_maskera#approval-")
 
@@ -771,7 +776,7 @@ describe("MaskeraMcpServer JSON-RPC protocol and tools", () => {
       params: { name: "maskera_resume", arguments: { request_id: pausedData.request_id } },
     })
     expect(
-      (resumed?.result as { structuredContent: { status: string; restored: string } })
+      requireResult<{ structuredContent: { status: string; restored: string } }>(resumed)
         .structuredContent,
     ).toMatchObject({ status: "completed", restored: "Hej 070-174 06 58" })
 
@@ -803,7 +808,7 @@ describe("MaskeraMcpServer JSON-RPC protocol and tools", () => {
         arguments: { text: "Hej [TELEFON_1]", session_id: "nat-1" },
       },
     })
-    expect((deniedNoCap?.result as { isError?: boolean }).isError).toBe(true)
+    expect(requireResult<{ isError?: boolean }>(deniedNoCap).isError).toBe(true)
 
     await nativeServer.handleMessage({
       jsonrpc: "2.0",
@@ -822,7 +827,7 @@ describe("MaskeraMcpServer JSON-RPC protocol and tools", () => {
     })
     expect(elicitCalls).toBe(1)
     expect(
-      (allowedCap?.result as { structuredContent: { restored: string } }).structuredContent
+      requireResult<{ structuredContent: { restored: string } }>(allowedCap).structuredContent
         .restored,
     ).toBe("Hej 070-174 06 58")
   })

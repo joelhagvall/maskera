@@ -940,6 +940,10 @@ html[data-theme="dark"] .stage-window .hl {
   align-items: center;
   flex-wrap: wrap;
   gap: 0 18px;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
   border-bottom: 1px solid var(--border);
 }
 .tabs-label {
@@ -1295,6 +1299,10 @@ html[data-theme="dark"] .stage-window .hl {
 .try-toggle {
   display: inline-flex;
   gap: 12px;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
 }
 .try-toggle button {
   min-height: 24px;

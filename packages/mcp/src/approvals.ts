@@ -161,8 +161,18 @@ export class ApprovalBroker {
   }): ApprovalSummary {
     this.expireStale()
     if (this.records.size >= MAX_RECORDS) {
-      const oldestKey = this.records.keys().next().value
-      if (oldestKey !== undefined) this.records.delete(oldestKey)
+      let evictKey: string | undefined
+      for (const [id, rec] of this.records.entries()) {
+        const s = rec.state.status
+        if (s === "completed" || s === "failed" || s === "declined" || s === "expired") {
+          evictKey = id
+          break
+        }
+      }
+      if (evictKey === undefined) {
+        evictKey = this.records.keys().next().value
+      }
+      if (evictKey !== undefined) this.records.delete(evictKey)
     }
     const now = Date.now()
     const id = `apr_${randomUUID().slice(0, 12)}`
@@ -217,7 +227,7 @@ export class ApprovalBroker {
     const key = id.trim()
     const record = this.records.get(key)
     if (!record) return { status: "not_found" }
-    if (owner !== undefined && record.owner !== normalizeOwner(owner)) {
+    if (record.owner !== normalizeOwner(owner)) {
       return { status: "not_found" }
     }
 

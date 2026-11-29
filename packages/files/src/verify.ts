@@ -53,9 +53,18 @@ export async function verifyRedactedFile(
   } else if (format === "pdf") {
     const extracted = await extractPdf(bytes, { pdfWorkerSrc: options?.pdfWorkerSrc })
     const metaValues = Object.values(extracted.metadata).join("\n")
-    // Also check raw uncompressed ASCII portions of the PDF for leftover metadata strings.
+    // Also check raw uncompressed PDF bytes in Latin-1 AND UTF-16BE (both byte
+    // alignments) so Swedish/Unicode UTF-16BE metadata or annotation strings
+    // cannot evade leak detection.
     const rawLatin = new TextDecoder("latin1").decode(bytes)
-    haystack = normalizeForLeakCheck(`${extracted.text}\n${metaValues}\n${rawLatin}`)
+    const utf16Decoder = new TextDecoder("utf-16be", { fatal: false })
+    const evenLen = bytes.byteLength - (bytes.byteLength % 2)
+    const rawUtf16Even = evenLen > 0 ? utf16Decoder.decode(bytes.subarray(0, evenLen)) : ""
+    const oddLen = bytes.byteLength > 1 ? bytes.byteLength - 1 - ((bytes.byteLength - 1) % 2) : 0
+    const rawUtf16Odd = oddLen > 0 ? utf16Decoder.decode(bytes.subarray(1, 1 + oddLen)) : ""
+    haystack = normalizeForLeakCheck(
+      `${extracted.text}\n${metaValues}\n${rawLatin}\n${rawUtf16Even}\n${rawUtf16Odd}`,
+    )
   }
 
   const leaks: string[] = []

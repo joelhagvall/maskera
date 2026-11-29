@@ -176,7 +176,7 @@
       "headers": [
         {
           "key": "Content-Security-Policy",
-          "value": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-GUXESJAAH3hgII28i+V0PDCFQaPr0YO1N5RlepxIZ2E=' 'sha256-ymE3ZCGDVrbbhyCDMiwfLydzkE8CCwD0R/rhUmPLj1M=' 'sha256-yyCqF6aaJepcfXRKcqDIVwNN/lTfgRIADF27vckRm44='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'none'; upgrade-insecure-requests"
+          "value": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-+40iGCJ6tmm+dKx80qSAZsvjCY2absbLOaVHzb78xCQ=' 'sha256-ymE3ZCGDVrbbhyCDMiwfLydzkE8CCwD0R/rhUmPLj1M=' 'sha256-yyCqF6aaJepcfXRKcqDIVwNN/lTfgRIADF27vckRm44='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'none'; upgrade-insecure-requests"
         },
         {
           "key": "X-Content-Type-Options",

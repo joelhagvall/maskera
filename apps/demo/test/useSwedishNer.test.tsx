@@ -170,7 +170,9 @@ describe("useSwedishNer model activation", () => {
 
     // A failed inference settles too: the rules stand and nothing stays pending.
     act(() => vi.advanceTimersByTime(250))
-    const lastId = (worker.postMessage.mock.calls.at(-1)?.[0] as { id: number }).id
+    const lastCall = worker.postMessage.mock.calls.at(-1)
+    if (!lastCall) throw new Error("Expected postMessage to have been called")
+    const lastId = (lastCall[0] as { id: number }).id
     act(() => worker.emit({ type: "result", id: lastId, ok: false }))
     expect(result.current.pending).toBe(false)
     unmount()

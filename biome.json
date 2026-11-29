@@ -50,41 +50,12 @@
       "formatter": { "enabled": false }
     },
     {
-      "includes": ["apps/demo/public/theme-init.js"],
-      "linter": { "rules": { "correctness": { "noInnerDeclarations": "off" } } }
-    },
-    {
       "includes": ["apps/demo/scripts/evaluate-candidate-gates.mjs"],
       "linter": { "rules": { "suspicious": { "noAssignInExpressions": "off" } } }
     },
     {
-      "includes": [
-        "apps/demo/src/components/Controls.tsx",
-        "apps/demo/src/components/HeroStage.tsx",
-        "apps/demo/src/components/RestoreDemo.tsx"
-      ],
-      "linter": { "rules": { "a11y": { "useSemanticElements": "off" } } }
-    },
-    {
-      "includes": ["apps/demo/test/useSwedishNer.test.tsx", "packages/mcp/test/mcp.test.ts"],
-      "linter": { "rules": { "correctness": { "noUnsafeOptionalChaining": "off" } } }
-    },
-    {
       "includes": ["**/public/*.svg"],
       "linter": { "rules": { "a11y": { "noSvgWithoutTitle": "off" } } }
-    },
-    {
-      "includes": [
-        "apps/demo/src/components/CodeSnippet.tsx",
-        "apps/demo/src/components/Docs.tsx",
-        "apps/demo/src/components/Header.tsx",
-        "apps/demo/src/components/HeroStage.tsx"
-      ],
-      "linter": { "rules": { "suspicious": { "noArrayIndexKey": "off" } } }
-    },
-    {
-      "includes": ["packages/mcp/src/files.ts"],
-      "linter": { "rules": { "suspicious": { "noImplicitAnyLet": "off" } } }
     }
   ]
 }

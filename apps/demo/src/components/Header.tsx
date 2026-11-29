@@ -22,7 +22,7 @@ export function Header({
             phone line breaks. */}
         <h1 className="title">
           {copy.header.titleMobile.split("\n").map((line, index) => (
-            <Fragment key={`${index}-${line}`}>
+            <Fragment key={line}>
               {index > 0 ? " " : null}
               <span className="title-line">{line}</span>
             </Fragment>
@@ -30,7 +30,7 @@ export function Header({
         </h1>
         <p className="lede">
           {copy.header.lede.split("{marker}").map((part, index) => (
-            <Fragment key={`${index}-${part}`}>
+            <Fragment key={part}>
               {index > 0 ? (
                 <code className="token lede-marker" style={pillStyle(labelMeta("NAMN"))}>
                   {copy.header.exampleMarker}

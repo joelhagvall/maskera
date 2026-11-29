@@ -18,6 +18,8 @@ interface SessionEntry {
   tokenByKey: Map<string, string>
   /** Placeholder -> original value (for restore) */
   map: Record<string, string>
+  /** Literal `[LABEL_N]` tokens already seen unmapped in session inputs; never allocated later. */
+  reservedTokens: Set<string>
   /** Per-label monotonic counter */
   counters: Map<PiiLabel, number>
   /** Per-label distinct entity count */
@@ -99,6 +101,7 @@ export class SessionVault {
       updatedAt: now,
       tokenByKey: new Map(),
       map: Object.create(null) as Record<string, string>,
+      reservedTokens: new Set(),
       counters: new Map(),
       countsByLabel: {},
     }
@@ -125,6 +128,22 @@ export class SessionVault {
     redactions: Redaction[]
   } {
     const session = this.getOrCreate(sessionId, owner)
+
+    // Pre-index literal `[LABEL_N]` tokens once in O(N) so collision checks stay O(1).
+    // Track all tokens from the current input without cap so large inputs never collide,
+    // and remember up to `maxReserved` unmapped literal tokens across turns in the session
+    // so a later document cannot allocate a placeholder that collides with an earlier one.
+    const existingTokens = new Set<string>()
+    const maxReserved = this.maxEntitiesPerSession * 2
+    if (originalInput.includes("[")) {
+      for (const literal of originalInput.match(EXISTING_TOKEN_RE) ?? []) {
+        existingTokens.add(literal)
+        if (!hasOwn(session.map, literal) && session.reservedTokens.size < maxReserved) {
+          session.reservedTokens.add(literal)
+        }
+      }
+    }
+
     if (result.redactions.length === 0) {
       return {
         sessionId: session.id,
@@ -138,11 +157,6 @@ export class SessionVault {
     const counts: Record<string, number> = {}
     const localMap: Record<string, string> = {}
     const appliedRedactions: Redaction[] = []
-
-    // Pre-index literal `[LABEL_N]` tokens once in O(N) so collision checks stay O(1).
-    const existingTokens = originalInput.includes("[")
-      ? new Set(originalInput.match(EXISTING_TOKEN_RE) ?? [])
-      : null
 
     let redacted = ""
     let cursor = 0
@@ -158,7 +172,11 @@ export class SessionVault {
         for (;;) {
           next += 1
           const candidate = `[${r.label}_${next}]`
-          if (!hasOwn(session.map, candidate) && !existingTokens?.has(candidate)) {
+          if (
+            !hasOwn(session.map, candidate) &&
+            !existingTokens.has(candidate) &&
+            !session.reservedTokens.has(candidate)
+          ) {
             token = candidate
             break
           }

@@ -208,11 +208,14 @@ function DocsPage({
                     <tbody>
                       {section.table.rows.map((row) => (
                         <tr key={row[0]}>
-                          {row.map((cell, idx) => (
-                            <td key={`${row[0]}-${idx}`} data-label={section.table?.headers[idx]}>
-                              {formatDocsText(cell, go)}
-                            </td>
-                          ))}
+                          {row.map((cell, idx) => {
+                            const header = section.table?.headers[idx]
+                            return (
+                              <td key={`${row[0]}-${header ?? cell}`} data-label={header}>
+                                {formatDocsText(cell, go)}
+                              </td>
+                            )
+                          })}
                         </tr>
                       ))}
                     </tbody>

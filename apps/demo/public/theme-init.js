@@ -7,8 +7,8 @@
 // the inline copy.
 ;(() => {
   try {
-    var d = localStorage.getItem("theme") === "dark"
-    var e = document.documentElement
+    const d = localStorage.getItem("theme") === "dark"
+    const e = document.documentElement
     e.dataset.theme = d ? "dark" : "light"
     e.style.colorScheme = d ? "dark" : "light"
     if (d) {
@@ -18,7 +18,7 @@
     }
   } catch (_) {}
   // Keep in step with test/extensionBrowsers.test.ts, which runs this file.
-  var u = navigator.userAgent
+  const u = navigator.userAgent
   document.documentElement.dataset.browser = /Android|iPhone|iPad|iPod|Mobile/i.test(u)
     ? "mobile"
     : /Edg\//.test(u)

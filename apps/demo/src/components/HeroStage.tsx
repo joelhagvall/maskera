@@ -34,14 +34,14 @@ import { useAutoAdvance } from "../useAutoAdvance"
 
 /** The npm calls the code scene shows: the package README's redact call, then restore. */
 const CODE_LINES = [
-  'import { createNerRecognizer, redactWithNer } from "maskera"',
-  "",
-  "const recognizer = createNerRecognizer()",
-  "const { text, restore } = await redactWithNer(input, { recognizer })",
-  "",
-  "const reply = await yourModel(text)",
-  "restore(reply)",
-]
+  { id: "import", text: 'import { createNerRecognizer, redactWithNer } from "maskera"' },
+  { id: "gap-1", text: "" },
+  { id: "create", text: "const recognizer = createNerRecognizer()" },
+  { id: "redact", text: "const { text, restore } = await redactWithNer(input, { recognizer })" },
+  { id: "gap-2", text: "" },
+  { id: "reply", text: "const reply = await yourModel(text)" },
+  { id: "restore", text: "restore(reply)" },
+] as const
 
 /**
  * The hero stage: one task (HERO_SCENE) shown in the browser extension, in an
@@ -77,7 +77,8 @@ export function HeroStage() {
       }}
     >
       <figcaption className="hero-scene-bar">
-        <div className="tabs" role="group" aria-label={stage.label}>
+        <fieldset className="tabs">
+          <legend className="sr-only">{stage.label}</legend>
           {HERO_STAGES.map((id, i) => (
             <button
               key={id}
@@ -89,7 +90,7 @@ export function HeroStage() {
               {stage.tabs[id]}
             </button>
           ))}
-        </div>
+        </fieldset>
         <button
           type="button"
           className="hero-stage-play"
@@ -347,9 +348,9 @@ function CodeScene() {
       <div className="hero-code">
         <pre tabIndex={0}>
           <code>
-            {CODE_LINES.map((line, i) => (
-              <span key={`${i}-${line}`} className="code-line">
-                {highlight(line)}
+            {CODE_LINES.map((entry) => (
+              <span key={entry.id} className="code-line">
+                {highlight(entry.text)}
               </span>
             ))}
           </code>

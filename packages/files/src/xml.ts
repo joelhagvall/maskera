@@ -75,11 +75,15 @@ export function unescapeXml(value: string): string {
       if (entity === "apos") return "'"
       if (entity.startsWith("#x") || entity.startsWith("#X")) {
         const code = Number.parseInt(entity.slice(2), 16)
-        return Number.isFinite(code) ? String.fromCodePoint(code) : match
+        return Number.isInteger(code) && code >= 0 && code <= 0x10ffff
+          ? String.fromCodePoint(code)
+          : match
       }
       if (entity.startsWith("#")) {
         const code = Number.parseInt(entity.slice(1), 10)
-        return Number.isFinite(code) ? String.fromCodePoint(code) : match
+        return Number.isInteger(code) && code >= 0 && code <= 0x10ffff
+          ? String.fromCodePoint(code)
+          : match
       }
       return match
     },

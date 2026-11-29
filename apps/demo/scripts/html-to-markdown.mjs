@@ -14,13 +14,16 @@ import { gfm } from "turndown-plugin-gfm"
 const DROP_EVERYWHERE = [
   "script",
   "style",
+  "noscript",
+  "template",
   "svg",
   "button",
   "textarea",
   "input",
   "select",
   "form",
-  '[aria-hidden="true"]',
+  "[hidden]",
+  '[aria-hidden="true" i]',
   ".skip-link",
   ".head-row",
   // Breadcrumb (home / page): the document title already names the page.
@@ -128,11 +131,15 @@ function normalizeForMarkdown(document) {
 function absolutize(document, origin) {
   for (const a of document.querySelectorAll("a[href]")) {
     const href = a.getAttribute("href") ?? ""
-    if (href.startsWith("/")) a.setAttribute("href", new URL(href, origin).href)
+    if (href.startsWith("/") && !href.startsWith("//")) {
+      a.setAttribute("href", new URL(href, origin).href)
+    }
   }
   for (const img of document.querySelectorAll("img[src]")) {
     const src = img.getAttribute("src") ?? ""
-    if (src.startsWith("/")) img.setAttribute("src", new URL(src, origin).href)
+    if (src.startsWith("/") && !src.startsWith("//")) {
+      img.setAttribute("src", new URL(src, origin).href)
+    }
   }
 }
 

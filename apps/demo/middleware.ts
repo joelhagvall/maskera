@@ -39,9 +39,10 @@ export const config = {
 const PAGE_TYPES = ["text/html", "text/markdown"] as const
 const NOT_FOUND_TYPES = ["text/markdown", "application/json", "text/html"] as const
 const HAS_EXTENSION = /\.[A-Za-z0-9]+$/
+const ALIAS_REDIRECT_SET = new Set(Object.keys(ALIAS_REDIRECTS))
 
 function normalizePath(pathname: string): string {
-  return pathname.replace(/\/+$/, "") || "/"
+  return pathname.replace(/\/{2,}/g, "/").replace(/\/+$/, "") || "/"
 }
 
 function body(request: Request, text: string): string | null {
@@ -78,7 +79,7 @@ export default function middleware(request: Request): Response {
 
   // Static files (incl. the .md siblings and llms.txt) and the vercel.json
   // redirect aliases continue to the platform untouched.
-  if (HAS_EXTENSION.test(pathname) || pathname in ALIAS_REDIRECTS) return next()
+  if (HAS_EXTENSION.test(pathname) || ALIAS_REDIRECT_SET.has(pathname)) return next()
 
   if (!PAGE_PATHS.includes(pathname)) return notFound(request, pathname, false)
 

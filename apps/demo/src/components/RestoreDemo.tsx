@@ -256,7 +256,8 @@ export function RestoreDemo({ result, scenarioId }: { result: RedactResult; scen
   const showingReply = state.view === "reply"
 
   const toggle = (
-    <span className="try-toggle" role="group" aria-label={copy.restoreDemo.stepTitle}>
+    <fieldset className="try-toggle">
+      <legend className="sr-only">{copy.restoreDemo.stepTitle}</legend>
       <button
         type="button"
         aria-pressed={!showingReply}
@@ -271,7 +272,7 @@ export function RestoreDemo({ result, scenarioId }: { result: RedactResult; scen
       >
         {copy.restoreDemo.showReply}
       </button>
-    </span>
+    </fieldset>
   )
 
   return (

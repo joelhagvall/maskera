@@ -19,7 +19,12 @@ export function Code({
   const src = children
   // One block element per source line. Long lines scroll sideways inside the
   // block (never wrap), so each source line stays on a single visual line.
-  const lines = src.split("\n")
+  const lineCounts = new Map<string, number>()
+  const lines = src.split("\n").map((text) => {
+    const seen = (lineCounts.get(text) ?? 0) + 1
+    lineCounts.set(text, seen)
+    return { key: `${seen}:${text}`, text }
+  })
   // Copy the runnable part only: comment-only lines are display guidance
   // ("# allt i ett: ..."), not something to paste into a terminal.
   const copyText = src
@@ -47,9 +52,9 @@ export function Code({
           scrollable-region-focusable) */}
       <pre tabIndex={0}>
         <code>
-          {lines.map((line, i) => (
-            <span key={i} className="code-line">
-              {highlight(line)}
+          {lines.map((line) => (
+            <span key={line.key} className="code-line">
+              {highlight(line.text)}
             </span>
           ))}
           {output ? <span className="code-line code-output">{output}</span> : null}

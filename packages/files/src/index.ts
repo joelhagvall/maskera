@@ -272,7 +272,7 @@ export async function restoreFile(
   if (detected.format === "text") {
     const before = decodeUtf8(bytes)
     const after = await restoreFn(before)
-    const placeholderMatches = before.match(/\[[A-Z0-9_]+_\d+\]/g) ?? []
+    const placeholderMatches = before.match(/\[[A-ZÅÄÖ][A-ZÅÄÖ0-9_]*_\d+\]/g) ?? []
     let restoredCount = 0
     for (const token of new Set(placeholderMatches)) {
       if (!after.includes(token)) restoredCount += 1
