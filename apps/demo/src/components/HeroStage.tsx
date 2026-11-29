@@ -3,10 +3,17 @@ import {
   AGENT_CONNECTOR,
   AGENT_SCENE,
   CODE_SCENE,
+  HERO_POPUP_HEIGHT,
+  HERO_POPUP_SIZES,
+  HERO_POPUP_WIDTH,
+  HERO_PREVIEW_SIZES,
   HERO_SCENE,
   HERO_SCENE_WIDTH,
   HERO_STAGES,
+  heroPopupPath,
+  heroPopupSrcSet,
   heroScenePath,
+  heroSceneSrcSet,
   placeholderCount,
   restoreMap,
   type HeroStage as Stage,
@@ -131,6 +138,10 @@ export function ProductScene({ stage }: { stage: Stage }) {
   )
 }
 
+/** 1x1 transparent GIF used as the mobile <source> so phones skip downloading the hidden popup capture. */
+const TRANSPARENT_PIXEL =
+  "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
+
 /**
  * The real extension capture (fictional test data) in a plain browser
  * window, with the popup opened from the Maskera toolbar icon over the page's
@@ -163,6 +174,8 @@ function BrowserScene({ lazy = false }: { lazy?: boolean }) {
           <img
             className="hero-preview"
             src={heroScenePath(HERO_SCENE.id)}
+            srcSet={heroSceneSrcSet(HERO_SCENE.id)}
+            sizes={HERO_PREVIEW_SIZES}
             width={HERO_SCENE_WIDTH}
             height={HERO_SCENE.height}
             alt={text.stage.browserAlt}
@@ -171,15 +184,20 @@ function BrowserScene({ lazy = false }: { lazy?: boolean }) {
             decoding="async"
           />
         </div>
-        <img
-          className="hero-popup"
-          src="/hero/extension-popup.webp"
-          width={680}
-          height={1128}
-          alt={text.productPopupAlt}
-          loading={lazy ? "lazy" : undefined}
-          decoding="async"
-        />
+        <picture className="hero-popup-picture">
+          <source media="(max-width: 720px)" srcSet={TRANSPARENT_PIXEL} />
+          <img
+            className="hero-popup"
+            src={heroPopupPath()}
+            srcSet={heroPopupSrcSet()}
+            sizes={HERO_POPUP_SIZES}
+            width={HERO_POPUP_WIDTH}
+            height={HERO_POPUP_HEIGHT}
+            alt={text.productPopupAlt}
+            loading={lazy ? "lazy" : undefined}
+            decoding="async"
+          />
+        </picture>
       </div>
     </div>
   )

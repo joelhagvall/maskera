@@ -1,9 +1,13 @@
-/* Self-hosted variable fonts (OFL): no external requests, ever. */
+/* Self-hosted variable fonts (OFL): no external requests, ever.
+   font-display: optional guarantees 0 layout shift (no post-paint swap), while
+   the preloaded woff2 still wins on normal connections; metric-adjusted fallback
+   faces keep line wrapping and vertical rhythm matched if a slow first load
+   falls back. */
 @font-face {
   font-family: "Geist";
   font-style: normal;
   font-weight: 100 900;
-  font-display: swap;
+  font-display: optional;
   src: url("/fonts/geist-latin.woff2") format("woff2");
   unicode-range:
     U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304,
@@ -14,7 +18,7 @@
   font-family: "Geist";
   font-style: normal;
   font-weight: 100 900;
-  font-display: swap;
+  font-display: optional;
   src: url("/fonts/geist-latin-ext.woff2") format("woff2");
   unicode-range:
     U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308,
@@ -22,10 +26,18 @@
     U+2C60-2C7F, U+A720-A7FF;
 }
 @font-face {
+  font-family: "Geist Fallback";
+  src: local("Arial"), local("Liberation Sans"), local("DejaVu Sans");
+  size-adjust: 102.3%;
+  ascent-override: 98.7%;
+  descent-override: 28.3%;
+  line-gap-override: 0%;
+}
+@font-face {
   font-family: "Geist Mono";
   font-style: normal;
   font-weight: 100 900;
-  font-display: swap;
+  font-display: optional;
   src: url("/fonts/geist-mono-latin.woff2") format("woff2");
   unicode-range:
     U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304,
@@ -35,12 +47,20 @@
   font-family: "Geist Mono";
   font-style: normal;
   font-weight: 100 900;
-  font-display: swap;
+  font-display: optional;
   src: url("/fonts/geist-mono-latin-ext.woff2") format("woff2");
   unicode-range:
     U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308,
     U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113,
     U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "Geist Mono Fallback";
+  src: local("Menlo"), local("DejaVu Sans Mono"), local("Liberation Mono"), local("Courier New");
+  size-adjust: 100%;
+  ascent-override: 101%;
+  descent-override: 29%;
+  line-gap-override: 0%;
 }
 
 :root {
@@ -67,8 +87,8 @@
   --radius-token: 3px;
   /* The light product windows look the same in both themes. */
   --hero-window-shadow: 0 24px 60px rgb(0 0 0 / 0.1), 0 2px 8px rgb(0 0 0 / 0.05);
-  --mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
-  --sans: "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --mono: "Geist Mono", "Geist Mono Fallback", ui-monospace, "SF Mono", Menlo, monospace;
+  --sans: "Geist", "Geist Fallback", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
 
 /* Dark mode: opt-in via the header toggle, which sets data-theme="dark" on
@@ -228,7 +248,7 @@ html[data-theme="dark"] .theme-toggle .theme-moon {
   line-height: 1.1;
   font-weight: 600;
   letter-spacing: -0.035em;
-  max-width: 18ch;
+  max-width: 12em;
 }
 /* Centered hero: headline, call to action and a capture of the extension. */
 .hero {
@@ -242,10 +262,10 @@ html[data-theme="dark"] .theme-toggle .theme-moon {
   font-size: 56px;
   line-height: 1.04;
   letter-spacing: -0.04em;
-  max-width: 16ch;
+  max-width: 10.65em;
 }
 .hero .lede {
-  max-width: 60ch;
+  max-width: 39.8em;
 }
 .hero .hero-cta-row {
   justify-content: center;
@@ -879,6 +899,9 @@ html[data-theme="dark"] .stage-window .hl {
   font-size: 14px;
   color: var(--muted);
 }
+.hero-popup-picture {
+  display: contents;
+}
 .hero-popup {
   position: absolute;
   top: 12px;
@@ -892,7 +915,7 @@ html[data-theme="dark"] .stage-window .hl {
 }
 .lede {
   margin: 18px 0 0;
-  max-width: 60ch;
+  max-width: 39.8em;
   font-size: 17px;
   line-height: 1.6;
   color: var(--muted);

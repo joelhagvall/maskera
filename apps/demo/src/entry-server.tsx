@@ -11,16 +11,20 @@ import { Security } from "./components/Security"
 import { Services } from "./components/Services"
 import { TestData } from "./components/TestData"
 import { Transparency } from "./components/Transparency"
-import { HERO_SCENE, heroScenePath } from "./heroScenes"
-import { localeFromPath, setActiveLocale } from "./i18n"
+import { HERO_PREVIEW_SIZES, HERO_SCENE, heroScenePath, heroSceneSrcSet } from "./heroScenes"
+import { localeFromPath, registerLocales, setActiveLocale } from "./i18n"
+import en from "./i18n/en.json"
+import sv from "./i18n/sv.json"
 import { getViewMeta, viewUrl } from "./meta"
 import { markdownPathFor } from "./paths"
 import { viewFromPath } from "./routing"
 import { registerViews } from "./views"
 
 // The SSR bundle runs only at build time (prerender.mjs) and in tests, never
-// in the browser, so registering all views up front keeps renderRoute()
-// synchronous while the browser bundle stays code-split per view.
+// in the browser, so registering all views and locales up front keeps
+// renderRoute() synchronous while the browser bundle stays code-split per view
+// and per locale.
+registerLocales({ sv, en })
 registerViews({
   demo: DemoWorkspace,
   docs: DocsOverview,
@@ -45,6 +49,8 @@ registerViews({
 // from the served HTML instead of waiting for the JS bundle. main.tsx
 // hydrates the markup on load.
 export const heroPreviewPath = heroScenePath(HERO_SCENE.id)
+export const heroPreviewSrcSet = heroSceneSrcSet(HERO_SCENE.id)
+export const heroPreviewSizes = HERO_PREVIEW_SIZES
 
 export function renderRoute(pathname: string): string {
   // The copy proxy and viewPaths read the module-level active locale during

@@ -69,13 +69,59 @@ export const OG_SAMPLE = {
 export const AGENT_CONNECTOR = { name: "maskera", readArg: "path" } as const
 
 export const HERO_SCENE_WIDTH = 1368
+export const HERO_SCENE_1X_WIDTH = 660
+export const HERO_SCENE_1X_HEIGHT = 402
+export const HERO_SCENE_MOBILE_WIDTH = 380
+export const HERO_SCENE_MOBILE_HEIGHT = 232
+export const HERO_POPUP_WIDTH = 680
+export const HERO_POPUP_HEIGHT = 1128
+export const HERO_POPUP_1X_WIDTH = 272
+export const HERO_POPUP_1X_HEIGHT = 451
+
+export const HERO_PREVIEW_SIZES = "(max-width: 720px) calc(100vw - 38px), min(62vw, 615px)"
+export const HERO_POPUP_SIZES = "(max-width: 720px) 1px, min(27vw, 267px)"
 
 /** The three places the stage shows, in tab order. */
 export const HERO_STAGES = ["browser", "agent", "code"] as const
 export type HeroStage = (typeof HERO_STAGES)[number]
 
+/** Appends a content hash query string from vite.config.ts so immutable hero caching busts automatically on recapture. */
+export function heroAssetUrl(path: string): string {
+  const hashes = typeof __HERO_ASSET_HASHES__ !== "undefined" ? __HERO_ASSET_HASHES__ : undefined
+  const hash = hashes?.[path]
+  return hash ? `${path}?v=${hash}` : path
+}
+
 export function heroScenePath(id: string): string {
-  return `/hero/extension-preview-${id}.webp`
+  return heroAssetUrl(`/hero/extension-preview-${id}.webp`)
+}
+
+export function heroScene1xPath(id: string): string {
+  return heroAssetUrl(`/hero/extension-preview-${id}-${HERO_SCENE_1X_WIDTH}.webp`)
+}
+
+export function heroSceneMobilePath(id: string): string {
+  return heroAssetUrl(`/hero/extension-preview-${id}-${HERO_SCENE_MOBILE_WIDTH}.webp`)
+}
+
+export function heroSceneSrcSet(id: string): string {
+  return [
+    `${heroSceneMobilePath(id)} ${HERO_SCENE_MOBILE_WIDTH}w`,
+    `${heroScene1xPath(id)} ${HERO_SCENE_1X_WIDTH}w`,
+    `${heroScenePath(id)} ${HERO_SCENE_WIDTH}w`,
+  ].join(", ")
+}
+
+export function heroPopupPath(): string {
+  return heroAssetUrl("/hero/extension-popup.webp")
+}
+
+export function heroPopup1xPath(): string {
+  return heroAssetUrl(`/hero/extension-popup-${HERO_POPUP_1X_WIDTH}.webp`)
+}
+
+export function heroPopupSrcSet(): string {
+  return `${heroPopup1xPath()} ${HERO_POPUP_1X_WIDTH}w, ${heroPopupPath()} ${HERO_POPUP_WIDTH}w`
 }
 
 function escapeRegExp(value: string): string {

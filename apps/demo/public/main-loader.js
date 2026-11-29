@@ -7,7 +7,7 @@
 // built pages by scripts/prerender.mjs, which puts the hashed bundle URL in
 // data-src so this file, and its sha256 in vercel.json's script-src, stay the
 // same across builds. Not used by the dev server.
-;(function () {
+;(() => {
   var src = document.currentScript.dataset.src
   function load() {
     var s = document.createElement("script")
@@ -16,6 +16,13 @@
     s.src = src
     document.head.appendChild(s)
   }
-  if (document.readyState === "complete") load()
-  else addEventListener("load", load)
+  function schedule() {
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(() => setTimeout(load, 0))
+    } else {
+      load()
+    }
+  }
+  if (document.readyState === "complete") schedule()
+  else addEventListener("load", schedule)
 })()

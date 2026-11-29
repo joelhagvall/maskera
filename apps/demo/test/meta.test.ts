@@ -175,6 +175,10 @@ describe("renderRouteHtml", () => {
 
   it("only the docs pages preload the mono font their code needs", () => {
     expect(renderRouteHtml("docsSdk")).toContain("geist-mono-latin.woff2")
+    expect(renderRouteHtml("demo", "en")).not.toContain("geist-mono-latin.woff2")
+    expect(readFileSync(resolve(__dirname, "..", "index.html"), "utf8")).not.toContain(
+      "geist-mono-latin.woff2",
+    )
     expect(renderRouteHtml("transparency")).not.toContain("geist-mono-latin.woff2")
     expect(renderRouteHtml("testdata")).not.toContain("geist-mono-latin.woff2")
     expect(renderRouteHtml("privacy")).not.toContain("geist-mono-latin.woff2")

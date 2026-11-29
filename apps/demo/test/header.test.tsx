@@ -37,16 +37,25 @@ describe("Header", () => {
     expect(copy.header.titleMobile.split("\n").join(" ")).toBe(copy.header.title)
   })
 
-  it("shows real extension captures that ship with the site", () => {
+  it("shows real responsive extension captures that ship with the site", () => {
     const { container } = renderHeader()
+    const publicDir = join(dirname(fileURLToPath(import.meta.url)), "../public")
     for (const alt of [stage.browserAlt, copy.header.productPopupAlt]) {
       const image = within(container).getByAltText(alt)
-      const src = image.getAttribute("src") ?? ""
-      const publicDir = join(dirname(fileURLToPath(import.meta.url)), "../public")
+      const src = (image.getAttribute("src") ?? "").split("?")[0]
       expect(existsSync(join(publicDir, src)), src).toBe(true)
+      const srcset = image.getAttribute("srcset") ?? ""
+      expect(srcset).toBeTruthy()
+      for (const entry of srcset.split(",").map((part) => part.trim().split(/\s+/)[0])) {
+        const clean = entry.split("?")[0]
+        expect(existsSync(join(publicDir, clean)), clean).toBe(true)
+      }
+      expect(image.getAttribute("sizes")).toBeTruthy()
       expect(image.getAttribute("width")).toBeTruthy()
       expect(image.getAttribute("height")).toBeTruthy()
     }
+    const popupSource = container.querySelector("picture.hero-popup-picture > source")
+    expect(popupSource?.getAttribute("media")).toBe("(max-width: 720px)")
   })
 
   it("shows each surface's masked sentence in the agent and code scenes", () => {

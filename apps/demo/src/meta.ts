@@ -139,7 +139,7 @@ export function pageMeta(locale: Locale): Record<View, ViewMeta> {
   }
 }
 
-export const viewMeta = new Proxy(getViewMeta("sv"), {
+export const viewMeta = new Proxy({} as Record<View, PageHead>, {
   get(_target, property: View) {
     return getViewMeta(activeLocale)[property]
   },
@@ -436,19 +436,18 @@ export function renderRouteHtml(view: View, locale: Locale = activeLocale): stri
   const structuredData = JSON.stringify(jsonLdFor(view, locale), null, 2)
     .replace(/</g, "\\u003c")
     .replace(/\n/g, "\n      ")
-  // The demo and docs pages show mono text above the fold (the hand-authored
-  // Swedish index.html preloads it too).
+  // Only the docs pages show mono text above the fold (home page placeholders
+  // use sans and the code tab is hidden until clicked).
   const isDocsView =
     view === "docs" ||
     view === "docsMcp" ||
     view === "docsClients" ||
     view === "docsSdk" ||
     view === "docsTroubleshooting"
-  const monoPreload =
-    view === "demo" || isDocsView
-      ? `
+  const monoPreload = isDocsView
+    ? `
     <link rel="preload" href="/fonts/geist-mono-latin.woff2" as="font" type="font/woff2" crossorigin />`
-      : ""
+    : ""
 
   return `<!doctype html>
 <html lang="${locale}">

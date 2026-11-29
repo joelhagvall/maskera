@@ -15,7 +15,7 @@ import { htmlToMarkdown } from "./html-to-markdown.mjs"
 const root = fileURLToPath(new URL("..", import.meta.url))
 const dist = join(root, "dist")
 
-const { heroPreviewPath, renderRoute, routeInfo } = await import(
+const { heroPreviewSizes, heroPreviewSrcSet, renderRoute, routeInfo } = await import(
   pathToFileURL(join(root, "dist-ssr", "entry-server.js")).href
 )
 
@@ -28,8 +28,10 @@ function* htmlFiles(dir) {
 }
 
 const STYLESHEET_LINK = /<link rel="stylesheet"[^>]*href="(\/assets\/[^"]+\.css)"[^>]*>\s*/g
+const MODULE_PRELOAD = /<link rel="modulepreload"[^>]*>\s*/g
 const THEME_INIT_TAG = '<script src="/theme-init.js"></script>'
-const MODULE_SCRIPT = /<script type="module" crossorigin src="(\/assets\/[^"]+\.js)"><\/script>/
+const MODULE_SCRIPT = /<script type="module" crossorigin src="(\/assets\/[^"]+\.js)"><\/script>/g
+const HOISTED_IMAGE_PRELOAD = /<link rel="preload" as="image"[^>]*\/?>/g
 const EMPTY_ROOT = '<div id="root"></div>'
 
 // Inlined into every page below, removing the last render-blocking request.
@@ -64,7 +66,7 @@ for (const file of htmlFiles(dist)) {
   if (styles.length === 0) throw new Error(`no stylesheet link found in ${file}`)
   const heroPreload =
     pathname === "/" || pathname === "/en"
-      ? `\n    <link rel="preload" as="image" href="${heroPreviewPath}" fetchpriority="high" />`
+      ? `\n    <link rel="preload" as="image" imagesrcset="${heroPreviewSrcSet}" imagesizes="${heroPreviewSizes}" fetchpriority="high" />`
       : ""
   html = html.replace(
     "</head>",
@@ -72,15 +74,21 @@ for (const file of htmlFiles(dist)) {
       `${heroPreload}\n    <script type="speculationrules">${speculationRules}</script>\n    <style>${styles.join("\n")}</style>\n  </head>`,
   )
 
-  const moduleTag = html.match(MODULE_SCRIPT)
-  if (!moduleTag) throw new Error(`no module script in ${file}`)
-  html = html.replace(
-    moduleTag[0],
-    () => `<script data-src="${moduleTag[1]}">${mainLoader}</script>`,
-  )
+  html = html.replace(MODULE_PRELOAD, "")
+  let moduleCount = 0
+  html = html.replace(MODULE_SCRIPT, (_tag, src) => {
+    moduleCount += 1
+    return `<script data-src="${src}">${mainLoader}</script>`
+  })
+  if (moduleCount === 0) throw new Error(`no module script in ${file}`)
+  if (/<script\b[^>]*type="module"[^>]*src=/i.test(html)) {
+    throw new Error(`unreplaced module script left in ${file}`)
+  }
 
   if (!html.includes(EMPTY_ROOT)) throw new Error(`no empty #root in ${file}`)
-  const markup = renderRoute(pathname)
+  // Strip React 19's automatically hoisted image preloads so we never preload
+  // duplicate hero URLs or the mobile-hidden extension popup on phones.
+  const markup = renderRoute(pathname).replace(HOISTED_IMAGE_PRELOAD, "")
   html = html.replace(EMPTY_ROOT, () => `<div id="root">${markup}</div>`)
 
   writeFileSync(file, html)

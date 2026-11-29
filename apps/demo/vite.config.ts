@@ -1,9 +1,37 @@
-import { createReadStream, existsSync, mkdirSync, writeFileSync } from "node:fs"
+import { createHash } from "node:crypto"
+import {
+  createReadStream,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs"
 import { basename, extname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import react from "@vitejs/plugin-react"
 import { defineConfig, type Plugin } from "vite"
+import { registerLocales } from "./src/i18n"
+import enCopy from "./src/i18n/en.json"
+import svCopy from "./src/i18n/sv.json"
 import { getViewPaths, renderRouteHtml, routeHtmlViews, type View } from "./src/meta"
+
+registerLocales({ sv: svCopy, en: enCopy })
+
+function heroAssetHashes(): Record<string, string> {
+  const dir = fileURLToPath(new URL("./public/hero", import.meta.url))
+  if (!existsSync(dir)) return {}
+  const hashes: Record<string, string> = {}
+  for (const name of readdirSync(dir).sort()) {
+    if (!name.endsWith(".webp")) continue
+    const digest = createHash("sha256")
+      .update(readFileSync(join(dir, name)))
+      .digest("hex")
+      .slice(0, 8)
+    hashes[`/hero/${name}`] = digest
+  }
+  return hashes
+}
 
 const ORT_MIME: Record<string, string> = {
   ".mjs": "text/javascript",
@@ -58,6 +86,9 @@ for (const locale of ["sv", "en"] as const) {
 
 export default defineConfig({
   plugins: [react(), serveOrtInDev()],
+  define: {
+    __HERO_ASSET_HASHES__: JSON.stringify(heroAssetHashes()),
+  },
   // BENCH=1 also builds bench.html (the latency bench page, never deployed);
   // see scripts/bench-browser.mjs.
   build: {

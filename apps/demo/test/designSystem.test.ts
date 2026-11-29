@@ -190,4 +190,19 @@ describe("design system guard", () => {
       .map(([selector]) => selector)
     expect(sceneShadows, "put the shadow on .hero-stage, not on a scene").toEqual([])
   })
+
+  it("prevents font-swap layout shifts on slow networks and Linux fallbacks", () => {
+    // PageSpeed Insights runs Linux HeadlessChromium where Geist's fallback
+    // had narrower '0' glyphs (ch units) and swap shifted the hero by ~0.196 CLS.
+    expect(
+      css,
+      "use font-display: optional so web fonts never shift layout after paint",
+    ).not.toMatch(/font-display:\s*swap/)
+    expect(css).toContain('font-family: "Geist Fallback"')
+    const heroMaxWidths = rules(css)
+      .filter(([selector]) => selector === ".hero .title" || selector === ".hero .lede")
+      .map(([, b]) => b)
+      .join("")
+    expect(heroMaxWidths, "use em or px on hero text max-width, not ch").not.toMatch(/\dch\b/)
+  })
 })

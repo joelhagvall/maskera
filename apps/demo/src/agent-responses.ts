@@ -140,7 +140,7 @@ export function notFoundHtml(pathname: string): string {
 <title>404 · Maskera</title>
 <script src="/theme-init.js"></script>
 <style>
-@font-face{font-family:"Geist";font-style:normal;font-weight:100 900;font-display:swap;src:url("/fonts/geist-latin.woff2") format("woff2")}
+@font-face{font-family:"Geist";font-style:normal;font-weight:100 900;font-display:optional;src:url("/fonts/geist-latin.woff2") format("woff2")}
 :root{color-scheme:light;--bg:#ffffff;--fg:#000000;--muted:#666666;--border:#eaeaea}
 html[data-theme="dark"]{color-scheme:dark;--bg:#0a0a0a;--fg:#ededed;--muted:#a1a1a1;--border:#262626}
 html,body{margin:0;background:var(--bg);color:var(--fg);font-family:"Geist",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}

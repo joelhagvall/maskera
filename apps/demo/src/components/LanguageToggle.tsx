@@ -1,4 +1,4 @@
-import copy, { activeLocale, type Locale, setActiveLocale } from "../i18n"
+import copy, { activeLocale, hasLocale, type Locale, loadLocale, setActiveLocale } from "../i18n"
 import { type View, viewPath } from "../meta"
 import { navClick } from "../routing"
 
@@ -12,8 +12,17 @@ export function LanguageToggle({ current }: { current: View }) {
   const href = `${viewPath(current, nextLocale)}${hash}`
 
   const switchLanguage = () => {
-    window.history.pushState(null, "", href)
-    setActiveLocale(nextLocale)
+    const commit = () => {
+      window.history.pushState(null, "", href)
+      setActiveLocale(nextLocale)
+    }
+    if (hasLocale(nextLocale)) {
+      commit()
+      return
+    }
+    void loadLocale(nextLocale)
+      .then(commit)
+      .catch(() => {})
   }
 
   return (

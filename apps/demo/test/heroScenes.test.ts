@@ -4,8 +4,20 @@ import { describe, expect, it } from "vitest"
 import {
   AGENT_SCENE,
   CODE_SCENE,
+  HERO_POPUP_1X_HEIGHT,
+  HERO_POPUP_1X_WIDTH,
+  HERO_POPUP_HEIGHT,
+  HERO_POPUP_WIDTH,
   HERO_SCENE,
+  HERO_SCENE_1X_HEIGHT,
+  HERO_SCENE_1X_WIDTH,
+  HERO_SCENE_MOBILE_HEIGHT,
+  HERO_SCENE_MOBILE_WIDTH,
   HERO_SCENE_WIDTH,
+  heroPopup1xPath,
+  heroPopupPath,
+  heroScene1xPath,
+  heroSceneMobilePath,
   heroScenePath,
   OG_SAMPLE,
   placeholderCount,
@@ -50,18 +62,53 @@ function webpSize(bytes: Buffer): { width: number; height: number } {
   throw new Error(`unknown WebP chunk ${chunk}`)
 }
 
+function assetPath(url: string): string {
+  return url.split("?")[0].slice(1)
+}
+
 describe("hero scene", () => {
-  it("has its capture at the declared size and leaves no unused preview captures behind", () => {
-    const file = resolve(publicDir, heroScenePath(HERO_SCENE.id).slice(1))
-    expect(existsSync(file), file).toBe(true)
-    expect(webpSize(readFileSync(file))).toEqual({
-      width: HERO_SCENE_WIDTH,
-      height: HERO_SCENE.height,
-    })
+  it("has its 2x and 1x captures at the declared sizes and leaves no unused captures behind", () => {
+    const checks = [
+      { url: heroScenePath(HERO_SCENE.id), width: HERO_SCENE_WIDTH, height: HERO_SCENE.height },
+      {
+        url: heroScene1xPath(HERO_SCENE.id),
+        width: HERO_SCENE_1X_WIDTH,
+        height: HERO_SCENE_1X_HEIGHT,
+      },
+      {
+        url: heroSceneMobilePath(HERO_SCENE.id),
+        width: HERO_SCENE_MOBILE_WIDTH,
+        height: HERO_SCENE_MOBILE_HEIGHT,
+      },
+      { url: heroPopupPath(), width: HERO_POPUP_WIDTH, height: HERO_POPUP_HEIGHT },
+      { url: heroPopup1xPath(), width: HERO_POPUP_1X_WIDTH, height: HERO_POPUP_1X_HEIGHT },
+    ]
+    for (const check of checks) {
+      const file = resolve(publicDir, assetPath(check.url))
+      expect(existsSync(file), file).toBe(true)
+      expect(webpSize(readFileSync(file)), file).toEqual({
+        width: check.width,
+        height: check.height,
+      })
+    }
     const previews = readdirSync(resolve(publicDir, "hero"))
       .filter((name) => name.startsWith("extension-preview-"))
       .sort()
-    expect(previews).toEqual([`extension-preview-${HERO_SCENE.id}.webp`])
+    expect(previews).toEqual([
+      `extension-preview-${HERO_SCENE.id}-${HERO_SCENE_MOBILE_WIDTH}.webp`,
+      `extension-preview-${HERO_SCENE.id}-${HERO_SCENE_1X_WIDTH}.webp`,
+      `extension-preview-${HERO_SCENE.id}.webp`,
+    ])
+  })
+
+  it("serves hero captures with a one-year immutable cache lifetime and content-hash query", () => {
+    const vercel = JSON.parse(readFileSync(resolve(__dirname, "..", "vercel.json"), "utf8"))
+    const heroHeader = vercel.headers
+      .find((entry: { source: string }) => entry.source === "/hero/(.*)")
+      ?.headers.find((header: { key: string }) => header.key === "Cache-Control")?.value
+    expect(heroHeader).toBe("public, max-age=31536000, immutable")
+    expect(heroScenePath(HERO_SCENE.id)).toMatch(/\?v=[0-9a-f]{8}$/)
+    expect(heroPopupPath()).toMatch(/\?v=[0-9a-f]{8}$/)
   })
 
   it.runIf(existsSync(extensionScript))(

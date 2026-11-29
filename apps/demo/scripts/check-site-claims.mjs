@@ -34,6 +34,7 @@ const [scenes, i18n] = await Promise.all([
   vite.ssrLoadModule("/src/heroScenes.ts"),
   vite.ssrLoadModule("/src/i18n/index.ts"),
 ])
+await Promise.all([i18n.loadLocale("sv"), i18n.loadLocale("en")])
 await vite.close()
 
 const library = await import(pathToFileURL(NER_DIST).href)

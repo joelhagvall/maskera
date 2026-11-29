@@ -1,5 +1,12 @@
 import { type MouseEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
-import { activeLocale, localeFromPath, setActiveLocale, useLocale } from "./i18n"
+import {
+  activeLocale,
+  hasLocale,
+  loadLocale,
+  localeFromPath,
+  setActiveLocale,
+  useLocale,
+} from "./i18n"
 import { getViewMeta, getViewPaths, manifestPath, type View, viewPaths, viewUrl } from "./meta"
 import { markdownPathFor } from "./paths"
 
@@ -122,8 +129,19 @@ export function useRoute(initialView?: View) {
 
   useEffect(() => {
     const onPop = () => {
-      setActiveLocale(localeFromPath(window.location.pathname))
-      commitRoute(viewFromPath(window.location.pathname), false)
+      const nextLocale = localeFromPath(window.location.pathname)
+      const nextView = viewFromPath(window.location.pathname)
+      const commit = () => {
+        setActiveLocale(nextLocale)
+        commitRoute(nextView, false)
+      }
+      if (hasLocale(nextLocale)) {
+        commit()
+        return
+      }
+      void loadLocale(nextLocale)
+        .then(commit)
+        .catch(() => {})
     }
     window.addEventListener("popstate", onPop)
     return () => window.removeEventListener("popstate", onPop)

@@ -45,6 +45,7 @@ const [meta, scenes, labels, i18n] = await Promise.all([
   vite.ssrLoadModule("/src/labels.ts"),
   vite.ssrLoadModule("/src/i18n/index.ts"),
 ])
+await Promise.all([i18n.loadLocale("sv"), i18n.loadLocale("en")])
 await vite.close()
 
 // The favicon is already a dark rounded tile. The plain icons show it as is;
