@@ -855,10 +855,14 @@ export async function redactPdf(
       }
 
       // Render PDF page pixels (underlying text stream will NOT be copied).
+      // Use `intent: "print"` so pdf.js schedules render chunks via microtasks
+      // instead of `requestAnimationFrame`, which stalls in hidden browser
+      // contexts (MV3 offscreen documents, background pages, backgrounded tabs).
       await pdfjsPage.render({
         canvasContext: ctx as unknown as CanvasRenderingContext2D,
         viewport: renderViewport,
         canvas: canvas as unknown as HTMLCanvasElement,
+        intent: "print",
       }).promise
 
       const textBoxes = computePageRedactionBoxes(pageInfo.items, localTextRedactions, ctx)
