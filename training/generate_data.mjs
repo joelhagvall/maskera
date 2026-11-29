@@ -119,6 +119,9 @@ const V23H_CONTRAST_VAL_ROWS = Number(process.env.V23H_CONTRAST_VAL_ROWS ?? 0)
 const LLM_CLEAN_LC_AUG_RAW = (process.env.LLM_CLEAN_LC_AUG ?? "").trim()
 const LLM_CLEAN_LC_AUG = LLM_CLEAN_LC_AUG_RAW === "" ? null : Number(LLM_CLEAN_LC_AUG_RAW)
 const V23_ENRICH_LLM_SLOTS = process.env.V23_ENRICH_LLM_SLOTS === "1"
+// v24: opt-in fraction of synthetic street addresses emitted as bare street names
+// without a trailing house number (closes no_num|sw_suffix|titled|1w address misses).
+const V24_BARE_STREET_SHARE = Number(process.env.V24_BARE_STREET_SHARE ?? 0)
 
 for (const [name, value] of [
   ["LC_AUG", LC_AUG],
@@ -2304,6 +2307,9 @@ const place = () => {
 const address = () => {
   const n = 1 + Math.floor(rand() * 119)
   const r = rand()
+  if (V24_BARE_STREET_SHARE > 0 && rand() < V24_BARE_STREET_SHARE) {
+    return `${pick(STREET_STEMS)}${pick(STREET_SUFFIX)}`
+  }
   if (r < 0.05) {
     const saint = pick(SAINT_NAMES)
     return `${pick(["Sankt", "S:t"])} ${saint}${/s$/i.test(saint) ? "" : "s"}gatan ${n}`
@@ -7400,6 +7406,7 @@ const v20Config =
                 ? { llmCleanLowercaseAugmentation: LLM_CLEAN_LC_AUG }
                 : {}),
               ...(V23_ENRICH_LLM_SLOTS ? { v23EnrichLlmSlots: true } : {}),
+              ...(V24_BARE_STREET_SHARE > 0 ? { v24BareStreetShare: V24_BARE_STREET_SHARE } : {}),
               ...(totalLlmRows > 0
                 ? {
                     llmProseSha256,

@@ -129,6 +129,7 @@ export V23_PROSE_CONTRAST_TRAIN_ROWS V23_PROSE_CONTRAST_VAL_ROWS
 export V23H_CONTRAST_TRAIN_ROWS V23H_CONTRAST_VAL_ROWS
 export LLM_CLEAN_LC_AUG
 export V23_ENRICH_LLM_SLOTS=${V23_ENRICH_LLM_SLOTS:-0}
+export V24_BARE_STREET_SHARE=${V24_BARE_STREET_SHARE:-0}
 export MASKERA_KL_FOCUS_WEIGHT=${MASKERA_KL_FOCUS_WEIGHT:-1.0}
 export MASKERA_INIT_CLASSIFIER=${MASKERA_INIT_CLASSIFIER:-0}
 EXTRA_TEACHER_BASE_MODEL=${EXTRA_TEACHER_BASE_MODEL:-}
@@ -164,10 +165,11 @@ node verify_attestation.mjs data/privacy-attestation.json
 node --test privacy_guard.test.mjs privacy_attestation.test.mjs
 
 echo "=== [2/5] Train teacher ensemble ($TEACHER_SEEDS) ==="
+TEACHER_PREFIX=${TEACHER_PREFIX:-$CANDIDATE_PREFIX}
 TEACHER_LIST=""
 PRIMARY_TEACHER=""
 for seed in $TEACHER_SEEDS; do
-  tdir="model-${CANDIDATE_PREFIX}-t${seed}"
+  tdir="model-${TEACHER_PREFIX}-t${seed}"
   if [ -f "$tdir/privacy-attestation.json" ] && node verify_attestation.mjs "$tdir/privacy-attestation.json" >/dev/null 2>&1; then
     echo "Reusing verified teacher $tdir"
   else
@@ -185,7 +187,7 @@ done
 
 TEACHER_SOUP=${TEACHER_SOUP:-0}
 if [ "$TEACHER_SOUP" = "1" ] && [ "$(echo "$TEACHER_SEEDS" | wc -w | tr -d ' ')" -ge 2 ]; then
-  tsoup="model-${CANDIDATE_PREFIX}-tsoup"
+  tsoup="model-${TEACHER_PREFIX}-tsoup"
   if [ ! -f "$tsoup/privacy-attestation.json" ]; then
     echo "=== [2b/5] Building Teacher Soup $tsoup from ($TEACHER_SEEDS) ==="
     T_DIRS=$(echo "$TEACHER_LIST" | tr ',' ' ')
@@ -197,18 +199,31 @@ if [ "$TEACHER_SOUP" = "1" ] && [ "$(echo "$TEACHER_SEEDS" | wc -w | tr -d ' ')"
 fi
 
 if [ -n "$EXTRA_TEACHER_BASE_MODEL" ]; then
-  exp_dir="model-${CANDIDATE_PREFIX}-exp"
-  exp_logits="data/${CANDIDATE_PREFIX}-exp-logits.pt"
-  if [ ! -f "$exp_logits" ]; then
-    echo "=== [2c/5] Train experimental cross-arch teacher ($EXTRA_TEACHER_BASE_MODEL) & cache word logits ==="
-    MASKERA_EXP_BASE_MODEL="$EXTRA_TEACHER_BASE_MODEL" MASKERA_SEED=1337 \
-      $PY train_experimental_teacher.py "$exp_dir" "$exp_logits"
-  fi
-  export MASKERA_EXTRA_TEACHER_LOGITS="$exp_logits"
+  EXTRA_LOGIT_LIST=""
+  exp_idx=0
+  for exp_model in $(echo "$EXTRA_TEACHER_BASE_MODEL" | tr ',' ' '); do
+    exp_idx=$((exp_idx + 1))
+    exp_slug=$(echo "$exp_model" | tr '/:' '__' | tr -cd 'A-Za-z0-9._-')
+    exp_dir="model-${TEACHER_PREFIX}-exp-${exp_slug}"
+    exp_logits="data/${TEACHER_PREFIX}-exp-${exp_slug}-logits.pt"
+    if [ ! -f "$exp_logits" ]; then
+      echo "=== [2c/5] Train experimental cross-arch teacher #$exp_idx ($exp_model) & cache word logits ==="
+      MASKERA_EXP_BASE_MODEL="$exp_model" MASKERA_SEED=1337 \
+        $PY train_experimental_teacher.py "$exp_dir" "$exp_logits"
+    else
+      echo "Reusing cached experimental teacher logits $exp_logits"
+    fi
+    if [ -z "$EXTRA_LOGIT_LIST" ]; then
+      EXTRA_LOGIT_LIST="$exp_logits"
+    else
+      EXTRA_LOGIT_LIST="$EXTRA_LOGIT_LIST,$exp_logits"
+    fi
+  done
+  export MASKERA_EXTRA_TEACHER_LOGITS="$EXTRA_LOGIT_LIST"
   export MASKERA_EXTRA_TEACHER_WEIGHT="$EXTRA_TEACHER_WEIGHT"
 fi
 
-TEACHER_TRIMMED="${PRIMARY_TEACHER}-trimmed"
+TEACHER_TRIMMED="model-${CANDIDATE_PREFIX}-teacher-trimmed"
 if [ ! -f "$TEACHER_TRIMMED/vocab.txt" ]; then
   echo "=== [3/5] Trim primary teacher vocab to $VOCAB_SIZE (native core floor $MASKERA_NATIVE_VOCAB_FLOOR) ==="
   $PY trim_vocab.py "$PRIMARY_TEACHER" "$TEACHER_TRIMMED" "$VOCAB_SIZE"
@@ -272,7 +287,8 @@ if [ "$BUILD_SOUP" = "1" ] && [ "$SOUP_COUNT" -ge 2 ]; then
   rm -rf -- "$raw_odir" "$odir"
   if [ "$EMBED_RANK" -gt 0 ]; then
     $PY export_onnx.py "${sdir}-trimmed" "$raw_odir"
-    $PY factorize_embeddings.py "$raw_odir" "$odir" "$EMBED_RANK"
+    MASKERA_EXPORT_ALL_DTYPES="${MASKERA_EXPORT_ALL_DTYPES:-1}" \
+      $PY factorize_embeddings.py "$raw_odir" "$odir" "$EMBED_RANK"
     rm -rf -- "$raw_odir"
   else
     $PY export_onnx.py "${sdir}-trimmed" "$odir"

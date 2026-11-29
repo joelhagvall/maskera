@@ -110,18 +110,19 @@ for teacher_dir in TEACHER_DIRS:
     if teacher_attestation is None:
         teacher_attestation = t_att
 
-EXTRA_TEACHER_CACHE = None
+EXTRA_TEACHER_CACHES = []
 if EXTRA_TEACHER_LOGITS_PATH:
-    cache_obj = torch.load(EXTRA_TEACHER_LOGITS_PATH, map_location="cpu", weights_only=False)
-    if cache_obj.get("train_sha256") != current_attestation["train"]["sha256"]:
-        sys.exit(
-            f"Cached extra teacher logits {EXTRA_TEACHER_LOGITS_PATH} do not match current data/train.jsonl"
+    for p_item in [x.strip() for x in EXTRA_TEACHER_LOGITS_PATH.split(",") if x.strip()]:
+        cache_obj = torch.load(p_item, map_location="cpu", weights_only=False)
+        if cache_obj.get("train_sha256") != current_attestation["train"]["sha256"]:
+            sys.exit(
+                f"Cached extra teacher logits {p_item} do not match current data/train.jsonl"
+            )
+        EXTRA_TEACHER_CACHES.append(cache_obj)
+        print(
+            f"== extra cached teacher #{len(EXTRA_TEACHER_CACHES)}: {cache_obj.get('base_model')} "
+            f"(total extra weight={EXTRA_TEACHER_WEIGHT}, rows={cache_obj.get('num_rows')}) =="
         )
-    EXTRA_TEACHER_CACHE = cache_obj
-    print(
-        f"== extra cached teacher: {cache_obj.get('base_model')} "
-        f"(weight={EXTRA_TEACHER_WEIGHT}, rows={cache_obj.get('num_rows')}) =="
-    )
 
 # --- v13: subword dropout (the decomposed-surname fix) ----------------------
 # The v12 publish hold: distillation runs with the full 50k vocab where rare
@@ -494,25 +495,34 @@ class DistillTrainer(Trainer):
                 if use_hidden and idx == 0:
                     primary_t_hidden = t_out.hidden_states
         t = t_probs_sum / len(teachers)
-        if EXTRA_TEACHER_CACHE is not None and model.training and row_idx is not None:
+        if EXTRA_TEACHER_CACHES and model.training and row_idx is not None:
             r_ids = row_idx.detach().cpu().tolist()
             if all(r >= 0 for r in r_ids):
                 word_counts = t_mask.sum(dim=1).detach().cpu().tolist()
-                offsets = EXTRA_TEACHER_CACHE["offsets"]
-                c_logits = EXTRA_TEACHER_CACHE["logits"]
-                c_valid = EXTRA_TEACHER_CACHE["valid"]
-                parts_l = []
-                parts_v = []
-                for r, nw in zip(r_ids, word_counts):
-                    off = int(offsets[r])
-                    parts_l.append(c_logits[off : off + nw])
-                    parts_v.append(c_valid[off : off + nw])
-                extra_l = torch.cat(parts_l, dim=0).to(t.device, dtype=torch.float32)
-                extra_v = torch.cat(parts_v, dim=0).to(t.device)
-                extra_p = F.softmax(extra_l / TEMPERATURE, dim=-1)
+                extra_p_sum = torch.zeros_like(t)
+                extra_v_cnt = torch.zeros((t.shape[0],), device=t.device, dtype=torch.float32)
+                for cache_obj in EXTRA_TEACHER_CACHES:
+                    offsets = cache_obj["offsets"]
+                    c_logits = cache_obj["logits"]
+                    c_valid = cache_obj["valid"]
+                    parts_l = []
+                    parts_v = []
+                    for r, nw in zip(r_ids, word_counts):
+                        off = int(offsets[r])
+                        parts_l.append(c_logits[off : off + nw])
+                        parts_v.append(c_valid[off : off + nw])
+                    extra_l = torch.cat(parts_l, dim=0).to(t.device, dtype=torch.float32)
+                    extra_v = torch.cat(parts_v, dim=0).to(t.device)
+                    extra_p = F.softmax(extra_l / TEMPERATURE, dim=-1)
+                    extra_p_sum = extra_p_sum + torch.where(
+                        extra_v.unsqueeze(-1), extra_p, torch.zeros_like(extra_p)
+                    )
+                    extra_v_cnt = extra_v_cnt + extra_v.float()
+                has_extra = extra_v_cnt > 0
+                extra_mean = extra_p_sum / extra_v_cnt.clamp(min=1.0).unsqueeze(-1)
                 t = torch.where(
-                    extra_v.unsqueeze(-1),
-                    (1.0 - EXTRA_TEACHER_WEIGHT) * t + EXTRA_TEACHER_WEIGHT * extra_p,
+                    has_extra.unsqueeze(-1),
+                    (1.0 - EXTRA_TEACHER_WEIGHT) * t + EXTRA_TEACHER_WEIGHT * extra_mean,
                     t,
                 )
         s = F.log_softmax(outputs.logits[s_mask].float() / TEMPERATURE, dim=-1)

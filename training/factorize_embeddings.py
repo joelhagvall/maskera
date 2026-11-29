@@ -109,3 +109,15 @@ q4 = OUT / "onnx" / "model_q4.onnx"
 q.model.save_model_to_file(str(q4), use_external_data_format=False)
 tmp.unlink()
 print(f"   q4 matmul + int8 emb: {mb(q4):.1f} MB")
+
+if os.environ.get("MASKERA_EXPORT_ALL_DTYPES") == "1":
+    fp32_out = OUT / "onnx" / "model.onnx"
+    q8_out = OUT / "onnx" / "model_quantized.onnx"
+    shutil.copy2(fp32, fp32_out)
+    quantize_dynamic(
+        fp32,
+        q8_out,
+        weight_type=QuantType.QInt8,
+        nodes_to_exclude=exclude_nodes,
+    )
+    print(f"   fp32: {mb(fp32_out):.1f} MB | q8: {mb(q8_out):.1f} MB (all dtypes exported)")

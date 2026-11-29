@@ -5,7 +5,7 @@
 > Machine-readable ledger: `training/experiments/history.jsonl`.
 > Any fresh agent resuming this work MUST read this file first before launching or editing any training run.
 
-**Last updated:** 2026-11-29 05:45 local
+**Last updated:** 2026-11-29 11:01 local
 **Active campaign:** `v23` autonomous iteration (beating shipped `v22` / `student-v22g-s42-onnx` within the ~43 MB q4 size budget)
 
 ---
@@ -85,12 +85,7 @@
 All `v22d` through `v23c` runs use the `8L + rank-256 + 24,000 vocab` (`43.25 MB` q4) architecture unless noted.
 
 <!-- AUTO-LEDGER:START -->
-_Auto-synced by `training/record_experiment.mjs` at 2026-11-29 05:45 local from `training/experiments/history.jsonl` (46 entries)._
-
-### Live Auto-Tracked Queue & Active Runs
-| Run | Status | Preset / Checkpoint | Gate | Notes |
-|---|---|---|---|---|
-| `v23i` | **training** | `training/presets/v23i.env` | - | Auto-started on maskera-fast (2026-11-29 05:45 local). |
+_Auto-synced by `training/record_experiment.mjs` at 2026-11-29 11:01 local from `training/experiments/history.jsonl` (65 entries)._
 
 ### Full Auto-Synced Scoreboard
 | Run | Status | Gate | q4 MB | Primary: N / Lc / Pl / Ad / OM | SUC3c: PER / LOC / ORG | Sealed: PER / Lc / LOC / ORG / FP / MedFP | Verdict |
@@ -140,7 +135,26 @@ _Auto-synced by `training/record_experiment.mjs` at 2026-11-29 05:45 local from 
 | `v23h-s777` | completed | PASS | 43.08 | 95.5 / 90.8 / 96.0 / 95.2 / 4.8 | 90.8 / 87.3 / 72.9 | 91.6 / 86.9 / 77.9 / 66.9 / 3.3 / 2.6 | evaluated |
 | `v23h-s2024` | trained | PASS | 43.08 | - | - | - | pending-eval |
 | `v23h-soup` | completed | PASS | 43.08 | 95.9 / 91.5 / 96.8 / 95.3 / 4.8 | 91.5 / 88.7 / 73.5 | 92.7 / 90.0 / 79.0 / 68.4 / 3.2 / 2.6 | evaluated |
-| `v23i` | training | - | - | - | - | - | pending |
+| `v23i` | completed | PASS(4/4) | - | - | - | - | seeds-ready |
+| `v23i-s42` | trained | PASS | 43.07 | - | - | - | pending-eval |
+| `v23i-s777` | completed | PASS | 43.07 | 95.6 / 91.2 / 96.1 / 94.8 / 4.9 | 90.4 / 88.1 / 74.2 | 93.8 / 89.7 / 78.3 / 67.5 / 3.0 / 2.8 | evaluated |
+| `v23i-s2024` | trained | PASS | 43.07 | - | - | - | pending-eval |
+| `v23i-soup` | completed | PASS | 43.07 | 95.6 / 91.8 / 96.2 / 95.1 / 5.0 | 90.9 / 88.7 / 73.8 | 93.5 / 91.9 / 78.5 / 66.6 / 3.0 / 2.4 | evaluated |
+| `v23k` | completed | PASS(4/4) | - | - | - | - | seeds-ready |
+| `v23k-s42` | completed | PASS | 43.08 | 95.4 / 92.1 / 96.9 / 95.2 / 5.6 | 90.4 / 89.7 / 77.4 | 91.3 / 90.4 / 79.2 / 69.5 / 4.0 / 3.0 | evaluated |
+| `v23k-s777` | completed | PASS | 43.08 | 94.7 / 90.9 / 96.5 / 95.1 / 4.8 | 89.7 / 89.1 / 74.4 | 88.8 / 89.7 / 77.4 / 64.5 / 3.3 / 2.7 | evaluated |
+| `v23k-s2024` | trained | PASS | 43.08 | - | - | - | pending-eval |
+| `v23k-soup` | completed | PASS | 43.08 | 96.0 / 92.4 / 96.9 / 95.3 / 5.3 | 92.0 / 90.1 / 75.7 | 92.5 / 92.4 / 79.4 / 69.3 / 3.3 / 3.3 | evaluated |
+| `v23j-exp-roberta` | completed | PASS(4/4) | - | - | - | - | seeds-ready |
+| `v23j-exp-roberta-s42` | completed | PASS | 43.08 | 95.5 / 92.4 / 97.2 / 95.6 / 5.6 | 90.5 / 90.7 / 74.2 | 92.3 / 91.3 / 79.7 / 68.7 / 3.4 / 2.7 | evaluated |
+| `v23j-exp-roberta-s777` | trained | PASS | 43.08 | - | - | - | pending-eval |
+| `v23j-exp-roberta-s2024` | trained | PASS | 43.08 | - | - | - | pending-eval |
+| `v23j-exp-roberta-soup` | completed | PASS | 43.08 | 96.0 / 93.1 / 96.9 / 95.4 / 5.4 | 92.5 / 89.5 / 75.7 | 94.1 / 92.6 / 80.0 / 70.7 / 3.5 / 2.8 | evaluated |
+| `v23l-6l` | completed | PASS(4/4) | - | - | - | - | seeds-ready |
+| `v23l-6l-s42` | trained | PASS | 32.98 | - | - | - | pending-eval |
+| `v23l-6l-s777` | trained | PASS | 32.98 | - | - | - | pending-eval |
+| `v23l-6l-s2024` | completed | PASS | 32.98 | 95.1 / 90.4 / 95.7 / 94.9 / 5.1 | 88.8 / 86.4 / 67.5 | 91.1 / 85.4 / 76.0 / 69.7 / 2.9 / 3.4 | evaluated |
+| `v23l-6l-soup` | completed | PASS | 32.98 | 95.4 / 90.8 / 96.5 / 94.9 / 5.3 | 89.6 / 87.8 / 69.4 | 92.3 / 86.7 / 76.4 / 71.7 / 2.8 / 3.7 | evaluated |
 <!-- AUTO-LEDGER:END -->
 
 ---
