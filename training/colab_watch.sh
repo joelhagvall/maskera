@@ -49,7 +49,7 @@ build_snapshot() {
     cd "$REPO"
     {
       git ls-files | grep -v '^apps/demo/public/models/' | grep -v '^bench/\.venv/'
-      for extra in training/run_gpu_sweep.sh training/colab_runner.py training/model_soup.py training/gen_llm_prose.py training/gen_llm_prose_expand.py training/gen_llm_prose_v23.py; do
+      for extra in training/run_gpu_sweep.sh training/colab_runner.py training/model_soup.py training/train_experimental_teacher.py training/gen_llm_prose.py training/gen_llm_prose_expand.py training/gen_llm_prose_v23.py; do
         [ -f "$extra" ] && echo "$extra"
       done
       if [ -n "$PRESET" ] && [ -f "$PRESET" ]; then

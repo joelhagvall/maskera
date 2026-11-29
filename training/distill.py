@@ -57,6 +57,13 @@ MAX_LEN = int(os.environ.get("MASKERA_MAX_LEN", "256"))
 ALPHA = float(os.environ.get("MASKERA_ALPHA", "0.5"))  # weight on hard-label CE vs soft distillation
 TEMPERATURE = float(os.environ.get("MASKERA_TEMP", "2.0"))
 HIDDEN_WEIGHT = float(os.environ.get("MASKERA_HIDDEN_WEIGHT", "0.0"))
+# Optional boundary-focused KL weighting: upweights per-token KL divergence on
+# entity tokens and hard-negative O tokens where teacher p(O) < 0.95 (default 1.0 = uniform).
+KL_FOCUS_WEIGHT = float(os.environ.get("MASKERA_KL_FOCUS_WEIGHT", "1.0"))
+# Optional word-aligned cached logits from a cross-architecture experimental teacher
+# (e.g. RoBERTa-Large 355M) blended with the live KB-BERT teachers during distillation.
+EXTRA_TEACHER_LOGITS_PATH = os.environ.get("MASKERA_EXTRA_TEACHER_LOGITS", "").strip()
+EXTRA_TEACHER_WEIGHT = float(os.environ.get("MASKERA_EXTRA_TEACHER_WEIGHT", "0.5"))
 # Seeded so runs are comparable (see train.py).
 SEED = int(os.environ.get("MASKERA_SEED", "1337"))
 set_seed(SEED)
@@ -67,6 +74,10 @@ if TEMPERATURE <= 0:
     sys.exit(f"MASKERA_TEMP must be > 0; got {TEMPERATURE}")
 if HIDDEN_WEIGHT < 0:
     sys.exit(f"MASKERA_HIDDEN_WEIGHT must be >= 0; got {HIDDEN_WEIGHT}")
+if KL_FOCUS_WEIGHT < 1.0:
+    sys.exit(f"MASKERA_KL_FOCUS_WEIGHT must be >= 1.0; got {KL_FOCUS_WEIGHT}")
+if not (0.0 <= EXTRA_TEACHER_WEIGHT <= 1.0):
+    sys.exit(f"MASKERA_EXTRA_TEACHER_WEIGHT must be in [0, 1]; got {EXTRA_TEACHER_WEIGHT}")
 
 subprocess.run(["node", "audit_data.mjs"], check=True)
 subprocess.run(
@@ -98,6 +109,19 @@ for teacher_dir in TEACHER_DIRS:
             )
     if teacher_attestation is None:
         teacher_attestation = t_att
+
+EXTRA_TEACHER_CACHE = None
+if EXTRA_TEACHER_LOGITS_PATH:
+    cache_obj = torch.load(EXTRA_TEACHER_LOGITS_PATH, map_location="cpu", weights_only=False)
+    if cache_obj.get("train_sha256") != current_attestation["train"]["sha256"]:
+        sys.exit(
+            f"Cached extra teacher logits {EXTRA_TEACHER_LOGITS_PATH} do not match current data/train.jsonl"
+        )
+    EXTRA_TEACHER_CACHE = cache_obj
+    print(
+        f"== extra cached teacher: {cache_obj.get('base_model')} "
+        f"(weight={EXTRA_TEACHER_WEIGHT}, rows={cache_obj.get('num_rows')}) =="
+    )
 
 # --- v13: subword dropout (the decomposed-surname fix) ----------------------
 # The v12 publish hold: distillation runs with the full 50k vocab where rare
@@ -150,7 +174,19 @@ if CLASS_WEIGHTS_RAW:
 device = os.environ.get("MASKERA_DEVICE") or (
     "mps" if torch.backends.mps.is_available() else "cuda" if torch.cuda.is_available() else "cpu"
 )
-print(f"== device: {device}, seed: {SEED} ==")
+PRECISION = os.environ.get("MASKERA_PRECISION", "auto")
+
+
+def _native_bf16():
+    return device == "cuda" and torch.cuda.is_bf16_supported() and torch.cuda.get_device_capability()[0] >= 8
+
+
+USE_BF16 = PRECISION == "bf16" or (PRECISION == "auto" and _native_bf16())
+USE_FP16 = PRECISION == "fp16" or (PRECISION == "auto" and device == "cuda" and not _native_bf16())
+if device == "cuda":
+    torch.backends.cuda.matmul.allow_tf32 = True
+    torch.backends.cudnn.allow_tf32 = True
+print(f"== device: {device}, seed: {SEED}, bf16: {USE_BF16} ==")
 
 tokenizer = AutoTokenizer.from_pretrained(PRIMARY_TEACHER)
 
@@ -197,8 +233,19 @@ for s_idx, t_idx in enumerate(KEEP):
     student.bert.encoder.layer[s_idx].load_state_dict(
         teacher.bert.encoder.layer[t_idx].state_dict()
     )
+if os.environ.get("MASKERA_INIT_CLASSIFIER") == "1":
+    student.classifier.load_state_dict(teacher.classifier.state_dict())
+    print("== warm-started student classifier from primary teacher ==")
 print(f"== student params: {sum(p.numel() for p in student.parameters()) / 1e6:.1f}M "
       f"(init from teacher layers {KEEP}) ==")
+
+# After copying fp32 init weights to the student, cast frozen teachers directly to
+# native bf16 on Ampere/Blackwell CUDA so multi-teacher forward passes avoid repeated
+# fp32->bf16 weight casts every step (logits still promote to fp32 before KL softmax).
+if USE_BF16:
+    for t_model in teachers:
+        t_model.to(dtype=torch.bfloat16)
+    print(f"== frozen teachers cast to native bfloat16 ({len(teachers)} teachers) ==")
 
 # --- size round: continue from a distilled student --------------------------
 # MASKERA_INIT_STUDENT starts from an already distilled full-vocab student
@@ -261,11 +308,11 @@ def _rand(*keys):
     return zlib.crc32(f"{SEED}:{':'.join(map(str, keys))}".encode()) / 2**32
 
 
-def make_align(dropout_p):
+def make_align(dropout_p, track_row_idx=False):
     def align(batch, indices):
         out = {k: [] for k in ("input_ids", "attention_mask", "labels", "kl_mask",
                                "per_consistency_mask", "t_input_ids",
-                               "t_attention_mask", "t_labels")}
+                               "t_attention_mask", "t_labels", "row_idx")}
         for i, (tokens, tags) in enumerate(zip(batch["tokens"], batch["tags"])):
             s_words, t_words = [], []  # per-word piece lists (student / teacher)
             for w_idx, w in enumerate(tokens):
@@ -330,6 +377,7 @@ def make_align(dropout_p):
             out["t_input_ids"].append(ids)
             out["t_attention_mask"].append([1] * len(ids))
             out["t_labels"].append(labs)
+            out["row_idx"].append(int(indices[i]) if track_row_idx else -1)
         return out
 
     return align
@@ -338,13 +386,13 @@ def make_align(dropout_p):
 # Dropout on the train split only; validation measures the standard
 # tokenization (its teacher fields are then identical to the student's).
 tokenized = raw["train"].map(
-    make_align(SUBWORD_DROPOUT), batched=True, with_indices=True,
+    make_align(SUBWORD_DROPOUT, track_row_idx=True), batched=True, with_indices=True,
     remove_columns=raw["train"].column_names,
 )
 tokenized = {
     "train": tokenized,
     "validation": raw["validation"].map(
-        make_align(0.0), batched=True, with_indices=True,
+        make_align(0.0, track_row_idx=False), batched=True, with_indices=True,
         remove_columns=raw["validation"].column_names,
     ),
 }
@@ -383,6 +431,7 @@ class DualCollator:
         batch["t_labels"] = t_batch["labels"]
         batch["kl_mask"] = self.base(k)["labels"]
         batch["per_consistency_mask"] = self.base(p)["labels"]
+        batch["row_idx"] = torch.tensor([f["row_idx"] for f in features], dtype=torch.long)
         return batch
 
 
@@ -398,6 +447,7 @@ class DistillTrainer(Trainer):
         t_lab = inputs.pop("t_labels")
         kl_mask = inputs.pop("kl_mask")
         per_consistency_mask = inputs.pop("per_consistency_mask")
+        row_idx = inputs.pop("row_idx", None)
         use_hidden = HIDDEN_WEIGHT > 0 and model.training
         outputs = model(**inputs, output_hidden_states=use_hidden)
         # CE on hard labels (ALL pieces, continuations I-). Preserve the
@@ -443,10 +493,38 @@ class DistillTrainer(Trainer):
                 t_probs_sum = probs if t_probs_sum is None else (t_probs_sum + probs)
                 if use_hidden and idx == 0:
                     primary_t_hidden = t_out.hidden_states
-        s = F.log_softmax(outputs.logits[s_mask].float() / TEMPERATURE, dim=-1)
         t = t_probs_sum / len(teachers)
+        if EXTRA_TEACHER_CACHE is not None and model.training and row_idx is not None:
+            r_ids = row_idx.detach().cpu().tolist()
+            if all(r >= 0 for r in r_ids):
+                word_counts = t_mask.sum(dim=1).detach().cpu().tolist()
+                offsets = EXTRA_TEACHER_CACHE["offsets"]
+                c_logits = EXTRA_TEACHER_CACHE["logits"]
+                c_valid = EXTRA_TEACHER_CACHE["valid"]
+                parts_l = []
+                parts_v = []
+                for r, nw in zip(r_ids, word_counts):
+                    off = int(offsets[r])
+                    parts_l.append(c_logits[off : off + nw])
+                    parts_v.append(c_valid[off : off + nw])
+                extra_l = torch.cat(parts_l, dim=0).to(t.device, dtype=torch.float32)
+                extra_v = torch.cat(parts_v, dim=0).to(t.device)
+                extra_p = F.softmax(extra_l / TEMPERATURE, dim=-1)
+                t = torch.where(
+                    extra_v.unsqueeze(-1),
+                    (1.0 - EXTRA_TEACHER_WEIGHT) * t + EXTRA_TEACHER_WEIGHT * extra_p,
+                    t,
+                )
+        s = F.log_softmax(outputs.logits[s_mask].float() / TEMPERATURE, dim=-1)
         assert s.shape[0] == t.shape[0], "student/teacher labeled positions desynced"
-        soft = F.kl_div(s, t, reduction="batchmean") * (TEMPERATURE**2)
+        if KL_FOCUS_WEIGHT > 1.0:
+            tok_kl = F.kl_div(s, t, reduction="none").sum(dim=-1)
+            # Focus capacity on entity tokens AND borderline O tokens (teacher p(O) < 0.95).
+            focus = (t[:, 0] < 0.95) | (t_lab[t_mask] != 0)
+            kl_w = torch.where(focus, torch.full_like(tok_kl, KL_FOCUS_WEIGHT), torch.ones_like(tok_kl))
+            soft = ((tok_kl * kl_w).sum() / kl_w.sum()) * (TEMPERATURE**2)
+        else:
+            soft = F.kl_div(s, t, reduction="batchmean") * (TEMPERATURE**2)
         loss = ALPHA * hard + (1 - ALPHA) * soft
         if use_hidden and primary_t_hidden is not None:
             # Cosine alignment on matched encoder layers at word-aligned positions.
@@ -490,11 +568,6 @@ if DISTILL_BATCH < 1 or GRAD_ACCUM < 1:
 if DISTILL_BATCH * GRAD_ACCUM != 32:
     print(f"== NOTE: effective batch {DISTILL_BATCH * GRAD_ACCUM} != historical 32 ==")
 
-def _native_bf16():
-    return device == "cuda" and torch.cuda.is_bf16_supported() and torch.cuda.get_device_capability()[0] >= 8
-
-
-PRECISION = os.environ.get("MASKERA_PRECISION", "auto")
 args = TrainingArguments(
     output_dir=OUT,
     eval_strategy="epoch",
@@ -514,8 +587,8 @@ args = TrainingArguments(
     report_to="none",
     seed=SEED,
     use_cpu=device == "cpu",
-    bf16=(PRECISION == "bf16" or (PRECISION == "auto" and _native_bf16())),
-    fp16=(PRECISION == "fp16" or (PRECISION == "auto" and device == "cuda" and not _native_bf16())),
+    bf16=USE_BF16,
+    fp16=USE_FP16,
     dataloader_num_workers=int(os.environ.get("MASKERA_NUM_WORKERS", "0")),
     # The t_* teacher fields are not in the model signature; the default
     # column pruning would silently drop them before the collator runs.
