@@ -232,13 +232,69 @@ async function upsertAndVerifyDraft(accessToken, spec) {
   }
 }
 
+async function sendAndVerifyDraft(accessToken, draftId, expected) {
+  const getResp = await fetch(
+    `https://gmail.googleapis.com/gmail/v1/users/me/drafts/${encodeURIComponent(draftId)}?format=full`,
+    { headers: { Authorization: `Bearer ${accessToken}` } },
+  )
+  const stored = await getResp.json()
+  if (!getResp.ok) {
+    throw new Error(`draft pre-send readback failed (${getResp.status}): ${JSON.stringify(stored)}`)
+  }
+  const problems = verifyStoredDraft(stored, { language: "sv", ...expected })
+  if (problems.length > 0) {
+    throw new Error(`refusing to send draft ${draftId}: ${problems.join("; ")}`)
+  }
+  const sendResp = await fetch("https://gmail.googleapis.com/gmail/v1/users/me/drafts/send", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ id: draftId }),
+  })
+  const sent = await sendResp.json()
+  if (!sendResp.ok || !sent.id) {
+    throw new Error(`draft send failed (${sendResp.status}): ${JSON.stringify(sent)}`)
+  }
+  const sentResp = await fetch(
+    `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(sent.id)}?format=full`,
+    { headers: { Authorization: `Bearer ${accessToken}` } },
+  )
+  const verifiedMsg = await sentResp.json()
+  if (!sentResp.ok || !(verifiedMsg.labelIds ?? []).includes("SENT")) {
+    throw new Error(`sent verification failed for message ${sent.id}`)
+  }
+  const postProblems = verifyStoredDraft({ message: verifiedMsg }, { language: "sv", ...expected })
+  if (postProblems.length > 0) {
+    throw new Error(`sent message ${sent.id} failed post-send check: ${postProblems.join("; ")}`)
+  }
+  return { messageId: sent.id, to: expected.to, subject: expected.subject, sent: true }
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const idx = process.argv.indexOf("--batch")
-  if (idx < 0 || !process.argv[idx + 1]) {
-    console.error("Usage: node scripts/maskera-gmail-draft.mjs --batch <drafts.json>")
+  const sendIdx = process.argv.indexOf("--send-batch")
+  const batchIdx = process.argv.indexOf("--batch")
+  if (sendIdx >= 0 && process.argv[sendIdx + 1]) {
+    const specs = JSON.parse(readFileSync(process.argv[sendIdx + 1], "utf8"))
+    const token = await getAccessToken()
+    const results = []
+    for (const spec of specs) {
+      if (!spec.draftId) throw new Error(`--send-batch requires draftId for ${spec.to}`)
+      const res = await sendAndVerifyDraft(token, spec.draftId, spec)
+      results.push(res)
+      console.log(`SENT & VERIFIED msg ${res.messageId} -> ${res.to} | ${res.subject}`)
+    }
+    console.log(`Sent and verified ${results.length} Maskera email(s) in Gmail Sent.`)
+    process.exit(0)
+  }
+  if (batchIdx < 0 || !process.argv[batchIdx + 1]) {
+    console.error(
+      "Usage: node scripts/maskera-gmail-draft.mjs --batch <drafts.json> | --send-batch <drafts.json>",
+    )
     process.exit(1)
   }
-  const specs = JSON.parse(readFileSync(process.argv[idx + 1], "utf8"))
+  const specs = JSON.parse(readFileSync(process.argv[batchIdx + 1], "utf8"))
   const token = await getAccessToken()
   const results = []
   for (const spec of specs) {
