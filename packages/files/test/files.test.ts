@@ -1,0 +1,316 @@
+import { redact } from "@maskera/core"
+import { zipSync } from "fflate"
+import { PDFDocument, rgb, StandardFonts } from "pdf-lib"
+import { describe, expect, it } from "vitest"
+import {
+  detectFileFormat,
+  extractFileText,
+  redactFile,
+  restoreFile,
+  verifyRedactedFile,
+} from "../src/index"
+
+const enc = new TextEncoder()
+
+// Official Skatteverket synthetic test personnummer + PTS test phone + RFC 2606 email
+const TEST_PNR = "19900101-2385"
+const TEST_PHONE = "070-174 06 58"
+const TEST_EMAIL = "anna.testsson@example.com"
+const TEST_AUTHOR = "Anna Testsson"
+
+function makeZip(entries: Record<string, string>): Uint8Array {
+  const input: Record<string, Uint8Array> = {}
+  for (const [k, v] of Object.entries(entries)) {
+    input[k] = enc.encode(v)
+  }
+  return zipSync(input)
+}
+
+function createSampleDocx(): Uint8Array {
+  return makeZip({
+    "[Content_Types].xml":
+      '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"></Types>',
+    "word/document.xml": `<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p>
+      <w:r><w:t xml:space="preserve">Kundnummer och personnummer: </w:t></w:r>
+      <w:r><w:t>199001</w:t></w:r>
+      <w:r><w:t>01-2385</w:t></w:r>
+      <w:r><w:t xml:space="preserve"> med e-post </w:t></w:r>
+      <w:r><w:t>${TEST_EMAIL}</w:t></w:r>
+    </w:p>
+    <w:p>
+      <w:del w:id="1" w:author="${TEST_AUTHOR}">
+        <w:r><w:delText>Gammalt telefonnummer: ${TEST_PHONE}</w:delText></w:r>
+      </w:del>
+    </w:p>
+  </w:body>
+</w:document>`,
+    "word/header1.xml": `<?xml version="1.0" encoding="UTF-8"?>
+<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:p><w:r><w:t>Kontakt: ${TEST_EMAIL}</w:t></w:r></w:p>
+</w:hdr>`,
+    "word/comments.xml": `<?xml version="1.0" encoding="UTF-8"?>
+<w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:comment w:id="0" w:author="${TEST_AUTHOR}">
+    <w:p><w:r><w:t>Ring ${TEST_PHONE} om ärendet.</w:t></w:r></w:p>
+  </w:comment>
+</w:comments>`,
+    "docProps/core.xml": `<?xml version="1.0" encoding="UTF-8"?>
+<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <dc:title>Avtal ${TEST_PNR}</dc:title>
+  <dc:creator>${TEST_AUTHOR}</dc:creator>
+  <cp:lastModifiedBy>${TEST_AUTHOR}</cp:lastModifiedBy>
+</cp:coreProperties>`,
+    "docProps/app.xml": `<?xml version="1.0" encoding="UTF-8"?>
+<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties">
+  <Company>Testbolaget AB</Company>
+</Properties>`,
+  })
+}
+
+function createSampleXlsx(): Uint8Array {
+  return makeZip({
+    "[Content_Types].xml":
+      '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"></Types>',
+    "xl/workbook.xml":
+      '<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheets><sheet name="Kunder" sheetId="1" r:id="rId1"/></sheets></workbook>',
+    "xl/sharedStrings.xml": `<?xml version="1.0" encoding="UTF-8"?>
+<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="2" uniqueCount="2">
+  <si><r><t>Personnummer </t></r><r><t>1990</t></r><r><t>0101-2385</t></r></si>
+  <si><t>Kontakt: ${TEST_EMAIL}</t></si>
+</sst>`,
+    "xl/worksheets/sheet1.xml": `<?xml version="1.0" encoding="UTF-8"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <sheetData>
+    <row r="1">
+      <c r="A1" t="inlineStr"><is><t>Ring ${TEST_PHONE}</t></is></c>
+      <c r="B1" t="str"><f>"E-post: "&amp;A2</f><v>E-post: ${TEST_EMAIL}</v></c>
+    </row>
+  </sheetData>
+</worksheet>`,
+    "xl/comments1.xml": `<?xml version="1.0" encoding="UTF-8"?>
+<comments xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <authors><author>${TEST_AUTHOR}</author></authors>
+  <commentList><comment ref="A1" authorId="0"><text><t>Kund ${TEST_PNR}</t></text></comment></commentList>
+</comments>`,
+    "docProps/core.xml": `<?xml version="1.0" encoding="UTF-8"?>
+<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <dc:creator>${TEST_AUTHOR}</dc:creator>
+</cp:coreProperties>`,
+  })
+}
+
+async function createSamplePdf(): Promise<Uint8Array> {
+  const doc = await PDFDocument.create()
+  const font = await doc.embedFont(StandardFonts.Helvetica)
+
+  doc.setTitle(`Avtal ${TEST_PNR}`)
+  doc.setAuthor(TEST_AUTHOR)
+  doc.setSubject(`Kontakt ${TEST_EMAIL}`)
+
+  const p1 = doc.addPage([595, 842])
+  p1.drawText("Kunduppgifter sida 1", { x: 50, y: 760, size: 16, font, color: rgb(0, 0, 0) })
+  p1.drawText(`Personnummer: ${TEST_PNR}`, { x: 50, y: 720, size: 12, font, color: rgb(0, 0, 0) })
+  p1.drawText(`E-post: ${TEST_EMAIL}`, { x: 50, y: 695, size: 12, font, color: rgb(0, 0, 0) })
+
+  const p2 = doc.addPage([595, 842])
+  p2.drawText("Allmanna villkor utan personuppgifter.", {
+    x: 50,
+    y: 760,
+    size: 12,
+    font,
+    color: rgb(0, 0, 0),
+  })
+
+  const p3 = doc.addPage([595, 842])
+  p3.drawText(`Telefon pa sida 3: ${TEST_PHONE}`, {
+    x: 50,
+    y: 720,
+    size: 12,
+    font,
+    color: rgb(0, 0, 0),
+  })
+
+  return new Uint8Array(await doc.save())
+}
+
+// Minimal valid 1x1 PNG (transparent pixel) for scanned-page detection tests.
+const TINY_PNG = Uint8Array.from([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+  0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53,
+  0xde, 0x00, 0x00, 0x00, 0x0c, 0x49, 0x44, 0x41, 0x54, 0x08, 0xd7, 0x63, 0xf8, 0xcf, 0xc0, 0x00,
+  0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xdd, 0x8d, 0xb0, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e,
+  0x44, 0xae, 0x42, 0x60, 0x82,
+])
+
+async function createScannedOnlyPdf(): Promise<Uint8Array> {
+  const doc = await PDFDocument.create()
+  const png = await doc.embedPng(TINY_PNG)
+  const page = doc.addPage([595, 842])
+  page.drawImage(png, { x: 0, y: 0, width: 595, height: 842 })
+  return new Uint8Array(await doc.save())
+}
+
+describe("@maskera/files", () => {
+  it("detects formats from magic bytes regardless of file extension", async () => {
+    const pdf = await createSamplePdf()
+    const docx = createSampleDocx()
+    const xlsx = createSampleXlsx()
+
+    expect(detectFileFormat(pdf, "disguised.txt").format).toBe("pdf")
+    expect(detectFileFormat(docx, "disguised.bin").format).toBe("docx")
+    expect(detectFileFormat(xlsx, "sheet.dat").format).toBe("xlsx")
+    expect(detectFileFormat(enc.encode("Hej Sverige"), "note.md").format).toBe("text")
+    expect(detectFileFormat(TINY_PNG, "fake.txt").format).toBe("binary")
+  })
+
+  it("redacts and restores UTF-8 text files with leak verification", async () => {
+    const raw = enc.encode(`Ring ${TEST_PHONE} eller mejla ${TEST_EMAIL} (${TEST_PNR}).`)
+    const res = await redactFile(raw, (t) => redact(t), { fileName: "case.txt" })
+
+    expect(res.format).toBe("text")
+    expect(res.verified).toBe(true)
+    expect(res.verificationLeaks).toEqual([])
+    expect(res.totalRedactions).toBe(3)
+    expect(res.redactedText).not.toContain(TEST_PNR)
+    expect(res.redactedText).not.toContain(TEST_PHONE)
+    expect(res.redactedText).not.toContain(TEST_EMAIL)
+
+    const restored = await restoreFile(
+      res.bytes,
+      (t) => Object.entries(res.map).reduce((acc, [k, v]) => acc.replaceAll(k, v), t),
+      { fileName: "case.txt" },
+    )
+    expect(new TextDecoder().decode(restored.bytes)).toBe(new TextDecoder().decode(raw))
+  })
+
+  it("redacts DOCX across split XML runs, headers, comments, tracked deletions, and metadata, then restores", async () => {
+    const docx = createSampleDocx()
+    const extracted = await extractFileText(docx, { fileName: "avtal.docx" })
+    expect(extracted.format).toBe("docx")
+    expect(extracted.text).toContain(TEST_PNR)
+    expect(extracted.text).toContain(TEST_PHONE)
+    expect(extracted.metadata["dc:creator"]).toBe(TEST_AUTHOR)
+
+    const res = await redactFile(docx, (t) => redact(t), { fileName: "avtal.docx" })
+    expect(res.extractedText).toBe(extracted.text)
+    expect(res.format).toBe("docx")
+    expect(res.verified).toBe(true)
+    expect(res.verificationLeaks).toEqual([])
+    expect(res.metadataCleared).toContain("dc:creator")
+    expect(res.metadataCleared).toContain("dc:title")
+    expect(res.metadataCleared.some((m) => m.includes("w:author"))).toBe(true)
+    expect(res.totalRedactions).toBeGreaterThanOrEqual(5)
+
+    // Re-extracting redacted DOCX must show zero raw PII and intact placeholders.
+    const after = await extractFileText(res.bytes, { fileName: "avtal.redacted.docx" })
+    expect(after.text).not.toContain(TEST_PNR)
+    expect(after.text).not.toContain(TEST_PHONE)
+    expect(after.text).not.toContain(TEST_EMAIL)
+    expect(after.text).toContain("[PERSONNUMMER_1]")
+    expect(after.text).toContain("[EPOST_1]")
+    expect(after.metadata["dc:creator"]).toBeUndefined()
+
+    // Restore DOCX in place back to original PII values.
+    const restored = await restoreFile(res.bytes, (token) => res.map[token] ?? token, {
+      fileName: "avtal.redacted.docx",
+    })
+    expect(restored.restoredCount).toBeGreaterThanOrEqual(5)
+    const restoredText = await extractFileText(restored.bytes, { fileName: "avtal.restored.docx" })
+    expect(restoredText.text).toContain(TEST_PNR)
+    expect(restoredText.text).toContain(TEST_EMAIL)
+    expect(restoredText.text).toContain(TEST_PHONE)
+  })
+
+  it("redacts XLSX shared strings (split runs), inline strings, formula caches, comments, and metadata, then restores", async () => {
+    const xlsx = createSampleXlsx()
+    const res = await redactFile(xlsx, (t) => redact(t), { fileName: "kunder.xlsx" })
+
+    expect(res.format).toBe("xlsx")
+    expect(res.verified).toBe(true)
+    expect(res.verificationLeaks).toEqual([])
+    expect(res.metadataCleared).toContain("dc:creator")
+    expect(res.metadataCleared.some((m) => m.includes("author"))).toBe(true)
+
+    const after = await extractFileText(res.bytes, { fileName: "kunder.redacted.xlsx" })
+    expect(after.text).not.toContain(TEST_PNR)
+    expect(after.text).not.toContain(TEST_PHONE)
+    expect(after.text).not.toContain(TEST_EMAIL)
+    expect(after.text).toContain("[PERSONNUMMER_1]")
+    expect(after.text).toContain("[EPOST_1]")
+    expect(after.text).toContain("[TELEFON_1]")
+
+    const restored = await restoreFile(res.bytes, (token) => res.map[token] ?? token, {
+      fileName: "kunder.redacted.xlsx",
+    })
+    expect(restored.restoredCount).toBeGreaterThanOrEqual(3)
+    const restoredText = await extractFileText(restored.bytes)
+    expect(restoredText.text).toContain(TEST_PNR)
+    expect(restoredText.text).toContain(TEST_EMAIL)
+  })
+
+  it("truly removes PII from PDF content streams and metadata while keeping clean pages selectable", async () => {
+    const pdf = await createSamplePdf()
+    const extracted = await extractFileText(pdf, { fileName: "avtal.pdf" })
+    expect(extracted.format).toBe("pdf")
+    expect(extracted.totalPages).toBe(3)
+    expect(extracted.text).toContain(TEST_PNR)
+    expect(extracted.text).toContain(TEST_EMAIL)
+    expect(extracted.text).toContain(TEST_PHONE)
+    expect(extracted.metadata.Author).toBe(TEST_AUTHOR)
+
+    const res = await redactFile(pdf, (t) => redact(t), {
+      fileName: "avtal.pdf",
+      pdfStyle: { scale: 1.5, showLabels: true },
+    })
+    expect(res.extractedText).toBe(extracted.text)
+
+    expect(res.format).toBe("pdf")
+    expect(res.totalPages).toBe(3)
+    expect(res.redactedPages).toEqual([1, 3])
+    expect(res.totalRedactions).toBe(3)
+    expect(res.verified).toBe(true)
+    expect(res.verificationLeaks).toEqual([])
+    expect(res.metadataCleared).toContain("Author")
+    expect(res.metadataCleared).toContain("Title")
+
+    // Re-parsing the output PDF must yield ZERO original PII in text or metadata,
+    // while clean page 2 remains vector text.
+    const after = await extractFileText(res.bytes, { fileName: "avtal.redacted.pdf" })
+    expect(after.totalPages).toBe(3)
+    expect(after.text).not.toContain(TEST_PNR)
+    expect(after.text).not.toContain(TEST_EMAIL)
+    expect(after.text).not.toContain(TEST_PHONE)
+    expect(after.text).toContain("Allmanna villkor utan personuppgifter.")
+    expect(after.metadata.Author).toBeUndefined()
+    expect(after.metadata.Title).toBeUndefined()
+
+    // PDFs are burned irreversibly and must reject in-place restore.
+    await expect(
+      restoreFile(res.bytes, (t) => t, { fileName: "avtal.redacted.pdf" }),
+    ).rejects.toThrow(/irreversibly burned/i)
+  })
+
+  it("detects scanned image-only PDF pages and emits a clear warning", async () => {
+    const scannedPdf = await createScannedOnlyPdf()
+    const extracted = await extractFileText(scannedPdf, { fileName: "skannad.pdf" })
+    expect(extracted.scannedPages).toEqual([1])
+    expect(extracted.warnings.length).toBeGreaterThan(0)
+    expect(extracted.warnings[0]).toMatch(/scanned/i)
+  })
+
+  it("verifyRedactedFile catches leaks when raw PII remains in a PDF", async () => {
+    const unredactedPdf = await createSamplePdf()
+    const check = await verifyRedactedFile(unredactedPdf, "pdf", [
+      TEST_PNR,
+      TEST_EMAIL,
+      TEST_AUTHOR,
+    ])
+    expect(check.verified).toBe(false)
+    expect(check.leaks).toContain(TEST_PNR)
+    expect(check.leaks).toContain(TEST_EMAIL)
+    expect(check.leaks).toContain(TEST_AUTHOR)
+  })
+})

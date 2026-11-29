@@ -28,9 +28,11 @@
   "dependencies": {
     "@huggingface/transformers": "^4.2.0",
     "@maskera/core": "workspace:*",
+    "@maskera/files": "workspace:*",
     "@vercel/analytics": "^2.0.1",
     "@vercel/functions": "^3.9.5",
     "maskera": "workspace:*",
+    "pdfjs-dist": "^6.5.438",
     "react": "^19.2.8",
     "react-dom": "^19.2.8"
   },

@@ -1,5 +1,6 @@
-import { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react"
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react"
 import { DEMO_ANCHOR } from "../constants"
+import type { LoadedDemoFile } from "../fileRedaction"
 import { invalidPersonnummer } from "../hints"
 import copy, { activeLocale } from "../i18n"
 import { navClick, type View, viewPaths } from "../routing"
@@ -66,6 +67,21 @@ export function DemoWorkspace({
   const active = scenarios.find((scenario) => scenario.id === activeId) ?? scenarios[0]
   const [text, setText] = useState<string>(active.text)
   const [mapOpen, setMapOpen] = useState(false)
+  const [loadedFile, setLoadedFile] = useState<LoadedDemoFile | null>(null)
+  const [fileLoading, setFileLoading] = useState(false)
+  const [fileError, setFileError] = useState<string | null>(null)
+  const [downloadingFile, setDownloadingFile] = useState(false)
+  const [downloadError, setDownloadError] = useState<string | null>(null)
+  const lastDownloadUrlRef = useRef<string | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (lastDownloadUrlRef.current) {
+        URL.revokeObjectURL(lastDownloadUrlRef.current)
+        lastDownloadUrlRef.current = null
+      }
+    }
+  }, [])
   // Dormant until the visitor heads for the demo: the model (about 40 MB) is
   // only fetched when the demo comes within 200 px of the viewport or is used.
   // The demo sits about 1 500 px down, so a 1080p or 1440p window does not
@@ -119,12 +135,71 @@ export function DemoWorkspace({
   function pick(s: Scenario) {
     setActiveId(s.id)
     setText(s.text)
+    setLoadedFile(null)
+    setFileError(null)
+    setDownloadError(null)
     activateModel()
   }
 
   function edit(next: string) {
     setText(next)
+    if (next === "") {
+      setLoadedFile(null)
+      setFileError(null)
+      setDownloadError(null)
+    }
     activateModel()
+  }
+
+  async function handleSelectFile(file: File) {
+    setFileLoading(true)
+    setFileError(null)
+    setDownloadError(null)
+    activateModel()
+    try {
+      const mod = await import("../fileRedaction")
+      const extracted = await mod.loadBrowserFile(file)
+      setLoadedFile(extracted)
+      setText(extracted.text)
+    } catch {
+      setLoadedFile(null)
+      setFileError(copy.inputCard.fileError)
+    } finally {
+      setFileLoading(false)
+    }
+  }
+
+  function handleClearFile() {
+    setLoadedFile(null)
+    setFileError(null)
+    setDownloadError(null)
+    setText("")
+  }
+
+  async function handleDownloadFile() {
+    if (!loadedFile) return
+    setDownloadingFile(true)
+    setDownloadError(null)
+    try {
+      const mod = await import("../fileRedaction")
+      const precomputed = text === loadedFile.text ? ner.result : null
+      const output = await mod.buildRedactedBrowserFile(loadedFile, precomputed)
+      if (lastDownloadUrlRef.current) {
+        URL.revokeObjectURL(lastDownloadUrlRef.current)
+      }
+      const url = URL.createObjectURL(output.blob)
+      lastDownloadUrlRef.current = url
+      const anchor = document.createElement("a")
+      anchor.href = url
+      anchor.download = output.fileName
+      document.body.appendChild(anchor)
+      anchor.click()
+      anchor.remove()
+    } catch {
+      setDownloadError(copy.outputCard.downloadError)
+    } finally {
+      setDownloadingFile(false)
+    }
   }
 
   function retryModel() {
@@ -160,6 +235,20 @@ export function DemoWorkspace({
             text={text}
             redactions={ner.result.redactions}
             onChange={edit}
+            attachedFile={
+              loadedFile
+                ? {
+                    name: loadedFile.name,
+                    format: loadedFile.format,
+                    totalPages: loadedFile.totalPages,
+                    scannedPages: loadedFile.scannedPages,
+                  }
+                : null
+            }
+            fileLoading={fileLoading}
+            fileError={fileError}
+            onSelectFile={handleSelectFile}
+            onClearFile={handleClearFile}
           />
           <OutputCard
             result={ner.result}
@@ -168,6 +257,10 @@ export function DemoWorkspace({
             showMap={mapOpen}
             onToggleMap={() => setMapOpen((v) => !v)}
             onCoverage={onCoverage}
+            canDownloadFile={loadedFile !== null}
+            downloadingFile={downloadingFile}
+            downloadError={downloadError}
+            onDownloadFile={handleDownloadFile}
           />
           {showRestore && (
             <RestoreDemo key={active.id} result={ner.result} scenarioId={active.id} />

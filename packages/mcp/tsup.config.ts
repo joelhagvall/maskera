@@ -1,5 +1,16 @@
 import { defineConfig } from "tsup"
 
+const EXTERNAL = [
+  "maskera",
+  "@maskera/core",
+  "@huggingface/transformers",
+  "fflate",
+  "pdf-lib",
+  "pdfjs-dist",
+  "pdfjs-dist/legacy/build/pdf.mjs",
+  "@napi-rs/canvas",
+]
+
 export default defineConfig([
   {
     entry: ["src/index.ts"],
@@ -9,7 +20,7 @@ export default defineConfig([
     sourcemap: true,
     treeshake: true,
     target: "node18",
-    external: ["maskera", "@maskera/core", "@huggingface/transformers"],
+    external: EXTERNAL,
   },
   {
     entry: ["src/cli.ts"],
@@ -20,6 +31,6 @@ export default defineConfig([
     treeshake: true,
     target: "node18",
     banner: { js: "#!/usr/bin/env node" },
-    external: ["maskera", "@maskera/core", "@huggingface/transformers"],
+    external: EXTERNAL,
   },
 ])

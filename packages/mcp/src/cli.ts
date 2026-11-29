@@ -1,7 +1,13 @@
-import { readFile } from "node:fs/promises"
-import { delimiter } from "node:path"
+import { readFile, writeFile } from "node:fs/promises"
+import { basename, delimiter, dirname, extname, join } from "node:path"
 import { createInterface } from "node:readline"
 import { format } from "node:util"
+import {
+  detectFileFormat,
+  extractFileText,
+  MAX_DEFAULT_FILE_BYTES,
+  redactFile,
+} from "@maskera/files"
 import type { RedactionProfile } from "maskera"
 import type { ApprovalMode } from "./approvals"
 import { formatDoctorReport, runDoctor, writeDoctorReceipt } from "./doctor"
@@ -22,7 +28,7 @@ import { runService, type ServiceAction } from "./service"
 import { createStdioMcpTransport } from "./stdio"
 import { openUrlInBrowser, runWrap } from "./wrap"
 
-type Subcommand = "mcp" | "proxy" | "wrap" | "guard" | "install" | "doctor" | "service"
+type Subcommand = "mcp" | "proxy" | "wrap" | "guard" | "redact" | "install" | "doctor" | "service"
 
 interface ParsedCli {
   command: Subcommand
@@ -49,10 +55,13 @@ interface ParsedCli {
   // wrap child command
   wrapCommand?: string
   wrapArgs: string[]
-  // guard flags
+  // guard & redact flags
   redact: boolean
   noProxy: boolean
   file?: string
+  outFile?: string
+  overwrite: boolean
+  showLabels: boolean
   // install flags
   client?: InstallClient | "all"
   transport: InstallTransport
@@ -88,6 +97,7 @@ function parseArgs(argv: readonly string[]): ParsedCli {
     argv[0] === "proxy" ||
     argv[0] === "wrap" ||
     argv[0] === "guard" ||
+    argv[0] === "redact" ||
     argv[0] === "mcp" ||
     argv[0] === "install" ||
     argv[0] === "doctor" ||
@@ -123,6 +133,9 @@ function parseArgs(argv: readonly string[]): ParsedCli {
   let redact = false
   let noProxy = process.env.MASKERA_GUARD_NO_PROXY === "1"
   let file: string | undefined
+  let outFile: string | undefined
+  let overwrite = false
+  let showLabels = true
   let client: InstallClient | "all" | undefined
   let transport: InstallTransport = "stdio"
   let mcpUrl: string | undefined
@@ -267,6 +280,14 @@ function parseArgs(argv: readonly string[]): ParsedCli {
       const { value, nextIndex } = takeValue(flag, arg, i, true)
       i = nextIndex
       file = value
+    } else if (flag === "--out" || flag === "-o") {
+      const { value, nextIndex } = takeValue(flag, arg, i, true)
+      i = nextIndex
+      outFile = value
+    } else if (flag === "--overwrite") {
+      overwrite = true
+    } else if (flag === "--no-labels") {
+      showLabels = false
     } else if (flag === "--transport") {
       const { value, nextIndex } = takeValue(flag, arg, i)
       i = nextIndex
@@ -300,6 +321,8 @@ function parseArgs(argv: readonly string[]): ParsedCli {
           `Unknown client "${arg}". Expected one of: ${SUPPORTED_CLIENTS.join(", ")}, or all.`,
         )
       }
+    } else if (command === "redact" && !arg.startsWith("-") && !file) {
+      file = arg
     } else if (command === "service" && !arg.startsWith("-") && !serviceAction) {
       if (!isServiceAction(arg)) {
         throw new Error(`Unknown service action "${arg}". Expected: install, status, or uninstall.`)
@@ -341,6 +364,9 @@ function parseArgs(argv: readonly string[]): ParsedCli {
     redact,
     noProxy,
     file,
+    outFile,
+    overwrite,
+    showLabels,
     client,
     transport,
     mcpUrl,
@@ -367,16 +393,18 @@ function printHelp(): void {
       "  maskera-mcp [mcp]              [--root <dir>] [--no-raw-restore] [--read-only] [--approval-mode automatic|native] [--rules-only]",
       "  maskera-mcp proxy              [--port 8787] [--host 127.0.0.1] [--root <dir>] [--open] [--upstream <url>] [--audit-log <file.jsonl>] [--no-raw-restore] [--read-only] [--approval-mode automatic|browser] [--rules-only] [--no-restore] [--block-binary]",
       "  maskera-mcp wrap [flags] -- <cmd> [args...]",
-      "  maskera-mcp guard              [--redact] [--file <path>] [--proxy-url <url>] [--no-proxy] [--rules-only]",
+      "  maskera-mcp guard              [--redact] [--file <path>] [--out <path>] [--overwrite] [--proxy-url <url>] [--no-proxy] [--rules-only]",
+      "  maskera-mcp redact <file>      [-o|--out <path>] [--overwrite] [--no-labels] [--profile general|clinical] [--rules-only] [--json]",
       `  maskera-mcp install [client|all] [--transport stdio|http] [--url <http://127.0.0.1:8787/mcp>] [--root <dir>] [--apply] [--project] [--with-hook] [--no-raw-restore] [--read-only] [--config <path>] [--receipt <file.json>] [--no-verify] [--dry-run]`,
       "  maskera-mcp doctor             [--root <dir>] [--proxy-url <url>] [--receipt <file.json>] [--rules-only] [--json]",
       "  maskera-mcp service <install|status|uninstall> [--port 8787] [--root <dir>] [--no-raw-restore] [--rules-only] [--dry-run] [--json]",
       "",
       "Subcommands:",
-      "  mcp       (default) Start MCP stdio server (read/write/list/search files, redact, restore, prompts, resources)",
+      "  mcp       (default) Start MCP stdio server (read/write/redact/list/search UTF-8/PDF/DOCX/XLSX files, restore, prompts, resources)",
       "  proxy     Start local Anthropic/OpenAI HTTP reverse proxy + Streamable HTTP /mcp + live inspector",
       "  wrap      One-command launcher: starts ephemeral local proxy, verifies 0 leaks, runs any CLI with proxy env vars, prints session receipt on exit",
-      "  guard     Check stdin/file/hook JSON for PII (exits 2 if PII found, or outputs redacted text with --redact)",
+      "  guard     Check stdin or UTF-8/PDF/DOCX/XLSX file for PII (exits 2 if PII found, or outputs redacted text/file with --redact)",
+      "  redact    Redact a local PDF, DOCX, XLSX, or UTF-8 text file to a verified clean output file on disk",
       `  install   Auto-detect or configure an MCP client (${SUPPORTED_CLIENTS.join(", ")}, or all) + optional guard hook (--with-hook) + setup receipt`,
       "  doctor    Verify Node runtime, workspace roots, local Swedish PII roundtrip, and running proxy + /mcp",
       "  service   Install, inspect, or remove a local launchd (macOS) or systemd --user (Linux) background proxy service",
@@ -659,22 +687,164 @@ async function main(): Promise<void> {
     return
   }
 
+  if (args.command === "redact") {
+    if (!args.file) {
+      throw new Error(
+        "Missing input file. Usage: maskera-mcp redact <file> [-o <out>] [--overwrite]",
+      )
+    }
+    const buf = await readFile(args.file)
+    if (buf.byteLength > MAX_DEFAULT_FILE_BYTES) {
+      throw new Error(
+        `"${args.file}" is ${buf.byteLength} bytes (max ${MAX_DEFAULT_FILE_BYTES} bytes).`,
+      )
+    }
+    const bytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength)
+    const engine = buildEngine(args)
+    let modeUsed: "hybrid" | "rules" = args.defaultMode === "rules" ? "rules" : "hybrid"
+    const res = await redactFile(
+      bytes,
+      async (text) => {
+        const eng = await engine.redact(text, {
+          mode: args.defaultMode,
+          profile: args.profile,
+          customTerms: args.customTerms.length > 0 ? args.customTerms : undefined,
+        })
+        modeUsed = eng.modeUsed
+        return eng.result
+      },
+      {
+        fileName: args.file,
+        pdfStyle: { showLabels: args.showLabels },
+        verify: true,
+      },
+    )
+    if (!res.verified) {
+      throw new Error(
+        `Post-redaction verification detected ${res.verificationLeaks.length} residual item(s); refused to write output.`,
+      )
+    }
+    const ext = extname(args.file)
+    const stem = ext ? basename(args.file, ext) : basename(args.file)
+    const targetPath = args.outFile ?? join(dirname(args.file), `${stem}.masked${ext}`)
+    await writeFile(targetPath, res.bytes, {
+      flag: args.overwrite ? "w" : "wx",
+      mode: 0o600,
+    }).catch((err: NodeJS.ErrnoException) => {
+      if (err.code === "EEXIST") {
+        throw new Error(
+          `Output file already exists: "${targetPath}". Pass --overwrite to replace it.`,
+        )
+      }
+      throw err
+    })
+
+    const summary = {
+      input: args.file,
+      output: targetPath,
+      format: res.format,
+      bytes: res.bytes.byteLength,
+      mode: modeUsed,
+      totalRedactions: res.totalRedactions,
+      counts: res.counts,
+      verified: res.verified,
+      metadataCleared: res.metadataCleared,
+      ...(res.redactedPages ? { redactedPages: res.redactedPages } : {}),
+      ...(res.totalPages !== undefined ? { totalPages: res.totalPages } : {}),
+      ...(res.scannedPages.length > 0 ? { scannedPages: res.scannedPages } : {}),
+      ...(res.warnings.length > 0 ? { warnings: res.warnings } : {}),
+    }
+
+    if (args.json) {
+      process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`)
+    } else {
+      const countList =
+        Object.entries(res.counts)
+          .map(([k, v]) => `${k}=${v}`)
+          .join(", ") || "none"
+      process.stdout.write(
+        `Redacted ${args.file} -> ${targetPath} (${res.format}, ${res.totalRedactions} redaction(s): ${countList}, verified=true)\n`,
+      )
+      if (res.metadataCleared.length > 0) {
+        process.stdout.write(`Metadata cleared: ${res.metadataCleared.join(", ")}\n`)
+      }
+      for (const warning of res.warnings) {
+        process.stderr.write(`[maskera] Warning: ${warning}\n`)
+      }
+    }
+    return
+  }
+
   if (args.command === "guard") {
     let raw: string
     if (args.file) {
       const buf = await readFile(args.file)
-      if (buf.byteLength > MAX_GUARD_INPUT_BYTES) {
+      const bytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength)
+      const detected = detectFileFormat(bytes, args.file)
+
+      if (detected.format === "binary") {
+        if (!buf.includes(0)) {
+          throw new Error(`"${args.file}" is not valid UTF-8 text; convert it to UTF-8 first.`)
+        }
         throw new Error(
-          `"${args.file}" is ${buf.byteLength} bytes (max ${MAX_GUARD_INPUT_BYTES} bytes for guard).`,
+          `"${args.file}" appears to be an unsupported binary file (${detected.mimeType}); supported formats are UTF-8 text, PDF, DOCX, and XLSX.`,
         )
       }
-      if (buf.includes(0)) {
-        throw new Error(`"${args.file}" appears to be a binary file; only UTF-8 text is supported.`)
+
+      if (args.redact && args.outFile) {
+        if (buf.byteLength > MAX_DEFAULT_FILE_BYTES) {
+          throw new Error(
+            `"${args.file}" is ${buf.byteLength} bytes (max ${MAX_DEFAULT_FILE_BYTES} bytes).`,
+          )
+        }
+        const engine = buildEngine(args)
+        const docRes = await redactFile(
+          bytes,
+          async (text) => {
+            const eng = await engine.redact(text, {
+              mode: args.defaultMode,
+              profile: args.profile,
+              customTerms: args.customTerms.length > 0 ? args.customTerms : undefined,
+            })
+            return eng.result
+          },
+          {
+            fileName: args.file,
+            pdfStyle: { showLabels: args.showLabels },
+            verify: true,
+          },
+        )
+        if (!docRes.verified) {
+          throw new Error(
+            `Post-redaction verification detected ${docRes.verificationLeaks.length} residual item(s); refused to write output.`,
+          )
+        }
+        await writeFile(args.outFile, docRes.bytes, {
+          flag: args.overwrite ? "w" : "wx",
+          mode: 0o600,
+        })
+        for (const warning of docRes.warnings) {
+          process.stderr.write(`[maskera-guard] Warning: ${warning}\n`)
+        }
+        return
       }
-      try {
+
+      if (detected.format === "text") {
+        if (buf.byteLength > MAX_GUARD_INPUT_BYTES) {
+          throw new Error(
+            `"${args.file}" is ${buf.byteLength} bytes (max ${MAX_GUARD_INPUT_BYTES} bytes for guard).`,
+          )
+        }
         raw = new TextDecoder("utf-8", { fatal: true }).decode(buf)
-      } catch {
-        throw new Error(`"${args.file}" is not valid UTF-8 text; convert it to UTF-8 first.`)
+      } else {
+        const extracted = await extractFileText(bytes, {
+          fileName: args.file,
+          maxBytes: MAX_DEFAULT_FILE_BYTES,
+        })
+        for (const warning of extracted.warnings) {
+          process.stderr.write(`[maskera-guard] Warning: ${warning}\n`)
+        }
+        raw = extracted.text
       }
     } else {
       raw = await readStdinAll()

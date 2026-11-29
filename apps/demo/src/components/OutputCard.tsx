@@ -31,6 +31,10 @@ export function OutputCard({
   showMap,
   onToggleMap,
   onCoverage,
+  canDownloadFile,
+  downloadingFile,
+  downloadError,
+  onDownloadFile,
 }: {
   result: RedactResult
   analyzing: boolean
@@ -40,6 +44,10 @@ export function OutputCard({
   onToggleMap: () => void
   /** Client-side navigation to the "Vad maskeras?" section on the transparency page. */
   onCoverage: () => void
+  canDownloadFile?: boolean
+  downloadingFile?: boolean
+  downloadError?: string | null
+  onDownloadFile?: () => void
 }) {
   const unique = Object.keys(result.map).length
   const count = result.redactions.length
@@ -54,11 +62,37 @@ export function OutputCard({
           {analyzing ? <span className="try-busy"> · {copy.outputCard.analyzing}</span> : null}
         </>
       }
-      action={result.text ? <CopyButton text={result.text} className="clear copy" /> : null}
+      action={
+        result.text || canDownloadFile ? (
+          <span className="try-actions">
+            {canDownloadFile && onDownloadFile ? (
+              <button
+                type="button"
+                className="clear file-download-btn"
+                disabled={analyzing || downloadingFile}
+                onClick={onDownloadFile}
+              >
+                {downloadingFile ? copy.outputCard.downloadingFile : copy.outputCard.downloadFile}
+              </button>
+            ) : null}
+            {result.text ? <CopyButton text={result.text} className="clear copy" /> : null}
+          </span>
+        ) : null
+      }
     >
       <div className={`output ${analyzing ? "analyzing" : ""}`} lang="sv" translate="no">
         <RedactedText text={result.text} />
       </div>
+
+      {canDownloadFile ? (
+        <p className="file-verified-note">{copy.outputCard.fileVerifiedNote}</p>
+      ) : null}
+
+      {downloadError ? (
+        <p className="checksum-note file-warning" role="alert">
+          {downloadError}
+        </p>
+      ) : null}
 
       {/* 19900101-2385 är ett av Skatteverkets reserverade testpersonnummer
           (öppna data, spärrat från att någonsin tilldelas en verklig person),

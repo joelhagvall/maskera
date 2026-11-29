@@ -1,0 +1,789 @@
+import type { Redaction } from "@maskera/core"
+import { PDFDocument, PDFName } from "pdf-lib"
+import type {
+  Canvas2DLike,
+  ExtractedFile,
+  ExtractedSection,
+  PdfCanvasProvider,
+  PdfRedactionStyle,
+  TextRedactor,
+} from "./types"
+
+type PdfjsModule = typeof import("pdfjs-dist/legacy/build/pdf.mjs")
+
+interface PdfTextItemLike {
+  str: string
+  width: number
+  height: number
+  transform: number[]
+  hasEOL?: boolean
+}
+
+interface TrackedPdfItem {
+  str: string
+  start: number
+  end: number
+  x1: number
+  y1: number
+  x2: number
+  y2: number
+  fontHeight: number
+  isHorizontal: boolean
+}
+
+interface PdfAnnotationInfo {
+  text: string
+  rect?: [number, number, number, number]
+}
+
+interface ExtractedPdfPage {
+  pageNumber: number
+  text: string
+  items: TrackedPdfItem[]
+  annotations: PdfAnnotationInfo[]
+  scanned: boolean
+}
+
+interface PdfRedactionBox {
+  x1: number
+  y1: number
+  x2: number
+  y2: number
+  replacement: string
+}
+
+interface Canvas2DContextLike {
+  fillStyle: string
+  font: string
+  textAlign: string
+  textBaseline: string
+  fillRect(x: number, y: number, w: number, h: number): void
+  fillText(text: string, x: number, y: number, maxWidth?: number): void
+  measureText?(text: string): { width: number }
+  save(): void
+  restore(): void
+  beginPath(): void
+  rect(x: number, y: number, w: number, h: number): void
+  clip(): void
+}
+
+let configuredWorkerSrc: string | undefined
+let cachedPdfjsPromise: Promise<PdfjsModule> | null = null
+
+/**
+ * Configures the PDF.js worker URL for browser environments (e.g. Vite `?url`
+ * import of `pdfjs-dist/build/pdf.worker.min.mjs`). Not required in Node.
+ */
+export function configurePdfWorker(workerSrc: string): void {
+  configuredWorkerSrc = workerSrc
+}
+
+async function loadPdfjs(workerSrcOverride?: string): Promise<PdfjsModule> {
+  if (!cachedPdfjsPromise) {
+    cachedPdfjsPromise = import("pdfjs-dist/legacy/build/pdf.mjs")
+  }
+  const pdfjs = await cachedPdfjsPromise
+  const workerSrc = workerSrcOverride ?? configuredWorkerSrc
+  if (workerSrc && pdfjs.GlobalWorkerOptions.workerSrc !== workerSrc) {
+    pdfjs.GlobalWorkerOptions.workerSrc = workerSrc
+  }
+  return pdfjs
+}
+
+function isPdfTextItem(item: unknown): item is PdfTextItemLike {
+  if (!item || typeof item !== "object") return false
+  const rec = item as Record<string, unknown>
+  return typeof rec.str === "string" && Array.isArray(rec.transform) && rec.transform.length >= 6
+}
+
+function computeItemBounds(item: PdfTextItemLike): {
+  x1: number
+  y1: number
+  x2: number
+  y2: number
+  fontHeight: number
+  isHorizontal: boolean
+} {
+  const [a = 12, b = 0, c = 0, d = 12, e = 0, f = 0] = item.transform
+  const scaleX = Math.hypot(a, b)
+  const scaleY = Math.hypot(c, d)
+  const fontHeight = Math.max(scaleY, scaleX, item.height || 0, 6)
+  const width =
+    typeof item.width === "number" && item.width > 0
+      ? item.width
+      : fontHeight * 0.55 * Math.max(1, item.str.length)
+
+  const isHorizontal = Math.abs(b) < 0.05 && Math.abs(c) < 0.05
+  if (isHorizontal) {
+    // Include generous ascender (for Swedish Å/Ä/Ö) and descender room.
+    return {
+      x1: e,
+      y1: f - fontHeight * 0.3,
+      x2: e + width,
+      y2: f + fontHeight * 1.08,
+      fontHeight,
+      isHorizontal: true,
+    }
+  }
+
+  const lenX = scaleX || 1
+  const ux = a / lenX
+  const uy = b / lenX
+  const lenY = scaleY || 1
+  const vx = c / lenY
+  const vy = d / lenY
+
+  const asc = fontHeight * 1.08
+  const desc = -fontHeight * 0.3
+  const corners = [
+    [e + vx * desc, f + vy * desc],
+    [e + ux * width + vx * desc, f + uy * width + vy * desc],
+    [e + vx * asc, f + vy * asc],
+    [e + ux * width + vx * asc, f + uy * width + vy * asc],
+  ] as const
+
+  let x1 = Number.POSITIVE_INFINITY
+  let y1 = Number.POSITIVE_INFINITY
+  let x2 = Number.NEGATIVE_INFINITY
+  let y2 = Number.NEGATIVE_INFINITY
+  for (const [cx, cy] of corners) {
+    if (cx < x1) x1 = cx
+    if (cy < y1) y1 = cy
+    if (cx > x2) x2 = cx
+    if (cy > y2) y2 = cy
+  }
+
+  return { x1, y1, x2, y2, fontHeight, isHorizontal: false }
+}
+
+function buildPageTextAndMap(rawItems: readonly unknown[]): {
+  text: string
+  items: TrackedPdfItem[]
+} {
+  const items: TrackedPdfItem[] = []
+  let text = ""
+  let prevBaselineY: number | null = null
+  let prevRightX = 0
+  let prevHadEol = false
+
+  for (const raw of rawItems) {
+    if (!isPdfTextItem(raw)) continue
+    if (raw.str.length === 0) {
+      if (raw.hasEOL) prevHadEol = true
+      continue
+    }
+
+    const bounds = computeItemBounds(raw)
+    const baselineY = raw.transform[5] ?? 0
+    const leftX = raw.transform[4] ?? 0
+
+    if (text.length > 0) {
+      const lineChanged =
+        prevHadEol ||
+        (prevBaselineY !== null && Math.abs(baselineY - prevBaselineY) > bounds.fontHeight * 0.6)
+      if (lineChanged) {
+        if (!text.endsWith("\n")) text += "\n"
+      } else {
+        const gap = leftX - prevRightX
+        const needsSpace =
+          gap > bounds.fontHeight * 0.16 && !/\s$/.test(text) && !/^\s/.test(raw.str)
+        if (needsSpace) text += " "
+      }
+    }
+
+    const start = text.length
+    text += raw.str
+    const end = text.length
+
+    items.push({
+      str: raw.str,
+      start,
+      end,
+      x1: bounds.x1,
+      y1: bounds.y1,
+      x2: bounds.x2,
+      y2: bounds.y2,
+      fontHeight: bounds.fontHeight,
+      isHorizontal: bounds.isHorizontal,
+    })
+
+    prevBaselineY = baselineY
+    prevRightX = bounds.x2
+    prevHadEol = raw.hasEOL === true
+  }
+
+  return { text, items }
+}
+
+function extractAnnotationTexts(annotations: readonly unknown[]): PdfAnnotationInfo[] {
+  const out: PdfAnnotationInfo[] = []
+  for (const raw of annotations) {
+    if (!raw || typeof raw !== "object") continue
+    const rec = raw as Record<string, unknown>
+    const snippets: string[] = []
+
+    if (typeof rec.url === "string" && rec.url.trim()) {
+      snippets.push(rec.url.trim())
+    }
+    if (typeof rec.fieldValue === "string" && rec.fieldValue.trim()) {
+      snippets.push(rec.fieldValue.trim())
+    } else if (Array.isArray(rec.fieldValue)) {
+      for (const v of rec.fieldValue) {
+        if (typeof v === "string" && v.trim()) snippets.push(v.trim())
+      }
+    }
+    if (rec.contentsObj && typeof rec.contentsObj === "object") {
+      const str = (rec.contentsObj as Record<string, unknown>).str
+      if (typeof str === "string" && str.trim()) snippets.push(str.trim())
+    }
+    if (typeof rec.titleObj === "object" && rec.titleObj !== null) {
+      const str = (rec.titleObj as Record<string, unknown>).str
+      if (typeof str === "string" && str.trim()) snippets.push(str.trim())
+    }
+    if (typeof rec.alternativeText === "string" && rec.alternativeText.trim()) {
+      snippets.push(rec.alternativeText.trim())
+    }
+
+    if (snippets.length === 0) continue
+
+    let rect: [number, number, number, number] | undefined
+    if (
+      Array.isArray(rec.rect) &&
+      rec.rect.length === 4 &&
+      rec.rect.every((n) => typeof n === "number" && Number.isFinite(n))
+    ) {
+      rect = [rec.rect[0], rec.rect[1], rec.rect[2], rec.rect[3]]
+    }
+
+    out.push({ text: snippets.join(" "), rect })
+  }
+  return out
+}
+
+function collectPdfMetadataStrings(meta: {
+  info?: unknown
+  metadata?: unknown
+}): Record<string, string> {
+  const out: Record<string, string> = {}
+  const sensitiveInfoKeys = [
+    "Title",
+    "Author",
+    "Subject",
+    "Keywords",
+    "Creator",
+    "Producer",
+  ] as const
+
+  if (meta.info && typeof meta.info === "object") {
+    const info = meta.info as Record<string, unknown>
+    for (const key of sensitiveInfoKeys) {
+      const value = info[key]
+      if (typeof value === "string" && value.trim()) {
+        out[key] = value.trim()
+      }
+    }
+  }
+  return out
+}
+
+async function resolveDefaultCanvasProvider(): Promise<PdfCanvasProvider> {
+  if (typeof document !== "undefined" && typeof document.createElement === "function") {
+    return {
+      createCanvas(width: number, height: number): Canvas2DLike {
+        const canvas = document.createElement("canvas")
+        canvas.width = width
+        canvas.height = height
+        return canvas
+      },
+      async toPngBytes(canvas: Canvas2DLike): Promise<Uint8Array> {
+        const htmlCanvas = canvas as HTMLCanvasElement
+        const blob = await new Promise<Blob>((resolve, reject) => {
+          htmlCanvas.toBlob((b) => {
+            if (b) resolve(b)
+            else reject(new Error("Failed to encode PDF page canvas to PNG."))
+          }, "image/png")
+        })
+        return new Uint8Array(await blob.arrayBuffer())
+      },
+    }
+  }
+
+  if (typeof OffscreenCanvas !== "undefined") {
+    return {
+      createCanvas(width: number, height: number): Canvas2DLike {
+        return new OffscreenCanvas(width, height)
+      },
+      async toPngBytes(canvas: Canvas2DLike): Promise<Uint8Array> {
+        const off = canvas as OffscreenCanvas
+        const blob = await off.convertToBlob({ type: "image/png" })
+        return new Uint8Array(await blob.arrayBuffer())
+      },
+    }
+  }
+
+  // Node.js fallback: dynamic import via variable so browser bundlers skip it.
+  const canvasPkg = "@napi-rs/canvas"
+  const mod = (await import(/* @vite-ignore */ canvasPkg)) as {
+    createCanvas: (
+      w: number,
+      h: number,
+    ) => Canvas2DLike & { toBuffer(mime: "image/png"): Uint8Array }
+  }
+  return {
+    createCanvas(width: number, height: number): Canvas2DLike {
+      return mod.createCanvas(width, height)
+    },
+    toPngBytes(canvas: Canvas2DLike): Uint8Array {
+      const napiCanvas = canvas as Canvas2DLike & { toBuffer(mime: "image/png"): Uint8Array }
+      return new Uint8Array(napiCanvas.toBuffer("image/png"))
+    },
+  }
+}
+
+function mergeLineBoxes(boxes: readonly PdfRedactionBox[]): PdfRedactionBox[] {
+  if (boxes.length <= 1) return [...boxes]
+  const sorted = [...boxes].sort((a, b) => {
+    const cyA = (a.y1 + a.y2) / 2
+    const cyB = (b.y1 + b.y2) / 2
+    if (Math.abs(cyA - cyB) > Math.min(a.y2 - a.y1, b.y2 - b.y1) * 0.5) {
+      return cyB - cyA
+    }
+    return a.x1 - b.x1
+  })
+
+  const merged: PdfRedactionBox[] = []
+  for (const box of sorted) {
+    const prev = merged[merged.length - 1]
+    if (prev && prev.replacement === box.replacement) {
+      const hPrev = prev.y2 - prev.y1
+      const hCur = box.y2 - box.y1
+      const yOverlap = Math.min(prev.y2, box.y2) - Math.max(prev.y1, box.y1)
+      const minH = Math.min(hPrev, hCur)
+      const xGap = box.x1 - prev.x2
+      if (minH > 0 && yOverlap > minH * 0.45 && xGap <= Math.max(hPrev, hCur) * 1.5) {
+        prev.x1 = Math.min(prev.x1, box.x1)
+        prev.y1 = Math.min(prev.y1, box.y1)
+        prev.x2 = Math.max(prev.x2, box.x2)
+        prev.y2 = Math.max(prev.y2, box.y2)
+        continue
+      }
+    }
+    merged.push({ ...box })
+  }
+  return merged
+}
+
+function computePageRedactionBoxes(
+  items: readonly TrackedPdfItem[],
+  pageRedactions: ReadonlyArray<{ start: number; end: number; replacement: string }>,
+): PdfRedactionBox[] {
+  const boxes: PdfRedactionBox[] = []
+
+  for (const r of pageRedactions) {
+    const rawForSpan: PdfRedactionBox[] = []
+    for (const item of items) {
+      if (item.end <= r.start || item.start >= r.end) continue
+      const len = Math.max(1, item.str.length)
+      const localStart = Math.max(0, r.start - item.start)
+      const localEnd = Math.min(len, r.end - item.start)
+      const padX = Math.max(2, item.fontHeight * 0.18)
+      const padY = Math.max(1.2, item.fontHeight * 0.08)
+
+      if (item.isHorizontal) {
+        const spanWidth = item.x2 - item.x1
+        const subX1 = item.x1 + (localStart / len) * spanWidth
+        const subX2 = item.x1 + (localEnd / len) * spanWidth
+        rawForSpan.push({
+          x1: subX1 - padX,
+          y1: item.y1 - padY,
+          x2: subX2 + padX,
+          y2: item.y2 + padY,
+          replacement: r.replacement,
+        })
+      } else {
+        rawForSpan.push({
+          x1: item.x1 - padX,
+          y1: item.y1 - padY,
+          x2: item.x2 + padX,
+          y2: item.y2 + padY,
+          replacement: r.replacement,
+        })
+      }
+    }
+    boxes.push(...mergeLineBoxes(rawForSpan))
+  }
+
+  return boxes
+}
+
+function drawRedactionOverlay(
+  ctx: Canvas2DContextLike,
+  viewport: { convertToViewportPoint(x: number, y: number): number[] },
+  boxes: readonly PdfRedactionBox[],
+  style: PdfRedactionStyle,
+): void {
+  const fillColor = style.fillColor ?? "#111111"
+  const textColor = style.textColor ?? "#ffffff"
+  const showLabels = style.showLabels !== false
+
+  for (const box of boxes) {
+    const corners = [
+      viewport.convertToViewportPoint(box.x1, box.y1),
+      viewport.convertToViewportPoint(box.x2, box.y1),
+      viewport.convertToViewportPoint(box.x1, box.y2),
+      viewport.convertToViewportPoint(box.x2, box.y2),
+    ]
+    let minX = Number.POSITIVE_INFINITY
+    let minY = Number.POSITIVE_INFINITY
+    let maxX = Number.NEGATIVE_INFINITY
+    let maxY = Number.NEGATIVE_INFINITY
+    for (const pt of corners) {
+      const px = Number(pt[0] ?? 0)
+      const py = Number(pt[1] ?? 0)
+      if (px < minX) minX = px
+      if (py < minY) minY = py
+      if (px > maxX) maxX = px
+      if (py > maxY) maxY = py
+    }
+    const rx = minX
+    const ry = minY
+    const rw = maxX - minX
+    const rh = maxY - minY
+    if (rw < 1 || rh < 1) continue
+
+    ctx.save()
+    ctx.fillStyle = fillColor
+    ctx.fillRect(rx, ry, rw, rh)
+
+    if (showLabels && box.replacement && rw >= 24 && rh >= 10) {
+      const pad = Math.min(4, rw * 0.08)
+      const maxTextWidth = Math.max(4, rw - pad * 2)
+      const fontSize = Math.max(8, Math.min(rh * 0.62, 22))
+      ctx.beginPath()
+      ctx.rect(rx, ry, rw, rh)
+      ctx.clip()
+      ctx.fillStyle = textColor
+      ctx.font = `600 ${fontSize.toFixed(1)}px sans-serif`
+      ctx.textAlign = "center"
+      ctx.textBaseline = "middle"
+      ctx.fillText(box.replacement, rx + rw / 2, ry + rh / 2 + fontSize * 0.04, maxTextWidth)
+    }
+    ctx.restore()
+  }
+}
+
+async function inspectPdfDocument(
+  bytes: Uint8Array,
+  pdfWorkerSrc?: string,
+): Promise<{
+  pdfjs: PdfjsModule
+  loadingTask: ReturnType<PdfjsModule["getDocument"]>
+  doc: Awaited<ReturnType<PdfjsModule["getDocument"]>["promise"]>
+  pages: ExtractedPdfPage[]
+  metadata: Record<string, string>
+  scannedPages: number[]
+  warnings: string[]
+}> {
+  const pdfjs = await loadPdfjs(pdfWorkerSrc)
+  // Always slice bytes because pdf.js transfers/detaches the underlying ArrayBuffer.
+  const loadingTask = pdfjs.getDocument({
+    data: bytes.slice(),
+    useSystemFonts: true,
+    verbosity: 0,
+  })
+  const doc = await loadingTask.promise
+
+  const meta = await doc.getMetadata().catch(() => ({ info: {}, metadata: null }))
+  const metadata = collectPdfMetadataStrings(meta)
+  const pages: ExtractedPdfPage[] = []
+  const scannedPages: number[] = []
+  const warnings: string[] = []
+
+  const ops = pdfjs.OPS
+  const imageOpSet = new Set<number>([
+    ops.paintImageXObject,
+    ops.paintInlineImageXObject,
+    ops.paintImageMaskXObject,
+  ])
+
+  for (let pageNumber = 1; pageNumber <= doc.numPages; pageNumber++) {
+    const page = await doc.getPage(pageNumber)
+    const textContent = await page.getTextContent()
+    const { text, items } = buildPageTextAndMap(textContent.items)
+    const rawAnnotations = await page.getAnnotations().catch(() => [])
+    const annotations = extractAnnotationTexts(rawAnnotations)
+
+    let scanned = false
+    if (text.trim().length < 10) {
+      const opList = await page.getOperatorList().catch(() => null)
+      if (opList?.fnArray.some((fn: number) => imageOpSet.has(fn))) {
+        scanned = true
+        scannedPages.push(pageNumber)
+      }
+    }
+
+    pages.push({ pageNumber, text, items, annotations, scanned })
+  }
+
+  if (scannedPages.length > 0) {
+    warnings.push(
+      `PDF page(s) ${scannedPages.join(", ")} appear to be scanned images without a text layer and cannot be inspected without OCR.`,
+    )
+  }
+
+  return { pdfjs, loadingTask, doc, pages, metadata, scannedPages, warnings }
+}
+
+export async function extractPdf(
+  bytes: Uint8Array,
+  options?: { pdfWorkerSrc?: string },
+): Promise<ExtractedFile> {
+  const inspected = await inspectPdfDocument(bytes, options?.pdfWorkerSrc)
+  try {
+    const sections: ExtractedSection[] = inspected.pages.map((p) => {
+      const annotText = p.annotations.map((a) => a.text).join("\n")
+      const combined = annotText ? `${p.text}${p.text ? "\n" : ""}${annotText}` : p.text
+      return {
+        id: `page-${p.pageNumber}`,
+        label: `Sida ${p.pageNumber}`,
+        text: combined,
+        pageIndex: p.pageNumber - 1,
+        scanned: p.scanned,
+      }
+    })
+
+    return {
+      format: "pdf",
+      mimeType: "application/pdf",
+      text: sections
+        .map((s) => s.text)
+        .filter((t) => t.length > 0)
+        .join("\n\n"),
+      sections,
+      metadata: inspected.metadata,
+      warnings: inspected.warnings,
+      scannedPages: inspected.scannedPages,
+      totalPages: inspected.doc.numPages,
+    }
+  } finally {
+    await inspected.loadingTask.destroy()
+  }
+}
+
+function countByLabel(redactions: readonly Redaction[]): Record<string, number> {
+  const counts: Record<string, number> = {}
+  for (const r of redactions) {
+    counts[r.label] = (counts[r.label] ?? 0) + 1
+  }
+  return counts
+}
+
+export async function redactPdf(
+  bytes: Uint8Array,
+  redactFn: TextRedactor,
+  options?: {
+    pdfStyle?: PdfRedactionStyle
+    canvasProvider?: PdfCanvasProvider
+    pdfWorkerSrc?: string
+    burnAllPdfPages?: boolean
+  },
+): Promise<{
+  bytes: Uint8Array
+  extractedText: string
+  redactedText: string
+  totalRedactions: number
+  counts: Record<string, number>
+  redactions: Redaction[]
+  map: Record<string, string>
+  metadataCleared: string[]
+  metadataValues: string[]
+  warnings: string[]
+  scannedPages: number[]
+  redactedPages: number[]
+  totalPages: number
+}> {
+  const inspected = await inspectPdfDocument(bytes, options?.pdfWorkerSrc)
+  try {
+    // Combine all page texts (plus any annotation text) so Maskera assigns
+    // consistent placeholders ([NAMN_1]) across pages.
+    const pageOffsets: Array<{
+      pageIndex: number
+      textStart: number
+      textEnd: number
+      annotRanges: Array<{ start: number; end: number; rect?: [number, number, number, number] }>
+    }> = []
+
+    const textChunks: string[] = []
+    let cursor = 0
+
+    for (let i = 0; i < inspected.pages.length; i++) {
+      const page = inspected.pages[i]
+      if (!page) continue
+      const hasAnyContent = page.text.length > 0 || page.annotations.some((a) => a.text.length > 0)
+      if (!hasAnyContent) {
+        pageOffsets.push({ pageIndex: i, textStart: cursor, textEnd: cursor, annotRanges: [] })
+        continue
+      }
+      if (textChunks.length > 0) {
+        textChunks.push("\n\n")
+        cursor += 2
+      }
+      const textStart = cursor
+      if (page.text.length > 0) {
+        textChunks.push(page.text)
+        cursor += page.text.length
+      }
+      const textEnd = cursor
+
+      const annotRanges: Array<{
+        start: number
+        end: number
+        rect?: [number, number, number, number]
+      }> = []
+      let wroteInPage = page.text.length > 0
+      for (const annot of page.annotations) {
+        if (!annot.text) continue
+        if (wroteInPage) {
+          textChunks.push("\n")
+          cursor += 1
+        }
+        const start = cursor
+        textChunks.push(annot.text)
+        cursor += annot.text.length
+        wroteInPage = true
+        annotRanges.push({ start, end: cursor, rect: annot.rect })
+      }
+
+      pageOffsets.push({ pageIndex: i, textStart, textEnd, annotRanges })
+    }
+
+    const combinedText = textChunks.join("")
+    const result = await redactFn(combinedText)
+
+    const srcDoc = await PDFDocument.load(bytes, {
+      ignoreEncryption: true,
+      updateMetadata: false,
+    })
+    const outDoc = await PDFDocument.create()
+    const style: PdfRedactionStyle = options?.pdfStyle ?? {}
+    const scale = style.scale ?? 2.5
+
+    let canvasProvider: PdfCanvasProvider | undefined = options?.canvasProvider
+    const redactedPages: number[] = []
+
+    for (let i = 0; i < inspected.pages.length; i++) {
+      const pageInfo = inspected.pages[i]
+      const offsetInfo = pageOffsets[i]
+      if (!pageInfo || !offsetInfo) continue
+
+      const localTextRedactions: Array<{ start: number; end: number; replacement: string }> = []
+      const annotBoxes: PdfRedactionBox[] = []
+      let hasAnnotPii = false
+
+      for (const r of result.redactions) {
+        if (r.end > offsetInfo.textStart && r.start < offsetInfo.textEnd) {
+          localTextRedactions.push({
+            start: Math.max(0, r.start - offsetInfo.textStart),
+            end: Math.min(offsetInfo.textEnd - offsetInfo.textStart, r.end - offsetInfo.textStart),
+            replacement: r.replacement,
+          })
+        }
+        for (const ar of offsetInfo.annotRanges) {
+          if (r.end > ar.start && r.start < ar.end) {
+            hasAnnotPii = true
+            if (ar.rect) {
+              annotBoxes.push({
+                x1: ar.rect[0],
+                y1: ar.rect[1],
+                x2: ar.rect[2],
+                y2: ar.rect[3],
+                replacement: r.replacement,
+              })
+            }
+          }
+        }
+      }
+
+      const textBoxes = computePageRedactionBoxes(pageInfo.items, localTextRedactions)
+      const allBoxes = [...textBoxes, ...annotBoxes]
+      const shouldBurn = options?.burnAllPdfPages === true || allBoxes.length > 0 || hasAnnotPii
+
+      if (!shouldBurn) {
+        const [copied] = await outDoc.copyPages(srcDoc, [i])
+        if (copied) {
+          // Strip annotations from copied pages as well so no hidden links or
+          // comments survive outside the text layer.
+          copied.node.delete(PDFName.of("Annots"))
+          outDoc.addPage(copied)
+        }
+        continue
+      }
+
+      redactedPages.push(pageInfo.pageNumber)
+      if (!canvasProvider) {
+        canvasProvider = await resolveDefaultCanvasProvider()
+      }
+
+      const pdfjsPage = await inspected.doc.getPage(pageInfo.pageNumber)
+      const unscaledViewport = pdfjsPage.getViewport({ scale: 1 })
+      const renderViewport = pdfjsPage.getViewport({ scale })
+      const canvas = canvasProvider.createCanvas(
+        Math.max(1, Math.ceil(renderViewport.width)),
+        Math.max(1, Math.ceil(renderViewport.height)),
+      )
+      const ctx = canvas.getContext("2d") as Canvas2DContextLike | null
+      if (!ctx) {
+        throw new Error("Could not acquire 2D canvas context for PDF redaction.")
+      }
+
+      // Render PDF page pixels (underlying text stream will NOT be copied).
+      await pdfjsPage.render({
+        canvasContext: ctx as unknown as CanvasRenderingContext2D,
+        viewport: renderViewport,
+        canvas: canvas as unknown as HTMLCanvasElement,
+      }).promise
+
+      drawRedactionOverlay(ctx, renderViewport, allBoxes, style)
+
+      const pngBytes = await canvasProvider.toPngBytes(canvas)
+      const pngImage = await outDoc.embedPng(pngBytes)
+      const newPage = outDoc.addPage([unscaledViewport.width, unscaledViewport.height])
+      newPage.drawImage(pngImage, {
+        x: 0,
+        y: 0,
+        width: unscaledViewport.width,
+        height: unscaledViewport.height,
+      })
+    }
+
+    // Explicitly scrub Info dictionary (new PDFDocument has no XMP / AcroForm / Outlines).
+    outDoc.setTitle("")
+    outDoc.setAuthor("")
+    outDoc.setSubject("")
+    outDoc.setKeywords([])
+    outDoc.setCreator("Maskera")
+    outDoc.setProducer("Maskera")
+
+    const outBytes = new Uint8Array(await outDoc.save({ useObjectStreams: true }))
+    const metadataCleared = Object.keys(inspected.metadata)
+    const metadataValues = Object.values(inspected.metadata)
+
+    return {
+      bytes: outBytes,
+      extractedText: combinedText,
+      redactedText: result.text,
+      totalRedactions: result.redactions.length,
+      counts: countByLabel(result.redactions),
+      redactions: result.redactions,
+      map: result.map,
+      metadataCleared,
+      metadataValues,
+      warnings: inspected.warnings,
+      scannedPages: inspected.scannedPages,
+      redactedPages,
+      totalPages: inspected.doc.numPages,
+    }
+  } finally {
+    await inspected.loadingTask.destroy()
+  }
+}

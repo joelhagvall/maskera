@@ -1,0 +1,59 @@
+// @vitest-environment jsdom
+import { redact } from "@maskera/core"
+import { fireEvent, render, screen } from "@testing-library/react"
+import { describe, expect, it, vi } from "vitest"
+import { InputCard } from "../src/components/InputCard"
+import { OutputCard } from "../src/components/OutputCard"
+import { buildMaskedFileName } from "../src/fileRedaction"
+
+describe("demo file & PDF support", () => {
+  it("builds deterministic .masked filenames for PDF, DOCX, XLSX and text", () => {
+    expect(buildMaskedFileName("avtal.pdf", "pdf")).toBe("avtal.masked.pdf")
+    expect(buildMaskedFileName("journal.docx", "docx")).toBe("journal.masked.docx")
+    expect(buildMaskedFileName("kunder.xlsx", "xlsx")).toBe("kunder.masked.xlsx")
+    expect(buildMaskedFileName("anteckning", "text")).toBe("anteckning.masked.txt")
+  })
+
+  it("renders file picker, attached file banner, scanned warning, and download trigger", () => {
+    const onSelectFile = vi.fn()
+    const onClearFile = vi.fn()
+
+    render(
+      <InputCard
+        tagline="Test"
+        text="Personnummer 19900101-2385"
+        redactions={[]}
+        onChange={() => {}}
+        attachedFile={{ name: "avtal.pdf", format: "pdf", totalPages: 3, scannedPages: [2] }}
+        onSelectFile={onSelectFile}
+        onClearFile={onClearFile}
+      />,
+    )
+
+    expect(screen.getByText("avtal.pdf")).toBeTruthy()
+    expect(screen.getByText(/PDF · 3/)).toBeTruthy()
+    expect(screen.getByRole("status").textContent).toContain("2")
+
+    fireEvent.click(screen.getByRole("button", { name: /Ta bort fil|Remove file/i }))
+    expect(onClearFile).toHaveBeenCalledTimes(1)
+
+    const onDownloadFile = vi.fn()
+    render(
+      <OutputCard
+        result={redact("Personnummer 19900101-2385")}
+        analyzing={false}
+        invalidPnrs={[]}
+        showMap={false}
+        onToggleMap={() => {}}
+        onCoverage={() => {}}
+        canDownloadFile={true}
+        onDownloadFile={onDownloadFile}
+      />,
+    )
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /Ladda ner maskerad fil|Download masked file/i }),
+    )
+    expect(onDownloadFile).toHaveBeenCalledTimes(1)
+  })
+})

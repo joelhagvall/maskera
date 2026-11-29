@@ -67,9 +67,16 @@
   },
   "dependencies": {
     "@huggingface/transformers": "^4.2.0",
-    "maskera": "workspace:^"
+    "fflate": "^0.8.3",
+    "maskera": "workspace:^",
+    "pdf-lib": "^1.17.1",
+    "pdfjs-dist": "^6.5.438"
+  },
+  "optionalDependencies": {
+    "@napi-rs/canvas": "^1.2.1"
   },
   "devDependencies": {
+    "@maskera/files": "workspace:*",
     "@types/node": "^26.2.0",
     "tsup": "^8.3.5",
     "typescript": "^5.9.3",

@@ -1,5 +1,6 @@
 import { createRequire } from "node:module"
 import { extname, isAbsolute, join, relative, sep } from "node:path"
+import { redactFile } from "@maskera/files"
 import { type Detection, type PiiLabel, type RedactionProfile, redactFromDetections } from "maskera"
 import type { ApprovalBroker, ApprovalMode } from "./approvals"
 import { createMaskeraEngine, type MaskeraEngine, type MaskMode } from "./engine"
@@ -177,9 +178,9 @@ const TOOLS: readonly ToolDefinition[] = [
   {
     name: "maskera_read_file",
     description:
-      "Read a local UTF-8 text file and redact Swedish PII BEFORE returning its contents to the model. Keeps raw PII strictly in local memory under session_id so the cloud LLM never sees real names or personal IDs.",
+      "Read a local UTF-8 text, PDF, DOCX, or XLSX file and redact Swedish PII BEFORE returning its contents to the model. Keeps raw PII strictly in local memory under session_id so the cloud LLM never sees real names or personal IDs.",
     annotations: {
-      title: "Read local file with PII redaction",
+      title: "Read local file or document with PII redaction",
       readOnlyHint: true,
       destructiveHint: false,
       idempotentHint: false,
@@ -190,7 +191,8 @@ const TOOLS: readonly ToolDefinition[] = [
       properties: {
         path: {
           type: "string",
-          description: "Path to a UTF-8 file inside the allowed workspace roots.",
+          description:
+            "Path to a UTF-8 text, PDF, DOCX, or XLSX file inside allowed workspace roots.",
         },
         session_id: {
           type: "string",
@@ -219,13 +221,102 @@ const TOOLS: readonly ToolDefinition[] = [
       properties: {
         path: { type: "string" },
         bytes: { type: "integer" },
+        format: { type: "string", enum: ["text", "pdf", "docx", "xlsx"] },
         redacted: { type: "string" },
         session_id: { type: "string" },
         counts: COUNTS_SCHEMA,
         total_redactions: { type: "integer" },
         mode: { type: "string", enum: ["hybrid", "rules"] },
+        total_pages: { type: "integer" },
+        scanned_pages: { type: "array", items: { type: "integer" } },
+        metadata_fields: { type: "array", items: { type: "string" } },
+        warnings: { type: "array", items: { type: "string" } },
       },
       required: ["path", "bytes", "redacted", "session_id", "counts", "total_redactions", "mode"],
+    },
+  },
+  {
+    name: "maskera_redact_file",
+    description:
+      "Redact Swedish PII inside a local PDF, DOCX, XLSX, or UTF-8 text file and write a verified clean file directly to disk without exposing raw PII to the model. For PDFs, affected pages are rasterized and burned so zero raw text survives in the PDF stream; metadata is stripped.",
+    annotations: {
+      title: "Redact local PDF/DOCX/XLSX/text file to disk",
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: false,
+    },
+    inputSchema: {
+      type: "object",
+      properties: {
+        input_path: {
+          type: "string",
+          description: "Source file path (PDF, DOCX, XLSX, or UTF-8 text) inside allowed roots.",
+        },
+        output_path: {
+          type: "string",
+          description: "Destination path for the redacted file inside allowed roots.",
+        },
+        session_id: {
+          type: "string",
+          description: "Optional session ID to share placeholder numbering across files.",
+        },
+        overwrite: {
+          type: "boolean",
+          description: "Allow overwriting an existing output file. Default false.",
+        },
+        show_labels: {
+          type: "boolean",
+          description:
+            "Draw placeholder labels (e.g. [NAMN_1]) inside burned PDF boxes. Default true.",
+        },
+        mode: {
+          type: "string",
+          enum: ["auto", "rules"],
+          description: '"auto" (default) runs hybrid NER + rules; "rules" runs rules only.',
+        },
+        profile: {
+          type: "string",
+          enum: ["general", "clinical"],
+          description: 'Optional built-in precision profile (default "general").',
+        },
+        custom_terms: {
+          type: "array",
+          items: { type: "string" },
+          description: "Optional extra protected words (client names, project codenames).",
+        },
+      },
+      required: ["input_path", "output_path"],
+    },
+    outputSchema: {
+      type: "object",
+      properties: {
+        input_path: { type: "string" },
+        output_path: { type: "string" },
+        format: { type: "string", enum: ["text", "pdf", "docx", "xlsx"] },
+        bytes: { type: "integer" },
+        session_id: { type: "string" },
+        counts: COUNTS_SCHEMA,
+        total_redactions: { type: "integer" },
+        mode: { type: "string", enum: ["hybrid", "rules"] },
+        verified: { type: "boolean" },
+        metadata_cleared: { type: "array", items: { type: "string" } },
+        redacted_pages: { type: "array", items: { type: "integer" } },
+        total_pages: { type: "integer" },
+        scanned_pages: { type: "array", items: { type: "integer" } },
+        warnings: { type: "array", items: { type: "string" } },
+      },
+      required: [
+        "input_path",
+        "output_path",
+        "format",
+        "bytes",
+        "session_id",
+        "counts",
+        "total_redactions",
+        "mode",
+        "verified",
+      ],
     },
   },
   {
@@ -530,7 +621,7 @@ const TOOLS: readonly ToolDefinition[] = [
   },
 ]
 
-const WRITE_TOOLS = new Set(["maskera_write_file", "maskera_clear_session"])
+const WRITE_TOOLS = new Set(["maskera_write_file", "maskera_redact_file", "maskera_clear_session"])
 const CODE_FILE_EXTENSIONS = new Set([
   ".ts",
   ".tsx",
@@ -1192,7 +1283,7 @@ export function createMaskeraMcpServer(options: MaskeraMcpOptions = {}): Maskera
         }
         const requestedSession = typeof args.session_id === "string" ? args.session_id : undefined
         const resolvedInputPath = resolveInputPath(args.path, owner, requestedSession)
-        const file = await files.readText(resolvedInputPath)
+        const file = await files.readDocument(resolvedInputPath)
         const profile = asProfile(args.profile) ?? defaultProfile
         const customTerms = mergeCustomTerms(asStringArray(args.custom_terms))
         const { result, modeUsed } = await engine.redact(file.content, {
@@ -1215,11 +1306,117 @@ export function createMaskeraMcpServer(options: MaskeraMcpOptions = {}): Maskera
           toolOk({
             path: safePath,
             bytes: file.bytes,
+            format: file.format,
             redacted: applied.redacted,
             session_id: applied.sessionId,
             counts: applied.counts,
             total_redactions: applied.totalRedactions,
             mode: modeUsed,
+            ...(file.totalPages !== undefined ? { total_pages: file.totalPages } : {}),
+            ...(file.scannedPages.length > 0 ? { scanned_pages: file.scannedPages } : {}),
+            ...(file.metadataFields.length > 0 ? { metadata_fields: file.metadataFields } : {}),
+            ...(file.warnings.length > 0 ? { warnings: file.warnings } : {}),
+          }),
+        )
+      }
+
+      if (name === "maskera_redact_file") {
+        if (typeof args.input_path !== "string") {
+          return finish(toolError("Missing required string: input_path"))
+        }
+        if (typeof args.output_path !== "string") {
+          return finish(toolError("Missing required string: output_path"))
+        }
+        const requestedMode = asMode(args.mode)
+        if (engine.status().defaultMode === "auto" && requestedMode === "rules") {
+          return finish(
+            toolError(
+              'Downgrading mode to "rules" is not allowed on maskera_redact_file when the server runs in hybrid "auto" mode.',
+            ),
+          )
+        }
+        const requestedSession = typeof args.session_id === "string" ? args.session_id : undefined
+        const resolvedInputPath = resolveInputPath(args.input_path, owner, requestedSession)
+        const resolvedOutputPath = resolveInputPath(args.output_path, owner, requestedSession)
+        const source = await files.readBytes(resolvedInputPath)
+        const profile = asProfile(args.profile) ?? defaultProfile
+        const customTerms = mergeCustomTerms(asStringArray(args.custom_terms))
+
+        let sessionId = requestedSession ?? ""
+        let modeUsed: "hybrid" | "rules" =
+          engine.status().defaultMode === "rules" ? "rules" : "hybrid"
+        const redactedDoc = await redactFile(
+          source.bytes,
+          async (text) => {
+            const eng = await engine.redact(text, {
+              mode: requestedMode,
+              profile,
+              customTerms,
+            })
+            modeUsed = eng.modeUsed
+            const applied = vault.apply(text, eng.result, sessionId || undefined, owner)
+            sessionId = applied.sessionId
+            return {
+              text: applied.redacted,
+              redactions: applied.redactions,
+              map: applied.map,
+              restore: (t: string) =>
+                vault.restore(t, { sessionId: applied.sessionId, owner }).restored,
+            }
+          },
+          {
+            fileName: source.resolvedPath,
+            pdfStyle: { showLabels: args.show_labels !== false },
+            verify: true,
+          },
+        )
+        if (!redactedDoc.verified) {
+          return finish(
+            toolError(
+              `Post-redaction verification detected ${redactedDoc.verificationLeaks.length} residual item(s) in the output file; refused to write unverified output.`,
+            ),
+          )
+        }
+        const written = await files.writeBytes(resolvedOutputPath, redactedDoc.bytes, {
+          overwrite: args.overwrite === true,
+        })
+        const safeInputPath = await redactResolvedPath(source.resolvedPath, {
+          owner,
+          sessionId: sessionId || undefined,
+          mode: requestedMode,
+          profile,
+          customTerms,
+        })
+        const safeOutputPath = await redactResolvedPath(written.resolvedPath, {
+          owner,
+          sessionId: sessionId || undefined,
+          mode: requestedMode,
+          profile,
+          customTerms,
+        })
+        telemetrySessionId = sessionId || undefined
+        telemetryRedactions = redactedDoc.totalRedactions
+        telemetryCounts = redactedDoc.counts
+        return finish(
+          toolOk({
+            input_path: safeInputPath,
+            output_path: safeOutputPath,
+            format: redactedDoc.format,
+            bytes: written.bytes,
+            session_id: sessionId,
+            counts: redactedDoc.counts,
+            total_redactions: redactedDoc.totalRedactions,
+            mode: modeUsed,
+            verified: redactedDoc.verified,
+            metadata_cleared: redactedDoc.metadataCleared,
+            ...(redactedDoc.redactedPages ? { redacted_pages: redactedDoc.redactedPages } : {}),
+            ...(redactedDoc.totalPages !== undefined
+              ? { total_pages: redactedDoc.totalPages }
+              : {}),
+            ...(redactedDoc.scannedPages.length > 0
+              ? { scanned_pages: redactedDoc.scannedPages }
+              : {}),
+            ...(redactedDoc.warnings.length > 0 ? { warnings: redactedDoc.warnings } : {}),
           }),
         )
       }

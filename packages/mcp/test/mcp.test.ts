@@ -227,6 +227,7 @@ describe("MaskeraMcpServer JSON-RPC protocol and tools", () => {
       "maskera_redact",
       "maskera_restore",
       "maskera_read_file",
+      "maskera_redact_file",
       "maskera_write_file",
       "maskera_list_files",
       "maskera_search_files",

@@ -3,6 +3,7 @@ import { appendFile, mkdir } from "node:fs/promises"
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http"
 import { dirname, posix } from "node:path"
 import * as zlib from "node:zlib"
+import { detectFileFormat, type RedactedFileResult, redactFile } from "@maskera/files"
 import type { RedactionProfile } from "maskera"
 import { ApprovalBroker, type ApprovalMode } from "./approvals"
 import { runDoctor } from "./doctor"
@@ -809,7 +810,50 @@ const TEXT_BASE64_MEDIA_RE =
   /^(?:text\/|application\/(?:json|xml|csv|x-ndjson|javascript|yaml|x-yaml))/i
 const DATA_URI_TEXT_BASE64_RE =
   /^data:((?:text\/[a-z0-9.+-]+|application\/(?:json|xml|csv|x-ndjson|javascript))[^;,]*);base64,([A-Za-z0-9+/=\s]+)$/i
-const DATA_URI_ANY_RE = /^data:([^;,]+);base64,/i
+const DATA_URI_ANY_RE = /^data:([^;,]+);base64,([A-Za-z0-9+/=\s]+)$/i
+
+type ProxyDocumentRedactor = (
+  bytes: Uint8Array,
+  info: { fileName?: string; mimeType?: string },
+) => Promise<RedactedFileResult>
+
+async function tryRedactBase64Document(
+  encoded: string,
+  mediaType: string,
+  fileName: string | undefined,
+  redactDocument: ProxyDocumentRedactor | undefined,
+  noteBinary: (kind: string) => void,
+): Promise<string> {
+  if (!redactDocument) {
+    noteBinary(mediaType)
+    return encoded
+  }
+  try {
+    const rawBuf = Buffer.from(encoded, "base64")
+    if (rawBuf.byteLength === 0 || rawBuf.byteLength > MAX_BODY_BYTES) {
+      noteBinary(mediaType)
+      return encoded
+    }
+    const bytes = new Uint8Array(rawBuf.buffer, rawBuf.byteOffset, rawBuf.byteLength)
+    const detected = detectFileFormat(bytes, fileName, mediaType)
+    if (detected.format !== "pdf" && detected.format !== "docx" && detected.format !== "xlsx") {
+      noteBinary(mediaType)
+      return encoded
+    }
+    const res = await redactDocument(bytes, { fileName, mimeType: mediaType })
+    if (!res.verified) {
+      noteBinary(`${mediaType} (unverified)`)
+      return encoded
+    }
+    if (res.scannedPages.length > 0) {
+      noteBinary(`${mediaType} (scanned)`)
+    }
+    return Buffer.from(res.bytes).toString("base64")
+  } catch {
+    noteBinary(mediaType)
+    return encoded
+  }
+}
 
 async function redactBase64Utf8(
   encoded: string,
@@ -836,7 +880,11 @@ async function redactBase64Utf8(
 export async function redactLlmRequestBody(
   body: Record<string, unknown>,
   redactString: (text: string, kind: RedactFieldKind) => Promise<string>,
-  options: { mutate?: boolean; onBinaryAttachment?: (kind: string) => void } = {},
+  options: {
+    mutate?: boolean
+    onBinaryAttachment?: (kind: string) => void
+    redactDocument?: ProxyDocumentRedactor
+  } = {},
 ): Promise<Record<string, unknown>> {
   const clone = options.mutate ? body : structuredClone(body)
   const noteBinary = (kind: string) => {
@@ -898,17 +946,37 @@ export async function redactLlmRequestBody(
         await redactContentBlocks(block.output, kind)
       }
       if (typeof block.file_data === "string") {
+        const fileName = typeof block.filename === "string" ? block.filename : undefined
         const match = DATA_URI_TEXT_BASE64_RE.exec(block.file_data)
         if (match?.[1] && match[2]) {
           const nextB64 = await redactBase64Utf8(match[2], redactString, kind)
           block.file_data = `data:${match[1]};base64,${nextB64}`
         } else if (block.file_data.startsWith("data:")) {
-          const anyMime = DATA_URI_ANY_RE.exec(block.file_data)?.[1] ?? "application/octet-stream"
-          noteBinary(anyMime)
+          const anyMatch = DATA_URI_ANY_RE.exec(block.file_data)
+          const anyMime = anyMatch?.[1] ?? "application/octet-stream"
+          const b64Payload = anyMatch?.[2]
+          if (b64Payload) {
+            const nextB64 = await tryRedactBase64Document(
+              b64Payload,
+              anyMime,
+              fileName,
+              options.redactDocument,
+              noteBinary,
+            )
+            block.file_data = `data:${anyMime};base64,${nextB64}`
+          } else {
+            noteBinary(anyMime)
+          }
         } else {
           const rawBuf = Buffer.from(block.file_data, "base64")
           if (rawBuf.includes(0)) {
-            noteBinary("application/octet-stream")
+            block.file_data = await tryRedactBase64Document(
+              block.file_data,
+              "application/octet-stream",
+              fileName,
+              options.redactDocument,
+              noteBinary,
+            )
           } else {
             block.file_data = await redactBase64Utf8(block.file_data, redactString, kind)
           }
@@ -924,6 +992,21 @@ export async function redactLlmRequestBody(
           TEXT_BASE64_MEDIA_RE.test(block.source.media_type)
         ) {
           block.source.data = await redactBase64Utf8(block.source.data, redactString, kind)
+        } else if (block.source.type === "base64" && typeof block.source.data === "string") {
+          const mediaType =
+            typeof block.source.media_type === "string"
+              ? block.source.media_type
+              : "application/octet-stream"
+          if (blockType !== "image" && blockType !== "input_image") {
+            const docTitle = typeof block.title === "string" ? block.title : undefined
+            block.source.data = await tryRedactBase64Document(
+              block.source.data,
+              mediaType,
+              docTitle,
+              options.redactDocument,
+              noteBinary,
+            )
+          }
         } else if (block.source.type === "base64") {
           const mediaType =
             typeof block.source.media_type === "string"
@@ -1023,6 +1106,8 @@ export async function redactLlmRequestBody(
       if (isPlainObject(batchItem) && isPlainObject(batchItem.params)) {
         batchItem.params = await redactLlmRequestBody(batchItem.params, redactString, {
           mutate: true,
+          onBinaryAttachment: options.onBinaryAttachment,
+          redactDocument: options.redactDocument,
         })
       }
     }
@@ -2953,6 +3038,47 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
             onBinaryAttachment: (kind) => {
               binaryAttachments.add(kind)
             },
+            redactDocument: async (bytes, info) =>
+              redactFile(
+                bytes,
+                async (text) => {
+                  const { result } = await engine.redact(text, {
+                    profile: options.profile,
+                    customTerms: options.customTerms,
+                  })
+                  const applied = vault.apply(text, result, sessionId, proxyVaultOwner)
+                  stats.redactions += applied.totalRedactions
+                  mergeCounts(stats.counts, applied.counts)
+                  if (applied.totalRedactions > 0) {
+                    if (!messageTokensForSession) {
+                      messageTokensForSession = new Set<string>()
+                      messageTokensBySession.set(sessionId, messageTokensForSession)
+                    }
+                    for (const tok of Object.keys(applied.map)) {
+                      messageTokensForSession.add(tok)
+                    }
+                  }
+                  if (messagePreviews.length < 6 && applied.redacted.trim()) {
+                    const snippet =
+                      applied.redacted.length > 1200
+                        ? `${applied.redacted.slice(0, 1200)}...`
+                        : applied.redacted
+                    messagePreviews.push(snippet)
+                  }
+                  return {
+                    text: applied.redacted,
+                    redactions: applied.redactions,
+                    map: applied.map,
+                    restore: (t: string) =>
+                      vault.restore(t, { sessionId, owner: proxyVaultOwner }).restored,
+                  }
+                },
+                {
+                  fileName: info.fileName,
+                  mimeType: info.mimeType,
+                  verify: true,
+                },
+              ),
           },
         )
         redactedPreview.push(...(messagePreviews.length > 0 ? messagePreviews : fallbackPreviews))

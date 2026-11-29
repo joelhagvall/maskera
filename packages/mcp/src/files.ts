@@ -9,8 +9,15 @@ import {
   writeFile,
 } from "node:fs/promises"
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
+import {
+  detectFileFormat,
+  extractFileText,
+  type FileFormat,
+  MAX_DEFAULT_FILE_BYTES,
+} from "@maskera/files"
 
-const MAX_FILE_BYTES = 2 * 1024 * 1024 // 2 MiB text ceiling
+const MAX_FILE_BYTES = 2 * 1024 * 1024 // 2 MiB plain-text ceiling
+const MAX_DOCUMENT_BYTES = MAX_DEFAULT_FILE_BYTES // 25 MiB PDF / DOCX / XLSX ceiling
 const MAX_SYMLINK_HOPS = 40
 const DEFAULT_LIST_MAX_ENTRIES = 200
 const HARD_LIST_MAX_ENTRIES = 1_000
@@ -34,13 +41,35 @@ export interface SearchMatch {
   lineText: string
 }
 
+export interface ReadDocumentResult {
+  resolvedPath: string
+  content: string
+  bytes: number
+  format: FileFormat
+  mimeType: string
+  metadataFields: string[]
+  warnings: string[]
+  scannedPages: number[]
+  totalPages?: number
+}
+
 export interface FileGuard {
   readonly allowedRoots: readonly string[]
   readText(filePath: string): Promise<{ resolvedPath: string; content: string; bytes: number }>
+  readDocument(filePath: string): Promise<ReadDocumentResult>
+  readBytes(
+    filePath: string,
+    options?: { maxBytes?: number },
+  ): Promise<{ resolvedPath: string; bytes: Uint8Array }>
   writeText(
     filePath: string,
     content: string,
     options?: { overwrite?: boolean },
+  ): Promise<{ resolvedPath: string; bytes: number }>
+  writeBytes(
+    filePath: string,
+    bytes: Uint8Array,
+    options?: { overwrite?: boolean; maxBytes?: number },
   ): Promise<{ resolvedPath: string; bytes: number }>
   listFiles(
     dirPath?: string,
@@ -238,37 +267,82 @@ export function createFileGuard(roots: readonly string[] = [process.cwd()]): Fil
     return { files, truncated }
   }
 
+  async function resolveReadableFile(
+    filePath: string,
+    maxBytes: number,
+  ): Promise<{ resolvedPath: string; buffer: Buffer }> {
+    const rootsList = await getCanonicalRoots()
+    const candidate = resolveAgainstBase(filePath)
+    const { ancestor, tail } = await resolveExistingAncestor(candidate)
+    const candidateReal = tail ? resolve(ancestor, tail) : ancestor
+    if (!rootsList.some((root) => isWithinRoot(root, candidateReal))) {
+      throw new Error(
+        `Access denied: "${filePath}" is outside allowed workspace roots (${rootsList.join(", ")}).`,
+      )
+    }
+    const real = await realpath(candidate).catch(() => {
+      throw new Error(`File not found: "${filePath}".`)
+    })
+    if (!rootsList.some((root) => isWithinRoot(root, real))) {
+      throw new Error(
+        `Access denied: "${filePath}" is outside allowed workspace roots (${rootsList.join(", ")}).`,
+      )
+    }
+    const info = await stat(real)
+    if (!info.isFile()) {
+      throw new Error(`"${filePath}" is not a regular file.`)
+    }
+    if (info.size > maxBytes) {
+      throw new Error(
+        `File "${filePath}" is ${info.size} bytes (max ${maxBytes} bytes for local redaction).`,
+      )
+    }
+    const buffer = await readFile(real)
+    return { resolvedPath: real, buffer }
+  }
+
+  async function writeCheckedBytes(
+    filePath: string,
+    data: Uint8Array | string,
+    options: { overwrite?: boolean; maxBytes: number; encoding?: "utf8" },
+  ): Promise<{ resolvedPath: string; bytes: number }> {
+    const rootsList = await getCanonicalRoots()
+    const candidate = resolveAgainstBase(filePath)
+    const targetReal = await resolveCanonicalTarget(candidate)
+    if (!rootsList.some((root) => isWithinRoot(root, targetReal))) {
+      throw new Error(
+        `Access denied: "${filePath}" is outside allowed workspace roots (${rootsList.join(", ")}).`,
+      )
+    }
+    const bytes = typeof data === "string" ? Buffer.byteLength(data, "utf8") : data.byteLength
+    if (bytes > options.maxBytes) {
+      throw new Error(`Output exceeds max allowed size (${options.maxBytes} bytes).`)
+    }
+    await mkdir(dirname(targetReal), { recursive: true })
+    const parentReal = await realpath(dirname(targetReal))
+    if (!rootsList.some((root) => isWithinRoot(root, parentReal))) {
+      throw new Error(
+        `Access denied: "${filePath}" is outside allowed workspace roots (${rootsList.join(", ")}).`,
+      )
+    }
+    await writeFile(targetReal, data, {
+      ...(options.encoding ? { encoding: options.encoding } : {}),
+      flag: options.overwrite ? "w" : "wx",
+      mode: 0o600,
+    }).catch((err: NodeJS.ErrnoException) => {
+      if (err.code === "EEXIST") {
+        throw new Error(`File already exists: "${filePath}". Pass overwrite=true to replace it.`)
+      }
+      throw err
+    })
+    return { resolvedPath: targetReal, bytes }
+  }
+
   return {
     allowedRoots: rawRoots.map((r) => resolve(r)),
 
     async readText(filePath: string) {
-      const rootsList = await getCanonicalRoots()
-      const candidate = resolveAgainstBase(filePath)
-      const { ancestor, tail } = await resolveExistingAncestor(candidate)
-      const candidateReal = tail ? resolve(ancestor, tail) : ancestor
-      if (!rootsList.some((root) => isWithinRoot(root, candidateReal))) {
-        throw new Error(
-          `Access denied: "${filePath}" is outside allowed workspace roots (${rootsList.join(", ")}).`,
-        )
-      }
-      const real = await realpath(candidate).catch(() => {
-        throw new Error(`File not found: "${filePath}".`)
-      })
-      if (!rootsList.some((root) => isWithinRoot(root, real))) {
-        throw new Error(
-          `Access denied: "${filePath}" is outside allowed workspace roots (${rootsList.join(", ")}).`,
-        )
-      }
-      const info = await stat(real)
-      if (!info.isFile()) {
-        throw new Error(`"${filePath}" is not a regular file.`)
-      }
-      if (info.size > MAX_FILE_BYTES) {
-        throw new Error(
-          `File "${filePath}" is ${info.size} bytes (max ${MAX_FILE_BYTES} bytes for local redaction).`,
-        )
-      }
-      const buffer = await readFile(real)
+      const { resolvedPath, buffer } = await resolveReadableFile(filePath, MAX_FILE_BYTES)
       if (buffer.includes(0)) {
         throw new Error(`"${filePath}" appears to be a binary file; only UTF-8 text is supported.`)
       }
@@ -281,43 +355,70 @@ export function createFileGuard(roots: readonly string[] = [process.cwd()]): Fil
         )
       }
       return {
-        resolvedPath: real,
+        resolvedPath,
         content,
         bytes: buffer.byteLength,
       }
     },
 
-    async writeText(filePath: string, content: string, options = {}) {
-      const rootsList = await getCanonicalRoots()
-      const candidate = resolveAgainstBase(filePath)
-      const targetReal = await resolveCanonicalTarget(candidate)
-      if (!rootsList.some((root) => isWithinRoot(root, targetReal))) {
+    async readDocument(filePath: string) {
+      const { resolvedPath, buffer } = await resolveReadableFile(filePath, MAX_DOCUMENT_BYTES)
+      const bytes = new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength)
+      const detected = detectFileFormat(bytes, resolvedPath)
+      if (detected.format === "text" && buffer.byteLength > MAX_FILE_BYTES) {
         throw new Error(
-          `Access denied: "${filePath}" is outside allowed workspace roots (${rootsList.join(", ")}).`,
+          `File "${filePath}" is ${buffer.byteLength} bytes (max ${MAX_FILE_BYTES} bytes for local text redaction).`,
         )
       }
-      const bytes = Buffer.byteLength(content, "utf8")
-      if (bytes > MAX_FILE_BYTES) {
-        throw new Error(`Output exceeds max allowed size (${MAX_FILE_BYTES} bytes).`)
-      }
-      await mkdir(dirname(targetReal), { recursive: true })
-      const parentReal = await realpath(dirname(targetReal))
-      if (!rootsList.some((root) => isWithinRoot(root, parentReal))) {
-        throw new Error(
-          `Access denied: "${filePath}" is outside allowed workspace roots (${rootsList.join(", ")}).`,
-        )
-      }
-      await writeFile(targetReal, content, {
-        encoding: "utf8",
-        flag: options.overwrite ? "w" : "wx",
-        mode: 0o600,
-      }).catch((err: NodeJS.ErrnoException) => {
-        if (err.code === "EEXIST") {
-          throw new Error(`File already exists: "${filePath}". Pass overwrite=true to replace it.`)
+      if (detected.format === "binary") {
+        if (!buffer.includes(0)) {
+          throw new Error(
+            `"${filePath}" is not valid UTF-8 text; convert it to UTF-8 before redacting.`,
+          )
         }
-        throw err
+        throw new Error(
+          `"${filePath}" appears to be an unsupported binary file (${detected.mimeType}); supported formats are UTF-8 text, PDF, DOCX, and XLSX.`,
+        )
+      }
+      const extracted = await extractFileText(bytes, {
+        fileName: resolvedPath,
+        maxBytes: MAX_DOCUMENT_BYTES,
       })
-      return { resolvedPath: targetReal, bytes }
+      return {
+        resolvedPath,
+        content: extracted.text,
+        bytes: buffer.byteLength,
+        format: extracted.format,
+        mimeType: extracted.mimeType,
+        metadataFields: Object.keys(extracted.metadata),
+        warnings: extracted.warnings,
+        scannedPages: extracted.scannedPages,
+        totalPages: extracted.totalPages,
+      }
+    },
+
+    async readBytes(filePath: string, options = {}) {
+      const maxBytes = options.maxBytes ?? MAX_DOCUMENT_BYTES
+      const { resolvedPath, buffer } = await resolveReadableFile(filePath, maxBytes)
+      return {
+        resolvedPath,
+        bytes: new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength),
+      }
+    },
+
+    async writeText(filePath: string, content: string, options = {}) {
+      return writeCheckedBytes(filePath, content, {
+        overwrite: options.overwrite,
+        maxBytes: MAX_FILE_BYTES,
+        encoding: "utf8",
+      })
+    },
+
+    async writeBytes(filePath: string, bytes: Uint8Array, options = {}) {
+      return writeCheckedBytes(filePath, bytes, {
+        overwrite: options.overwrite,
+        maxBytes: options.maxBytes ?? MAX_DOCUMENT_BYTES,
+      })
     },
 
     async listFiles(dirPath, options = {}) {
@@ -368,19 +469,40 @@ export function createFileGuard(roots: readonly string[] = [process.cwd()]): Fil
       let truncated = walkTruncated
 
       for (const file of files) {
-        if (file.bytes > MAX_FILE_BYTES) continue
+        if (file.bytes > MAX_DOCUMENT_BYTES) continue
         let buffer: Buffer
         try {
           buffer = await readFile(file.realPath)
         } catch {
           continue
         }
-        if (buffer.includes(0)) continue
         let text: string
-        try {
-          text = UTF8_DECODER.decode(buffer)
-        } catch {
-          continue
+        if (!buffer.includes(0)) {
+          if (file.bytes > MAX_FILE_BYTES) continue
+          try {
+            text = UTF8_DECODER.decode(buffer)
+          } catch {
+            continue
+          }
+        } else {
+          const bytes = new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength)
+          const detected = detectFileFormat(bytes, file.realPath)
+          if (
+            detected.format !== "pdf" &&
+            detected.format !== "docx" &&
+            detected.format !== "xlsx"
+          ) {
+            continue
+          }
+          try {
+            const extracted = await extractFileText(bytes, {
+              fileName: file.realPath,
+              maxBytes: MAX_DOCUMENT_BYTES,
+            })
+            text = extracted.text
+          } catch {
+            continue
+          }
         }
         scannedFiles += 1
         const lines = text.split(/\r?\n/)

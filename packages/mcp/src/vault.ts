@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { type PiiLabel, type RedactResult, restore } from "maskera"
+import { type PiiLabel, type Redaction, type RedactResult, restore } from "maskera"
 
 export interface SessionSummary {
   sessionId: string
@@ -122,6 +122,7 @@ export class SessionVault {
     counts: Record<string, number>
     totalRedactions: number
     map: Record<string, string>
+    redactions: Redaction[]
   } {
     const session = this.getOrCreate(sessionId, owner)
     if (result.redactions.length === 0) {
@@ -131,10 +132,12 @@ export class SessionVault {
         counts: {},
         totalRedactions: 0,
         map: {},
+        redactions: [],
       }
     }
     const counts: Record<string, number> = {}
     const localMap: Record<string, string> = {}
+    const appliedRedactions: Redaction[] = []
 
     // Pre-index literal `[LABEL_N]` tokens once in O(N) so collision checks stay O(1).
     const existingTokens = originalInput.includes("[")
@@ -180,6 +183,7 @@ export class SessionVault {
       }
       localMap[token] = r.value
       counts[r.label] = (counts[r.label] ?? 0) + 1
+      appliedRedactions.push({ ...r, replacement: token })
       redacted += originalInput.slice(cursor, r.start) + token
       cursor = r.end
     }
@@ -191,6 +195,7 @@ export class SessionVault {
       counts,
       totalRedactions: result.redactions.length,
       map: localMap,
+      redactions: appliedRedactions,
     }
   }
 

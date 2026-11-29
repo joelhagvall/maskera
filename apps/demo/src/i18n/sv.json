@@ -61,9 +61,17 @@
   "inputCard": {
     "title": "Du skriver",
     "clear": "Rensa",
-    "placeholder": "Skriv eller klistra in egen svensk text här…",
+    "placeholder": "Skriv eller klistra in egen svensk text här, eller släpp en PDF-, Word-, Excel- eller textfil…",
     "examplePrefix": "Exempel:",
-    "limitNote": "Texten klipptes vid 100 000 tecken."
+    "limitNote": "Texten klipptes vid 100 000 tecken.",
+    "uploadFile": "Välj fil",
+    "uploadFileAria": "Välj en PDF-, Word-, Excel- eller textfil att maskera lokalt",
+    "fileLoading": "Läser filen lokalt…",
+    "filePagesSingular": "1 sida",
+    "filePagesPlural": "{count} sidor",
+    "removeFile": "Ta bort fil",
+    "scannedWarning": "Sida {pages} saknar textlager (skannad bild) och kan inte maskeras utan OCR.",
+    "fileError": "Filen kunde inte läsas. Stödda format är PDF, Word (.docx), Excel (.xlsx) och UTF-8-text."
   },
   "outputCard": {
     "invalidPersonnummerSingular": "har en personnummerlik form men inget giltigt födelse- eller samordningsdatum. Därför maskeras det inte.",
@@ -76,7 +84,11 @@
     "restoreMapNote": "Nyckeln stannar på din enhet.",
     "showKey": "Visa återställningsnyckeln",
     "hideKey": "Dölj återställningsnyckeln",
-    "coverageLink": "Vad maskeras?"
+    "coverageLink": "Vad maskeras?",
+    "downloadFile": "Ladda ner maskerad fil",
+    "downloadingFile": "Skapar maskerad fil…",
+    "downloadError": "Kunde inte skapa den maskerade filen.",
+    "fileVerifiedNote": "Filen skapas lokalt i webbläsaren och verifieras mot kvarvarande personuppgifter före nedladdning."
   },
   "copyButton": {
     "copy": "Kopiera",
@@ -287,11 +299,11 @@
     },
     "replies": {
       "hr": {
-        "lead": "Tack! Jag har gått igenom CV:t{person} mot rollbeskrivningen och profilen ser stark ut. Förslag på intervjufrågor finns nedan.",
+        "lead": "Avvikelse över 3 % hittad{person}: lönen ligger 4 800 kr/mån över medianen för lika arbete utan dokumenterad grund. Förhandlingsunderlag till facket är klart.",
         "person": " för {name}",
-        "contact": "Boka en första intervju och återkoppla till {name}{email}.",
-        "email": " på {email}",
-        "fallback": "Boka en första intervju och dokumentera bedömningen."
+        "contact": "Stäm av uppgifterna för {name}{email} med HR inför lönerevisionen.",
+        "email": " ({email})",
+        "fallback": "Stäm av bedömningen med HR och dokumentera underlaget inför lönerevisionen."
       },
       "kontext": {
         "lead": "Sammanfattat:",
@@ -303,12 +315,12 @@
         "fallback": "Patienten med Parkinsons sjukdom behöver en ny tid."
       },
       "support": {
-        "lead": "Tack för underlaget! Jag har skapat ärendet{person}{card}.",
+        "lead": "Prioritet: akut (hög risk för uppsägning){person}{card}.",
         "person": " för {name}",
-        "card": " och spärrat kortet {card}",
-        "contact": "Nästa steg: beställ nytt kort och återkoppla{person} på {contact}.",
-        "contactPerson": " till {name}",
-        "fallback": "Nästa steg: beställ nytt kort och dokumentera ärendet."
+        "card": ", kreditera 4 900 kr på kortet {card} direkt",
+        "contact": "Skicka kreditnota och ring{person} på {contact} före kl 15.",
+        "contactPerson": " {name}",
+        "fallback": "Skicka kreditnota och följ upp ärendet före kl 15."
       },
       "klagomal": {
         "lead": "Hej{person}! Förlåt att du har fått ringa flera gånger.",
@@ -319,21 +331,21 @@
         "call": "Vi ringer dig på {phone} i dag."
       },
       "vard": {
-        "lead": "Journalanteckningen{person} är uppdaterad med EKG-svaret.",
+        "lead": "Trolig orsak{person}: långvarig metformin ger ofta B12-brist. Varje prov låg över gränsen så inget larmade, men fyraårstrenden förklarar både fallen och tröttheten.",
         "person": " för {name}",
-        "email": "Sammanfattningen skickas till {email}.",
-        "phone": "Nå anhörig på {phone} om läget förändras."
+        "email": "Kontrollera homocystein och skicka sammanfattningen till {email}.",
+        "phone": "Ring anhörig på {phone} när provsvaret är klart."
       },
       "juridik": {
-        "lead": "Jag har sammanställt ärendet{person} inför förhandlingen och yrkandet om skadestånd är dokumenterat.",
+        "lead": "Hög risk för ogiltigförklaring enligt 7 § LAS{person}: ingen skriftlig varning och saknad omplaceringsutredning. Enligt AD-praxis riskeras 120 000–160 000 kr i skadestånd plus lön.",
         "person": " för {name}",
-        "payment": "Bekräfta att betalning ska ske till {account}.",
-        "closing": "Återkoppla inför mötet."
+        "payment": "Bekräfta att förlikning betalas till {account}.",
+        "closing": "Skicka utkastet till ombudet inför mötet."
       },
       "kommun": {
-        "lead": "Ärendet{person} är sammanställt för handläggaren och underlaget om försörjningsstöd är komplett.",
+        "lead": "Tre kammarrättsdomar talar emot avslaget{person}: kommunen har inte utrett skälig kostnad mot dokumenterad fallrisk. Förslag till omprövning är klart.",
         "person": " för {name}",
-        "contact": "Återkoppla beslutet till {name} på {email}."
+        "contact": "Skicka beslutet till {name} på {email}."
       }
     }
   },
@@ -347,14 +359,14 @@
     {
       "id": "hr",
       "name": "HR",
-      "tagline": "Kandidat-screening med AI",
-      "text": "Kandidat: Sara Lindgren, 991201-2391. Mail: sara.lindgren@example.com, tel 0701740605. Nuvarande lön 48 000 kr/mån. Referens: Per Holmberg, 08-465 004 12. Bedöm CV mot rollbeskrivningen och föreslå intervjufrågor."
+      "tagline": "Lagstadgad lönekartläggning med AI",
+      "text": "Lönekartläggning enligt diskrimineringslagen (84 anställda): Sara Lindgren (991201-2391, sara.lindgren@example.com, tel 070-174 06 05), projektledare, 51 800 kr/mån (median för lika arbete 47 000 kr). Chef: Per Holmberg, 08-465 004 12. Flagga osakliga skillnader över 3 % och skriv förhandlingsunderlag."
     },
     {
       "id": "support",
       "name": "Kundsupport",
-      "tagline": "Supportärende som loggas",
-      "text": "Kund Amir Haddad hör av sig: kortet slutar fungera. Kortnummer 4242 4242 4242 4242, betalkonto IBAN SE42 8000 0890 1191 4616 8423. Ringer från 070-174 06 58. Skapa ett ärende och svara med nästa steg."
+      "tagline": "Akut fakturafel och uppsägningsrisk",
+      "text": "Kund Amir Haddad (070-174 06 58): Dubbeldragning 4 900 kr, kortnummer 4242 4242 4242 4242, återbetalningskonto IBAN SE42 8000 0890 1191 4616 8423. Säger upp företagsavtalet i dag om det inte löses före kl 15. Bedöm uppsägningsrisken, prioritera ärendet och skriv svarsutkast."
     },
     {
       "id": "klagomal",
@@ -365,20 +377,20 @@
     {
       "id": "vard",
       "name": "Vård",
-      "tagline": "Journalanteckning till AI-assistent",
-      "text": "Patient Anna Karlsson, 850601-2387, inkom 14:20 med bröstsmärta. Bor på Påhittsgatan 12B, Stockholm. Anhörig (maken Lars Eriksson) nås på 070 174 06 71. Sätt in EKG-svar i journalen och maila sammanfattning till anna.karlsson@example.com."
+      "tagline": "4 års provsvar och dolda mönster",
+      "text": "Tre läkare hittar ingen orsak till tröttheten och fallen hos Anna Karlsson (850601-2387, Påhittsgatan 12B, Stockholm). 4 års provsvar: metformin sedan 2022, B12 290 → 220 → 165 → 145 (gräns 140). Vad missar vi? Anhörig: Lars Eriksson (070-174 06 71), anna.karlsson@example.com."
     },
     {
       "id": "juridik",
       "name": "Juridik",
-      "tagline": "Klientärende på advokatbyrå",
-      "text": "Klient Johan Andersson (781101-2397) yrkar skadestånd mot Kommun A, org.nr 202100-4748. Motpart företräds av advokat Leila Ahmadi. Betalning sker till bankgiro 991-2346. Sammanfatta ärendet inför förhandlingen den 12 mars."
+      "tagline": "Uppsägning och skadeståndsrisk enligt LAS",
+      "text": "Granska uppsägningen av Johan Andersson (781101-2397) hos Kommun A, org.nr 202100-4748. Anställning 9 år, muntlig varning i mars, uppsagd i november utan omplaceringsutredning. Vilka brott mot LAS riskerar skadestånd? Ombud: advokat Leila Ahmadi, utbetalning bankgiro 991-2346."
     },
     {
       "id": "kommun",
       "name": "Kommun",
-      "tagline": "Biståndsansökan",
-      "text": "Ansökan om försörjningsstöd: Jonas Wikström, 20020301 2398, boende på Påhittsvägen 21 i Stockholm. Sökande når oss på jonas.wikstrom@example.com. Sambo Elin Bergman är arbetssökande. Sammanfatta ärendet för handläggare."
+      "tagline": "Pröva avslag mot kammarrättspraxis",
+      "text": "Jonas Wikström (20020301 2398, Påhittsvägen 21 i Stockholm, jonas.wikstrom@example.com) fick avslag på bostadsanpassning enligt 8 §. Sambo Elin Bergman intygar fallrisk i trappan. Jämför mot kammarrättsdomar sedan 2020, hitta eventuella brister i avslaget och skriv förslag till omprövning."
     },
     {
       "id": "fritext",
