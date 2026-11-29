@@ -1,5 +1,15 @@
 # @maskera/mcp
 
+## 0.5.0
+
+### Minor Changes
+
+- Add local PDF, DOCX, XLSX, and text file redaction across the CLI, MCP server, and HTTP proxy:
+
+  - Add `maskera-mcp redact <input> -o <output>` and `maskera-mcp guard --file <path>` for local document redaction (true PDF pixel-burning + metadata scrubbing, DOCX/XLSX XML/hyperlink/sheet-name redaction, and scanned-page detection).
+  - Extend `maskera_read_file` and `maskera_search_files` to inspect PDF, DOCX, and XLSX documents locally, and add the `maskera_redact_file` MCP tool.
+  - Redact inline base64 PDF, DOCX, and XLSX document attachments inside `maskera-mcp proxy` before requests leave the machine.
+
 ## 0.4.8
 
 ### Patch Changes
