@@ -2,10 +2,17 @@ import { createHash } from "node:crypto"
 import { existsSync, readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { describe, expect, it } from "vitest"
+import benchmarkIndependent from "../../../docs/benchmark-independent-v24.json"
 import benchmarkRelease from "../../../docs/benchmark-release.json"
 import productContract from "../../../docs/product-contract.json"
-import { buildAgentSkillsIndex } from "../scripts/html-to-markdown.mjs"
+import {
+  buildAgentSkillsIndex,
+  buildLlmsFullSvHeader,
+  buildMcpServerCard,
+} from "../scripts/html-to-markdown.mjs"
+import { buildIndexNowPayload } from "../scripts/submit-indexnow.mjs"
 import { renderRoute } from "../src/entry-server"
+import { summary as independentSummary } from "../src/independentBench"
 import {
   getViewMeta,
   jsonLdFor,
@@ -66,6 +73,12 @@ describe("SEO & AI SEO invariants", () => {
         expect(html, where).toContain(
           `<link rel="alternate" hreflang="x-default" href="${viewUrl(view, "sv")}" />`,
         )
+        expect(html, where).toContain(
+          `<link rel="describedby" type="text/plain" href="/llms.txt" />`,
+        )
+        expect(html, where).toContain(
+          `type="text/plain" href="${locale === "sv" ? "/llms-full-sv.txt" : "/llms-full.txt"}"`,
+        )
 
         const data = jsonLdFor(view, locale) as {
           "@context": string
@@ -73,6 +86,35 @@ describe("SEO & AI SEO invariants", () => {
         }
         expect(data["@context"], where).toBe("https://schema.org")
         const graph = data["@graph"]
+
+        // Every @id reference anywhere in @graph must resolve to a defined node (no dangling refs).
+        const definedIds = new Set<string>()
+        for (const node of graph) {
+          if (typeof node["@id"] === "string") definedIds.add(node["@id"])
+          const logo = node.logo as { "@id"?: string } | undefined
+          if (typeof logo?.["@id"] === "string") definedIds.add(logo["@id"])
+        }
+        const collectIdRefs = (value: unknown, refs: string[] = []): string[] => {
+          if (Array.isArray(value)) {
+            for (const item of value) collectIdRefs(item, refs)
+          } else if (value && typeof value === "object") {
+            const entries = Object.entries(value as Record<string, unknown>)
+            if (
+              entries.length === 1 &&
+              entries[0][0] === "@id" &&
+              typeof entries[0][1] === "string"
+            ) {
+              refs.push(entries[0][1])
+            } else {
+              for (const [, v] of entries) collectIdRefs(v, refs)
+            }
+          }
+          return refs
+        }
+        for (const ref of collectIdRefs(graph)) {
+          expect(definedIds.has(ref), `${where} dangling @id ref: ${ref}`).toBe(true)
+        }
+
         const org = graph.find((n) => n["@type"] === "Organization") as
           | {
               logo: { "@type": string; url: string }
@@ -91,6 +133,12 @@ describe("SEO & AI SEO invariants", () => {
           "@type": "ImageObject",
           url: "https://maskera.dev/icon-512.png",
         })
+        // Organization sameAs must carry org profiles only, never package/model URLs.
+        for (const sameAs of org?.sameAs ?? []) {
+          expect(sameAs, where).not.toContain("npmjs.com")
+          expect(sameAs, where).not.toContain("chromewebstore.google.com")
+          expect(sameAs, where).not.toContain("maskera-sv-ner")
+        }
         // Organization contactPoint URLs must match the page's locale.
         for (const cp of org?.contactPoint ?? []) {
           if (locale === "sv") {
@@ -100,6 +148,36 @@ describe("SEO & AI SEO invariants", () => {
           }
         }
         expect(person?.sameAs.length, where).toBeGreaterThanOrEqual(3)
+
+        // Every TechArticle must carry required Article fields (image, dates, author, publisher, mainEntityOfPage).
+        for (const node of graph.filter((n) => n["@type"] === "TechArticle")) {
+          expect(node.image, `${where} TechArticle image`).toMatchObject({
+            "@type": "ImageObject",
+            width: 1200,
+            height: 630,
+          })
+          expect(node.datePublished, `${where} TechArticle datePublished`).toBeTruthy()
+          expect(node.dateModified, `${where} TechArticle dateModified`).toBe(
+            benchmarkRelease.publishedAt,
+          )
+          expect(node.mainEntityOfPage, `${where} TechArticle mainEntityOfPage`).toBeTruthy()
+          expect(node.headline, `${where} TechArticle headline`).toBeTruthy()
+          expect(node.author, `${where} TechArticle author`).toBeTruthy()
+          expect(node.publisher, `${where} TechArticle publisher`).toBeTruthy()
+          expect(node.speakable, `${where} TechArticle speakable`).toBeTruthy()
+        }
+
+        if (view === "demo") {
+          const app = graph.find((n) => n["@type"] === "WebApplication") as
+            | { sameAs: string[]; screenshot: { "@type": string; url: string } }
+            | undefined
+          expect(app?.sameAs, where).not.toContain("https://hagvall-labs.com")
+          expect(app?.screenshot).toMatchObject({ "@type": "ImageObject" })
+          expect(
+            graph.some((n) => n["@type"] === "WebPage"),
+            `${where} WebPage`,
+          ).toBe(true)
+        }
 
         if (view !== "demo") {
           const breadcrumb = graph.find((n) => n["@type"] === "BreadcrumbList") as
@@ -122,15 +200,49 @@ describe("SEO & AI SEO invariants", () => {
     for (const locale of ["sv", "en"] as const) {
       const accuracyGraph = jsonLdFor("accuracy", locale)["@graph"] as Record<string, unknown>[]
       expect(accuracyGraph.some((n) => n["@type"] === "TechArticle")).toBe(true)
+      expect(accuracyGraph.some((n) => n["@id"] === "https://maskera.dev/#model")).toBe(true)
       const dataset = accuracyGraph.find((n) => n["@type"] === "Dataset") as
-        | { version: string; distribution: { contentUrl: string }[] }
+        | {
+            version: string
+            variableMeasured: { name: string; value: string }[]
+            distribution: { encodingFormat: string; contentUrl: string }[]
+          }
         | undefined
       expect(dataset?.version).toBe(benchmarkRelease.release)
       expect(
         dataset?.distribution.some(
-          (d) => d.contentUrl === "https://maskera.dev/benchmark-release.json",
+          (d) =>
+            d.encodingFormat === "application/json" &&
+            d.contentUrl === "https://maskera.dev/benchmark-release.json",
         ),
       ).toBe(true)
+      // Raw JSON DataDownload must never point to a GitHub HTML blob page.
+      for (const dist of dataset?.distribution ?? []) {
+        if (dist.encodingFormat === "application/json") {
+          expect(dist.contentUrl).not.toContain("/blob/")
+        }
+      }
+      expect(
+        dataset?.distribution.some(
+          (d) =>
+            d.encodingFormat === "application/json" &&
+            d.contentUrl.startsWith(
+              "https://raw.githubusercontent.com/joelhagvall/maskera/main/docs/",
+            ),
+        ),
+      ).toBe(true)
+      expect(dataset?.variableMeasured.length).toBeGreaterThanOrEqual(5)
+      expect(
+        dataset?.variableMeasured.some(
+          (v) => v.value === `${independentSummary.maskera.names?.maskedPct.toFixed(1)}%`,
+        ),
+      ).toBe(true)
+
+      const accuracyHtml = renderRouteHtml("accuracy", locale)
+      expect(accuracyHtml).toContain('<meta property="og:type" content="article" />')
+      expect(accuracyHtml).toContain(
+        `<meta property="article:modified_time" content="${benchmarkRelease.publishedAt}" />`,
+      )
 
       const mcpGraph = jsonLdFor("docsMcp", locale)["@graph"] as Record<string, unknown>[]
       const mcpApp = mcpGraph.find((n) => n["@type"] === "SoftwareApplication") as
@@ -204,6 +316,7 @@ describe("SEO & AI SEO invariants", () => {
     expect(llms).toContain("https://maskera.dev/llms-full-sv.txt")
     expect(llms).toContain("https://maskera.dev/.well-known/security.txt")
     expect(llms).toContain("https://maskera.dev/.well-known/agent-skills/index.json")
+    expect(llms).toContain("https://maskera.dev/.well-known/mcp/server-card.json")
   })
 
   it("builds a valid Agent Skills Discovery v0.2.0 index matching skills/maskera/SKILL.md", () => {
@@ -219,6 +332,48 @@ describe("SEO & AI SEO invariants", () => {
       digest: `sha256:${createHash("sha256").update(source, "utf8").digest("hex")}`,
     })
     expect(index.skills[0].description.length).toBeGreaterThan(40)
+  })
+
+  it("builds a valid /.well-known/mcp/server-card.json matching packages/mcp/src/server.ts", () => {
+    const mcpServerSource = readFileSync(
+      resolve(DEMO_ROOT, "../../packages/mcp/src/server.ts"),
+      "utf8",
+    )
+    const card = buildMcpServerCard(mcpServerSource, productContract)
+    expect(card.serverInfo.name).toBe("maskera-mcp")
+    expect(card.serverInfo.version).toBe(productContract.packages.mcp)
+    expect(card.deployment).toMatchObject({
+      runsLocally: true,
+      hostedEndpoint: false,
+      sendsPiiToMaskera: false,
+      telemetry: false,
+    })
+    expect(card.tools.length).toBe(11)
+    expect(card.tools.map((t: { name: string }) => t.name)).toContain("maskera_redact")
+    expect(card.tools.map((t: { name: string }) => t.name)).toContain("maskera_read_file")
+    expect(card.tools.map((t: { name: string }) => t.name)).toContain("maskera_write_file")
+    expect(card.prompts.length).toBe(2)
+    expect(card.resources.length).toBe(2)
+  })
+
+  it("builds a clean Swedish llms-full-sv.txt header synced to JSON contracts without undefined/NaN", () => {
+    const header = buildLlmsFullSvHeader(productContract, benchmarkRelease, benchmarkIndependent)
+    expect(header).not.toMatch(/\b(?:undefined|NaN)\b/)
+    expect(header).toContain(`v${productContract.packages.mcp}`)
+    expect(header).toContain(`${productContract.plans.free.monthlyAiLimit} AI-maskeringar/mån`)
+    expect(header).toContain(`${productContract.plans.pro.priceSekMonthly} kr/mån`)
+    expect(header).toContain(`${productContract.plans.team.priceSekMonthly} kr/användare/mån`)
+    expect(header).toContain("https://maskera.dev/.well-known/mcp/server-card.json")
+  })
+
+  it("builds a valid IndexNow submission payload covering every sitemap URL", () => {
+    const payload = buildIndexNowPayload(DEMO_ROOT)
+    expect(payload.host).toBe("maskera.dev")
+    expect(payload.key).toMatch(/^[a-f0-9]{32}$/)
+    expect(payload.keyLocation).toBe("https://maskera.dev/indexnow-key.txt")
+    expect(payload.urlList).toHaveLength(PAGE_PATHS.length)
+    expect(payload.urlList).toContain("https://maskera.dev/")
+    expect(payload.urlList).toContain("https://maskera.dev/en")
   })
 
   it("ships a valid RFC 9116 /.well-known/security.txt and fresh sitemap.xml lastmod dates", () => {

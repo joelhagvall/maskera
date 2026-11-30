@@ -95,9 +95,14 @@ describe("Markdown content negotiation (acceptmarkdown.com)", () => {
       expect(response.status).toBe(200)
       expect(fetched).toEqual(["/index.html"])
       expect(response.headers.get("vary")).toBe("Accept")
-      expect(response.headers.get("link")).toBe(
-        '</index.md>; rel="alternate"; type="text/markdown", </llms.txt>; rel="describedby"; type="text/plain"',
-      )
+      expect(response.headers.get("content-signal")).toBe("search=yes, ai-input=yes, ai-train=yes")
+      const link = response.headers.get("link") ?? ""
+      expect(link).toContain(`<${ORIGIN}/>; rel="canonical"`)
+      expect(link).toContain('</index.md>; rel="alternate"; type="text/markdown"')
+      expect(link).toContain(`<${ORIGIN}/en>; rel="alternate"; hreflang="en"`)
+      expect(link).toContain('</llms.txt>; rel="describedby"; type="text/plain"')
+      expect(link).toContain('</sitemap.xml>; rel="sitemap"; type="application/xml"')
+      expect(link).toContain('</.well-known/mcp/server-card.json>; rel="describedby"')
     }
   })
 

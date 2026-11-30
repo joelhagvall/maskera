@@ -13,6 +13,8 @@ import { fileURLToPath, pathToFileURL } from "node:url"
 import {
   buildAgentSkillsIndex,
   buildLlmsFullDocument,
+  buildLlmsFullSvHeader,
+  buildMcpServerCard,
   htmlToMarkdown,
 } from "./html-to-markdown.mjs"
 
@@ -141,11 +143,19 @@ if (enPages.length !== LLMS_VIEW_ORDER.length || svPages.length !== LLMS_VIEW_OR
   )
 }
 const llmsFullEn = buildLlmsFullDocument(llmsOverview, enPages)
-const llmsFullSvHeader = [
-  "# Maskera (maskera.dev) - komplett svensk dokumentation",
-  "",
-  "> Fullständig svensk sidtext från maskera.dev för AI-agenter och sökmotorer. Kort översikt på engelska: https://maskera.dev/llms.txt · Full engelsk dokumentation: https://maskera.dev/llms-full.txt",
-].join("\n")
+const productContract = JSON.parse(
+  readFileSync(join(root, "..", "..", "docs", "product-contract.json"), "utf8"),
+)
+const benchmarkRelease = JSON.parse(
+  readFileSync(join(root, "..", "..", "docs", "benchmark-release.json"), "utf8"),
+)
+const independentBench = JSON.parse(
+  readFileSync(
+    join(root, "..", "..", "docs", `benchmark-independent-${benchmarkRelease.release}.json`),
+    "utf8",
+  ),
+)
+const llmsFullSvHeader = buildLlmsFullSvHeader(productContract, benchmarkRelease, independentBench)
 const llmsFullSv = buildLlmsFullDocument(llmsFullSvHeader, svPages)
 writeFileSync(join(dist, "llms-full.txt"), llmsFullEn)
 writeFileSync(join(dist, "llms-full-sv.txt"), llmsFullSv)
@@ -161,6 +171,19 @@ writeFileSync(
   "utf8",
 )
 
+const mcpServerSource = readFileSync(
+  join(root, "..", "..", "packages", "mcp", "src", "server.ts"),
+  "utf8",
+)
+const mcpServerCard = buildMcpServerCard(mcpServerSource, productContract)
+const mcpWellKnownDir = join(dist, ".well-known", "mcp")
+mkdirSync(mcpWellKnownDir, { recursive: true })
+writeFileSync(
+  join(mcpWellKnownDir, "server-card.json"),
+  `${JSON.stringify(mcpServerCard, null, 2)}\n`,
+  "utf8",
+)
+
 console.log(
-  `prerendered ${count} pages (html + markdown) + llms-full.txt (${llmsFullEn.length} bytes) + llms-full-sv.txt (${llmsFullSv.length} bytes) + agent-skills index`,
+  `prerendered ${count} pages (html + markdown) + llms-full.txt (${llmsFullEn.length} bytes) + llms-full-sv.txt (${llmsFullSv.length} bytes) + agent-skills index + mcp server-card`,
 )

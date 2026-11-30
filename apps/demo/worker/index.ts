@@ -25,6 +25,7 @@ import { selectMediaType } from "../src/negotiate"
 import ortIntegrity from "../src/ort-integrity.json"
 import {
   ALIAS_REDIRECTS,
+  ALTERNATE_LOCALE_PATH,
   EXTERNAL_REDIRECTS,
   MARKDOWN_TO_PAGE,
   markdownPathFor,
@@ -34,6 +35,7 @@ import {
 import {
   applySecurityHeaders,
   applyStaticHeaders,
+  CONTENT_SIGNAL_VALUE,
   cacheControlForPath,
   contentTypeForPath,
   PAGE_CACHE_CONTROL,
@@ -68,6 +70,65 @@ const PAGE_TYPES = ["text/html", "text/markdown"] as const
 const NOT_FOUND_TYPES = ["text/markdown", "application/json", "text/html"] as const
 const HAS_EXTENSION = /\.[A-Za-z0-9]+$/
 const PAGE_PATH_SET = new Set(PAGE_PATHS)
+const LLMS_TOKEN_PATHS = new Set(["/llms.txt", "/llms-full.txt", "/llms-full-sv.txt"])
+
+function estimateMarkdownTokens(byteLength: number): string {
+  return String(Math.max(1, Math.ceil(byteLength / 4)))
+}
+
+function isTokenCountedMarkdown(pathname: string): boolean {
+  return pathname.endsWith(".md") || LLMS_TOKEN_PATHS.has(pathname)
+}
+
+function buildPageLinkHeader(pathname: string, markdownPath: string): string {
+  const links = [
+    `<${SITE_ORIGIN}${pathname}>; rel="canonical"`,
+    `<${markdownPath}>; rel="alternate"; type="text/markdown"`,
+  ]
+  const alt = ALTERNATE_LOCALE_PATH[pathname]
+  if (alt) {
+    links.push(`<${SITE_ORIGIN}${alt.path}>; rel="alternate"; hreflang="${alt.locale}"`)
+  }
+  links.push(
+    `</llms.txt>; rel="describedby"; type="text/plain"`,
+    `</sitemap.xml>; rel="sitemap"; type="application/xml"`,
+  )
+  if (pathname === "/" || pathname === "/en") {
+    links.push(
+      `</.well-known/agent-skills/index.json>; rel="https://agentskills.io/rel/index"; type="application/json"`,
+      `</.well-known/mcp/server-card.json>; rel="describedby"; type="application/json"; title="MCP Server Card"`,
+    )
+  }
+  return links.join(", ")
+}
+
+async function respondWithMarkdownTokens(
+  upstream: Response,
+  method: string,
+  headers: Headers,
+): Promise<Response> {
+  if (upstream.status === 304) {
+    await cancelStream(upstream.body)
+    return new Response(null, { status: 304, headers })
+  }
+  const rawLength = headers.get("content-length")
+  const parsedLength = rawLength && /^\d+$/.test(rawLength) ? Number(rawLength) : null
+  if (parsedLength !== null && parsedLength > 0) {
+    headers.set("X-Markdown-Tokens", estimateMarkdownTokens(parsedLength))
+    if (method === "HEAD") {
+      await cancelStream(upstream.body)
+      return new Response(null, { status: upstream.status, headers })
+    }
+    return new Response(upstream.body, { status: upstream.status, headers })
+  }
+  if (method === "HEAD") {
+    await cancelStream(upstream.body)
+    return new Response(null, { status: upstream.status, headers })
+  }
+  const bytes = new Uint8Array(await upstream.arrayBuffer())
+  headers.set("X-Markdown-Tokens", estimateMarkdownTokens(bytes.byteLength))
+  return new Response(bytes, { status: upstream.status, headers })
+}
 
 /**
  * Exact set of R2 object keys this deployment serves. Nonexistent probes and
@@ -341,7 +402,15 @@ export async function handleRequest(
     applyStaticHeaders(pathname, headers)
     const canonicalHtmlPath = MARKDOWN_TO_PAGE[pathname]
     if (canonicalHtmlPath) {
-      headers.set("Link", `<${SITE_ORIGIN}${canonicalHtmlPath}>; rel="canonical"; type="text/html"`)
+      headers.set(
+        "Link",
+        `<${SITE_ORIGIN}${canonicalHtmlPath}>; rel="canonical"; type="text/html", </llms.txt>; rel="describedby"; type="text/plain"`,
+      )
+    } else if (pathname === "/whitepaper.pdf") {
+      headers.set("Link", `<${SITE_ORIGIN}/whitepaper.pdf>; rel="canonical"`)
+    }
+    if (isTokenCountedMarkdown(pathname)) {
+      return respondWithMarkdownTokens(upstream, request.method, headers)
     }
     if (request.method === "HEAD") {
       await cancelStream(upstream.body)
@@ -401,22 +470,16 @@ export async function handleRequest(
     }
     const headers = new Headers(mdResponse.headers)
     applySecurityHeaders(headers)
+    headers.set("Content-Signal", CONTENT_SIGNAL_VALUE)
     headers.set("Content-Type", "text/markdown; charset=utf-8")
     headers.set("Cache-Control", PAGE_CACHE_CONTROL)
     headers.set("Vary", "Accept")
     headers.set("Content-Location", markdownPath)
     headers.set(
       "Link",
-      `<${pathname}>; rel="canonical"; type="text/html", </llms.txt>; rel="describedby"; type="text/plain"`,
+      `<${SITE_ORIGIN}${pathname}>; rel="canonical"; type="text/html", </llms.txt>; rel="describedby"; type="text/plain"`,
     )
-    if (request.method === "HEAD") {
-      await cancelStream(mdResponse.body)
-      return new Response(null, { status: mdResponse.status, headers })
-    }
-    return new Response(mdResponse.body, {
-      status: mdResponse.status,
-      headers,
-    })
+    return respondWithMarkdownTokens(mdResponse, request.method, headers)
   }
 
   const htmlAssetPath = pathname === "/" ? "/index.html" : `${pathname}/index.html`
@@ -432,13 +495,11 @@ export async function handleRequest(
   }
   const headers = new Headers(htmlResponse.headers)
   applySecurityHeaders(headers)
+  headers.set("Content-Signal", CONTENT_SIGNAL_VALUE)
   headers.set("Content-Type", "text/html; charset=utf-8")
   headers.set("Cache-Control", PAGE_CACHE_CONTROL)
   headers.set("Vary", "Accept")
-  headers.set(
-    "Link",
-    `<${markdownPath}>; rel="alternate"; type="text/markdown", </llms.txt>; rel="describedby"; type="text/plain"`,
-  )
+  headers.set("Link", buildPageLinkHeader(pathname, markdownPath))
   if (request.method === "HEAD") {
     await cancelStream(htmlResponse.body)
     return new Response(null, { status: htmlResponse.status, headers })

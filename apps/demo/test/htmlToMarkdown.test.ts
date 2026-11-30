@@ -84,6 +84,8 @@ describe("htmlToMarkdown", () => {
     const servicesEn = markdownFor("/en/services")
     expect(servicesEn).toContain("Free (SEK 0)")
     expect(servicesEn).toContain("Pro (SEK 149/mo incl. VAT)")
+    expect(servicesEn).toContain("[Chrome (Chrome Web Store)](")
+    expect(servicesEn).toContain("Firefox (Firefox Add-ons) · Soon")
 
     const accuracySv = markdownFor("/traffsakerhet")
     expect(accuracySv).toContain("Maskera v24 - ")

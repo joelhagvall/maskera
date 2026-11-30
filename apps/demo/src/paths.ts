@@ -82,6 +82,15 @@ export const MARKDOWN_TO_PAGE: Readonly<Record<string, string>> = Object.fromEnt
   PAGE_PATHS.map((page) => [markdownPathFor(page), page]),
 )
 
+/** Reciprocal hreflang partner for every HTML page path. */
+export const ALTERNATE_LOCALE_PATH: Readonly<Record<string, { locale: Locale; path: string }>> =
+  Object.fromEntries(
+    (Object.keys(pathsByLocale.sv) as View[]).flatMap((view) => [
+      [pathsByLocale.sv[view], { locale: "en" as const, path: pathsByLocale.en[view] }],
+      [pathsByLocale.en[view], { locale: "sv" as const, path: pathsByLocale.sv[view] }],
+    ]),
+  )
+
 /**
  * Locale-less aliases that redirect (308) to a real page. Agents, visitors
  * and auditors probe these conventional paths; keeping them here lets the
@@ -96,16 +105,33 @@ export const ALIAS_REDIRECTS: Readonly<Record<string, string>> = {
   "/en/guides": "/en/docs/clients",
   "/about": "/en/about",
   "/contact": "/en/about#kontakt",
+  "/kontakt": "/om#kontakt",
+  "/en/contact": "/en/about#kontakt",
   "/privacy": "/en/privacy-policy",
+  "/gdpr": "/integritet",
+  "/en/gdpr": "/en/privacy",
+  "/pub-avtal": "/fragor",
+  "/dpa": "/en/faq",
   "/tillagg": "/tjanster",
+  "/chrome": "/tjanster#tillagg",
   "/extension": "/en/services",
+  "/en/extension": "/en/services",
   "/pricing": "/en/services#jamfor",
+  "/en/pricing": "/en/services#jamfor",
   "/priser": "/tjanster#jamfor",
+  "/pris": "/tjanster#jamfor",
+  "/bransch": "/branscher",
+  "/benchmark": "/traffsakerhet",
   "/benchmarks": "/en/accuracy",
+  "/en/benchmarks": "/en/accuracy",
+  "/dokumentation": "/docs",
   "/security": "/en/security",
   "/faq": "/en/faq",
   "/mcp": "/en/docs/mcp",
+  "/en/mcp": "/en/docs/mcp",
+  "/cli": "/en/docs/mcp",
   "/sdk": "/en/docs/sdk",
+  "/en/sdk": "/en/docs/sdk",
 }
 
 /** External redirects (308) for portal paths visitors type on the apex domain. */
@@ -125,6 +151,7 @@ export const WELL_KNOWN_FILES: readonly string[] = [
   "/.well-known/security.txt",
   "/.well-known/agent-skills/index.json",
   "/.well-known/agent-skills/maskera/SKILL.md",
+  "/.well-known/mcp/server-card.json",
   "/benchmark-release.json",
   "/benchmark-release.schema.json",
   "/whitepaper.pdf",

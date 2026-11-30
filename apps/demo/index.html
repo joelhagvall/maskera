@@ -20,9 +20,16 @@
     <link rel="alternate" hreflang="sv" href="https://maskera.dev/" />
     <link rel="alternate" hreflang="en" href="https://maskera.dev/en" />
     <link rel="alternate" hreflang="x-default" href="https://maskera.dev/" />
-    <!-- Machine-readable alternate for agents: the page as Markdown (also
-         served on Accept: text/markdown by worker/index.ts). -->
+    <!-- Machine-readable alternates for agents: Markdown (also served on
+         Accept: text/markdown by worker/index.ts), llms.txt and llms-full-sv.txt. -->
     <link rel="alternate" type="text/markdown" href="/index.md" />
+    <link rel="describedby" type="text/plain" href="/llms.txt" />
+    <link
+      rel="alternate"
+      type="text/plain"
+      href="/llms-full-sv.txt"
+      title="Maskera komplett svensk dokumentation (LLMs)"
+    />
     <!-- Light is the default: only an explicit toggle choice switches to
          dark, the system preference is not consulted. One meta, not two
          media-driven ones, or a system-dark visitor would get dark browser
@@ -96,6 +103,12 @@
               "value": "559598-0110"
             },
             "founder": { "@id": "https://maskera.dev/#joel" },
+            "knowsAbout": [
+              "Swedish PII redaction",
+              "On-device NER",
+              "GDPR data minimization",
+              "Model Context Protocol (MCP)"
+            ],
             "address": {
               "@type": "PostalAddress",
               "addressLocality": "Stockholm",
@@ -118,26 +131,53 @@
               }
             ],
             "sameAs": [
-              "https://github.com/joelhagvall/maskera",
-              "https://www.npmjs.com/package/maskera",
-              "https://www.npmjs.com/package/@maskera/mcp",
-              "https://www.npmjs.com/package/@maskera/core",
-              "https://huggingface.co/joelhagvall/maskera-sv-ner",
-              "https://chromewebstore.google.com/detail/maskera/gjllhfldkkmbdhjhldjkglcihjdicbbe",
-              "https://hagvall-labs.com"
+              "https://hagvall-labs.com",
+              "https://github.com/joelhagvall",
+              "https://huggingface.co/joelhagvall"
             ]
           },
           {
             "@type": "Person",
             "@id": "https://maskera.dev/#joel",
             "name": "Joel Hägvall",
+            "jobTitle": "Founder & Developer",
             "url": "https://joelhagvall.com",
             "worksFor": { "@id": "https://maskera.dev/#hagvall-labs" },
+            "knowsAbout": [
+              "Swedish NLP",
+              "Named Entity Recognition",
+              "PII Redaction",
+              "On-device AI",
+              "GDPR Data Minimization",
+              "Model Context Protocol (MCP)"
+            ],
             "sameAs": [
               "https://www.linkedin.com/in/joel-h%C3%A4gvall-810601147/",
               "https://github.com/joelhagvall",
               "https://huggingface.co/joelhagvall"
             ]
+          },
+          {
+            "@type": "WebPage",
+            "@id": "https://maskera.dev/#webpage",
+            "name": "Använd AI utan att dela personuppgifter · Maskera",
+            "url": "https://maskera.dev/",
+            "description": "Maskera är det lokala skyddslagret framför alla AI-modeller: i webbläsaren, med tillägget, via @maskera/mcp och npm. Endast maskerad text går vidare.",
+            "inLanguage": "sv",
+            "dateModified": "2026-11-30",
+            "isPartOf": { "@id": "https://maskera.dev/#website" },
+            "publisher": { "@id": "https://maskera.dev/#hagvall-labs" },
+            "mainEntity": { "@id": "https://maskera.dev/#app" },
+            "primaryImageOfPage": {
+              "@type": "ImageObject",
+              "url": "https://maskera.dev/og.png",
+              "width": 1200,
+              "height": 630
+            },
+            "speakable": {
+              "@type": "SpeakableSpecification",
+              "cssSelector": ["h1", ".hero-lede"]
+            }
           },
           {
             "@type": "WebApplication",
@@ -152,8 +192,21 @@
             "softwareVersion": "0.15.0",
             "isAccessibleForFree": true,
             "license": "https://opensource.org/license/mit",
+            "codeRepository": "https://github.com/joelhagvall/maskera",
+            "releaseNotes": "https://github.com/joelhagvall/maskera/releases",
+            "softwareHelp": {
+              "@type": "CreativeWork",
+              "url": "https://maskera.dev/docs"
+            },
+            "keywords": "maskera personuppgifter, svensk PII, GDPR AI, personnummer, anonymisera text AI, Microsoft Copilot GDPR, ChatGPT GDPR, lokal MCP-server, svensk NER-modell",
             "dateModified": "2026-11-30",
-            "screenshot": "https://maskera.dev/og.png",
+            "screenshot": {
+              "@type": "ImageObject",
+              "url": "https://maskera.dev/og.png",
+              "width": 1200,
+              "height": 630,
+              "caption": "Maskera: Använd AI utan att dela personuppgifter. En mening där namn, personnummer och ort byts mot platshållare innan AI:n ser den."
+            },
             "featureList": [
               "Lokal maskering av svenska namn, personnummer, adresser, telefonnummer och e-post",
               "Webbläsartillägg för AI-chattar (text samt PDF-, Word- och Excel-filer)",
@@ -162,7 +215,13 @@
             ],
             "inLanguage": "sv",
             "isPartOf": { "@id": "https://maskera.dev/#website" },
-            "offers": { "@type": "Offer", "price": "0", "priceCurrency": "SEK" },
+            "offers": {
+              "@type": "Offer",
+              "price": "0",
+              "priceCurrency": "SEK",
+              "availability": "https://schema.org/InStock",
+              "url": "https://maskera.dev/"
+            },
             "author": { "@id": "https://maskera.dev/#joel" },
             "publisher": { "@id": "https://maskera.dev/#hagvall-labs" },
             "sameAs": [
@@ -171,8 +230,7 @@
               "https://www.npmjs.com/package/@maskera/mcp",
               "https://www.npmjs.com/package/@maskera/core",
               "https://huggingface.co/joelhagvall/maskera-sv-ner",
-              "https://chromewebstore.google.com/detail/maskera/gjllhfldkkmbdhjhldjkglcihjdicbbe",
-              "https://hagvall-labs.com"
+              "https://chromewebstore.google.com/detail/maskera/gjllhfldkkmbdhjhldjkglcihjdicbbe"
             ]
           }
         ]

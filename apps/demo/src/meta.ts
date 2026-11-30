@@ -11,24 +11,44 @@ import {
   SUPPORTED_EXTENSION_BROWSERS,
 } from "./extensionBrowsers"
 import { activeLocale, copies } from "./i18n"
+import { summary as independentSummary, sizeMb } from "./independentBench"
 import { type Locale, markdownPathFor, pathsByLocale, SITE_ORIGIN, type View } from "./paths"
 
 export { pathsByLocale, SITE_ORIGIN, type View }
 
 const REPO_URL = "https://github.com/joelhagvall/maskera"
 const MIT_LICENSE_URL = "https://opensource.org/license/mit"
+const HF_MODEL_URL = "https://huggingface.co/joelhagvall/maskera-sv-ner"
 const CHROME_STORE_URL =
   EXTENSION_BROWSERS.find((browser) => browser.id === "chrome")?.storeUrl ?? null
 
-const SITE_SAME_AS: readonly string[] = [
+const ORG_SAME_AS: readonly string[] = [
+  "https://hagvall-labs.com",
+  "https://github.com/joelhagvall",
+  "https://huggingface.co/joelhagvall",
+]
+
+const APP_SAME_AS: readonly string[] = [
   REPO_URL,
   "https://www.npmjs.com/package/maskera",
   "https://www.npmjs.com/package/@maskera/mcp",
   "https://www.npmjs.com/package/@maskera/core",
-  "https://huggingface.co/joelhagvall/maskera-sv-ner",
+  HF_MODEL_URL,
   ...(CHROME_STORE_URL ? [CHROME_STORE_URL] : []),
-  "https://hagvall-labs.com",
 ]
+
+const ARTICLE_VIEWS: ReadonlySet<View> = new Set([
+  "accuracy",
+  "docs",
+  "docsMcp",
+  "docsClients",
+  "docsSdk",
+  "docsTroubleshooting",
+  "security",
+  "transparency",
+])
+
+const INITIAL_PUBLICATION_DATE = "2026-07-01"
 
 const DOCS_SUB_VIEWS: ReadonlySet<View> = new Set([
   "docsMcp",
@@ -203,8 +223,17 @@ export const PERSON_JSON_LD = {
   "@type": "Person",
   "@id": `${SITE_ORIGIN}/#joel`,
   name: "Joel Hägvall",
+  jobTitle: "Founder & Developer",
   url: "https://joelhagvall.com",
   worksFor: { "@id": `${SITE_ORIGIN}/#hagvall-labs` },
+  knowsAbout: [
+    "Swedish NLP",
+    "Named Entity Recognition",
+    "PII Redaction",
+    "On-device AI",
+    "GDPR Data Minimization",
+    "Model Context Protocol (MCP)",
+  ],
   sameAs: [
     "https://www.linkedin.com/in/joel-h%C3%A4gvall-810601147/",
     "https://github.com/joelhagvall",
@@ -238,6 +267,12 @@ export function organizationJsonLd(locale: Locale) {
       value: "559598-0110",
     },
     founder: { "@id": `${SITE_ORIGIN}/#joel` },
+    knowsAbout: [
+      "Swedish PII redaction",
+      "On-device NER",
+      "GDPR data minimization",
+      "Model Context Protocol (MCP)",
+    ],
     address: {
       "@type": "PostalAddress",
       addressLocality: "Stockholm",
@@ -259,7 +294,7 @@ export function organizationJsonLd(locale: Locale) {
         availableLanguage: ["sv", "en"],
       },
     ],
-    sameAs: SITE_SAME_AS,
+    sameAs: ORG_SAME_AS,
   } as const
 }
 
@@ -404,10 +439,37 @@ export function jsonLdFor(view: View, locale: Locale): { "@context": string; "@g
             "Local LLM proxy, MCP server, and guard hooks for AI agents (@maskera/mcp)",
             "Open-source MIT npm SDK (maskera, @maskera/core) and Swedish NER model",
           ]
+    const keywords =
+      locale === "sv"
+        ? "maskera personuppgifter, svensk PII, GDPR AI, personnummer, anonymisera text AI, Microsoft Copilot GDPR, ChatGPT GDPR, lokal MCP-server, svensk NER-modell"
+        : "Swedish PII redaction, GDPR AI privacy, on-device NER, personnummer masking, local MCP server, LLM proxy, Microsoft Presidio alternative Swedish"
+    const appRef = { "@id": `${SITE_ORIGIN}/#app` }
     return {
       "@context": "https://schema.org",
       "@graph": [
         ...baseGraph,
+        {
+          "@type": "WebPage",
+          "@id": `${url}#webpage`,
+          name: meta.title,
+          url,
+          description: meta.description,
+          inLanguage: locale,
+          dateModified,
+          isPartOf: websiteRef,
+          publisher: orgRef,
+          mainEntity: appRef,
+          primaryImageOfPage: {
+            "@type": "ImageObject",
+            url: meta.ogImage,
+            width: 1200,
+            height: 630,
+          },
+          speakable: {
+            "@type": "SpeakableSpecification",
+            cssSelector: ["h1", ".hero-lede"],
+          },
+        },
         {
           "@type": "WebApplication",
           "@id": `${SITE_ORIGIN}/#app`,
@@ -421,15 +483,34 @@ export function jsonLdFor(view: View, locale: Locale): { "@context": string; "@g
           softwareVersion: productContract.packages.maskera,
           isAccessibleForFree: true,
           license: MIT_LICENSE_URL,
+          codeRepository: REPO_URL,
+          releaseNotes: `${REPO_URL}/releases`,
+          softwareHelp: {
+            "@type": "CreativeWork",
+            url: viewUrl("docs", locale),
+          },
+          keywords,
           dateModified,
-          screenshot: meta.ogImage,
+          screenshot: {
+            "@type": "ImageObject",
+            url: meta.ogImage,
+            width: 1200,
+            height: 630,
+            caption: meta.ogImageAlt,
+          },
           featureList,
           inLanguage: locale,
           isPartOf: websiteRef,
-          offers: { "@type": "Offer", price: "0", priceCurrency: "SEK" },
+          offers: {
+            "@type": "Offer",
+            price: "0",
+            priceCurrency: "SEK",
+            availability: "https://schema.org/InStock",
+            url,
+          },
           author: personRef,
           publisher: orgRef,
-          sameAs: SITE_SAME_AS,
+          sameAs: APP_SAME_AS,
         },
       ],
     }
@@ -437,8 +518,16 @@ export function jsonLdFor(view: View, locale: Locale): { "@context": string; "@g
 
   const breadcrumb = breadcrumbJsonLd(view, locale)
   const breadcrumbRef = { "@id": breadcrumb["@id"] }
+  const pageId = `${url}#webpage`
+  const pageRef = { "@id": pageId }
+  const pageImage = {
+    "@type": "ImageObject",
+    url: meta.ogImage,
+    width: 1200,
+    height: 630,
+  }
   const pageShared = {
-    "@id": `${url}#webpage`,
+    "@id": pageId,
     name,
     url,
     description: meta.description,
@@ -447,11 +536,28 @@ export function jsonLdFor(view: View, locale: Locale): { "@context": string; "@g
     isPartOf: websiteRef,
     publisher: orgRef,
     breadcrumb: breadcrumbRef,
-    primaryImageOfPage: {
-      "@type": "ImageObject",
-      url: meta.ogImage,
-      width: 1200,
-      height: 630,
+    primaryImageOfPage: pageImage,
+  }
+  const articleId = `${url}#article`
+  const articleRef = { "@id": articleId }
+  const articleShared = {
+    "@type": "TechArticle",
+    "@id": articleId,
+    headline: name,
+    name,
+    url,
+    description: meta.description,
+    inLanguage: locale,
+    datePublished: INITIAL_PUBLICATION_DATE,
+    dateModified,
+    mainEntityOfPage: pageRef,
+    isPartOf: websiteRef,
+    author: personRef,
+    publisher: orgRef,
+    image: pageImage,
+    speakable: {
+      "@type": "SpeakableSpecification",
+      cssSelector: ["h1", ".prose-lede"],
     },
   }
 
@@ -478,6 +584,7 @@ export function jsonLdFor(view: View, locale: Locale): { "@context": string; "@g
 
   if (view === "services") {
     const [extensionTrack, agentsTrack, sdkTrack] = strings.services.tracks
+    const inStock = "https://schema.org/InStock"
     return {
       "@context": "https://schema.org",
       "@graph": [
@@ -510,17 +617,26 @@ export function jsonLdFor(view: View, locale: Locale): { "@context": string; "@g
                       name: strings.services.compare.freeTitle,
                       price: String(productContract.plans.free.priceSek),
                       priceCurrency: "SEK",
+                      availability: inStock,
+                      url: CHROME_STORE_URL ?? `${url}#tillagg`,
                     },
                     {
                       "@type": "Offer",
                       name: strings.services.compare.proTitle,
                       price: String(productContract.plans.pro.priceSekMonthly),
                       priceCurrency: "SEK",
+                      availability: inStock,
+                      url: `${url}#jamfor`,
                       priceSpecification: {
                         "@type": "UnitPriceSpecification",
                         price: String(productContract.plans.pro.priceSekMonthly),
                         priceCurrency: "SEK",
                         unitText: "MONTH",
+                        referenceQuantity: {
+                          "@type": "QuantitativeValue",
+                          value: 1,
+                          unitCode: "MON",
+                        },
                         valueAddedTaxIncluded: productContract.plans.pro.vatIncluded,
                       },
                     },
@@ -529,6 +645,8 @@ export function jsonLdFor(view: View, locale: Locale): { "@context": string; "@g
                       name: strings.services.compare.teamTitle,
                       price: String(productContract.plans.team.priceSekMonthly),
                       priceCurrency: "SEK",
+                      availability: inStock,
+                      url: `${url}#jamfor`,
                       eligibleQuantity: {
                         "@type": "QuantitativeValue",
                         minValue: productContract.plans.team.minSeats,
@@ -538,6 +656,11 @@ export function jsonLdFor(view: View, locale: Locale): { "@context": string; "@g
                         price: String(productContract.plans.team.priceSekMonthly),
                         priceCurrency: "SEK",
                         unitText: "MONTH",
+                        referenceQuantity: {
+                          "@type": "QuantitativeValue",
+                          value: 1,
+                          unitCode: "MON",
+                        },
                         valueAddedTaxIncluded: productContract.plans.team.vatIncluded,
                       },
                     },
@@ -560,7 +683,13 @@ export function jsonLdFor(view: View, locale: Locale): { "@context": string; "@g
                   url: `${url}#agenter`,
                   sameAs: "https://www.npmjs.com/package/@maskera/mcp",
                   provider: orgRef,
-                  offers: { "@type": "Offer", price: "0", priceCurrency: "SEK" },
+                  offers: {
+                    "@type": "Offer",
+                    price: "0",
+                    priceCurrency: "SEK",
+                    availability: inStock,
+                    url: viewUrl("docsMcp", locale),
+                  },
                 },
               },
               {
@@ -579,7 +708,13 @@ export function jsonLdFor(view: View, locale: Locale): { "@context": string; "@g
                   url: `${url}#kod`,
                   sameAs: "https://www.npmjs.com/package/maskera",
                   provider: orgRef,
-                  offers: { "@type": "Offer", price: "0", priceCurrency: "SEK" },
+                  offers: {
+                    "@type": "Offer",
+                    price: "0",
+                    priceCurrency: "SEK",
+                    availability: inStock,
+                    url: viewUrl("docsSdk", locale),
+                  },
                 },
               },
             ],
@@ -591,6 +726,66 @@ export function jsonLdFor(view: View, locale: Locale): { "@context": string; "@g
 
   if (view === "accuracy") {
     const datasetId = `${url}#benchmark-dataset`
+    const modelId = `${SITE_ORIGIN}/#model`
+    const maskeraBench = independentSummary.maskera
+    const modelSizeMb = Math.round(sizeMb("maskera"))
+    const variableMeasured = [
+      ...(maskeraBench.names
+        ? [
+            {
+              "@type": "PropertyValue",
+              name: "Swedish names hidden (zero-overlap independent corpora)",
+              value: `${maskeraBench.names.maskedPct.toFixed(1)}%`,
+              description: `${maskeraBench.names.masked} of ${maskeraBench.names.total} names hidden`,
+            },
+          ]
+        : []),
+      ...(maskeraBench.namesLowercase
+        ? [
+            {
+              "@type": "PropertyValue",
+              name: "Lowercase Swedish names hidden",
+              value: `${maskeraBench.namesLowercase.maskedPct.toFixed(1)}%`,
+              description: `${maskeraBench.namesLowercase.masked} of ${maskeraBench.namesLowercase.total} lowercase names hidden`,
+            },
+          ]
+        : []),
+      ...(maskeraBench.places
+        ? [
+            {
+              "@type": "PropertyValue",
+              name: "Swedish places hidden",
+              value: `${maskeraBench.places.maskedPct.toFixed(1)}%`,
+              description: `${maskeraBench.places.masked} of ${maskeraBench.places.total} places hidden`,
+            },
+          ]
+        : []),
+      ...(maskeraBench.addresses
+        ? [
+            {
+              "@type": "PropertyValue",
+              name: "Swedish street addresses and postcodes hidden",
+              value: `${maskeraBench.addresses.maskedPct.toFixed(1)}%`,
+              description: `${maskeraBench.addresses.masked} of ${maskeraBench.addresses.total} addresses and postcodes hidden`,
+            },
+          ]
+        : []),
+      ...(maskeraBench.overMasking
+        ? [
+            {
+              "@type": "PropertyValue",
+              name: "Detection rate on entity-free Swedish sentences (lower is better)",
+              value: `${maskeraBench.overMasking.pct.toFixed(1)}%`,
+              description: `${maskeraBench.overMasking.withDetection} of ${maskeraBench.overMasking.sentences} entity-free sentences`,
+            },
+          ]
+        : []),
+      {
+        "@type": "PropertyValue",
+        name: "On-device ONNX model download size (q4)",
+        value: `${modelSizeMb} MB`,
+      },
+    ]
     return {
       "@context": "https://schema.org",
       "@graph": [
@@ -598,11 +793,30 @@ export function jsonLdFor(view: View, locale: Locale): { "@context": string; "@g
         breadcrumb,
         {
           ...pageShared,
-          "@type": "TechArticle",
-          headline: name,
-          author: personRef,
+          "@type": "WebPage",
+          mainEntity: articleRef,
+        },
+        {
+          ...articleShared,
+          about: { "@id": modelId },
           mainEntity: { "@id": datasetId },
           citation: `${SITE_ORIGIN}/whitepaper.pdf`,
+        },
+        {
+          "@type": "SoftwareSourceCode",
+          "@id": modelId,
+          name: "maskera-sv-ner",
+          description:
+            locale === "sv"
+              ? `Öppen svensk NER-modell (${modelSizeMb} MB q4 ONNX, MIT) som maskerar namn, platser, organisationer och gatuadresser lokalt.`
+              : `Open-source Swedish NER model (${modelSizeMb} MB q4 ONNX, MIT) that masks names, places, organisations and street addresses on-device.`,
+          version: benchmarkRelease.release,
+          codeRepository: HF_MODEL_URL,
+          sameAs: HF_MODEL_URL,
+          runtimePlatform: "ONNX Runtime (WebGPU, WASM, CPU)",
+          license: MIT_LICENSE_URL,
+          author: personRef,
+          creator: orgRef,
         },
         {
           "@type": "Dataset",
@@ -618,6 +832,8 @@ export function jsonLdFor(view: View, locale: Locale): { "@context": string; "@g
           inLanguage: locale,
           license: MIT_LICENSE_URL,
           creator: orgRef,
+          about: { "@id": modelId },
+          variableMeasured,
           measurementTechnique:
             "Zero-overlap CPU evaluation across SUC 3.0 test, SIC2 Swedish blogs, MultiCoNER v2 Swedish persons, and ai4privacy openpii Swedish rows (23,980 texts).",
           distribution: [
@@ -629,7 +845,12 @@ export function jsonLdFor(view: View, locale: Locale): { "@context": string; "@g
             {
               "@type": "DataDownload",
               encodingFormat: "application/json",
-              contentUrl: `${REPO_URL}/blob/main/docs/benchmark-independent-${benchmarkRelease.release}.json`,
+              contentUrl: `https://raw.githubusercontent.com/joelhagvall/maskera/main/docs/benchmark-independent-${benchmarkRelease.release}.json`,
+            },
+            {
+              "@type": "DataDownload",
+              encodingFormat: "application/pdf",
+              contentUrl: `${SITE_ORIGIN}/whitepaper.pdf`,
             },
           ],
         },
@@ -649,6 +870,7 @@ export function jsonLdFor(view: View, locale: Locale): { "@context": string; "@g
           hasPart: (["docsMcp", "docsClients", "docsSdk", "docsTroubleshooting"] as const).map(
             (sub) => ({
               "@type": "TechArticle",
+              headline: schemaNameFor(sub, locale),
               name: schemaNameFor(sub, locale),
               url: viewUrl(sub, locale),
               description: getViewMeta(locale)[sub].description,
@@ -668,9 +890,11 @@ export function jsonLdFor(view: View, locale: Locale): { "@context": string; "@g
         breadcrumb,
         {
           ...pageShared,
-          "@type": "TechArticle",
-          headline: name,
-          author: personRef,
+          "@type": "WebPage",
+          mainEntity: articleRef,
+        },
+        {
+          ...articleShared,
           about: { "@id": appId },
         },
         {
@@ -688,7 +912,13 @@ export function jsonLdFor(view: View, locale: Locale): { "@context": string; "@g
           sameAs: "https://www.npmjs.com/package/@maskera/mcp",
           author: personRef,
           publisher: orgRef,
-          offers: { "@type": "Offer", price: "0", priceCurrency: "SEK" },
+          offers: {
+            "@type": "Offer",
+            price: "0",
+            priceCurrency: "SEK",
+            availability: "https://schema.org/InStock",
+            url,
+          },
         },
       ],
     }
@@ -703,9 +933,11 @@ export function jsonLdFor(view: View, locale: Locale): { "@context": string; "@g
         breadcrumb,
         {
           ...pageShared,
-          "@type": "TechArticle",
-          headline: name,
-          author: personRef,
+          "@type": "WebPage",
+          mainEntity: articleRef,
+        },
+        {
+          ...articleShared,
           about: { "@id": codeId },
         },
         {
@@ -771,6 +1003,7 @@ export function jsonLdFor(view: View, locale: Locale): { "@context": string; "@g
               text: "Use maskera_read_file and maskera_write_file so raw text stays local and restores on disk.",
             },
           ]
+    const howToId = `${url}#howto`
     return {
       "@context": "https://schema.org",
       "@graph": [
@@ -778,7 +1011,16 @@ export function jsonLdFor(view: View, locale: Locale): { "@context": string; "@g
         breadcrumb,
         {
           ...pageShared,
+          "@type": "WebPage",
+          mainEntity: { "@id": howToId },
+        },
+        {
           "@type": "HowTo",
+          "@id": howToId,
+          name,
+          description: meta.description,
+          inLanguage: locale,
+          image: pageImage,
           step: steps,
         },
       ],
@@ -793,9 +1035,11 @@ export function jsonLdFor(view: View, locale: Locale): { "@context": string; "@g
         breadcrumb,
         {
           ...pageShared,
-          "@type": "TechArticle",
-          headline: name,
-          author: personRef,
+          "@type": "WebPage",
+          mainEntity: articleRef,
+        },
+        {
+          ...articleShared,
           ...(view === "security" || view === "transparency"
             ? { citation: `${SITE_ORIGIN}/whitepaper.pdf` }
             : {}),
@@ -890,6 +1134,19 @@ export function renderRouteHtml(view: View, locale: Locale = activeLocale): stri
     <link rel="preload" href="/fonts/geist-mono-latin.woff2" as="font" type="font/woff2" crossorigin />`
     : ""
 
+  const isArticleView = ARTICLE_VIEWS.has(view)
+  const ogType = isArticleView ? "article" : "website"
+  const articleMeta = isArticleView
+    ? `
+    <meta property="article:modified_time" content="${benchmarkRelease.publishedAt}" />
+    <meta property="article:author" content="https://joelhagvall.com" />`
+    : ""
+  const llmsFullPath = locale === "sv" ? "/llms-full-sv.txt" : "/llms-full.txt"
+  const llmsFullTitle =
+    locale === "sv"
+      ? "Maskera komplett svensk dokumentation (LLMs)"
+      : "Maskera full English documentation (LLMs)"
+
   return `<!doctype html>
 <html lang="${locale}">
   <head>
@@ -907,10 +1164,12 @@ export function renderRouteHtml(view: View, locale: Locale = activeLocale): stri
     <link rel="alternate" hreflang="en" href="${alternateEn}" />
     <link rel="alternate" hreflang="x-default" href="${alternateSv}" />
     <link rel="alternate" type="text/markdown" href="${markdownPathFor(viewPath(view, locale))}" />
+    <link rel="describedby" type="text/plain" href="/llms.txt" />
+    <link rel="alternate" type="text/plain" href="${llmsFullPath}" title="${llmsFullTitle}" />
     <meta name="theme-color" content="#ffffff" />
     <script src="/theme-init.js"></script>
 
-    <meta property="og:type" content="website" />
+    <meta property="og:type" content="${ogType}" />${articleMeta}
     <meta property="og:site_name" content="maskera" />
     <meta property="og:locale" content="${locale === "sv" ? "sv_SE" : "en_GB"}" />
     <meta property="og:locale:alternate" content="${locale === "sv" ? "en_GB" : "sv_SE"}" />

@@ -230,7 +230,7 @@ describe("renderRouteHtml", () => {
     const meta = getViewMeta("en").docsSdk
 
     expect(html).toContain('<html lang="en">')
-    expect(html).toContain(`<title>${meta.title}</title>`)
+    expect(html).toContain(`<title>${meta.title.replace(/&/g, "&amp;")}</title>`)
     expect(html).toContain('<link rel="canonical" href="https://maskera.dev/en/docs/sdk" />')
     expect(html).toContain(
       '<link rel="alternate" hreflang="sv" href="https://maskera.dev/docs/sdk" />',

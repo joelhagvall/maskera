@@ -84,6 +84,9 @@ export function applyViewMeta(view: View, locale = activeLocale) {
   document
     .querySelector<HTMLLinkElement>('link[rel="alternate"][type="text/markdown"]')
     ?.setAttribute("href", markdownPathFor(getViewPaths(locale)[view]))
+  document
+    .querySelector<HTMLLinkElement>('link[rel="alternate"][type="text/plain"]')
+    ?.setAttribute("href", locale === "sv" ? "/llms-full-sv.txt" : "/llms-full.txt")
 }
 
 export function viewFromPath(pathname: string): View {

@@ -24,7 +24,25 @@ export const SECURITY_HEADERS: Readonly<Record<string, string>> = {
 export const IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable"
 export const ORT_CACHE_CONTROL = "public, max-age=86400"
 export const PAGE_CACHE_CONTROL = "public, max-age=0, must-revalidate"
+export const CONTENT_SIGNAL_VALUE = "search=yes, ai-input=yes, ai-train=yes"
 export const MODEL_PATH_PREFIX = `/models/${modelMeta.directory}/`
+
+const CONTENT_SIGNAL_EXACT_PATHS: ReadonlySet<string> = new Set([
+  "/llms.txt",
+  "/llms-full.txt",
+  "/llms-full-sv.txt",
+  "/whitepaper.pdf",
+  "/benchmark-release.json",
+  "/benchmark-release.schema.json",
+])
+
+export function isContentSignalPath(pathname: string): boolean {
+  return (
+    pathname.endsWith(".md") ||
+    pathname.startsWith("/.well-known/") ||
+    CONTENT_SIGNAL_EXACT_PATHS.has(pathname)
+  )
+}
 
 const IMMUTABLE_PREFIXES: readonly string[] = ["/assets/", "/fonts/", "/hero/", MODEL_PATH_PREFIX]
 
@@ -100,6 +118,9 @@ export function applySecurityHeaders(headers: Headers): void {
 export function applyStaticHeaders(pathname: string, headers: Headers): void {
   applySecurityHeaders(headers)
   headers.set("Cross-Origin-Resource-Policy", resourcePolicyForPath(pathname))
+  if (isContentSignalPath(pathname)) {
+    headers.set("Content-Signal", CONTENT_SIGNAL_VALUE)
+  }
   const cacheControl = cacheControlForPath(pathname)
   if (cacheControl) headers.set("Cache-Control", cacheControl)
   if (

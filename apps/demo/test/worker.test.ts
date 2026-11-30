@@ -116,9 +116,23 @@ describe("Cloudflare Worker routing", () => {
       expect(htmlRes.status, page).toBe(200)
       expect(htmlRes.headers.get("content-type")).toBe("text/html; charset=utf-8")
       expect(htmlRes.headers.get("vary")).toBe("Accept")
-      expect(htmlRes.headers.get("link")).toBe(
-        `<${markdownPathFor(page)}>; rel="alternate"; type="text/markdown", </llms.txt>; rel="describedby"; type="text/plain"`,
+      expect(htmlRes.headers.get("content-signal")).toBe("search=yes, ai-input=yes, ai-train=yes")
+      const htmlLink = htmlRes.headers.get("link") ?? ""
+      expect(htmlLink).toContain(`<${ORIGIN}${page}>; rel="canonical"`)
+      expect(htmlLink).toContain(
+        `<${markdownPathFor(page)}>; rel="alternate"; type="text/markdown"`,
       )
+      expect(htmlLink).toContain('</llms.txt>; rel="describedby"; type="text/plain"')
+      expect(htmlLink).toContain('</sitemap.xml>; rel="sitemap"; type="application/xml"')
+      expect(htmlLink).toContain('rel="alternate"; hreflang=')
+      if (page === "/" || page === "/en") {
+        expect(htmlLink).toContain(
+          '</.well-known/agent-skills/index.json>; rel="https://agentskills.io/rel/index"; type="application/json"',
+        )
+        expect(htmlLink).toContain(
+          '</.well-known/mcp/server-card.json>; rel="describedby"; type="application/json"; title="MCP Server Card"',
+        )
+      }
       assertSecurityHeaders(htmlRes)
       expect(await htmlRes.text()).toBe(`<html>${page}</html>`)
 
@@ -129,9 +143,11 @@ describe("Cloudflare Worker routing", () => {
       expect(mdRes.status, page).toBe(200)
       expect(mdRes.headers.get("content-type")).toBe("text/markdown; charset=utf-8")
       expect(mdRes.headers.get("vary")).toBe("Accept")
+      expect(mdRes.headers.get("content-signal")).toBe("search=yes, ai-input=yes, ai-train=yes")
       expect(mdRes.headers.get("content-location")).toBe(markdownPathFor(page))
+      expect(Number(mdRes.headers.get("x-markdown-tokens"))).toBeGreaterThan(0)
       expect(mdRes.headers.get("link")).toBe(
-        `<${page}>; rel="canonical"; type="text/html", </llms.txt>; rel="describedby"; type="text/plain"`,
+        `<${ORIGIN}${page}>; rel="canonical"; type="text/html", </llms.txt>; rel="describedby"; type="text/plain"`,
       )
       assertSecurityHeaders(mdRes)
       expect(await mdRes.text()).toBe(`# ${page}\n`)
@@ -167,6 +183,8 @@ describe("Cloudflare Worker routing", () => {
         "/.well-known/security.txt": { body: "Contact: mailto:hej@maskera.dev\n" },
         "/.well-known/agent-skills/index.json": { body: '{"skills":[]}\n' },
         "/.well-known/agent-skills/maskera/SKILL.md": { body: "# Maskera\n" },
+        "/.well-known/mcp/server-card.json": { body: '{"serverInfo":{"name":"maskera-mcp"}}\n' },
+        "/whitepaper.pdf": { body: "%PDF-1.7\n", contentType: "application/pdf" },
         "/sitemap.xml": { body: "<urlset/>", contentType: "application/xml" },
       },
     })
@@ -174,15 +192,34 @@ describe("Cloudflare Worker routing", () => {
     const mdRes = await handleRequest(new Request(`${ORIGIN}/tjanster.md`), env)
     expect(mdRes.status).toBe(200)
     expect(mdRes.headers.get("content-type")).toBe("text/markdown; charset=utf-8")
+    expect(mdRes.headers.get("content-signal")).toBe("search=yes, ai-input=yes, ai-train=yes")
+    expect(Number(mdRes.headers.get("x-markdown-tokens"))).toBeGreaterThan(0)
     expect(mdRes.headers.get("link")).toBe(
-      `<${ORIGIN}/tjanster>; rel="canonical"; type="text/html"`,
+      `<${ORIGIN}/tjanster>; rel="canonical"; type="text/html", </llms.txt>; rel="describedby"; type="text/plain"`,
     )
 
     for (const path of ["/llms.txt", "/llms-full.txt", "/.well-known/security.txt"]) {
       const res = await handleRequest(new Request(`${ORIGIN}${path}`), env)
       expect(res.status, path).toBe(200)
       expect(res.headers.get("content-type"), path).toBe("text/plain; charset=utf-8")
+      expect(res.headers.get("content-signal"), path).toBe("search=yes, ai-input=yes, ai-train=yes")
+      if (path.startsWith("/llms")) {
+        expect(Number(res.headers.get("x-markdown-tokens")), path).toBeGreaterThan(0)
+      }
     }
+
+    const mcpCard = await handleRequest(
+      new Request(`${ORIGIN}/.well-known/mcp/server-card.json`),
+      env,
+    )
+    expect(mcpCard.status).toBe(200)
+    expect(mcpCard.headers.get("content-type")).toBe("application/json; charset=utf-8")
+    expect(mcpCard.headers.get("content-signal")).toBe("search=yes, ai-input=yes, ai-train=yes")
+
+    const pdfRes = await handleRequest(new Request(`${ORIGIN}/whitepaper.pdf`), env)
+    expect(pdfRes.status).toBe(200)
+    expect(pdfRes.headers.get("link")).toBe(`<${ORIGIN}/whitepaper.pdf>; rel="canonical"`)
+    expect(pdfRes.headers.get("content-signal")).toBe("search=yes, ai-input=yes, ai-train=yes")
 
     const skillsIdx = await handleRequest(
       new Request(`${ORIGIN}/.well-known/agent-skills/index.json`),

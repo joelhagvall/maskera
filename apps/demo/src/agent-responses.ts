@@ -10,6 +10,8 @@ const LINKS = {
   llmsFull: `${SITE_ORIGIN}/llms-full.txt`,
   llmsFullSv: `${SITE_ORIGIN}/llms-full-sv.txt`,
   setupPrompt: `${SITE_ORIGIN}/setup-prompt.md`,
+  agentSkills: `${SITE_ORIGIN}/.well-known/agent-skills/index.json`,
+  mcpServerCard: `${SITE_ORIGIN}/.well-known/mcp/server-card.json`,
   sitemap: `${SITE_ORIGIN}/sitemap.xml`,
   docs: `${SITE_ORIGIN}/en/docs`,
   docsMarkdown: `${SITE_ORIGIN}/en/docs.md`,
@@ -54,6 +56,8 @@ Where to look next:
 - Start here: ${LINKS.llms} (what Maskera is, when to use it, how to call it)
 - Full single-file corpus for LLMs: ${LINKS.llmsFull} (Swedish: ${LINKS.llmsFullSv})
 - Agent setup prompt: ${LINKS.setupPrompt}
+- Agent skills discovery index: ${LINKS.agentSkills}
+- MCP server discovery card: ${LINKS.mcpServerCard}
 - Sitemap: ${LINKS.sitemap}
 - Browser extension: ${LINKS.extension}
 - Documentation: ${LINKS.docs} (Swedish: ${SITE_ORIGIN}/docs), Markdown: ${LINKS.docsMarkdown}

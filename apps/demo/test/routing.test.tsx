@@ -95,13 +95,13 @@ describe("useRoute: document.title", () => {
 
   it("fresh landing on a sub-page sets its title immediately", () => {
     const { unmount } = mountAt("/docs/sdk")
-    expect(document.title).toBe("SDK och drift · Maskera")
+    expect(document.title).toBe(viewMeta.docsSdk.title)
     unmount()
   })
 
   it("sets the public-documentation titles on direct landings", () => {
     const accuracy = mountAt("/traffsakerhet")
-    expect(document.title).toBe("Träffsäkerhet på svensk text · Maskera")
+    expect(document.title).toBe(viewMeta.accuracy.title)
     accuracy.unmount()
 
     const security = mountAt("/sakerhet")
@@ -112,7 +112,7 @@ describe("useRoute: document.title", () => {
   it("navigating away from home sets the sub-page title", () => {
     const { result, unmount } = mountAt("/")
     act(() => result.current.navigate("docsSdk"))
-    expect(document.title).toBe("SDK och drift · Maskera")
+    expect(document.title).toBe(viewMeta.docsSdk.title)
     expect(window.location.pathname).toBe("/docs/sdk")
     unmount()
   })
@@ -163,7 +163,7 @@ describe("useRoute: route metadata", () => {
       "https://maskera.dev/docs/sdk",
     )
     expect(document.querySelector<HTMLMetaElement>('meta[name="twitter:title"]')?.content).toBe(
-      "SDK och drift · Maskera",
+      viewMeta.docsSdk.title,
     )
     unmount()
   })

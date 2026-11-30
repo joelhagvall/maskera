@@ -159,6 +159,11 @@
             "id": "lagras",
             "q": "Does Maskera store anything about me?",
             "a": "maskera.dev counts page views anonymously without cookies. The customer portal stores account and payment details for people who buy Pro or Team. The text you mask is never stored by us."
+          },
+          {
+            "id": "gdpr-chatgpt",
+            "q": "Does Maskera help with GDPR when using Copilot or ChatGPT?",
+            "a": "Maskera supports data minimisation (GDPR Art. 5(1)(c)) and data protection by design (Art. 25): Swedish names, personal identity numbers, addresses and other identifiers are masked locally before text reaches Copilot, ChatGPT, Claude or an AI agent. It reduces exposure rather than replacing your agreement or risk assessment with the AI provider."
           }
         ]
       },
@@ -199,7 +204,12 @@
           {
             "id": "agenter",
             "q": "Can AI agents use Maskera?",
-            "a": "Yes. The local proxy masks what you type in the chat, the MCP server masks files the agent reads, and guard stops prompts with personal data. See the guides for Claude, Codex and Cursor."
+            "a": "Yes. The local proxy masks what you type in the chat, the MCP server masks files the agent reads, and guard stops prompts with personal data. See the guides at /en/docs/clients for Claude, Codex and Cursor."
+          },
+          {
+            "id": "jamforelse",
+            "q": "How does Maskera compare to Microsoft Presidio on Swedish?",
+            "a": "On independent Swedish text held out from training, Maskera hides significantly more Swedish names, lowercase names and street addresses than Microsoft Presidio, swedish-pii and OpenAI Privacy Filter, using a smaller on-device model that runs in the browser, extension, @maskera/mcp or Node.js. See full numbers and methodology at /en/accuracy."
           }
         ]
       },
@@ -615,7 +625,7 @@
     }
   },
   "accuracy": {
-    "metaTitle": "Accuracy on Swedish text",
+    "metaTitle": "Swedish PII benchmark vs Presidio",
     "metaDescription": "How much of the names, places and addresses Maskera hides in Swedish text we did not write, compared with Presidio, swedish-pii and OpenAI Privacy Filter.",
     "title": "How well does Maskera find personal data?",
     "lede": "Measured on Swedish text we did not write and the model never trained on: SUC 3.0 from the National Library of Sweden, SIC2 from Språkbanken Text, MultiCoNER v2 and ai4privacy.",
@@ -1616,7 +1626,7 @@
       ]
     },
     "sdk": {
-      "metaTitle": "SDK and operations",
+      "metaTitle": "TypeScript & Node.js Swedish PII SDK",
       "metaDescription": "Mask Swedish personal data in browsers and Node.js with maskera and @maskera/core: clinical profile, custom rules, ONNX self-hosting, and production checklist.",
       "title": "SDK and operations",
       "lede": "Use maskera (rules + 68 MB Swedish AI model) or @maskera/core (rules only, zero dependencies) directly in your own TypeScript or JavaScript code.",
