@@ -5,6 +5,7 @@ import { ogImagePath } from "../src/meta"
 import modelMeta from "../src/model-meta.json"
 import {
   ALIAS_REDIRECTS,
+  EXTERNAL_REDIRECTS,
   markdownPathFor,
   PAGE_PATHS,
   pathsByLocale,
@@ -146,13 +147,26 @@ describe("Cloudflare Worker routing", () => {
     expect(assetCalls).toEqual([])
   })
 
-  it("emits canonical Link headers on direct .md requests and UTF-8 content types on .txt/.xml", async () => {
+  it("redirects portal login paths on maskera.dev with 308 and preserves query strings", async () => {
+    const { env, assetCalls } = makeEnv()
+    for (const [source, destination] of Object.entries(EXTERNAL_REDIRECTS)) {
+      const res = await handleRequest(new Request(`${ORIGIN}${source}?buy=extension-pro`), env)
+      expect(res.status, source).toBe(308)
+      expect(res.headers.get("location")).toBe(`${destination}?buy=extension-pro`)
+      assertSecurityHeaders(res)
+    }
+    expect(assetCalls).toEqual([])
+  })
+
+  it("emits canonical Link headers on direct .md requests and UTF-8 content types on .txt/.xml/.json", async () => {
     const { env } = makeEnv({
       assets: {
         "/tjanster.md": { body: "# Produkter\n", contentType: "text/markdown" },
         "/llms.txt": { body: "# Maskera\n", contentType: "text/plain" },
         "/llms-full.txt": { body: "# Maskera\n", contentType: "text/plain" },
         "/.well-known/security.txt": { body: "Contact: mailto:hej@maskera.dev\n" },
+        "/.well-known/agent-skills/index.json": { body: '{"skills":[]}\n' },
+        "/.well-known/agent-skills/maskera/SKILL.md": { body: "# Maskera\n" },
         "/sitemap.xml": { body: "<urlset/>", contentType: "application/xml" },
       },
     })
@@ -169,6 +183,20 @@ describe("Cloudflare Worker routing", () => {
       expect(res.status, path).toBe(200)
       expect(res.headers.get("content-type"), path).toBe("text/plain; charset=utf-8")
     }
+
+    const skillsIdx = await handleRequest(
+      new Request(`${ORIGIN}/.well-known/agent-skills/index.json`),
+      env,
+    )
+    expect(skillsIdx.status).toBe(200)
+    expect(skillsIdx.headers.get("content-type")).toBe("application/json; charset=utf-8")
+
+    const skillMd = await handleRequest(
+      new Request(`${ORIGIN}/.well-known/agent-skills/maskera/SKILL.md`),
+      env,
+    )
+    expect(skillMd.status).toBe(200)
+    expect(skillMd.headers.get("content-type")).toBe("text/markdown; charset=utf-8")
 
     const sitemapRes = await handleRequest(new Request(`${ORIGIN}/sitemap.xml`), env)
     expect(sitemapRes.status).toBe(200)

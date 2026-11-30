@@ -107,7 +107,8 @@ export function applyStaticHeaders(pathname: string, headers: Headers): void {
     pathname.endsWith(".md") ||
     pathname.endsWith(".mjs") ||
     pathname.endsWith(".txt") ||
-    pathname.endsWith(".xml")
+    pathname.endsWith(".xml") ||
+    pathname.endsWith(".json")
   ) {
     const contentType = contentTypeForPath(pathname)
     if (contentType) headers.set("Content-Type", contentType)

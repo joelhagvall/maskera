@@ -1,8 +1,10 @@
+import { createHash } from "node:crypto"
 import { existsSync, readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { describe, expect, it } from "vitest"
 import benchmarkRelease from "../../../docs/benchmark-release.json"
 import productContract from "../../../docs/product-contract.json"
+import { buildAgentSkillsIndex } from "../scripts/html-to-markdown.mjs"
 import { renderRoute } from "../src/entry-server"
 import {
   getViewMeta,
@@ -201,6 +203,22 @@ describe("SEO & AI SEO invariants", () => {
     expect(llms).toContain("https://maskera.dev/llms-full.txt")
     expect(llms).toContain("https://maskera.dev/llms-full-sv.txt")
     expect(llms).toContain("https://maskera.dev/.well-known/security.txt")
+    expect(llms).toContain("https://maskera.dev/.well-known/agent-skills/index.json")
+  })
+
+  it("builds a valid Agent Skills Discovery v0.2.0 index matching skills/maskera/SKILL.md", () => {
+    const skillPath = resolve(DEMO_ROOT, "../../skills/maskera/SKILL.md")
+    const source = readFileSync(skillPath, "utf8")
+    const index = buildAgentSkillsIndex(source)
+    expect(index.$schema).toBe("https://schemas.agentskills.io/discovery/0.2.0/schema.json")
+    expect(index.skills).toHaveLength(1)
+    expect(index.skills[0]).toMatchObject({
+      name: "maskera",
+      type: "skill-md",
+      url: "https://maskera.dev/.well-known/agent-skills/maskera/SKILL.md",
+      digest: `sha256:${createHash("sha256").update(source, "utf8").digest("hex")}`,
+    })
+    expect(index.skills[0].description.length).toBeGreaterThan(40)
   })
 
   it("ships a valid RFC 9116 /.well-known/security.txt and fresh sitemap.xml lastmod dates", () => {

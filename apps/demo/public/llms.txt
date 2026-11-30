@@ -129,6 +129,7 @@ Choose **proxy** for text typed straight into chat and tool results (in clients 
 - [Markdown renderings](https://maskera.dev/index.md): `.md` sibling of every page (`Accept: text/markdown`)
 - [Sitemap](https://maskera.dev/sitemap.xml): all pages in Swedish and English with reciprocal hreflang
 - [Security disclosure (security.txt)](https://maskera.dev/.well-known/security.txt): RFC 9116 vulnerability disclosure contacts and policy
+- [Agent skills discovery index](https://maskera.dev/.well-known/agent-skills/index.json): RFC v0.2.0 discovery index with SHA-256 digest for `SKILL.md`
 - [Benchmark contract](https://maskera.dev/benchmark-release.json): release measurements ([schema](https://maskera.dev/benchmark-release.schema.json))
 - [Whitepaper (PDF)](https://maskera.dev/whitepaper.pdf): architecture, privacy model, and measurements
 - [Security and MCP audit](https://maskera.dev/en/security): security posture, disclosure, and `@maskera/mcp` audit (Swedish: https://maskera.dev/sakerhet)

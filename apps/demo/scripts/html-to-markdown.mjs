@@ -6,6 +6,7 @@
 // lists, links, code blocks and tables survive and copy stays identical to
 // the HTML page because it IS the HTML page.
 
+import { createHash } from "node:crypto"
 import { JSDOM } from "jsdom"
 import TurndownService from "turndown"
 import { gfm } from "turndown-plugin-gfm"
@@ -238,4 +239,33 @@ export function htmlToMarkdown(html, info, options = {}) {
 export function buildLlmsFullDocument(intro, pages) {
   const sections = pages.map((page) => `---\n\n${page.markdown.trim()}`)
   return `${intro.trim()}\n\n${sections.join("\n\n")}\n`
+}
+
+/**
+ * Builds the Agent Skills Discovery RFC v0.2.0 index from skills/maskera/SKILL.md
+ * with an exact SHA-256 digest so the published index cannot drift from the skill.
+ *
+ * @param {string} skillSource
+ * @param {string} origin
+ */
+export function buildAgentSkillsIndex(skillSource, origin = "https://maskera.dev") {
+  const frontmatter = skillSource.match(/^---\r?\n([\s\S]*?)\r?\n---/)?.[1] ?? ""
+  const name = frontmatter.match(/^name:\s*(.+)$/m)?.[1]?.trim()
+  const description = frontmatter.match(/^description:\s*(.+)$/m)?.[1]?.trim()
+  if (!name || !description) {
+    throw new Error("skills/maskera/SKILL.md is missing frontmatter name or description")
+  }
+  const digest = createHash("sha256").update(skillSource, "utf8").digest("hex")
+  return {
+    $schema: "https://schemas.agentskills.io/discovery/0.2.0/schema.json",
+    skills: [
+      {
+        name,
+        type: "skill-md",
+        description,
+        url: `${origin}/.well-known/agent-skills/${name}/SKILL.md`,
+        digest: `sha256:${digest}`,
+      },
+    ],
+  }
 }

@@ -25,6 +25,7 @@ import { selectMediaType } from "../src/negotiate"
 import ortIntegrity from "../src/ort-integrity.json"
 import {
   ALIAS_REDIRECTS,
+  EXTERNAL_REDIRECTS,
   MARKDOWN_TO_PAGE,
   markdownPathFor,
   PAGE_PATHS,
@@ -310,6 +311,17 @@ export async function handleRequest(
   if (aliasTarget) {
     const headers = new Headers({
       Location: aliasTarget,
+      "Cache-Control": "public, max-age=3600",
+    })
+    applySecurityHeaders(headers)
+    return new Response(null, { status: 308, headers })
+  }
+
+  // Portal redirects for login URLs typed on the apex domain (permanent 308).
+  const externalTarget = EXTERNAL_REDIRECTS[pathname]
+  if (externalTarget) {
+    const headers = new Headers({
+      Location: `${externalTarget}${url.search}`,
       "Cache-Control": "public, max-age=3600",
     })
     applySecurityHeaders(headers)

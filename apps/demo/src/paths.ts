@@ -108,6 +108,12 @@ export const ALIAS_REDIRECTS: Readonly<Record<string, string>> = {
   "/sdk": "/en/docs/sdk",
 }
 
+/** External redirects (308) for portal paths visitors type on the apex domain. */
+export const EXTERNAL_REDIRECTS: Readonly<Record<string, string>> = {
+  "/login": "https://app.maskera.dev/login",
+  "/en/login": "https://app.maskera.dev/en/login",
+}
+
 /** Machine-readable files served from the site root (public/ or build output). */
 export const WELL_KNOWN_FILES: readonly string[] = [
   "/llms.txt",
@@ -117,6 +123,8 @@ export const WELL_KNOWN_FILES: readonly string[] = [
   "/sitemap.xml",
   "/robots.txt",
   "/.well-known/security.txt",
+  "/.well-known/agent-skills/index.json",
+  "/.well-known/agent-skills/maskera/SKILL.md",
   "/benchmark-release.json",
   "/benchmark-release.schema.json",
   "/whitepaper.pdf",

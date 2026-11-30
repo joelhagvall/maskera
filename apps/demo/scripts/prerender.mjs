@@ -7,10 +7,14 @@
 //   vite build && vite build --ssr src/entry-server.tsx --outDir dist-ssr
 //   node scripts/prerender.mjs
 
-import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
+import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import { dirname, join, relative } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
-import { buildLlmsFullDocument, htmlToMarkdown } from "./html-to-markdown.mjs"
+import {
+  buildAgentSkillsIndex,
+  buildLlmsFullDocument,
+  htmlToMarkdown,
+} from "./html-to-markdown.mjs"
 
 const root = fileURLToPath(new URL("..", import.meta.url))
 const dist = join(root, "dist")
@@ -146,6 +150,17 @@ const llmsFullSv = buildLlmsFullDocument(llmsFullSvHeader, svPages)
 writeFileSync(join(dist, "llms-full.txt"), llmsFullEn)
 writeFileSync(join(dist, "llms-full-sv.txt"), llmsFullSv)
 
+const skillSource = readFileSync(join(root, "..", "..", "skills", "maskera", "SKILL.md"), "utf8")
+const agentSkillsIndex = buildAgentSkillsIndex(skillSource)
+const skillOutDir = join(dist, ".well-known", "agent-skills", "maskera")
+mkdirSync(skillOutDir, { recursive: true })
+writeFileSync(join(skillOutDir, "SKILL.md"), skillSource, "utf8")
+writeFileSync(
+  join(dist, ".well-known", "agent-skills", "index.json"),
+  `${JSON.stringify(agentSkillsIndex, null, 2)}\n`,
+  "utf8",
+)
+
 console.log(
-  `prerendered ${count} pages (html + markdown) + llms-full.txt (${llmsFullEn.length} bytes) + llms-full-sv.txt (${llmsFullSv.length} bytes)`,
+  `prerendered ${count} pages (html + markdown) + llms-full.txt (${llmsFullEn.length} bytes) + llms-full-sv.txt (${llmsFullSv.length} bytes) + agent-skills index`,
 )
