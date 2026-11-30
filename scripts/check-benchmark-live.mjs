@@ -13,7 +13,9 @@ import {
 
 const args = new Set(process.argv.slice(2))
 const predeploy = args.has("--predeploy-if-production")
-if (predeploy && process.env.VERCEL_ENV !== "production") {
+const isProdDeploy =
+  process.env.CLOUDFLARE_ENV === "production" || process.env.VERCEL_ENV === "production"
+if (predeploy && !isProdDeploy) {
   console.log("benchmark live predeploy: skipped outside a production deployment")
   process.exit(0)
 }
