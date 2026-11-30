@@ -539,33 +539,6 @@ await expectFragments("training/README.md", [
     `fully removed ${redactionComparison.systems.maskera.fullHits}/${redactionComparison.corpus.annotations} (${redactionComparison.systems.maskera.fullHitRatePct}%) annotated values`,
   ],
 ])
-await expectFragments("README.md", [
-  [
-    "root curated claim",
-    `**${curated.spanF1Pct}% span F1**, **${curated.leaks}/${curated.entities} leaks**`,
-  ],
-  [
-    "root ADR claim",
-    `**${syntheticAdr.spanF1Pct}% span F1**, **${syntheticAdr.leaks}/${syntheticAdr.entities} leaks**`,
-  ],
-  [
-    "root LinkedIn claim",
-    `**${linkedinStyle.spanF1Pct}% span F1**, **${linkedinStyle.leaks}/${linkedinStyle.entities} leaks**`,
-  ],
-  ["root historical boundary", `historical ${historical.release}`],
-  [
-    "root current KBLab Maskera result",
-    `**${comparison.normal.maskera.masked}/${comparison.corpus.entities}** orig & **${comparison.lowercase.maskera.masked}/${comparison.corpus.entities}** lower`,
-  ],
-  [
-    "root current KBLab result",
-    `vs ${comparison.normal.kblab.masked}/${comparison.corpus.entities} & ${comparison.lowercase.kblab.masked}/${comparison.corpus.entities}`,
-  ],
-  [
-    "root hybrid pipeline",
-    `**${structuredRegression.fullHits}/${structuredRegression.entities} (${structuredRegression.hitRatePct}%)** full hits`,
-  ],
-])
 await expectFragments("packages/core/README.md", [
   [
     "core package hybrid pipeline",
@@ -760,16 +733,21 @@ for (const [name, corpus] of Object.entries(independentComparison.corpora)) {
     )
   }
 }
-const independentNames = independentResult.summary?.maskera?.names
+const independentMaskera = independentResult.summary?.maskera
+const independentNames = independentMaskera?.names
 if (independentNames) {
+  const { namesLowercase, places, addresses, overMasking } = independentMaskera
   const formattedCount = `${independentNames.masked.toLocaleString("en-US")}/${independentNames.total.toLocaleString("en-US")}`
   await expectFragments("apps/demo/public/llms.txt", [
     ["llms independent names", `hid ${independentNames.maskedPct}% of names (${formattedCount})`],
   ])
+  const modelSizeMb = Math.round(artifact.bytes / 1_000_000)
   await expectFragments("README.md", [
+    ["README independent benchmark date", `(measured ${contract.publishedAt})`],
+    ["README independent result link", `\`${independentComparison.resultFile}\``],
     [
-      "README independent names",
-      `Maskera ${contract.release} hid ${independentNames.maskedPct}% of names (${formattedCount})`,
+      "README independent Maskera row",
+      `| **Maskera ${contract.release} q4 (${modelSizeMb} MB)** | **${independentNames.maskedPct}%** | **${namesLowercase.maskedPct}%** | ${places.maskedPct}% | **${addresses.maskedPct}%** | ${overMasking.pct}% |`,
     ],
   ])
   await expectFragments(whitepaper.source, [
