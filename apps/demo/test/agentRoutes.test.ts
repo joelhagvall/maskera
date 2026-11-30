@@ -117,29 +117,31 @@ describe("robots.txt", () => {
     groups.find((group) => group.agents.includes(agent)) ??
     groups.find((group) => group.agents.includes("*"))
 
-  it("blocks AI training crawlers", () => {
-    for (const agent of ["GPTBot", "ClaudeBot", "Google-Extended", "Applebot-Extended", "CCBot"]) {
-      expect(groupFor(agent)?.rules, agent).toContain("Disallow: /")
-    }
-  })
-
-  it("lets search and AI answer crawlers in", () => {
+  it("allows search, AI answer and AI model crawlers", () => {
     for (const agent of [
       "Googlebot",
       "Bingbot",
       "OAI-SearchBot",
+      "ChatGPT-User",
+      "GPTBot",
       "Claude-SearchBot",
+      "ClaudeBot",
       "PerplexityBot",
+      "Google-Extended",
+      "Applebot-Extended",
     ]) {
       expect(groupFor(agent)?.agents, agent).toEqual(["*"])
       expect(groupFor(agent)?.rules, agent).toContain("Allow: /")
     }
   })
 
-  it("states the same content signal in every group", () => {
+  it("declares search, ai-input and ai-train Content-Signal and points to sitemap and llms files", () => {
     for (const group of groups) {
-      expect(group.rules).toContain("Content-Signal: search=yes, ai-input=yes, ai-train=no")
+      expect(group.rules).toContain("Content-Signal: search=yes, ai-input=yes, ai-train=yes")
     }
+    expect(robots).toContain("Sitemap: https://maskera.dev/sitemap.xml")
+    expect(robots).toContain("https://maskera.dev/llms.txt")
+    expect(robots).toContain("https://maskera.dev/llms-full.txt")
   })
 })
 
