@@ -1,5 +1,11 @@
 # @maskera/core
 
+## 0.9.3
+
+### Patch Changes
+
+- Sync the published npm README with the tightened documentation and current `maskera-sv-ner` v24 release.
+
 ## 0.9.2
 
 ### Patch Changes

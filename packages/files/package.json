@@ -1,6 +1,6 @@
 {
   "name": "@maskera/files",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "Local client-side Swedish PII extraction and true redaction for PDF, DOCX, XLSX, and text files.",
   "type": "module",
