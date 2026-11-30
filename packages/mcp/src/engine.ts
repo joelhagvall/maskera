@@ -669,7 +669,7 @@ export function createMaskeraEngine(options: EngineOptions = {}): MaskeraEngine 
  * ONNX download (size per dtype in MODEL_DOWNLOAD_MB).
  */
 /** Hub file sizes of the pinned model per dtype, rounded to MB (q4 is model_q4.onnx, q8 model_quantized.onnx). */
-export const MODEL_DOWNLOAD_MB: Readonly<Record<string, number>> = { q4: 43, q8: 59 }
+export const MODEL_DOWNLOAD_MB: Readonly<Record<string, number>> = { q4: 43, q8: 65 }
 
 function downloadSize(dtype: string | undefined): string {
   const mb = dtype ? MODEL_DOWNLOAD_MB[dtype] : undefined

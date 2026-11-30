@@ -16,20 +16,11 @@ const { text, restore } = redact("Personnummer 19900101-2385, tel 070-174 06 58.
 text // "Personnummer [PERSONNUMMER_1], tel [TELEFON_1]."
 ```
 
-## Highlights
-
-- **Swedish-first**: personnummer and samordningsnummer are date-shape checked
-  but deliberately typo-tolerant; strict Luhn validators remain available.
-  Organisationsnummer and payment identifiers keep checksum validation.
-- **Stable placeholders**: the same value reuses its token within a call.
-- **Restore map**: map LLM output back to real values, locally.
-- **Zero dependencies**, tree-shakeable, ESM + CJS + types.
+Same value reuses its placeholder within a call. Tree-shakeable ESM + CJS with TypeScript types.
 
 ## Built-in detectors
 
-All exported individually and as `defaultDetectors`. Strong format checks and,
-where false negatives are not the larger privacy risk, checksums reject common
-look-alikes such as year ranges and reference numbers.
+All exported individually and as `defaultDetectors`.
 
 | Label                  | Matches                                | Validation            |
 | ---------------------- | -------------------------------------- | --------------------- |
@@ -53,9 +44,8 @@ Add your own with `regexDetector` (below); mix and match via
 Three more Swedish detectors ship as `heuristicDetectors` (also exported
 individually): `ADRESS` (`Påhittsgatan 12B`), `LAGENHETSNUMMER`
 (`lgh 1203`) and `REGNUMMER` (`ABC 123`, currency amounts like `SEK 100`
-excluded). They are format-based with no checksum to validate against, so
-they stay out of `defaultDetectors`; enable them when free-text addresses and
-plates matter more than the occasional over-redaction:
+excluded). No checksum validation, so they can over-redact; opt in when
+free-text addresses and plates matter:
 
 ```ts
 import { defaultDetectors, heuristicDetectors, redact } from "@maskera/core"
@@ -63,20 +53,12 @@ import { defaultDetectors, heuristicDetectors, redact } from "@maskera/core"
 redact(text, { detectors: [...defaultDetectors, ...heuristicDetectors] })
 ```
 
-`kontonummer` and `journalnummer` are separate contextual detectors. Ordinary
-Swedish bank accounts and provider-specific journal identifiers have no single
-checksum-backed shape, so they only match after explicit labels such as
-`konto`, `kontonummer`, `journalnummer` or `journal-id`. They are exported in
-`contextualDetectors`, stay out of conservative rules-only `defaultDetectors`,
-and are enabled by the hybrid pipeline.
+`contextualDetectors` (`kontonummer` and `journalnummer`) only match after
+explicit labels such as `konto`, `kontonummer`, `journalnummer` or `journal-id`.
 
-Note: the model-hybrid `redactWithNer` in the `maskera` package enables
-`adress`, `lagenhetsnummer` and the context-labeled account/journal identifiers
-by default (its callers have free text by definition); only the synchronous
-`redact()` here keeps the structured default set. On the 258-text Swedish domain
-regression corpus (952 annotated PII strings), that complete Maskera v22 hybrid
-reaches 941/952 (98.8%) full hits (3 partial leaks, 8 clear-text misses); see
-[docs/BENCHMARKS.md](https://github.com/joelhagvall/maskera/blob/main/docs/BENCHMARKS.md).
+The hybrid `redactWithNer` in [`maskera`](https://www.npmjs.com/package/maskera)
+enables `adress`, `lagenhetsnummer` and `contextualDetectors` by default;
+`redact()` here uses `defaultDetectors`.
 
 ## API
 
@@ -121,12 +103,9 @@ each chunk, so only an identifier straddling a split point is affected.
 
 ## More
 
-Part of [maskera](https://github.com/joelhagvall/maskera); add the
-[`maskera`](https://www.npmjs.com/package/maskera) package for free-text
-names/places via the Swedish NER model. For DPOs, security teams and legal
-reviewers there is a whitepaper covering architecture, privacy model,
-training data and GDPR positioning:
-[maskera.dev/whitepaper.pdf](https://maskera.dev/whitepaper.pdf).
+Add [`maskera`](https://www.npmjs.com/package/maskera) for free-text names and
+places via the Swedish NER model. Architecture, privacy model and GDPR
+positioning: [maskera.dev/whitepaper.pdf](https://maskera.dev/whitepaper.pdf).
 
 ## License
 

@@ -10,7 +10,7 @@ Two layers, one import. Deterministic rules (`@maskera/core`, re-exported here) 
 npm install maskera @huggingface/transformers
 ```
 
-`@huggingface/transformers` (`^4.0.0`, v4 only) is an optional peer dependency; install [`@maskera/core`](https://www.npmjs.com/package/@maskera/core) alone if you only want zero-dep deterministic rules. *(Yarn 4 PnP also needs `onnxruntime-common@1.24.3`.)*
+`@huggingface/transformers` (`^4.0.0`) is an optional peer dependency; install [`@maskera/core`](https://www.npmjs.com/package/@maskera/core) alone if you only want zero-dep deterministic rules. *(Yarn 4 PnP also needs `onnxruntime-common@1.24.3`.)*
 
 ## Usage
 
@@ -31,7 +31,7 @@ restore("Jag har meddelat [NAMN_1].")
 // -> "Jag har meddelat Provnamn."
 ```
 
-`redactWithNer` runs `hybridDefaultDetectors` (core's structured rules plus `adress`, `lagenhetsnummer` and context-labeled account/journal numbers). Rules win on overlap. Add `regnummer` explicitly if licence plates matter:
+`redactWithNer` runs `hybridDefaultDetectors` (core's structured rules plus `adress`, `lagenhetsnummer` and context-labeled account/journal numbers). Add `regnummer` explicitly if licence plates matter:
 
 ```ts
 import { hybridDefaultDetectors, redactWithNer, regnummer } from "maskera"
@@ -44,7 +44,7 @@ await redactWithNer(text, {
 
 ### Clinical profile
 
-For clinical text, pass `profile: "clinical"` to retain common measurements, doses and care terms while keeping deterministic identifier rules active:
+For clinical text, pass `profile: "clinical"` to retain common measurements, doses and care terms:
 
 ```ts
 await redactWithNer(journalText, { recognizer, profile: "clinical" })
@@ -65,7 +65,7 @@ createNerRecognizer({
 
 ### Node & raw detections
 
-In Node, `device` defaults to `"cpu"` (native ONNX; single-digit ms per sentence when warm; `dtype: "q8"` is also available). Call `recognizer.detect(text)` if you only want `Detection[]` spans without redaction.
+In Node, native ONNX runs in single-digit ms per sentence when warm. Call `recognizer.detect(text)` if you only want `Detection[]` spans without redaction.
 
 ## Options
 
@@ -83,7 +83,7 @@ In Node, `device` defaults to `"cpu"` (native ONNX; single-digit ms per sentence
 
 | Option | Default | Purpose |
 | --- | --- | --- |
-| `model` | `MASKERA_SV_NER_MODEL` | HF token-classification model id (developer-only) |
+| `model` | `MASKERA_SV_NER_MODEL` | HF token-classification model id |
 | `revision` | `MASKERA_SV_NER_REVISION` | Pinned HF commit SHA for reproducibility; `"main"` tracks latest |
 | `dtype` | `"q4"` | `"q4"` (~43 MB, default), `"q8"` (~65 MB) or `"fp32"` (~254 MB) |
 | `device` | `"auto"` / `"cpu"` | `"auto"` in browser (WebGPU/WASM), `"cpu"` in Node |
@@ -97,22 +97,17 @@ For hardening, CSP headers, self-hosting caveats and custom `labelMap` compositi
 
 ## The model & benchmarks
 
-Default model: [`maskera-sv-ner`](https://huggingface.co/joelhagvall/maskera-sv-ner) (MIT, 43 MB q4, `PER`/`LOC`/`ORG`/`ADR`), 8-layer rank-256 student with 24k vocab distilled from a 3-seed KB-BERT ensemble on 176,600 attested synthetic rows + 12,440 validation rows.
+Default model: [`maskera-sv-ner`](https://huggingface.co/joelhagvall/maskera-sv-ner) (MIT, 43 MB q4, `PER`/`LOC`/`ORG`/`ADR`).
 
-**Published v22 measurements (2026-11-28, q4):**
+**Independent Swedish benchmark (v22 q4, measured 2026-11-28, 23,980 texts, 0 rows in training):**
 
-- **Independent Swedish text (23,980 texts, 0 rows in training):** 95.3% names (11,974/12,570), 91.1% lowercase names, 96.2% places, 95.7% street addresses + postcodes, 5.6% over-masking on entity-free SUC + SIC2 sentences (-54.5% vs v21).
-- **Curated set:** 99.3% span F1, 1/205 leaks.
-- **Revised synthetic ADR:** 100.0% label-agnostic span F1, 0/57 leaks (35/35 ADDRESS precision, 100.0% labeled F1).
-- **LinkedIn-style set:** 95.3% span F1, 0/53 leaks.
-- **Full Swedish hybrid pipeline (258 domain texts, 952 PII):** 941/952 (98.8%) full hits (3 partial leaks, 8 clear-text misses).
-- **vs KBLab lowermix fp32 (496 MB, 121 texts, 211 PER/LOC/ORG):** Maskera masked 211/211 with original casing and 211/211 lowercased; KBLab masked 205/211 and 187/211 (typed F1: 91.6% vs 89.4% original, 89.9% vs 83.2% lowercased).
+- 95.3% names (11,974/12,570), 91.1% lowercase names, 96.2% places, 95.7% street addresses + postcodes, 5.6% over-masking on entity-free SUC + SIC2 sentences.
 
-The release-gate and KBLab v22 tests above are synthetic or author-coupled directional evidence, not an independent universal ranking. Historical v18 comparisons (99.8% curated span-F1, 94.7% independent real text, measured 2026-07-19) and reproduction commands live in [`docs/BENCHMARKS.md`](https://github.com/joelhagvall/maskera/blob/main/docs/BENCHMARKS.md). Training-data attestation: [`docs/TRAINING_DATA_PROTECTION.md`](https://github.com/joelhagvall/maskera/blob/main/docs/TRAINING_DATA_PROTECTION.md).
+Full report and internal release gates: [`docs/BENCHMARKS.md`](https://github.com/joelhagvall/maskera/blob/main/docs/BENCHMARKS.md). Training-data attestation: [`docs/TRAINING_DATA_PROTECTION.md`](https://github.com/joelhagvall/maskera/blob/main/docs/TRAINING_DATA_PROTECTION.md).
 
 ## Limitations
 
-- **Defense in depth, not a compliance guarantee.** The rule layer is deterministic; the model catches most free-text PII but can miss edge cases.
+- **Defense in depth, not a compliance guarantee.** The model catches most free-text PII, but can miss edge cases.
 - **Swedish-first:** behaviour on other languages is undefined.
 
 For DPOs, security teams and legal reviewers: [maskera.dev/whitepaper.pdf](https://maskera.dev/whitepaper.pdf).

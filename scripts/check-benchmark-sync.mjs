@@ -129,8 +129,7 @@ const {
   redactionComparison,
   whitepaper,
 } = contract
-const { curated, syntheticAdr, linkedinStyle, syntheticGold, rareSurnames, structuredRegression } =
-  metrics
+const { curated, syntheticAdr, linkedinStyle, syntheticGold, rareSurnames } = metrics
 const bytes = formatBytes(artifact.bytes)
 const historicalModelRows = historical.modelComparison.rows
 
@@ -539,38 +538,6 @@ await expectFragments("training/README.md", [
     `fully removed ${redactionComparison.systems.maskera.fullHits}/${redactionComparison.corpus.annotations} (${redactionComparison.systems.maskera.fullHitRatePct}%) annotated values`,
   ],
 ])
-await expectFragments("packages/core/README.md", [
-  [
-    "core package hybrid pipeline",
-    `reaches ${structuredRegression.fullHits}/${structuredRegression.entities} (${structuredRegression.hitRatePct}%) full hits`,
-  ],
-])
-await expectFragments("packages/ner/README.md", [
-  [
-    "package curated claim",
-    `**Curated set:** ${curated.spanF1Pct}% span F1, ${curated.leaks}/${curated.entities} leaks.`,
-  ],
-  [
-    "package LinkedIn claim",
-    `**LinkedIn-style set:** ${linkedinStyle.spanF1Pct}% span F1, ${linkedinStyle.leaks}/${linkedinStyle.entities} leaks.`,
-  ],
-  [
-    "package historical boundary",
-    `Historical ${historical.release} comparisons (${historical.curated.spanF1Pct}% curated span-F1`,
-  ],
-  [
-    "package current KBLab Maskera result",
-    `Maskera masked ${comparison.normal.maskera.masked}/${comparison.corpus.entities} with original casing and ${comparison.lowercase.maskera.masked}/${comparison.corpus.entities} lowercased`,
-  ],
-  [
-    "package current KBLab result",
-    `KBLab masked ${comparison.normal.kblab.masked}/${comparison.corpus.entities} and ${comparison.lowercase.kblab.masked}/${comparison.corpus.entities}`,
-  ],
-  [
-    "package hybrid pipeline",
-    `${structuredRegression.fullHits}/${structuredRegression.entities} (${structuredRegression.hitRatePct}%) full hits`,
-  ],
-])
 await expectFragments("training/maskera-sv-ner-card/README.md", [
   ["model-card current heading", `Published privacy-clean ${contract.release}`],
   [
@@ -749,6 +716,22 @@ if (independentNames) {
       "README independent Maskera row",
       `| **Maskera ${contract.release} q4 (${modelSizeMb} MB)** | **${independentNames.maskedPct}%** | **${namesLowercase.maskedPct}%** | ${places.maskedPct}% | **${addresses.maskedPct}%** | ${overMasking.pct}% |`,
     ],
+  ])
+  await expectFragments("packages/ner/README.md", [
+    [
+      "package independent benchmark heading",
+      `**Independent Swedish benchmark (${contract.release} q4, measured ${contract.publishedAt},`,
+    ],
+    [
+      "package independent benchmark summary",
+      `${independentNames.maskedPct}% names (${formattedCount}), ${namesLowercase.maskedPct}% lowercase names, ${places.maskedPct}% places, ${addresses.maskedPct}% street addresses + postcodes, ${overMasking.pct}% over-masking`,
+    ],
+  ])
+  await expectFragments("packages/mcp/src/engine.ts", [
+    ["mcp q4 download size", `q4: ${modelSizeMb},`],
+  ])
+  await expectFragments("packages/mcp/README.md", [
+    ["mcp README q4 download size", `~${modelSizeMb} MB in \`q4\``],
   ])
   await expectFragments(whitepaper.source, [
     [
