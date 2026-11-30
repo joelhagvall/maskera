@@ -106,9 +106,10 @@ describe("localized copy", () => {
         .filter(([path, value]) => typeof value === "string" && !FULL_SERVICE_LISTS.has(path))
         .filter(([, value]) => serviceCount(value as string) > 3)
         .map(([path]) => path)
-      expect(long, 'say "AI-chattar som ChatGPT och Claude" instead of listing them all').toEqual(
-        [],
-      )
+      expect(
+        long,
+        'say "AI-chattar som Copilot, ChatGPT och Claude" instead of listing them all',
+      ).toEqual([])
     },
   )
 

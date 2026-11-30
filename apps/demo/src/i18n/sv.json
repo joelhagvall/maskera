@@ -174,7 +174,7 @@
           {
             "id": "ai-tjanster",
             "q": "Vilka AI-tjänster fungerar tillägget med?",
-            "a": "ChatGPT, Claude, Gemini, Copilot, Perplexity och Mistral, plus egna interna AI-sidor som du slår på själv."
+            "a": "Copilot, ChatGPT, Claude, Gemini, Perplexity och Mistral, plus egna interna AI-sidor som du slår på själv."
           },
           {
             "id": "filer",
@@ -1112,7 +1112,7 @@
         "id": "extension",
         "title": "Webbläsartillägg",
         "badge": "Gratis / Pro / Team",
-        "summary": "Maskera text och bifogade PDF-, Word-, Excel- och textfiler direkt i AI-chattar som ChatGPT och Claude.",
+        "summary": "Maskera text och bifogade PDF-, Word-, Excel- och textfiler direkt i AI-chattar som Copilot, ChatGPT och Claude.",
         "cta": "Installera"
       },
       {
@@ -1272,7 +1272,7 @@
     "demoTitle": "Använd AI utan att dela personuppgifter",
     "demoDescription": "Maskera är det lokala skyddslagret framför alla AI-modeller: maskera svenska personuppgifter i webbläsaren, med tillägget, i AI-agenter via lokal proxy och MCP (@maskera/mcp) eller via npm. Endast maskerad text går vidare.",
     "servicesTitle": "Produkter och priser",
-    "servicesDescription": "Välj hur du använder Maskera lokalt: webbläsartillägg för AI-chattar som ChatGPT och Claude, lokal proxy och MCP för AI-agenter, eller npm-paket i egen kod.",
+    "servicesDescription": "Välj hur du använder Maskera lokalt: webbläsartillägg för AI-chattar som Copilot, ChatGPT och Claude, lokal proxy och MCP för AI-agenter, eller npm-paket i egen kod.",
     "siteName": "maskera",
     "servicesSchemaName": "Maskera webbläsartillägg, AI-agent-proxy/MCP och öppen källkod",
     "ogImageAlt": "Maskera: Använd AI utan att dela personuppgifter. En mening där namn, personnummer och ort byts mot platshållare innan AI:n ser den."
@@ -1358,7 +1358,7 @@
             "rows": [
               [
                 "Webbläsartillägg",
-                "Du använder webbchattar som ChatGPT och Claude i webbläsaren.",
+                "Du använder webbchattar som Copilot, ChatGPT och Claude i webbläsaren.",
                 "maskera.dev/tjanster"
               ],
               [

@@ -174,7 +174,7 @@
           {
             "id": "ai-tjanster",
             "q": "Which AI services does the extension work with?",
-            "a": "ChatGPT, Claude, Gemini, Copilot, Perplexity and Mistral, plus internal AI sites you turn on yourself."
+            "a": "Copilot, ChatGPT, Claude, Gemini, Perplexity and Mistral, plus internal AI sites you turn on yourself."
           },
           {
             "id": "filer",
@@ -1112,7 +1112,7 @@
         "id": "extension",
         "title": "Browser extension",
         "badge": "Free / Pro / Team",
-        "summary": "Mask text and attached PDF, Word, Excel and text files directly in AI chats such as ChatGPT and Claude.",
+        "summary": "Mask text and attached PDF, Word, Excel and text files directly in AI chats such as Copilot, ChatGPT and Claude.",
         "cta": "Install"
       },
       {
@@ -1272,7 +1272,7 @@
     "demoTitle": "Use AI without sharing personal data",
     "demoDescription": "Maskera is the local privacy layer in front of every AI model: mask Swedish personal data in the browser extension, in AI agents via local proxy and MCP (@maskera/mcp), or in your own code via npm.",
     "servicesTitle": "Products and pricing",
-    "servicesDescription": "Choose how you use Maskera locally: browser extension for AI chats such as ChatGPT and Claude, local proxy and MCP for AI agents, or npm packages in your own code.",
+    "servicesDescription": "Choose how you use Maskera locally: browser extension for AI chats such as Copilot, ChatGPT and Claude, local proxy and MCP for AI agents, or npm packages in your own code.",
     "siteName": "maskera",
     "servicesSchemaName": "Maskera browser extension, AI agent proxy/MCP and open source",
     "ogImageAlt": "Maskera: Use AI without sharing personal data. A sentence where a name, a personal identity number and a town are replaced with placeholders before the AI sees it."
@@ -1358,7 +1358,7 @@
             "rows": [
               [
                 "Browser extension",
-                "You use web AI chats such as ChatGPT and Claude in the browser.",
+                "You use web AI chats such as Copilot, ChatGPT and Claude in the browser.",
                 "maskera.dev/en/services"
               ],
               [
