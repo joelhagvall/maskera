@@ -143,6 +143,9 @@ function absolutize(document, origin) {
   }
 }
 
+const DOM = new JSDOM("<!doctype html><html><body></body></html>")
+const TURNDOWN = service()
+
 /**
  * @param {string} html        rendered App markup for one route
  * @param {object} info
@@ -156,16 +159,15 @@ function absolutize(document, origin) {
  * @returns {string} Markdown document
  */
 export function htmlToMarkdown(html, info) {
-  const dom = new JSDOM(`<!doctype html><html><body>${html}</body></html>`)
-  const { document } = dom.window
+  const document = DOM.window.document.implementation.createHTMLDocument("")
+  document.body.innerHTML = html
   for (const node of document.querySelectorAll(CSS_SWAPPED_COPIES.join(","))) node.remove()
   normalizeForMarkdown(document)
   const selectors = [...DROP_EVERYWHERE, ...(DROP_BY_PAGE[info.view] ?? [])]
   for (const node of document.querySelectorAll(selectors.join(","))) node.remove()
   absolutize(document, new URL(info.url).origin)
 
-  const body = service()
-    .turndown(document.body)
+  const body = TURNDOWN.turndown(document.body)
     .replace(/\n{3,}/g, "\n\n")
     .trim()
 
