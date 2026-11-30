@@ -5,7 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "node ../../scripts/check-benchmark-sync.mjs && node ../../scripts/check-benchmark-live.mjs --predeploy-if-production && node scripts/check-extension-download.mjs --if-production && pnpm --filter @maskera/demo^... build && node scripts/fetch-model.mjs && node ../../scripts/run-release-benchmarks.mjs --if-production && pnpm test && node scripts/check-theme-hash.mjs && vite build && vite build --ssr src/entry-server.tsx --outDir dist-ssr && node scripts/prerender.mjs && node scripts/prune-build-models.mjs",
+    "build": "node ../../scripts/check-benchmark-sync.mjs && node ../../scripts/check-benchmark-live.mjs --predeploy-if-production && node scripts/check-extension-download.mjs --if-production && pnpm --filter @maskera/demo^... build && node scripts/fetch-model.mjs && node ../../scripts/run-release-benchmarks.mjs --if-production && pnpm test && node scripts/check-theme-hash.mjs && vite build && vite build --ssr src/entry-server.tsx --outDir dist-ssr && node scripts/prerender.mjs && node scripts/prune-build-models.mjs && node scripts/prepare-cf-assets.mjs",
+    "cf:prepare": "node scripts/prepare-cf-assets.mjs",
+    "cf:sync-r2": "node scripts/sync-r2-assets.mjs",
+    "deploy:cf": "pnpm run build && node scripts/sync-r2-assets.mjs && wrangler deploy",
     "preview": "vite preview --port 4173 --strictPort",
     "test": "vitest run",
     "test:e2e": "node scripts/e2e-privacy.mjs",
@@ -32,14 +35,13 @@
     "@huggingface/transformers": "^4.2.0",
     "@maskera/core": "workspace:*",
     "@maskera/files": "workspace:*",
-    "@vercel/analytics": "^2.0.1",
-    "@vercel/functions": "^3.9.5",
     "maskera": "workspace:*",
     "pdfjs-dist": "^6.5.438",
     "react": "^19.2.8",
     "react-dom": "^19.2.8"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261129.1",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/react": "^16.3.3",
     "@types/react": "^19.2.18",
@@ -56,6 +58,7 @@
     "turndown-plugin-gfm": "^1.0.2",
     "typescript": "^5.9.3",
     "vite": "^8.3.5",
-    "vitest": "^4.1.11"
+    "vitest": "^4.1.11",
+    "wrangler": "^4.169.1"
   }
 }

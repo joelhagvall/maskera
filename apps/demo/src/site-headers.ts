@@ -1,0 +1,107 @@
+import modelMeta from "./model-meta.json" with { type: "json" }
+
+/**
+ * Single source of truth for HTTP security headers, cache lifetimes and MIME
+ * overrides on maskera.dev. Consumed by the Cloudflare Worker (worker/index.ts),
+ * the generated dist/_headers file for Asset Worker routes (/assets, /fonts,
+ * /hero) and the build/CSP verification scripts.
+ */
+export const CONTENT_SECURITY_POLICY =
+  "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-+40iGCJ6tmm+dKx80qSAZsvjCY2absbLOaVHzb78xCQ=' 'sha256-ymE3ZCGDVrbbhyCDMiwfLydzkE8CCwD0R/rhUmPLj1M=' 'sha256-yyCqF6aaJepcfXRKcqDIVwNN/lTfgRIADF27vckRm44='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'none'; upgrade-insecure-requests"
+
+export const SECURITY_HEADERS: Readonly<Record<string, string>> = {
+  "Content-Security-Policy": CONTENT_SECURITY_POLICY,
+  "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "DENY",
+  "Cross-Origin-Opener-Policy": "same-origin",
+  "Cross-Origin-Embedder-Policy": "require-corp",
+  "Cross-Origin-Resource-Policy": "same-origin",
+  "Referrer-Policy": "no-referrer",
+  "Strict-Transport-Security": "max-age=63072000; includeSubDomains; preload",
+  "Permissions-Policy": "camera=(), microphone=(), geolocation=(), clipboard-write=(self)",
+}
+
+export const IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable"
+export const ORT_CACHE_CONTROL = "public, max-age=86400"
+export const PAGE_CACHE_CONTROL = "public, max-age=0, must-revalidate"
+export const MODEL_PATH_PREFIX = `/models/${modelMeta.directory}/`
+
+const IMMUTABLE_PREFIXES: readonly string[] = ["/assets/", "/fonts/", "/hero/", MODEL_PATH_PREFIX]
+
+const MIME_BY_EXTENSION: Readonly<Record<string, string>> = {
+  ".onnx": "application/octet-stream",
+  ".wasm": "application/wasm",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".txt": "text/plain; charset=utf-8",
+  ".md": "text/markdown; charset=utf-8",
+  ".webmanifest": "application/manifest+json; charset=utf-8",
+}
+
+export function isImmutablePath(pathname: string): boolean {
+  return IMMUTABLE_PREFIXES.some((prefix) => pathname.startsWith(prefix))
+}
+
+export function cacheControlForPath(pathname: string): string | null {
+  if (isImmutablePath(pathname)) return IMMUTABLE_CACHE_CONTROL
+  if (pathname.startsWith("/ort/")) return ORT_CACHE_CONTROL
+  return null
+}
+
+export function contentTypeForPath(pathname: string): string | null {
+  const dot = pathname.lastIndexOf(".")
+  if (dot < 0) return null
+  const ext = pathname.slice(dot).toLowerCase()
+  return MIME_BY_EXTENSION[ext] ?? null
+}
+
+export function applySecurityHeaders(headers: Headers): void {
+  for (const [key, value] of Object.entries(SECURITY_HEADERS)) {
+    headers.set(key, value)
+  }
+}
+
+export function applyStaticHeaders(pathname: string, headers: Headers): void {
+  applySecurityHeaders(headers)
+  const cacheControl = cacheControlForPath(pathname)
+  if (cacheControl) headers.set("Cache-Control", cacheControl)
+  if (pathname.endsWith(".webmanifest")) {
+    headers.set("Content-Type", "application/manifest+json; charset=utf-8")
+  } else if (pathname.endsWith(".md")) {
+    headers.set("Content-Type", "text/markdown; charset=utf-8")
+  }
+}
+
+/**
+ * Generates Cloudflare Workers Static Assets `_headers` for routes served
+ * directly by the Asset Worker (`/assets/*`, `/fonts/*`, `/hero/*`), keeping
+ * them byte-synchronized with `SECURITY_HEADERS` and `IMMUTABLE_CACHE_CONTROL`.
+ */
+export function renderCloudflareHeadersFile(): string {
+  const lines: string[] = [
+    "# Generated from apps/demo/src/site-headers.ts: do not edit by hand.",
+    "/*",
+    ...Object.entries(SECURITY_HEADERS).map(([key, value]) => `  ${key}: ${value}`),
+    "",
+    "/assets/*",
+    `  Cache-Control: ${IMMUTABLE_CACHE_CONTROL}`,
+    "",
+    "/fonts/*",
+    `  Cache-Control: ${IMMUTABLE_CACHE_CONTROL}`,
+    "",
+    "/hero/*",
+    `  Cache-Control: ${IMMUTABLE_CACHE_CONTROL}`,
+    "",
+    `${MODEL_PATH_PREFIX}*`,
+    `  Cache-Control: ${IMMUTABLE_CACHE_CONTROL}`,
+    "",
+    "/*.webmanifest",
+    "  Content-Type: application/manifest+json; charset=utf-8",
+    "",
+    "/*.md",
+    "  Content-Type: text/markdown; charset=utf-8",
+    "",
+  ]
+  return lines.join("\n")
+}

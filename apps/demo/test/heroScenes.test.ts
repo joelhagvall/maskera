@@ -25,6 +25,11 @@ import {
 } from "../src/heroScenes"
 import en from "../src/i18n/en.json"
 import sv from "../src/i18n/sv.json"
+import {
+  cacheControlForPath,
+  IMMUTABLE_CACHE_CONTROL,
+  renderCloudflareHeadersFile,
+} from "../src/site-headers"
 
 /**
  * The browser scene is captured by maskera-extension `bun run capture:hero`.
@@ -102,11 +107,10 @@ describe("hero scene", () => {
   })
 
   it("serves hero captures with a one-year immutable cache lifetime and content-hash query", () => {
-    const vercel = JSON.parse(readFileSync(resolve(__dirname, "..", "vercel.json"), "utf8"))
-    const heroHeader = vercel.headers
-      .find((entry: { source: string }) => entry.source === "/hero/(.*)")
-      ?.headers.find((header: { key: string }) => header.key === "Cache-Control")?.value
-    expect(heroHeader).toBe("public, max-age=31536000, immutable")
+    expect(cacheControlForPath("/hero/extension-popup.webp")).toBe(IMMUTABLE_CACHE_CONTROL)
+    expect(renderCloudflareHeadersFile()).toContain(
+      `/hero/*\n  Cache-Control: ${IMMUTABLE_CACHE_CONTROL}`,
+    )
     expect(heroScenePath(HERO_SCENE.id)).toMatch(/\?v=[0-9a-f]{8}$/)
     expect(heroPopupPath()).toMatch(/\?v=[0-9a-f]{8}$/)
   })

@@ -3,7 +3,7 @@
 ## How your text is processed
 
 - **Local execution:** redaction runs in the browser (WASM/WebGPU), the browser extension, or your Node.js process. Your text and restore map never leave your device for redaction.
-- **No telemetry in the packages.** The demo counts anonymous, cookieless page views via Vercel Analytics; Vercel may also process technical request data (such as IP address) to serve and protect the site. Neither receives your text or restore map.
+- **No telemetry in the packages.** The demo loads no browser analytics or tracking scripts; Cloudflare delivers the site and may process technical request data (such as IP address) to serve and protect it. Neither receives your text or restore map.
 - **Static model and runtime fetches:** the NER model weights (from Hugging Face Hub or your host) and Transformers.js WASM runtime are fetched once and cached. Both can be self-hosted for zero third-party requests.
 - **Rules-only mode (`@maskera/core`):** zero dependencies and zero network calls.
 

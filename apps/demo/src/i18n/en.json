@@ -1007,7 +1007,7 @@
   },
   "privacy": {
     "metaTitle": "Privacy policy",
-    "metaDescription": "Privacy policy for maskera.dev: text is processed locally in the browser, cookieless web analytics, hosting on Vercel and your rights.",
+    "metaDescription": "Privacy policy for maskera.dev: text is processed locally in the browser, hosting on Cloudflare with no analytics scripts and your rights.",
     "title": "Privacy policy",
     "lede": "The text you mask is processed locally and is not sent to Maskera. This page describes the limited processing performed by the website itself.",
     "items": [
@@ -1017,11 +1017,11 @@
       },
       {
         "title": "Web analytics",
-        "body": "Vercel Analytics counts page views using anonymous, cookieless statistics without profiling. The statistics never contain text entered in the tool."
+        "body": "The website loads no tracking or analytics scripts in the browser. Aggregate HTTP-level traffic statistics are handled by Cloudflare without cookies or profiling."
       },
       {
         "title": "Hosting",
-        "body": "Vercel may process technical request data, such as IP addresses, to deliver the website and protect it from attacks. The text and restoration key are not included."
+        "body": "Cloudflare delivers the website (Workers and R2) and may process technical request data, such as IP addresses, to serve and protect the site. The text and restoration key are not included."
       },
       {
         "title": "Local setting",
@@ -1039,7 +1039,7 @@
     "extensionNote": "Using the browser extension?",
     "extensionCta": "Read the extension privacy policy",
     "contactCta": "Contact details at hagvall-labs.com",
-    "updated": "Last updated 26 November 2026."
+    "updated": "Last updated 30 November 2026."
   },
   "agentSetup": {
     "promptTitle": "Let your agent set up Maskera",

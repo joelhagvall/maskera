@@ -8,41 +8,92 @@ import {
   pathsByLocale,
   WELL_KNOWN_FILES,
 } from "../src/paths"
+import { renderCloudflareHeadersFile } from "../src/site-headers"
+import { handleRequest, type WorkerEnv } from "../worker/index"
 
 /**
  * src/paths.ts is the one route list; these tests keep every hand-maintained
- * carrier (vercel.json, sitemap.xml, the a11y route loop, llms.txt and the
- * Swedish index.html) in step with it so a new page or alias cannot ship
- * half-wired.
+ * carrier (Cloudflare Worker, wrangler.jsonc, sitemap.xml, the a11y route loop,
+ * llms.txt and the Swedish index.html) in step with it so a new page or alias
+ * cannot ship half-wired.
  */
 const read = (path: string) => readFileSync(resolve(__dirname, "..", path), "utf8")
-const vercel = JSON.parse(read("vercel.json")) as {
-  redirects: { source: string; destination: string; permanent?: boolean }[]
-  rewrites: { source: string; destination: string }[]
-  headers: { source: string; headers: { key: string; value: string }[] }[]
+const wrangler = JSON.parse(read("wrangler.jsonc")) as {
+  routes: { pattern: string; custom_domain?: boolean }[]
+  assets: { run_worker_first: string[]; html_handling: string }
+  r2_buckets: { binding: string; bucket_name: string }[]
 }
 
-describe("vercel.json", () => {
-  it("rewrites every sub-page to its prerendered shell", () => {
+describe("Cloudflare Worker and wrangler.jsonc", () => {
+  it("routes every sub-page to its prerendered shell", async () => {
+    const requested: string[] = []
+    const env: WorkerEnv = {
+      ASSETS: {
+        async fetch(input) {
+          const url = new URL(
+            typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url,
+          )
+          requested.push(url.pathname)
+          return new Response("<!doctype html>", {
+            status: 200,
+            headers: { "Content-Type": "text/html; charset=utf-8" },
+          })
+        },
+      },
+      MODELS_BUCKET: {
+        async get() {
+          return null
+        },
+        async head() {
+          return null
+        },
+      },
+    }
     for (const page of PAGE_PATHS) {
       if (page === "/") continue
-      expect(vercel.rewrites).toContainEqual({ source: page, destination: `${page}/index.html` })
+      requested.length = 0
+      const res = await handleRequest(
+        new Request(`https://maskera.dev${page}`, { headers: { accept: "text/html" } }),
+        env,
+      )
+      expect(res.status, page).toBe(200)
+      expect(requested).toEqual([`${page}/index.html`])
     }
   })
 
-  it("redirects every locale-less alias permanently to its page", () => {
+  it("redirects every locale-less alias permanently to its page", async () => {
+    const env: WorkerEnv = {
+      ASSETS: {
+        async fetch() {
+          return new Response(null, { status: 404 })
+        },
+      },
+      MODELS_BUCKET: {
+        async get() {
+          return null
+        },
+        async head() {
+          return null
+        },
+      },
+    }
     for (const [source, destination] of Object.entries(ALIAS_REDIRECTS)) {
-      expect(vercel.redirects).toContainEqual({ source, destination, permanent: true })
+      const res = await handleRequest(new Request(`https://maskera.dev${source}`), env)
+      expect(res.status, source).toBe(308)
+      expect(res.headers.get("location")).toBe(destination)
       const target = destination.split("#")[0]
       expect(PAGE_PATHS).toContain(target)
     }
   })
 
-  it("labels the Markdown siblings text/markdown", () => {
-    const rule = vercel.headers.find((h) => h.source === "/(.*)\\.md")
-    expect(rule?.headers).toContainEqual({
-      key: "Content-Type",
-      value: "text/markdown; charset=utf-8",
+  it("labels the Markdown siblings text/markdown and binds maskera.dev", () => {
+    const headersFile = renderCloudflareHeadersFile()
+    expect(headersFile).toContain("/*.md\n  Content-Type: text/markdown; charset=utf-8")
+    expect(wrangler.assets.html_handling).toBe("none")
+    expect(wrangler.routes).toContainEqual({ pattern: "maskera.dev", custom_domain: true })
+    expect(wrangler.r2_buckets).toContainEqual({
+      binding: "MODELS_BUCKET",
+      bucket_name: "maskera-demo-assets",
     })
   })
 })

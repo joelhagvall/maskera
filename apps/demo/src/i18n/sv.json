@@ -1007,7 +1007,7 @@
   },
   "privacy": {
     "metaTitle": "Integritetspolicy",
-    "metaDescription": "Integritetspolicy för maskera.dev: texten behandlas lokalt i webbläsaren, cookiefri webbstatistik, hosting hos Vercel och dina rättigheter.",
+    "metaDescription": "Integritetspolicy för maskera.dev: texten behandlas lokalt i webbläsaren, hosting hos Cloudflare utan analysskript och dina rättigheter.",
     "title": "Integritetspolicy",
     "lede": "Texten du maskerar behandlas lokalt och skickas inte till Maskera. Här beskrivs den begränsade behandling som själva webbplatsen gör.",
     "items": [
@@ -1017,11 +1017,11 @@
       },
       {
         "title": "Webbstatistik",
-        "body": "Vercel Analytics räknar sidvisningar med anonym, cookiefri statistik utan profilering. Statistiken innehåller aldrig texten du skriver i verktyget."
+        "body": "Webbplatsen laddar inga spårnings- eller analysskript i webbläsaren. Aggregerad trafikstatistik på HTTP-nivå hanteras av Cloudflare utan cookies eller profilering."
       },
       {
         "title": "Hosting",
-        "body": "Vercel kan behandla tekniska anropsuppgifter, som IP-adress, för att leverera webbplatsen och skydda den mot angrepp. Texten och återställningsnyckeln ingår inte."
+        "body": "Cloudflare levererar webbplatsen (Workers och R2) och kan behandla tekniska anropsuppgifter, som IP-adress, för drift och skydd mot angrepp. Texten och återställningsnyckeln ingår inte."
       },
       {
         "title": "Lokal inställning",
@@ -1039,7 +1039,7 @@
     "extensionNote": "Använder du webbläsartillägget?",
     "extensionCta": "Läs integritetspolicyn för tillägget",
     "contactCta": "Kontaktuppgifter på hagvall-labs.com",
-    "updated": "Senast uppdaterad 26 november 2026."
+    "updated": "Senast uppdaterad 30 november 2026."
   },
   "agentSetup": {
     "promptTitle": "Låt agenten koppla in Maskera själv",

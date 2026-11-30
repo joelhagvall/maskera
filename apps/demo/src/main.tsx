@@ -1,7 +1,6 @@
 import { StrictMode } from "react"
 import { createRoot, hydrateRoot } from "react-dom/client"
 import { App } from "./App"
-import { DeferredAnalytics } from "./components/DeferredAnalytics"
 import { loadLocale, localeFromPath } from "./i18n"
 import { viewFromPath } from "./routing"
 import { loadView } from "./views"
@@ -17,7 +16,6 @@ void Promise.all([loadLocale(localeFromPath(pathname)), loadView(viewFromPath(pa
     const tree = (
       <StrictMode>
         <App />
-        <DeferredAnalytics />
       </StrictMode>
     )
 

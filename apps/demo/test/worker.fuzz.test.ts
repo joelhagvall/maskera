@@ -1,0 +1,168 @@
+import { describe, expect, it } from "vitest"
+import { PAGE_PATHS } from "../src/paths"
+import { SECURITY_HEADERS } from "../src/site-headers"
+import { handleRequest, r2KeyForPathname, type WorkerEnv } from "../worker/index"
+
+/** Deterministic PRNG (Mulberry32) so fuzz regressions reproduce byte-for-byte. */
+function mulberry32(seed: number) {
+  let state = seed >>> 0
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0
+    let t = Math.imul(state ^ (state >>> 15), 1 | state)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 0x100000000
+  }
+}
+
+function pick<T>(rng: () => number, items: readonly T[]): T {
+  return items[Math.floor(rng() * items.length)] as T
+}
+
+const SAFE_CHARS = "abcdefghijklmnopqrstuvwxyz-_." + "9876543210"
+const ADVERSARIAL_SEGMENTS = [
+  "..",
+  ".",
+  "%2e%2e",
+  "%2E%2e",
+  "%2f",
+  "%5c",
+  "%00",
+  "<script>alert(1)</script>",
+  '"onmouseover="x',
+  "models",
+  "ort",
+  "api",
+  "en",
+  "tjanster",
+  "index.md",
+  "whitepaper.pdf",
+  "foo\\bar",
+  "bad%ZZ",
+]
+
+const METHODS = ["GET", "HEAD", "POST", "PUT", "DELETE", "OPTIONS"] as const
+const ACCEPTS = [
+  null,
+  "",
+  "*/*",
+  "text/html",
+  "text/markdown",
+  "application/json",
+  "text/html;q=0, text/markdown;q=0",
+  "image/webp",
+  "text/html;q=0.5, text/markdown;q=0.9",
+  "invalid/;;;q=NaN",
+] as const
+const HOSTS = ["https://maskera.dev", "https://www.maskera.dev", "https://maskera-demo.workers.dev"]
+
+describe("Cloudflare Worker security property fuzz", () => {
+  it("enforces security headers, safe R2 keys, HEAD emptiness and XSS escaping across 300 seeded requests", async () => {
+    const rng = mulberry32(0x5a7f_2026)
+    const r2KeysSeen: string[] = []
+
+    const env: WorkerEnv = {
+      ASSETS: {
+        async fetch(input) {
+          const url = new URL(
+            typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url,
+          )
+          if (url.pathname.endsWith("/index.html") || url.pathname === "/index.html") {
+            return new Response("<!doctype html><html></html>", {
+              status: 200,
+              headers: { "Content-Type": "text/html; charset=utf-8" },
+            })
+          }
+          if (url.pathname.endsWith(".md")) {
+            return new Response("# page\n", {
+              status: 200,
+              headers: { "Content-Type": "text/markdown; charset=utf-8" },
+            })
+          }
+          return new Response("Not found", { status: 404 })
+        },
+      },
+      MODELS_BUCKET: {
+        async get(key) {
+          r2KeysSeen.push(key)
+          return null
+        },
+        async head(key) {
+          r2KeysSeen.push(key)
+          return null
+        },
+      },
+    }
+
+    const pageSet = new Set(PAGE_PATHS)
+
+    for (let i = 0; i < 300; i += 1) {
+      const host = pick(rng, HOSTS)
+      const method = pick(rng, METHODS)
+      const accept = pick(rng, ACCEPTS)
+
+      const segmentCount = 1 + Math.floor(rng() * 4)
+      const parts: string[] = []
+      for (let s = 0; s < segmentCount; s += 1) {
+        if (rng() < 0.65) {
+          parts.push(pick(rng, ADVERSARIAL_SEGMENTS))
+        } else {
+          const len = 1 + Math.floor(rng() * 12)
+          let seg = ""
+          for (let c = 0; c < len; c += 1) seg += SAFE_CHARS[Math.floor(rng() * SAFE_CHARS.length)]
+          parts.push(seg)
+        }
+      }
+      const rawPath = `/${parts.join("/")}`
+
+      const headers = new Headers()
+      if (accept !== null) headers.set("accept", accept)
+
+      let req: Request
+      try {
+        req = new Request(`${host}${rawPath}`, { method, headers })
+      } catch {
+        continue
+      }
+
+      const res = await handleRequest(req, env)
+
+      // Invariant 1: every response carries every security header.
+      for (const [key, value] of Object.entries(SECURITY_HEADERS)) {
+        expect(res.headers.get(key), `iter ${i} ${method} ${host}${rawPath} header ${key}`).toBe(
+          value,
+        )
+      }
+
+      // Invariant 2: HEAD responses never carry a body.
+      const text = await res.text()
+      if (method === "HEAD") {
+        expect(text, `iter ${i} HEAD body`).toBe("")
+      }
+
+      // Invariant 3: 404 responses never echo unescaped script tags.
+      if (res.status === 404) {
+        expect(text.toLowerCase(), `iter ${i} XSS`).not.toContain("<script>alert")
+      }
+
+      // Invariant 4: unknown extensionless paths on apex never return 200.
+      const normalized =
+        new URL(req.url).pathname.replace(/\/{2,}/g, "/").replace(/\/+$/, "") || "/"
+      if (
+        host !== "https://www.maskera.dev" &&
+        !pageSet.has(normalized) &&
+        !/\.[A-Za-z0-9]+$/.test(normalized)
+      ) {
+        expect(res.status, `iter ${i} ${normalized}`).not.toBe(200)
+      }
+    }
+
+    // Invariant 5: every key that reached R2 strictly matches the safe R2 pattern.
+    for (const key of r2KeysSeen) {
+      expect(key).toMatch(/^(?:models|ort)\/[A-Za-z0-9][A-Za-z0-9._/-]*$/)
+      expect(key).not.toContain("..")
+      expect(key).not.toContain("\\")
+      expect(key).not.toContain("//")
+      expect(r2KeyForPathname(`/${key}`)).toBe(key)
+    }
+  })
+})

@@ -1,7 +1,38 @@
 import { describe, expect, it } from "vitest"
-import middleware from "../middleware"
 import { htmlToMarkdown } from "../scripts/html-to-markdown.mjs"
 import { PAGE_PATHS } from "../src/paths"
+import { handleRequest, type WorkerEnv } from "../worker/index"
+
+const mockEnv: WorkerEnv = {
+  ASSETS: {
+    async fetch(input) {
+      const url = new URL(
+        typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url,
+      )
+      if (url.pathname.endsWith(".md")) {
+        return new Response("# page\n", {
+          status: 200,
+          headers: { "Content-Type": "text/markdown; charset=utf-8" },
+        })
+      }
+      if (url.pathname === "/index.html" || url.pathname.endsWith("/index.html")) {
+        return new Response("<!doctype html><html></html>", {
+          status: 200,
+          headers: { "Content-Type": "text/html; charset=utf-8" },
+        })
+      }
+      return new Response("Not found", { status: 404 })
+    },
+  },
+  MODELS_BUCKET: {
+    async get() {
+      return null
+    },
+    async head() {
+      return null
+    },
+  },
+}
 
 function createRng(seed: number) {
   let s = seed >>> 0
@@ -55,7 +86,7 @@ describe("apps/demo Round-3 middleware & htmlToMarkdown security fuzzing (1,500+
         method,
         headers: accept ? { accept } : {},
       })
-      const res = middleware(req)
+      const res = await handleRequest(req, mockEnv)
       const normalized = path.replace(/\/{2,}/g, "/").replace(/\/+$/, "") || "/"
 
       if (normalized === "/api" || normalized.startsWith("/api/")) {

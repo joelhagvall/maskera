@@ -19,7 +19,9 @@ export function linkedZipUrl(
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  if (process.argv.includes("--if-production") && process.env.VERCEL_ENV !== "production") {
+  const isProdDeploy =
+    process.env.CLOUDFLARE_ENV === "production" || process.env.VERCEL_ENV === "production"
+  if (process.argv.includes("--if-production") && !isProdDeploy) {
     console.log("extension download check: skipped outside a production deployment")
     process.exit(0)
   }
