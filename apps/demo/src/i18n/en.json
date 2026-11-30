@@ -127,8 +127,8 @@
     "title": "Start with what you already use"
   },
   "faq": {
-    "metaTitle": "FAQ",
-    "metaDescription": "Answers to common questions about Maskera: is text sent anywhere, is an agreement needed, what it costs, which AI services and browsers work and how to roll it out.",
+    "metaTitle": "FAQ: GDPR, privacy & pricing",
+    "metaDescription": "Answers about Maskera: does text leave your device, is a DPA needed, pricing for Pro and Team, supported AI chats and browsers, and MDM rollout.",
     "title": "FAQ",
     "groups": [
       {
@@ -967,7 +967,7 @@
     }
   },
   "testData": {
-    "metaTitle": "Test data",
+    "metaTitle": "Swedish demo test data",
     "metaDescription": "Verify the origin of Swedish personal identity numbers, phone numbers, accounts and other test values in Maskera's browser demo.",
     "title": "Test data in the demo",
     "lede": "Every person is fictional. Data in real formats comes from officially reserved test values.",
@@ -1269,15 +1269,15 @@
   },
   "meta": {
     "demoTitle": "Use AI without sharing personal data",
-    "demoDescription": "Maskera is the local privacy layer in front of every AI model: mask Swedish personal data in the browser extension, in AI agents via local proxy and MCP (@maskera/mcp), or in your own code via npm.",
-    "servicesTitle": "Products and pricing",
-    "servicesDescription": "Choose how you use Maskera locally: browser extension for AI chats such as Copilot, ChatGPT and Claude, local proxy and MCP for AI agents, or npm packages in your own code.",
+    "demoDescription": "Maskera is the local privacy layer in front of every AI model: mask Swedish personal data in the browser extension, via @maskera/mcp, or in npm code.",
+    "servicesTitle": "Extension, MCP, SDK & pricing",
+    "servicesDescription": "Choose how to mask Swedish personal data locally: browser extension (Free, Pro, Team), local proxy and MCP for AI agents, or open-source npm SDK.",
     "siteName": "maskera",
     "servicesSchemaName": "Maskera browser extension, AI agent proxy/MCP and open source",
     "ogImageAlt": "Maskera: Use AI without sharing personal data. A sentence where a name, a personal identity number and a town are replaced with placeholders before the AI sees it."
   },
   "about": {
-    "metaTitle": "About and contact",
+    "metaTitle": "About Maskera and contact",
     "metaDescription": "About Maskera: what the tool does, who is behind it (Hägvall Labs AB in Stockholm) and how to reach us at hej@maskera.dev.",
     "title": "About Maskera",
     "lede": "Maskera hides Swedish personal data locally before text reaches an AI service, log or analytics.",
@@ -1339,8 +1339,8 @@
       "troubleshooting": "Troubleshooting"
     },
     "overview": {
-      "metaTitle": "Documentation",
-      "metaDescription": "Choose the right Maskera mode: browser extension, local LLM proxy, Streamable HTTP or stdio MCP, guard hooks, and npm SDK.",
+      "metaTitle": "Docs: extension, MCP & SDK",
+      "metaDescription": "Get started with local Swedish PII masking: browser extension, local LLM proxy, Streamable HTTP or stdio MCP, guard hooks, and npm SDK.",
       "title": "Documentation",
       "lede": "All masking in Maskera runs locally on your device. Pick the mode that fits where your text lives and verify with made-up data.",
       "summary": "Pick a mode and check that masking works.",
@@ -1402,8 +1402,8 @@
       ]
     },
     "mcp": {
-      "metaTitle": "@maskera/mcp",
-      "metaDescription": "Complete reference for @maskera/mcp: all MCP tools, Streamable HTTP /mcp, scoped policy flags, browser approvals, prompts, resources, guard, install, and doctor.",
+      "metaTitle": "@maskera/mcp: local proxy & MCP",
+      "metaDescription": "Reference for @maskera/mcp: local LLM proxy, MCP tools for PDF/Word/Excel, Streamable HTTP /mcp, policy flags, guard hooks, install, and doctor.",
       "title": "@maskera/mcp reference",
       "lede": "One npm package that masks what your AI agent sends and reads, locally on your machine. It runs as a proxy, an MCP server, or a hook.",
       "summary": "Proxy, MCP server and hook for AI agents.",
@@ -1559,7 +1559,7 @@
       ]
     },
     "clients": {
-      "metaTitle": "Client guides",
+      "metaTitle": "Client guides: Claude Code & Codex",
       "metaDescription": "Step-by-step setup for AI clients such as Claude Code, Codex, and Cursor, with a made-up Swedish data verification test.",
       "title": "Client guides",
       "lede": "Exact steps and commands per client. Every configuration can also be written or previewed with npx -y @maskera/mcp install <client>.",
@@ -1672,7 +1672,7 @@
       ]
     },
     "troubleshooting": {
-      "metaTitle": "Troubleshooting",
+      "metaTitle": "Troubleshooting @maskera/mcp",
       "metaDescription": "Resolve common issues with @maskera/mcp and maskera: 502 fail-closed, Codex with ChatGPT login, offline models, loopback protection, and known boundaries.",
       "title": "Troubleshooting and boundaries",
       "lede": "Common issues, why Maskera blocks rather than silently forwarding unredacted text, and where local masking stops.",

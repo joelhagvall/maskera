@@ -133,7 +133,7 @@ describe("useRoute: document.title", () => {
       window.dispatchEvent(new PopStateEvent("popstate"))
     })
     expect(result.current.view).toBe("services")
-    expect(document.title).toBe("Produkter och priser · Maskera")
+    expect(document.title).toBe(viewMeta.services.title)
     unmount()
   })
 })
@@ -175,7 +175,7 @@ describe("useRoute: route metadata", () => {
       "https://maskera.dev/tjanster",
     )
     expect(document.querySelector<HTMLMetaElement>('meta[property="og:title"]')?.content).toBe(
-      "Produkter och priser · Maskera",
+      viewMeta.services.title,
     )
     expect(
       document.querySelector<HTMLMetaElement>('meta[name="twitter:description"]')?.content,

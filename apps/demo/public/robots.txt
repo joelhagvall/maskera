@@ -1,6 +1,8 @@
 # Search engines and AI search and answer engines may crawl, index and cite
 # maskera.dev. Using the content to train AI models is not allowed.
 # Content-Signal: https://contentsignals.org
+# Machine-readable overview: https://maskera.dev/llms.txt
+# Full single-file documentation: https://maskera.dev/llms-full.txt
 
 # Crawlers whose only purpose is model training.
 User-agent: GPTBot
@@ -14,8 +16,8 @@ User-agent: meta-externalagent
 Content-Signal: search=yes, ai-input=yes, ai-train=no
 Disallow: /
 
-# Everyone else, including Googlebot, Bingbot, OAI-SearchBot,
-# Claude-SearchBot and PerplexityBot.
+# Everyone else, including Googlebot, Bingbot, OAI-SearchBot, ChatGPT-User,
+# Claude-SearchBot, Claude-User, PerplexityBot, Perplexity-User and Applebot.
 User-agent: *
 Content-Signal: search=yes, ai-input=yes, ai-train=no
 Allow: /

@@ -96,15 +96,16 @@ describe("Markdown content negotiation (acceptmarkdown.com)", () => {
       expect(fetched).toEqual(["/index.html"])
       expect(response.headers.get("vary")).toBe("Accept")
       expect(response.headers.get("link")).toBe(
-        '</index.md>; rel="alternate"; type="text/markdown"',
+        '</index.md>; rel="alternate"; type="text/markdown", </llms.txt>; rel="describedby"; type="text/plain"',
       )
     }
   })
 
-  it("normalises trailing slashes before matching a page", async () => {
+  it("permanently redirects trailing slashes on known page paths to the canonical URL", async () => {
     const { response, fetched } = await call("/en/docs/sdk/", { accept: "text/markdown" })
-    expect(response.status).toBe(200)
-    expect(fetched).toEqual(["/en/docs/sdk.md"])
+    expect(response.status).toBe(308)
+    expect(response.headers.get("location")).toBe("/en/docs/sdk")
+    expect(fetched).toEqual([])
   })
 
   it("answers 406 with the available types when Accept rules out both", async () => {

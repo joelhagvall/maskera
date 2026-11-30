@@ -77,10 +77,15 @@ export function markdownPathFor(pagePath: string): string {
   return pagePath === "/" ? "/index.md" : `${pagePath}.md`
 }
 
+/** Reverse map from a page's Markdown sibling back to its canonical HTML path. */
+export const MARKDOWN_TO_PAGE: Readonly<Record<string, string>> = Object.fromEntries(
+  PAGE_PATHS.map((page) => [markdownPathFor(page), page]),
+)
+
 /**
- * Locale-less aliases that redirect (308, vercel.json) to a real page. Agents
+ * Locale-less aliases that redirect (308) to a real page. Agents, visitors
  * and auditors probe these conventional paths; keeping them here lets the
- * middleware pass them through and a test keep vercel.json in sync.
+ * Worker answer with a single permanent redirect and tests keep them valid.
  */
 export const ALIAS_REDIRECTS: Readonly<Record<string, string>> = {
   "/developers": "/en/docs",
@@ -94,14 +99,24 @@ export const ALIAS_REDIRECTS: Readonly<Record<string, string>> = {
   "/privacy": "/en/privacy-policy",
   "/tillagg": "/tjanster",
   "/extension": "/en/services",
+  "/pricing": "/en/services#jamfor",
+  "/priser": "/tjanster#jamfor",
+  "/benchmarks": "/en/accuracy",
+  "/security": "/en/security",
+  "/faq": "/en/faq",
+  "/mcp": "/en/docs/mcp",
+  "/sdk": "/en/docs/sdk",
 }
 
 /** Machine-readable files served from the site root (public/ or build output). */
 export const WELL_KNOWN_FILES: readonly string[] = [
   "/llms.txt",
+  "/llms-full.txt",
+  "/llms-full-sv.txt",
   "/setup-prompt.md",
   "/sitemap.xml",
   "/robots.txt",
+  "/.well-known/security.txt",
   "/benchmark-release.json",
   "/benchmark-release.schema.json",
   "/whitepaper.pdf",

@@ -10,7 +10,7 @@
 import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import { dirname, join, relative } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
-import { htmlToMarkdown } from "./html-to-markdown.mjs"
+import { buildLlmsFullDocument, htmlToMarkdown } from "./html-to-markdown.mjs"
 
 const root = fileURLToPath(new URL("..", import.meta.url))
 const dist = join(root, "dist")
@@ -44,6 +44,26 @@ const mainLoader = readFileSync(join(root, "public", "main-loader.js"), "utf8")
 // Prerenders internal links on hover in Chromium browsers for instant cold
 // navigations; hash-verified in vercel.json by scripts/check-theme-hash.mjs.
 const speculationRules = readFileSync(join(root, "public", "speculation-rules.json"), "utf8")
+
+const LLMS_VIEW_ORDER = [
+  "demo",
+  "services",
+  "docs",
+  "docsMcp",
+  "docsClients",
+  "docsSdk",
+  "docsTroubleshooting",
+  "accuracy",
+  "security",
+  "industries",
+  "faq",
+  "transparency",
+  "testdata",
+  "privacy",
+  "about",
+]
+
+const llmsPagesByLocale = { en: new Map(), sv: new Map() }
 
 let count = 0
 for (const file of htmlFiles(dist)) {
@@ -94,12 +114,38 @@ for (const file of htmlFiles(dist)) {
   writeFileSync(file, html)
 
   // The page's text/markdown representation, next to it in dist/ (/ ->
-  // /index.md, /tjanster -> /tjanster.md). middleware.ts rewrites
+  // /index.md, /tjanster -> /tjanster.md). worker/index.ts rewrites
   // Accept: text/markdown requests here; the file is also fetchable directly.
-  const markdown = htmlToMarkdown(markup, routeInfo(pathname))
+  const info = routeInfo(pathname)
+  const markdown = htmlToMarkdown(markup, info)
   if (markdown.length < 500) throw new Error(`markdown for ${pathname} is implausibly short`)
   writeFileSync(join(dist, pathname === "/" ? "index.md" : `${pathname.slice(1)}.md`), markdown)
+
+  llmsPagesByLocale[info.lang].set(info.view, {
+    url: info.url,
+    markdown: htmlToMarkdown(markup, info, { stripFooter: true }),
+  })
   count += 1
 }
 
-console.log(`prerendered ${count} pages (html + markdown)`)
+const llmsOverview = readFileSync(join(root, "public", "llms.txt"), "utf8")
+const enPages = LLMS_VIEW_ORDER.map((view) => llmsPagesByLocale.en.get(view)).filter(Boolean)
+const svPages = LLMS_VIEW_ORDER.map((view) => llmsPagesByLocale.sv.get(view)).filter(Boolean)
+if (enPages.length !== LLMS_VIEW_ORDER.length || svPages.length !== LLMS_VIEW_ORDER.length) {
+  throw new Error(
+    `llms-full missing pages: en=${enPages.length}/${LLMS_VIEW_ORDER.length}, sv=${svPages.length}/${LLMS_VIEW_ORDER.length}`,
+  )
+}
+const llmsFullEn = buildLlmsFullDocument(llmsOverview, enPages)
+const llmsFullSvHeader = [
+  "# Maskera (maskera.dev) - komplett svensk dokumentation",
+  "",
+  "> Fullständig svensk sidtext från maskera.dev för AI-agenter och sökmotorer. Kort översikt på engelska: https://maskera.dev/llms.txt · Full engelsk dokumentation: https://maskera.dev/llms-full.txt",
+].join("\n")
+const llmsFullSv = buildLlmsFullDocument(llmsFullSvHeader, svPages)
+writeFileSync(join(dist, "llms-full.txt"), llmsFullEn)
+writeFileSync(join(dist, "llms-full-sv.txt"), llmsFullSv)
+
+console.log(
+  `prerendered ${count} pages (html + markdown) + llms-full.txt (${llmsFullEn.length} bytes) + llms-full-sv.txt (${llmsFullSv.length} bytes)`,
+)

@@ -7,6 +7,8 @@ import { SITE_ORIGIN } from "./paths"
 
 const LINKS = {
   llms: `${SITE_ORIGIN}/llms.txt`,
+  llmsFull: `${SITE_ORIGIN}/llms-full.txt`,
+  llmsFullSv: `${SITE_ORIGIN}/llms-full-sv.txt`,
   setupPrompt: `${SITE_ORIGIN}/setup-prompt.md`,
   sitemap: `${SITE_ORIGIN}/sitemap.xml`,
   docs: `${SITE_ORIGIN}/en/docs`,
@@ -50,6 +52,7 @@ ${NO_API_HINT}
 Where to look next:
 
 - Start here: ${LINKS.llms} (what Maskera is, when to use it, how to call it)
+- Full single-file corpus for LLMs: ${LINKS.llmsFull} (Swedish: ${LINKS.llmsFullSv})
 - Agent setup prompt: ${LINKS.setupPrompt}
 - Sitemap: ${LINKS.sitemap}
 - Browser extension: ${LINKS.extension}

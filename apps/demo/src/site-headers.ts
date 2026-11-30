@@ -59,6 +59,7 @@ const MIME_BY_EXTENSION: Readonly<Record<string, string>> = {
   ".json": "application/json; charset=utf-8",
   ".txt": "text/plain; charset=utf-8",
   ".md": "text/markdown; charset=utf-8",
+  ".xml": "application/xml; charset=utf-8",
   ".webmanifest": "application/manifest+json; charset=utf-8",
 }
 
@@ -101,12 +102,15 @@ export function applyStaticHeaders(pathname: string, headers: Headers): void {
   headers.set("Cross-Origin-Resource-Policy", resourcePolicyForPath(pathname))
   const cacheControl = cacheControlForPath(pathname)
   if (cacheControl) headers.set("Cache-Control", cacheControl)
-  if (pathname.endsWith(".webmanifest")) {
-    headers.set("Content-Type", "application/manifest+json; charset=utf-8")
-  } else if (pathname.endsWith(".md")) {
-    headers.set("Content-Type", "text/markdown; charset=utf-8")
-  } else if (pathname.endsWith(".mjs")) {
-    headers.set("Content-Type", "text/javascript; charset=utf-8")
+  if (
+    pathname.endsWith(".webmanifest") ||
+    pathname.endsWith(".md") ||
+    pathname.endsWith(".mjs") ||
+    pathname.endsWith(".txt") ||
+    pathname.endsWith(".xml")
+  ) {
+    const contentType = contentTypeForPath(pathname)
+    if (contentType) headers.set("Content-Type", contentType)
   }
 }
 
@@ -149,6 +153,12 @@ export function renderCloudflareHeadersFile(): string {
     "",
     "/*.md",
     "  Content-Type: text/markdown; charset=utf-8",
+    "",
+    "/*.txt",
+    "  Content-Type: text/plain; charset=utf-8",
+    "",
+    "/.well-known/security.txt",
+    "  Content-Type: text/plain; charset=utf-8",
     "",
   ]
   return lines.join("\n")

@@ -10,14 +10,18 @@
     <title>Använd AI utan att dela personuppgifter · Maskera</title>
     <meta
       name="description"
-      content="Maskera är det lokala skyddslagret framför alla AI-modeller: maskera svenska personuppgifter i webbläsaren, med tillägget, i AI-agenter via lokal proxy och MCP (@maskera/mcp) eller via npm. Endast maskerad text går vidare."
+      content="Maskera är det lokala skyddslagret framför alla AI-modeller: i webbläsaren, med tillägget, via @maskera/mcp och npm. Endast maskerad text går vidare."
+    />
+    <meta
+      name="robots"
+      content="index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1"
     />
     <link rel="canonical" href="https://maskera.dev/" />
     <link rel="alternate" hreflang="sv" href="https://maskera.dev/" />
     <link rel="alternate" hreflang="en" href="https://maskera.dev/en" />
     <link rel="alternate" hreflang="x-default" href="https://maskera.dev/" />
     <!-- Machine-readable alternate for agents: the page as Markdown (also
-         served on Accept: text/markdown by middleware.ts). -->
+         served on Accept: text/markdown by worker/index.ts). -->
     <link rel="alternate" type="text/markdown" href="/index.md" />
     <!-- Light is the default: only an explicit toggle choice switches to
          dark, the system preference is not consulted. One meta, not two
@@ -26,7 +30,7 @@
     <meta name="theme-color" content="#ffffff" />
     <!-- Sets the theme before first paint so there is no flash. Inlined into
          the built pages by scripts/prerender.mjs (one less render-blocking
-         request); vercel.json's script-src carries its sha256. -->
+         request); site-headers.ts carries its sha256. -->
     <script src="/theme-init.js"></script>
 
     <meta property="og:type" content="website" />
@@ -37,7 +41,7 @@
     <meta property="og:title" content="Använd AI utan att dela personuppgifter · Maskera" />
     <meta
       property="og:description"
-      content="Maskera är det lokala skyddslagret framför alla AI-modeller: maskera svenska personuppgifter i webbläsaren, med tillägget, i AI-agenter via lokal proxy och MCP (@maskera/mcp) eller via npm. Endast maskerad text går vidare."
+      content="Maskera är det lokala skyddslagret framför alla AI-modeller: i webbläsaren, med tillägget, via @maskera/mcp och npm. Endast maskerad text går vidare."
     />
     <meta property="og:image" content="https://maskera.dev/og.png" />
     <meta property="og:image:width" content="1200" />
@@ -51,7 +55,7 @@
     <meta name="twitter:title" content="Använd AI utan att dela personuppgifter · Maskera" />
     <meta
       name="twitter:description"
-      content="Maskera är det lokala skyddslagret framför alla AI-modeller: maskera svenska personuppgifter i webbläsaren, med tillägget, i AI-agenter via lokal proxy och MCP (@maskera/mcp) eller via npm. Endast maskerad text går vidare."
+      content="Maskera är det lokala skyddslagret framför alla AI-modeller: i webbläsaren, med tillägget, via @maskera/mcp och npm. Endast maskerad text går vidare."
     />
     <meta name="twitter:image" content="https://maskera.dev/og.png" />
     <meta
@@ -73,34 +77,18 @@
             "publisher": { "@id": "https://maskera.dev/#hagvall-labs" }
           },
           {
-            "@type": "WebApplication",
-            "@id": "https://maskera.dev/#app",
-            "name": "maskera",
-            "url": "https://maskera.dev/",
-            "description": "Svenskt lokalt skyddslager som maskerar personuppgifter innan text når AI: webbläsartillägg för AI-chattar som Copilot, ChatGPT och Claude, lokal LLM-proxy och MCP-server för AI-agenter (@maskera/mcp) samt npm-paket i öppen källkod.",
-            "applicationCategory": "SecurityApplication",
-            "operatingSystem": "Any",
-            "browserRequirements": "Requires JavaScript",
-            "inLanguage": "sv",
-            "isPartOf": { "@id": "https://maskera.dev/#website" },
-            "offers": { "@type": "Offer", "price": "0", "priceCurrency": "SEK" },
-            "author": { "@id": "https://maskera.dev/#joel" },
-            "publisher": { "@id": "https://maskera.dev/#hagvall-labs" },
-            "sameAs": [
-              "https://github.com/joelhagvall/maskera",
-              "https://www.npmjs.com/package/maskera",
-              "https://www.npmjs.com/package/@maskera/mcp",
-              "https://www.npmjs.com/package/@maskera/core",
-              "https://huggingface.co/joelhagvall/maskera-sv-ner",
-              "https://hagvall-labs.com"
-            ]
-          },
-          {
             "@type": "Organization",
             "@id": "https://maskera.dev/#hagvall-labs",
             "name": "Hägvall Labs AB",
             "legalName": "Hägvall Labs AB",
             "url": "https://hagvall-labs.com",
+            "logo": {
+              "@type": "ImageObject",
+              "@id": "https://maskera.dev/#logo",
+              "url": "https://maskera.dev/icon-512.png",
+              "width": 512,
+              "height": 512
+            },
             "email": "hej@maskera.dev",
             "identifier": {
               "@type": "PropertyValue",
@@ -129,7 +117,15 @@
                 "availableLanguage": ["sv", "en"]
               }
             ],
-            "sameAs": ["https://github.com/joelhagvall/maskera"]
+            "sameAs": [
+              "https://github.com/joelhagvall/maskera",
+              "https://www.npmjs.com/package/maskera",
+              "https://www.npmjs.com/package/@maskera/mcp",
+              "https://www.npmjs.com/package/@maskera/core",
+              "https://huggingface.co/joelhagvall/maskera-sv-ner",
+              "https://chromewebstore.google.com/detail/maskera/gjllhfldkkmbdhjhldjkglcihjdicbbe",
+              "https://hagvall-labs.com"
+            ]
           },
           {
             "@type": "Person",
@@ -141,6 +137,42 @@
               "https://www.linkedin.com/in/joel-h%C3%A4gvall-810601147/",
               "https://github.com/joelhagvall",
               "https://huggingface.co/joelhagvall"
+            ]
+          },
+          {
+            "@type": "WebApplication",
+            "@id": "https://maskera.dev/#app",
+            "name": "maskera",
+            "alternateName": "Maskera",
+            "url": "https://maskera.dev/",
+            "description": "Maskera är det lokala skyddslagret framför alla AI-modeller: i webbläsaren, med tillägget, via @maskera/mcp och npm. Endast maskerad text går vidare.",
+            "applicationCategory": "SecurityApplication",
+            "operatingSystem": "Any",
+            "browserRequirements": "Requires JavaScript",
+            "softwareVersion": "0.15.0",
+            "isAccessibleForFree": true,
+            "license": "https://opensource.org/license/mit",
+            "dateModified": "2026-11-30",
+            "screenshot": "https://maskera.dev/og.png",
+            "featureList": [
+              "Lokal maskering av svenska namn, personnummer, adresser, telefonnummer och e-post",
+              "Webbläsartillägg för AI-chattar (text samt PDF-, Word- och Excel-filer)",
+              "Lokal LLM-proxy, MCP-server och guard-hooks för AI-agenter (@maskera/mcp)",
+              "Öppen källkod (MIT) med npm-paket (maskera, @maskera/core) och svensk NER-modell"
+            ],
+            "inLanguage": "sv",
+            "isPartOf": { "@id": "https://maskera.dev/#website" },
+            "offers": { "@type": "Offer", "price": "0", "priceCurrency": "SEK" },
+            "author": { "@id": "https://maskera.dev/#joel" },
+            "publisher": { "@id": "https://maskera.dev/#hagvall-labs" },
+            "sameAs": [
+              "https://github.com/joelhagvall/maskera",
+              "https://www.npmjs.com/package/maskera",
+              "https://www.npmjs.com/package/@maskera/mcp",
+              "https://www.npmjs.com/package/@maskera/core",
+              "https://huggingface.co/joelhagvall/maskera-sv-ner",
+              "https://chromewebstore.google.com/detail/maskera/gjllhfldkkmbdhjhldjkglcihjdicbbe",
+              "https://hagvall-labs.com"
             ]
           }
         ]

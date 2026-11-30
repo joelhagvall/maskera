@@ -69,6 +69,18 @@ function service() {
     filter: "mark",
     replacement: (content) => content,
   })
+  // Redacted placeholder spans (<span class="token">[NAMN_1]</span>) should
+  // render as inline code rather than Turndown-escaped `\[NAMN\_1\]`.
+  turndown.addRule("piiToken", {
+    filter: (node) =>
+      node.nodeName === "SPAN" &&
+      typeof node.getAttribute === "function" &&
+      (node.getAttribute("class") ?? "").split(/\s+/).includes("token"),
+    replacement: (_content, node) => {
+      const raw = (node.textContent ?? "").trim()
+      return raw ? `\`${raw}\`` : ""
+    },
+  })
   // turndown's default list item is "-   text" (three spaces); "- text" is
   // what people and agents expect.
   turndown.addRule("listItem", {
@@ -107,6 +119,26 @@ function normalizeForMarkdown(document) {
   for (const sep of document.querySelectorAll('span[aria-hidden="true"]')) {
     if ((sep.textContent ?? "").includes("·")) {
       sep.replaceWith(document.createTextNode(" · "))
+    }
+  }
+
+  // CSS displays these spans as stacked lines or flex children without DOM
+  // whitespace; insert explicit separators so Markdown never glues words
+  // together ("FreeSEK 0", "Maskera v24Svensk modell", "AI:n serPatienten").
+  for (const price of document.querySelectorAll(".plan-price")) {
+    const text = (price.textContent ?? "").trim()
+    if (text) price.replaceWith(document.createTextNode(` (${text})`))
+  }
+  for (const desc of document.querySelectorAll(".model-description")) {
+    const text = (desc.textContent ?? "").trim()
+    if (text) desc.replaceWith(document.createTextNode(` - ${text}`))
+  }
+  for (const label of document.querySelectorAll(".context-masked-label")) {
+    const text = (label.textContent ?? "").trim()
+    if (text) {
+      const strong = document.createElement("strong")
+      strong.textContent = `${text}:`
+      label.replaceWith(strong, document.createTextNode(" "))
     }
   }
 
@@ -156,18 +188,27 @@ const TURNDOWN = service()
  * @param {string} info.alternateLang  the other locale
  * @param {string} info.markdownUrl    absolute URL of this Markdown file
  * @param {string} info.description    meta description
+ * @param {object} [options]
+ * @param {boolean} [options.stripFooter]  omit <footer> when stitching llms-full.txt
  * @returns {string} Markdown document
  */
-export function htmlToMarkdown(html, info) {
+export function htmlToMarkdown(html, info, options = {}) {
   const document = DOM.window.document.implementation.createHTMLDocument("")
   document.body.innerHTML = html
   for (const node of document.querySelectorAll(CSS_SWAPPED_COPIES.join(","))) node.remove()
   normalizeForMarkdown(document)
-  const selectors = [...DROP_EVERYWHERE, ...(DROP_BY_PAGE[info.view] ?? [])]
+  const selectors = [
+    ...DROP_EVERYWHERE,
+    ...(DROP_BY_PAGE[info.view] ?? []),
+    ...(options.stripFooter ? ["footer"] : []),
+  ]
   for (const node of document.querySelectorAll(selectors.join(","))) node.remove()
   absolutize(document, new URL(info.url).origin)
 
   const body = TURNDOWN.turndown(document.body)
+    .replace(/\\\[([A-ZÅÄÖ]+(?:\\_[A-ZÅÄÖ]+)*\\_\d+)\\\]/g, (_m, inner) => {
+      return `\`[${inner.replaceAll("\\_", "_")}]\``
+    })
     .replace(/\n{3,}/g, "\n\n")
     .trim()
 
@@ -184,4 +225,17 @@ export function htmlToMarkdown(html, info) {
     return `${body.slice(0, firstBreak)}\n\n${preamble}\n\n${body.slice(firstBreak + 2)}\n`
   }
   return `${preamble}\n\n${body}\n`
+}
+
+/**
+ * Stitches the curated overview (llms.txt) and every canonical page's
+ * footer-free Markdown into a single fetchable corpus (llms-full.txt).
+ *
+ * @param {string} intro
+ * @param {{ url: string, markdown: string }[]} pages
+ * @returns {string}
+ */
+export function buildLlmsFullDocument(intro, pages) {
+  const sections = pages.map((page) => `---\n\n${page.markdown.trim()}`)
+  return `${intro.trim()}\n\n${sections.join("\n\n")}\n`
 }

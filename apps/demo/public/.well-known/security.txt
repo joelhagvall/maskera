@@ -1,0 +1,6 @@
+Contact: mailto:hej@maskera.dev
+Contact: https://github.com/joelhagvall/maskera/security/advisories/new
+Expires: 2027-11-30T23:59:59.000Z
+Preferred-Languages: sv, en
+Canonical: https://maskera.dev/.well-known/security.txt
+Policy: https://maskera.dev/en/security

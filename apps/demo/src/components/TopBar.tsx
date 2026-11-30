@@ -16,13 +16,19 @@ export function TopBar({ current, go }: { current: View; go: (view: View) => voi
   const home = current === "demo"
   // Read localized labels during render (never at module load) so SSR
   // prerendering for /en/* and in-page locale switches stay in sync.
+  const docsSubPages: Partial<Record<Exclude<View, "demo">, string>> = {
+    docsMcp: copy.docs.nav.mcp,
+    docsClients: copy.docs.nav.clients,
+    docsSdk: copy.docs.nav.sdk,
+    docsTroubleshooting: copy.docs.nav.troubleshooting,
+  }
   const pageNames: Record<Exclude<View, "demo">, string> = {
     services: copy.navigation.services,
     docs: copy.navigation.docs,
-    docsMcp: `${copy.navigation.docs} / ${copy.docs.nav.mcp}`,
-    docsClients: `${copy.navigation.docs} / ${copy.docs.nav.clients}`,
-    docsSdk: `${copy.navigation.docs} / ${copy.docs.nav.sdk}`,
-    docsTroubleshooting: `${copy.navigation.docs} / ${copy.docs.nav.troubleshooting}`,
+    docsMcp: copy.docs.nav.mcp,
+    docsClients: copy.docs.nav.clients,
+    docsSdk: copy.docs.nav.sdk,
+    docsTroubleshooting: copy.docs.nav.troubleshooting,
     accuracy: copy.navigation.accuracy,
     security: copy.navigation.security,
     transparency: copy.navigation.transparency,
@@ -32,6 +38,7 @@ export function TopBar({ current, go }: { current: View; go: (view: View) => voi
     faq: copy.navigation.faq,
     industries: copy.navigation.industries,
   }
+  const isDocsSubPage = current !== "demo" && current in docsSubPages
   const isDocsCurrent =
     current === "docs" ||
     current === "docsMcp" ||
@@ -97,6 +104,19 @@ export function TopBar({ current, go }: { current: View; go: (view: View) => voi
             {copy.meta.siteName}
           </a>
           <span aria-hidden="true">/</span>
+          {isDocsSubPage && (
+            <>
+              <a
+                href={viewPaths.docs}
+                onMouseEnter={() => void loadView("docs")}
+                onFocus={() => void loadView("docs")}
+                onClick={navClick(() => go("docs"))}
+              >
+                {copy.navigation.docs}
+              </a>
+              <span aria-hidden="true">/</span>
+            </>
+          )}
           <span aria-current="page">{pageNames[current]}</span>
         </nav>
       )}

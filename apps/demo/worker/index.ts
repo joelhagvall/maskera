@@ -23,7 +23,13 @@ import {
 import modelMeta from "../src/model-meta.json"
 import { selectMediaType } from "../src/negotiate"
 import ortIntegrity from "../src/ort-integrity.json"
-import { ALIAS_REDIRECTS, markdownPathFor, PAGE_PATHS, SITE_ORIGIN } from "../src/paths"
+import {
+  ALIAS_REDIRECTS,
+  MARKDOWN_TO_PAGE,
+  markdownPathFor,
+  PAGE_PATHS,
+  SITE_ORIGIN,
+} from "../src/paths"
 import {
   applySecurityHeaders,
   applyStaticHeaders,
@@ -310,8 +316,8 @@ export async function handleRequest(
     return new Response(null, { status: 308, headers })
   }
 
-  // Static files with extensions (incl. .md siblings, llms.txt, whitepaper.pdf,
-  // model JSON/vocab files, and /ort/*.mjs loaders).
+  // Static files with extensions (incl. .md siblings, llms.txt, llms-full.txt,
+  // whitepaper.pdf, model JSON/vocab files, and /ort/*.mjs loaders).
   if (HAS_EXTENSION.test(pathname)) {
     if (request.method !== "GET" && request.method !== "HEAD") return methodNotAllowed()
     const upstream = await fetchStaticAsset(env, url, pathname, request.method, request.headers)
@@ -321,6 +327,10 @@ export async function handleRequest(
     }
     const headers = new Headers(upstream.headers)
     applyStaticHeaders(pathname, headers)
+    const canonicalHtmlPath = MARKDOWN_TO_PAGE[pathname]
+    if (canonicalHtmlPath) {
+      headers.set("Link", `<${SITE_ORIGIN}${canonicalHtmlPath}>; rel="canonical"; type="text/html"`)
+    }
     if (request.method === "HEAD") {
       await cancelStream(upstream.body)
       return new Response(null, { status: upstream.status, headers })
@@ -338,6 +348,17 @@ export async function handleRequest(
 
   if (request.method !== "GET" && request.method !== "HEAD") {
     return methodNotAllowed()
+  }
+
+  // Canonicalize trailing slashes and duplicate slashes on known page routes
+  // with a permanent 308 redirect so crawlers never index duplicate URLs.
+  if (url.pathname !== pathname) {
+    const headers = new Headers({
+      Location: `${pathname}${url.search}`,
+      "Cache-Control": "public, max-age=3600",
+    })
+    applySecurityHeaders(headers)
+    return new Response(null, { status: 308, headers })
   }
 
   const markdownPath = markdownPathFor(pathname)
@@ -372,7 +393,10 @@ export async function handleRequest(
     headers.set("Cache-Control", PAGE_CACHE_CONTROL)
     headers.set("Vary", "Accept")
     headers.set("Content-Location", markdownPath)
-    headers.set("Link", `<${pathname}>; rel="canonical"; type="text/html"`)
+    headers.set(
+      "Link",
+      `<${pathname}>; rel="canonical"; type="text/html", </llms.txt>; rel="describedby"; type="text/plain"`,
+    )
     if (request.method === "HEAD") {
       await cancelStream(mdResponse.body)
       return new Response(null, { status: mdResponse.status, headers })
@@ -399,7 +423,10 @@ export async function handleRequest(
   headers.set("Content-Type", "text/html; charset=utf-8")
   headers.set("Cache-Control", PAGE_CACHE_CONTROL)
   headers.set("Vary", "Accept")
-  headers.set("Link", `<${markdownPath}>; rel="alternate"; type="text/markdown"`)
+  headers.set(
+    "Link",
+    `<${markdownPath}>; rel="alternate"; type="text/markdown", </llms.txt>; rel="describedby"; type="text/plain"`,
+  )
   if (request.method === "HEAD") {
     await cancelStream(htmlResponse.body)
     return new Response(null, { status: htmlResponse.status, headers })

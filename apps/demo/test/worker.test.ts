@@ -116,7 +116,7 @@ describe("Cloudflare Worker routing", () => {
       expect(htmlRes.headers.get("content-type")).toBe("text/html; charset=utf-8")
       expect(htmlRes.headers.get("vary")).toBe("Accept")
       expect(htmlRes.headers.get("link")).toBe(
-        `<${markdownPathFor(page)}>; rel="alternate"; type="text/markdown"`,
+        `<${markdownPathFor(page)}>; rel="alternate"; type="text/markdown", </llms.txt>; rel="describedby"; type="text/plain"`,
       )
       assertSecurityHeaders(htmlRes)
       expect(await htmlRes.text()).toBe(`<html>${page}</html>`)
@@ -129,10 +129,50 @@ describe("Cloudflare Worker routing", () => {
       expect(mdRes.headers.get("content-type")).toBe("text/markdown; charset=utf-8")
       expect(mdRes.headers.get("vary")).toBe("Accept")
       expect(mdRes.headers.get("content-location")).toBe(markdownPathFor(page))
-      expect(mdRes.headers.get("link")).toBe(`<${page}>; rel="canonical"; type="text/html"`)
+      expect(mdRes.headers.get("link")).toBe(
+        `<${page}>; rel="canonical"; type="text/html", </llms.txt>; rel="describedby"; type="text/plain"`,
+      )
       assertSecurityHeaders(mdRes)
       expect(await mdRes.text()).toBe(`# ${page}\n`)
     }
+  })
+
+  it("redirects trailing-slash page URLs with 308 and preserves query strings", async () => {
+    const { env, assetCalls } = makeEnv()
+    const res = await handleRequest(new Request(`${ORIGIN}/tjanster/?utm_source=test`), env)
+    expect(res.status).toBe(308)
+    expect(res.headers.get("location")).toBe("/tjanster?utm_source=test")
+    assertSecurityHeaders(res)
+    expect(assetCalls).toEqual([])
+  })
+
+  it("emits canonical Link headers on direct .md requests and UTF-8 content types on .txt/.xml", async () => {
+    const { env } = makeEnv({
+      assets: {
+        "/tjanster.md": { body: "# Produkter\n", contentType: "text/markdown" },
+        "/llms.txt": { body: "# Maskera\n", contentType: "text/plain" },
+        "/llms-full.txt": { body: "# Maskera\n", contentType: "text/plain" },
+        "/.well-known/security.txt": { body: "Contact: mailto:hej@maskera.dev\n" },
+        "/sitemap.xml": { body: "<urlset/>", contentType: "application/xml" },
+      },
+    })
+
+    const mdRes = await handleRequest(new Request(`${ORIGIN}/tjanster.md`), env)
+    expect(mdRes.status).toBe(200)
+    expect(mdRes.headers.get("content-type")).toBe("text/markdown; charset=utf-8")
+    expect(mdRes.headers.get("link")).toBe(
+      `<${ORIGIN}/tjanster>; rel="canonical"; type="text/html"`,
+    )
+
+    for (const path of ["/llms.txt", "/llms-full.txt", "/.well-known/security.txt"]) {
+      const res = await handleRequest(new Request(`${ORIGIN}${path}`), env)
+      expect(res.status, path).toBe(200)
+      expect(res.headers.get("content-type"), path).toBe("text/plain; charset=utf-8")
+    }
+
+    const sitemapRes = await handleRequest(new Request(`${ORIGIN}/sitemap.xml`), env)
+    expect(sitemapRes.status).toBe(200)
+    expect(sitemapRes.headers.get("content-type")).toBe("application/xml; charset=utf-8")
   })
 
   it("redirects every locale-less alias with 308", async () => {

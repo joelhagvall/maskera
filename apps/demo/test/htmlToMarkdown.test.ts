@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { htmlToMarkdown } from "../scripts/html-to-markdown.mjs"
+import { buildLlmsFullDocument, htmlToMarkdown } from "../scripts/html-to-markdown.mjs"
 import { renderRoute, routeInfo } from "../src/entry-server"
 import { PAGE_PATHS } from "../src/paths"
 
@@ -63,7 +63,7 @@ describe("htmlToMarkdown", () => {
     expect(about).toContain("559598-0110")
   })
 
-  it("produces a substantial document for every page", () => {
+  it("produces a substantial, clean document for every page without glued text or escaped placeholders", () => {
     for (const page of PAGE_PATHS) {
       const md = markdownFor(page)
       expect(md.length, page).toBeGreaterThan(500)
@@ -72,6 +72,35 @@ describe("htmlToMarkdown", () => {
       expect(md, page).not.toContain("<svg")
       expect(md, page).not.toContain("· ·")
       expect(md, page).not.toMatch(/\b(?:i|på|in|at) · \[/)
+      // Placeholder tokens render as inline code, never Turndown-escaped `\[NAMN\_1\]`.
+      expect(md, page).not.toMatch(/\\\[[A-ZÅÄÖ_]+\\_?\d+\\\]/)
+      // Stacked CSS spans (.plan-price, .model-description, .context-masked-label)
+      // must keep explicit separators instead of gluing into adjacent words.
+      expect(md, page).not.toMatch(/(?:Free|Pro|Team)SEK/)
+      expect(md, page).not.toMatch(/Maskera v\d+[A-ZÅÄÖ]/)
+      expect(md, page).not.toMatch(/(?:AI:n ser|The AI sees)[^\s:]/)
     }
+
+    const servicesEn = markdownFor("/en/services")
+    expect(servicesEn).toContain("Free (SEK 0)")
+    expect(servicesEn).toContain("Pro (SEK 149/mo incl. VAT)")
+
+    const accuracySv = markdownFor("/traffsakerhet")
+    expect(accuracySv).toContain("Maskera v24 - ")
+    expect(accuracySv).toContain("**AI:n ser:** `[NAMN_1]`")
+  })
+
+  it("builds a footer-free llms-full document when stripFooter is enabled", () => {
+    const pages = ["/en", "/en/about"].map((path) => {
+      const info = routeInfo(path)
+      return {
+        url: info.url,
+        markdown: htmlToMarkdown(renderRoute(path), info, { stripFooter: true }),
+      }
+    })
+    const combined = buildLlmsFullDocument("# Maskera (maskera.dev)\n\nOverview", pages)
+    expect(combined).toContain("# Use AI without sharing personal data.")
+    expect(combined).toContain("# About Maskera")
+    expect(combined).not.toContain("A product by [Hägvall Labs AB]")
   })
 })

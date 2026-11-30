@@ -8,7 +8,7 @@ import { renderRouteHtml } from "../src/meta"
 
 afterEach(cleanup)
 
-function structuredData(html: string): { "@type": string; mainEntity?: unknown[] } {
+function structuredData(html: string): { "@graph": { "@type": string; mainEntity?: unknown[] }[] } {
   const json = html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)?.[1]
   if (!json) throw new Error("no JSON-LD in the page shell")
   return JSON.parse(json)
@@ -23,8 +23,9 @@ describe("FAQ page", () => {
       expect(container.querySelector(`#${item.id}`)).toBeTruthy()
     }
     const ld = structuredData(renderRouteHtml("faq", "sv"))
-    expect(ld["@type"]).toBe("FAQPage")
-    expect(ld.mainEntity).toHaveLength(questions.length)
+    const faq = ld["@graph"].find((node) => node["@type"] === "FAQPage")
+    expect(faq?.["@type"]).toBe("FAQPage")
+    expect(faq?.mainEntity).toHaveLength(questions.length)
   })
 })
 

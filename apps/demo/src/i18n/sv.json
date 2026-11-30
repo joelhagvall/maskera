@@ -127,8 +127,8 @@
     "title": "Börja med det du redan använder"
   },
   "faq": {
-    "metaTitle": "Frågor och svar",
-    "metaDescription": "Svar på vanliga frågor om Maskera: skickas texten någonstans, behövs avtal, vad kostar det, vilka AI-tjänster och webbläsare fungerar och hur rullar man ut det.",
+    "metaTitle": "Frågor och svar: GDPR, AI & pris",
+    "metaDescription": "Svar om Maskera: skickas texten någonstans, behövs PUB-avtal, vad kostar Pro och Team, vilka AI-tjänster fungerar och hur rullar man ut det?",
     "title": "Frågor och svar",
     "groups": [
       {
@@ -967,7 +967,7 @@
     }
   },
   "testData": {
-    "metaTitle": "Testdata",
+    "metaTitle": "Svensk testdata i demon",
     "metaDescription": "Kontrollera ursprunget för personnummer, telefonnummer, konton och andra testvärden i Maskeras webbläsardemo. Inga verkliga personers uppgifter används.",
     "title": "Testdata i demon",
     "lede": "Alla personer är påhittade. Uppgifter med verkliga format kommer från officiellt reserverade testvärden.",
@@ -1269,15 +1269,15 @@
   },
   "meta": {
     "demoTitle": "Använd AI utan att dela personuppgifter",
-    "demoDescription": "Maskera är det lokala skyddslagret framför alla AI-modeller: maskera svenska personuppgifter i webbläsaren, med tillägget, i AI-agenter via lokal proxy och MCP (@maskera/mcp) eller via npm. Endast maskerad text går vidare.",
-    "servicesTitle": "Produkter och priser",
-    "servicesDescription": "Välj hur du använder Maskera lokalt: webbläsartillägg för AI-chattar som Copilot, ChatGPT och Claude, lokal proxy och MCP för AI-agenter, eller npm-paket i egen kod.",
+    "demoDescription": "Maskera är det lokala skyddslagret framför alla AI-modeller: i webbläsaren, med tillägget, via @maskera/mcp och npm. Endast maskerad text går vidare.",
+    "servicesTitle": "Webbläsartillägg, MCP & priser",
+    "servicesDescription": "Välj hur du maskerar personuppgifter lokalt: webbläsartillägg (Gratis, Pro, Team), lokal proxy och MCP för AI-agenter eller npm-SDK i egen kod.",
     "siteName": "maskera",
     "servicesSchemaName": "Maskera webbläsartillägg, AI-agent-proxy/MCP och öppen källkod",
     "ogImageAlt": "Maskera: Använd AI utan att dela personuppgifter. En mening där namn, personnummer och ort byts mot platshållare innan AI:n ser den."
   },
   "about": {
-    "metaTitle": "Om och kontakt",
+    "metaTitle": "Om Maskera och kontakt",
     "metaDescription": "Om Maskera: vad verktyget gör, vem som står bakom det (Hägvall Labs AB i Stockholm) och hur du kontaktar oss på hej@maskera.dev.",
     "title": "Om Maskera",
     "lede": "Maskera döljer svenska personuppgifter lokalt innan text når en AI-tjänst, logg eller analys.",
@@ -1339,8 +1339,8 @@
       "troubleshooting": "Felsökning"
     },
     "overview": {
-      "metaTitle": "Dokumentation",
-      "metaDescription": "Välj rätt läge för Maskera: webbläsartillägg, lokal LLM-proxy, Streamable HTTP eller stdio MCP, guard-hooks och npm-SDK.",
+      "metaTitle": "Dokumentation: tillägg, MCP & SDK",
+      "metaDescription": "Kom igång med lokal maskering av svenska personuppgifter: webbläsartillägg, lokal LLM-proxy, Streamable HTTP eller stdio MCP, guard-hooks och npm-SDK.",
       "title": "Dokumentation",
       "lede": "All maskering i Maskera körs lokalt på din enhet. Välj läge efter var texten uppstår och verifiera med påhittade uppgifter.",
       "summary": "Välj läge och kontrollera att maskeringen fungerar.",
@@ -1402,8 +1402,8 @@
       ]
     },
     "mcp": {
-      "metaTitle": "@maskera/mcp",
-      "metaDescription": "Komplett referens för @maskera/mcp: alla MCP-verktyg, Streamable HTTP /mcp, scoped policyflaggor, webbläsargodkännanden, prompts, resources, guard, install och doctor.",
+      "metaTitle": "@maskera/mcp: lokal proxy & MCP",
+      "metaDescription": "Referens för @maskera/mcp: lokal LLM-proxy, MCP-verktyg för PDF/Word/Excel, Streamable HTTP /mcp, policyflaggor, guard-hooks, install och doctor.",
       "title": "Referens för @maskera/mcp",
       "lede": "Ett npm-paket som maskerar det din AI-agent skickar och läser, lokalt på din dator. Det körs som proxy, MCP-server eller hook.",
       "summary": "Proxy, MCP-server och hook för AI-agenter.",
@@ -1555,8 +1555,8 @@
       ]
     },
     "clients": {
-      "metaTitle": "Klientguider",
-      "metaDescription": "Steg för steg för AI-klienter som Claude Code, Codex och Cursor, inklusive verifiering med påhittad svensk data.",
+      "metaTitle": "Klientguider: Claude Code & Codex",
+      "metaDescription": "Steg för steg för att koppla Maskera lokalt till Claude Code, Codex och Cursor, med verifiering på påhittad svensk data.",
       "title": "Klientguider",
       "lede": "Exakta steg och färdiga kommandon per klient. Alla konfigurationer kan också skrivas eller förhandsgranskas med npx -y @maskera/mcp install <klient>.",
       "summary": "Färdiga steg för Claude, Codex, Cursor och fler.",
@@ -1668,7 +1668,7 @@
       ]
     },
     "troubleshooting": {
-      "metaTitle": "Felsökning",
+      "metaTitle": "Felsökning för @maskera/mcp",
       "metaDescription": "Lös vanliga problem med @maskera/mcp och maskera: 502 fail-closed, Codex med ChatGPT-konto, offline-modeller, loopback-skydd och kända begränsningar.",
       "title": "Felsökning och begränsningar",
       "lede": "De vanligaste felen, varför Maskera hellre stoppar ett anrop än läcker rå text, och var verktygets gränser går.",

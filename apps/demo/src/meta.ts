@@ -2,12 +2,44 @@
 // runtime router and Vite's generated static HTML shells both read this file,
 // so direct landings and client navigation cannot drift.
 
-import { SUPPORTED_EXTENSION_BROWSERS } from "./extensionBrowsers"
+import benchmarkRelease from "../../../docs/benchmark-release.json"
+import productContract from "../../../docs/product-contract.json"
+import {
+  EXTENSION_BROWSERS,
+  EXTENSION_DOWNLOAD_URL,
+  EXTENSION_ZIP_VERSION,
+  SUPPORTED_EXTENSION_BROWSERS,
+} from "./extensionBrowsers"
 import { activeLocale, copies } from "./i18n"
-
 import { type Locale, markdownPathFor, pathsByLocale, SITE_ORIGIN, type View } from "./paths"
 
 export { pathsByLocale, SITE_ORIGIN, type View }
+
+const REPO_URL = "https://github.com/joelhagvall/maskera"
+const MIT_LICENSE_URL = "https://opensource.org/license/mit"
+const CHROME_STORE_URL =
+  EXTENSION_BROWSERS.find((browser) => browser.id === "chrome")?.storeUrl ?? null
+
+const SITE_SAME_AS: readonly string[] = [
+  REPO_URL,
+  "https://www.npmjs.com/package/maskera",
+  "https://www.npmjs.com/package/@maskera/mcp",
+  "https://www.npmjs.com/package/@maskera/core",
+  "https://huggingface.co/joelhagvall/maskera-sv-ner",
+  ...(CHROME_STORE_URL ? [CHROME_STORE_URL] : []),
+  "https://hagvall-labs.com",
+]
+
+const DOCS_SUB_VIEWS: ReadonlySet<View> = new Set([
+  "docsMcp",
+  "docsClients",
+  "docsSdk",
+  "docsTroubleshooting",
+])
+
+/** Search and AI-overview indexing directive emitted on every HTML page. */
+export const ROBOTS_DIRECTIVE =
+  "index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1"
 
 export function viewPath(view: View, locale: Locale = activeLocale): string {
   return pathsByLocale[locale][view]
@@ -56,6 +88,10 @@ export const TITLE_SUFFIX = " · Maskera"
 
 /** Page titles stay short enough to read in a browser tab and in search results. */
 export const MAX_TITLE_LENGTH = 50
+
+/** Meta descriptions stay rich enough for SERP snippets without getting truncated. */
+export const MIN_DESCRIPTION_LENGTH = 90
+export const MAX_DESCRIPTION_LENGTH = 160
 
 export function getViewMeta(locale: Locale): Record<View, PageHead> {
   const pages = pageMeta(locale)
@@ -163,255 +199,660 @@ export const routeHtmlViews = [
 ] as const
 export type RouteHtmlView = (typeof routeHtmlViews)[number]
 
-/**
- * The operator, as the home page's publisher and the about page's main entity.
- * contactPoint and address let agents verify the business and answer contact
- * questions without rendering the site (index.html carries the same data in
- * its hand-authored @graph).
- */
-export const ORGANIZATION_JSON_LD = {
-  "@type": "Organization",
-  "@id": `${SITE_ORIGIN}/#hagvall-labs`,
-  name: "Hägvall Labs AB",
-  legalName: "Hägvall Labs AB",
-  url: "https://hagvall-labs.com",
-  email: "hej@maskera.dev",
-  identifier: {
-    "@type": "PropertyValue",
-    propertyID: "Swedish organisation number",
-    value: "559598-0110",
-  },
-  founder: { "@type": "Person", name: "Joel Hägvall", url: "https://joelhagvall.com" },
-  address: {
-    "@type": "PostalAddress",
-    addressLocality: "Stockholm",
-    addressCountry: "SE",
-  },
-  contactPoint: [
-    {
-      "@type": "ContactPoint",
-      contactType: "customer support",
-      email: "hej@maskera.dev",
-      url: `${SITE_ORIGIN}/en/about#kontakt`,
-      availableLanguage: ["sv", "en"],
-    },
-    {
-      "@type": "ContactPoint",
-      contactType: "sales",
-      email: "hej@maskera.dev",
-      url: `${SITE_ORIGIN}/en/services`,
-      availableLanguage: ["sv", "en"],
-    },
+export const PERSON_JSON_LD = {
+  "@type": "Person",
+  "@id": `${SITE_ORIGIN}/#joel`,
+  name: "Joel Hägvall",
+  url: "https://joelhagvall.com",
+  worksFor: { "@id": `${SITE_ORIGIN}/#hagvall-labs` },
+  sameAs: [
+    "https://www.linkedin.com/in/joel-h%C3%A4gvall-810601147/",
+    "https://github.com/joelhagvall",
+    "https://huggingface.co/joelhagvall",
   ],
-  sameAs: ["https://github.com/joelhagvall/maskera"],
 } as const
 
-function jsonLdFor(view: View, locale: Locale): object {
+/**
+ * The operator, as publisher and the about page's main entity. contactPoint
+ * URLs match the page's locale so Swedish and English crawlers see consistent
+ * internal links without cross-locale drift.
+ */
+export function organizationJsonLd(locale: Locale) {
+  return {
+    "@type": "Organization",
+    "@id": `${SITE_ORIGIN}/#hagvall-labs`,
+    name: "Hägvall Labs AB",
+    legalName: "Hägvall Labs AB",
+    url: "https://hagvall-labs.com",
+    logo: {
+      "@type": "ImageObject",
+      "@id": `${SITE_ORIGIN}/#logo`,
+      url: `${SITE_ORIGIN}/icon-512.png`,
+      width: 512,
+      height: 512,
+    },
+    email: "hej@maskera.dev",
+    identifier: {
+      "@type": "PropertyValue",
+      propertyID: "Swedish organisation number",
+      value: "559598-0110",
+    },
+    founder: { "@id": `${SITE_ORIGIN}/#joel` },
+    address: {
+      "@type": "PostalAddress",
+      addressLocality: "Stockholm",
+      addressCountry: "SE",
+    },
+    contactPoint: [
+      {
+        "@type": "ContactPoint",
+        contactType: "customer support",
+        email: "hej@maskera.dev",
+        url: `${viewUrl("about", locale)}#kontakt`,
+        availableLanguage: ["sv", "en"],
+      },
+      {
+        "@type": "ContactPoint",
+        contactType: "sales",
+        email: "hej@maskera.dev",
+        url: viewUrl("services", locale),
+        availableLanguage: ["sv", "en"],
+      },
+    ],
+    sameAs: SITE_SAME_AS,
+  } as const
+}
+
+export const ORGANIZATION_JSON_LD = organizationJsonLd("en")
+
+function websiteJsonLd(locale: Locale) {
+  return {
+    "@type": "WebSite",
+    "@id": `${SITE_ORIGIN}/#website`,
+    name: copies[locale].meta.siteName,
+    alternateName: "Maskera",
+    url: `${SITE_ORIGIN}/`,
+    inLanguage: ["sv", "en"],
+    publisher: { "@id": `${SITE_ORIGIN}/#hagvall-labs` },
+  } as const
+}
+
+function breadcrumbLabel(view: Exclude<View, "demo">, locale: Locale): string {
   const strings = copies[locale]
-  const url = viewUrl(view, locale)
-  const schemaName = (() => {
-    switch (view) {
-      case "transparency":
-        return strings.transparency.title
-      case "testdata":
-        return strings.testData.title
-      case "privacy":
-        return strings.privacy.title
-      case "services":
-        return strings.meta.servicesSchemaName
-      case "accuracy":
-        return strings.accuracy.title
-      case "security":
-        return strings.security.title
-      case "about":
-        return strings.about.title
-      case "faq":
-        return strings.faq.title
-      case "docs":
-        return strings.docs.overview.title
-      case "docsMcp":
-        return strings.docs.mcp.title
-      case "docsClients":
-        return strings.docs.clients.title
-      case "docsSdk":
-        return strings.docs.sdk.title
-      case "docsTroubleshooting":
-        return strings.docs.troubleshooting.title
-      case "industries":
-        return strings.industries.title
-      default:
-        return strings.meta.siteName
-    }
-  })()
-  const shared = {
-    "@context": "https://schema.org",
-    name: schemaName,
-    url,
-    description: getViewMeta(locale)[view].description,
-    inLanguage: locale,
+  switch (view) {
+    case "services":
+      return strings.navigation.services
+    case "docs":
+      return strings.navigation.docs
+    case "docsMcp":
+      return strings.docs.nav.mcp
+    case "docsClients":
+      return strings.docs.nav.clients
+    case "docsSdk":
+      return strings.docs.nav.sdk
+    case "docsTroubleshooting":
+      return strings.docs.nav.troubleshooting
+    case "accuracy":
+      return strings.navigation.accuracy
+    case "security":
+      return strings.navigation.security
+    case "transparency":
+      return strings.navigation.transparency
+    case "testdata":
+      return strings.navigation.testData
+    case "privacy":
+      return strings.navigation.privacyPolicy
+    case "about":
+      return strings.navigation.about
+    case "faq":
+      return strings.navigation.faq
+    case "industries":
+      return strings.navigation.industries
   }
+}
+
+function breadcrumbJsonLd(view: Exclude<View, "demo">, locale: Locale) {
+  const strings = copies[locale]
+  const items: { "@type": "ListItem"; position: number; name: string; item: string }[] = [
+    {
+      "@type": "ListItem",
+      position: 1,
+      name: "Maskera",
+      item: viewUrl("demo", locale),
+    },
+  ]
+  if (DOCS_SUB_VIEWS.has(view)) {
+    items.push({
+      "@type": "ListItem",
+      position: 2,
+      name: strings.navigation.docs,
+      item: viewUrl("docs", locale),
+    })
+  }
+  items.push({
+    "@type": "ListItem",
+    position: items.length + 1,
+    name: breadcrumbLabel(view, locale),
+    item: viewUrl(view, locale),
+  })
+  return {
+    "@type": "BreadcrumbList",
+    "@id": `${viewUrl(view, locale)}#breadcrumb`,
+    itemListElement: items,
+  } as const
+}
+
+function schemaNameFor(view: View, locale: Locale): string {
+  const strings = copies[locale]
+  switch (view) {
+    case "transparency":
+      return strings.transparency.title
+    case "testdata":
+      return strings.testData.title
+    case "privacy":
+      return strings.privacy.title
+    case "services":
+      return strings.meta.servicesSchemaName
+    case "accuracy":
+      return strings.accuracy.title
+    case "security":
+      return strings.security.title
+    case "about":
+      return strings.about.title
+    case "faq":
+      return strings.faq.title
+    case "docs":
+      return strings.docs.overview.title
+    case "docsMcp":
+      return strings.docs.mcp.title
+    case "docsClients":
+      return strings.docs.clients.title
+    case "docsSdk":
+      return strings.docs.sdk.title
+    case "docsTroubleshooting":
+      return strings.docs.troubleshooting.title
+    case "industries":
+      return strings.industries.title
+    default:
+      return strings.meta.siteName
+  }
+}
+
+export function jsonLdFor(view: View, locale: Locale): { "@context": string; "@graph": object[] } {
+  const strings = copies[locale]
+  const meta = getViewMeta(locale)[view]
+  const url = viewUrl(view, locale)
+  const name = schemaNameFor(view, locale)
+  const dateModified = benchmarkRelease.publishedAt
+  const websiteRef = { "@id": `${SITE_ORIGIN}/#website` }
+  const orgRef = { "@id": `${SITE_ORIGIN}/#hagvall-labs` }
+  const personRef = { "@id": `${SITE_ORIGIN}/#joel` }
+  const baseGraph: object[] = [websiteJsonLd(locale), organizationJsonLd(locale), PERSON_JSON_LD]
 
   if (view === "demo") {
+    const featureList =
+      locale === "sv"
+        ? [
+            "Lokal maskering av svenska namn, personnummer, adresser, telefonnummer och e-post",
+            "Webbläsartillägg för AI-chattar (text samt PDF-, Word- och Excel-filer)",
+            "Lokal LLM-proxy, MCP-server och guard-hooks för AI-agenter (@maskera/mcp)",
+            "Öppen källkod (MIT) med npm-paket (maskera, @maskera/core) och svensk NER-modell",
+          ]
+        : [
+            "On-device redaction of Swedish names, personnummer, addresses, phone numbers, and emails",
+            "Browser extension for AI chats (text plus PDF, Word, and Excel attachments)",
+            "Local LLM proxy, MCP server, and guard hooks for AI agents (@maskera/mcp)",
+            "Open-source MIT npm SDK (maskera, @maskera/core) and Swedish NER model",
+          ]
     return {
-      ...shared,
-      "@type": "WebApplication",
-      applicationCategory: "SecurityApplication",
-      operatingSystem: "Any",
-      browserRequirements: "Requires JavaScript",
-      isPartOf: {
-        "@type": "WebSite",
-        name: strings.meta.siteName,
-        alternateName: "Maskera",
-        url: viewUrl("demo", locale),
-      },
-      offers: { "@type": "Offer", price: "0", priceCurrency: "SEK" },
-      author: {
-        "@type": "Person",
-        name: "Joel Hägvall",
-      },
-      publisher: ORGANIZATION_JSON_LD,
-      sameAs: [
-        "https://github.com/joelhagvall/maskera",
-        "https://www.npmjs.com/package/maskera",
-        "https://www.npmjs.com/package/@maskera/mcp",
-        "https://www.npmjs.com/package/@maskera/core",
-        "https://huggingface.co/joelhagvall/maskera-sv-ner",
-        "https://hagvall-labs.com",
+      "@context": "https://schema.org",
+      "@graph": [
+        ...baseGraph,
+        {
+          "@type": "WebApplication",
+          "@id": `${SITE_ORIGIN}/#app`,
+          name: strings.meta.siteName,
+          alternateName: "Maskera",
+          url,
+          description: meta.description,
+          applicationCategory: "SecurityApplication",
+          operatingSystem: "Any",
+          browserRequirements: "Requires JavaScript",
+          softwareVersion: productContract.packages.maskera,
+          isAccessibleForFree: true,
+          license: MIT_LICENSE_URL,
+          dateModified,
+          screenshot: meta.ogImage,
+          featureList,
+          inLanguage: locale,
+          isPartOf: websiteRef,
+          offers: { "@type": "Offer", price: "0", priceCurrency: "SEK" },
+          author: personRef,
+          publisher: orgRef,
+          sameAs: SITE_SAME_AS,
+        },
       ],
     }
   }
 
+  const breadcrumb = breadcrumbJsonLd(view, locale)
+  const breadcrumbRef = { "@id": breadcrumb["@id"] }
+  const pageShared = {
+    "@id": `${url}#webpage`,
+    name,
+    url,
+    description: meta.description,
+    inLanguage: locale,
+    dateModified,
+    isPartOf: websiteRef,
+    publisher: orgRef,
+    breadcrumb: breadcrumbRef,
+    primaryImageOfPage: {
+      "@type": "ImageObject",
+      url: meta.ogImage,
+      width: 1200,
+      height: 630,
+    },
+  }
+
   if (view === "faq") {
     return {
-      ...shared,
-      "@type": "FAQPage",
-      publisher: ORGANIZATION_JSON_LD,
-      mainEntity: strings.faq.groups.flatMap((group) =>
-        group.items.map((item) => ({
-          "@type": "Question",
-          name: item.q,
-          acceptedAnswer: { "@type": "Answer", text: item.a },
-        })),
-      ),
+      "@context": "https://schema.org",
+      "@graph": [
+        ...baseGraph,
+        breadcrumb,
+        {
+          ...pageShared,
+          "@type": "FAQPage",
+          mainEntity: strings.faq.groups.flatMap((group) =>
+            group.items.map((item) => ({
+              "@type": "Question",
+              name: item.q,
+              acceptedAnswer: { "@type": "Answer", text: item.a },
+            })),
+          ),
+        },
+      ],
     }
   }
 
   if (view === "services") {
     const [extensionTrack, agentsTrack, sdkTrack] = strings.services.tracks
     return {
-      ...shared,
-      "@type": "WebPage",
-      publisher: ORGANIZATION_JSON_LD,
-      isPartOf: {
-        "@type": "WebSite",
-        name: strings.meta.siteName,
-        url: viewUrl("demo", locale),
-      },
-      mainEntity: {
-        "@type": "ItemList",
-        itemListElement: [
-          {
-            "@type": "ListItem",
-            position: 1,
-            item: {
-              "@type": "SoftwareApplication",
-              name: `Maskera ${extensionTrack.title}`,
-              description: extensionTrack.summary,
-              applicationCategory: "SecurityApplication",
-              operatingSystem: SUPPORTED_EXTENSION_BROWSERS,
-              url: `${url}#tillagg`,
-              offers: [
-                {
-                  "@type": "Offer",
-                  name: strings.services.compare.freeTitle,
-                  price: "0",
-                  priceCurrency: "SEK",
+      "@context": "https://schema.org",
+      "@graph": [
+        ...baseGraph,
+        breadcrumb,
+        {
+          ...pageShared,
+          "@type": "WebPage",
+          mainEntity: {
+            "@type": "ItemList",
+            itemListElement: [
+              {
+                "@type": "ListItem",
+                position: 1,
+                item: {
+                  "@type": "SoftwareApplication",
+                  name: `Maskera ${extensionTrack.title}`,
+                  description: extensionTrack.summary,
+                  applicationCategory: "SecurityApplication",
+                  operatingSystem: SUPPORTED_EXTENSION_BROWSERS,
+                  softwareVersion: EXTENSION_ZIP_VERSION,
+                  isAccessibleForFree: true,
+                  url: `${url}#tillagg`,
+                  ...(CHROME_STORE_URL ? { installUrl: CHROME_STORE_URL } : {}),
+                  downloadUrl: EXTENSION_DOWNLOAD_URL,
+                  provider: orgRef,
+                  offers: [
+                    {
+                      "@type": "Offer",
+                      name: strings.services.compare.freeTitle,
+                      price: String(productContract.plans.free.priceSek),
+                      priceCurrency: "SEK",
+                    },
+                    {
+                      "@type": "Offer",
+                      name: strings.services.compare.proTitle,
+                      price: String(productContract.plans.pro.priceSekMonthly),
+                      priceCurrency: "SEK",
+                      priceSpecification: {
+                        "@type": "UnitPriceSpecification",
+                        price: String(productContract.plans.pro.priceSekMonthly),
+                        priceCurrency: "SEK",
+                        unitText: "MONTH",
+                        valueAddedTaxIncluded: productContract.plans.pro.vatIncluded,
+                      },
+                    },
+                    {
+                      "@type": "Offer",
+                      name: strings.services.compare.teamTitle,
+                      price: String(productContract.plans.team.priceSekMonthly),
+                      priceCurrency: "SEK",
+                      eligibleQuantity: {
+                        "@type": "QuantitativeValue",
+                        minValue: productContract.plans.team.minSeats,
+                      },
+                      priceSpecification: {
+                        "@type": "UnitPriceSpecification",
+                        price: String(productContract.plans.team.priceSekMonthly),
+                        priceCurrency: "SEK",
+                        unitText: "MONTH",
+                        valueAddedTaxIncluded: productContract.plans.team.vatIncluded,
+                      },
+                    },
+                  ],
                 },
-                {
-                  "@type": "Offer",
-                  name: strings.services.compare.proTitle,
-                  price: "149",
-                  priceCurrency: "SEK",
-                  priceSpecification: {
-                    "@type": "UnitPriceSpecification",
-                    price: "149",
-                    priceCurrency: "SEK",
-                    unitText: "MONTH",
-                    valueAddedTaxIncluded: true,
-                  },
+              },
+              {
+                "@type": "ListItem",
+                position: 2,
+                item: {
+                  "@type": "SoftwareApplication",
+                  name: `Maskera ${agentsTrack.title}`,
+                  description: agentsTrack.summary,
+                  applicationCategory: "DeveloperApplication",
+                  operatingSystem: "macOS, Linux, Windows",
+                  softwareVersion: productContract.packages.mcp,
+                  isAccessibleForFree: true,
+                  license: MIT_LICENSE_URL,
+                  codeRepository: REPO_URL,
+                  url: `${url}#agenter`,
+                  sameAs: "https://www.npmjs.com/package/@maskera/mcp",
+                  provider: orgRef,
+                  offers: { "@type": "Offer", price: "0", priceCurrency: "SEK" },
                 },
-                {
-                  "@type": "Offer",
-                  name: strings.services.compare.teamTitle,
-                  price: "249",
-                  priceCurrency: "SEK",
-                  priceSpecification: {
-                    "@type": "UnitPriceSpecification",
-                    price: "249",
-                    priceCurrency: "SEK",
-                    unitText: "MONTH",
-                    valueAddedTaxIncluded: false,
-                  },
+              },
+              {
+                "@type": "ListItem",
+                position: 3,
+                item: {
+                  "@type": "SoftwareApplication",
+                  name: `Maskera ${sdkTrack.title}`,
+                  description: sdkTrack.summary,
+                  applicationCategory: "DeveloperApplication",
+                  operatingSystem: "Web browser, Node.js 18+",
+                  softwareVersion: productContract.packages.maskera,
+                  isAccessibleForFree: true,
+                  license: MIT_LICENSE_URL,
+                  codeRepository: REPO_URL,
+                  url: `${url}#kod`,
+                  sameAs: "https://www.npmjs.com/package/maskera",
+                  provider: orgRef,
+                  offers: { "@type": "Offer", price: "0", priceCurrency: "SEK" },
                 },
-              ],
-            },
+              },
+            ],
           },
-          {
-            "@type": "ListItem",
-            position: 2,
-            item: {
-              "@type": "SoftwareApplication",
-              name: `Maskera ${agentsTrack.title}`,
-              description: agentsTrack.summary,
-              applicationCategory: "DeveloperApplication",
-              operatingSystem: "macOS, Linux, Windows",
-              license: "https://opensource.org/license/mit",
-              url: `${url}#agenter`,
-              sameAs: "https://www.npmjs.com/package/@maskera/mcp",
-              offers: { "@type": "Offer", price: "0", priceCurrency: "SEK" },
+        },
+      ],
+    }
+  }
+
+  if (view === "accuracy") {
+    const datasetId = `${url}#benchmark-dataset`
+    return {
+      "@context": "https://schema.org",
+      "@graph": [
+        ...baseGraph,
+        breadcrumb,
+        {
+          ...pageShared,
+          "@type": "TechArticle",
+          headline: name,
+          author: personRef,
+          mainEntity: { "@id": datasetId },
+          citation: `${SITE_ORIGIN}/whitepaper.pdf`,
+        },
+        {
+          "@type": "Dataset",
+          "@id": datasetId,
+          name:
+            locale === "sv"
+              ? `Maskera ${benchmarkRelease.release} oberoende svensk PII-benchmark`
+              : `Maskera ${benchmarkRelease.release} independent Swedish PII benchmark`,
+          description: meta.description,
+          url,
+          version: benchmarkRelease.release,
+          dateModified,
+          inLanguage: locale,
+          license: MIT_LICENSE_URL,
+          creator: orgRef,
+          measurementTechnique:
+            "Zero-overlap CPU evaluation across SUC 3.0 test, SIC2 Swedish blogs, MultiCoNER v2 Swedish persons, and ai4privacy openpii Swedish rows (23,980 texts).",
+          distribution: [
+            {
+              "@type": "DataDownload",
+              encodingFormat: "application/json",
+              contentUrl: `${SITE_ORIGIN}/benchmark-release.json`,
             },
-          },
-          {
-            "@type": "ListItem",
-            position: 3,
-            item: {
-              "@type": "SoftwareApplication",
-              name: `Maskera ${sdkTrack.title}`,
-              description: sdkTrack.summary,
-              applicationCategory: "DeveloperApplication",
-              operatingSystem: "Web browser, Node.js 18+",
-              license: "https://opensource.org/license/mit",
-              url: `${url}#kod`,
-              sameAs: "https://www.npmjs.com/package/maskera",
-              offers: { "@type": "Offer", price: "0", priceCurrency: "SEK" },
+            {
+              "@type": "DataDownload",
+              encodingFormat: "application/json",
+              contentUrl: `${REPO_URL}/blob/main/docs/benchmark-independent-${benchmarkRelease.release}.json`,
             },
+          ],
+        },
+      ],
+    }
+  }
+
+  if (view === "docs") {
+    return {
+      "@context": "https://schema.org",
+      "@graph": [
+        ...baseGraph,
+        breadcrumb,
+        {
+          ...pageShared,
+          "@type": "CollectionPage",
+          hasPart: (["docsMcp", "docsClients", "docsSdk", "docsTroubleshooting"] as const).map(
+            (sub) => ({
+              "@type": "TechArticle",
+              name: schemaNameFor(sub, locale),
+              url: viewUrl(sub, locale),
+              description: getViewMeta(locale)[sub].description,
+            }),
+          ),
+        },
+      ],
+    }
+  }
+
+  if (view === "docsMcp") {
+    const appId = `${url}#mcp-app`
+    return {
+      "@context": "https://schema.org",
+      "@graph": [
+        ...baseGraph,
+        breadcrumb,
+        {
+          ...pageShared,
+          "@type": "TechArticle",
+          headline: name,
+          author: personRef,
+          about: { "@id": appId },
+        },
+        {
+          "@type": "SoftwareApplication",
+          "@id": appId,
+          name: "@maskera/mcp",
+          description: meta.description,
+          applicationCategory: "DeveloperApplication",
+          operatingSystem: "macOS, Linux, Windows",
+          softwareVersion: productContract.packages.mcp,
+          isAccessibleForFree: true,
+          license: MIT_LICENSE_URL,
+          codeRepository: REPO_URL,
+          url,
+          sameAs: "https://www.npmjs.com/package/@maskera/mcp",
+          author: personRef,
+          publisher: orgRef,
+          offers: { "@type": "Offer", price: "0", priceCurrency: "SEK" },
+        },
+      ],
+    }
+  }
+
+  if (view === "docsSdk") {
+    const codeId = `${url}#sdk-code`
+    return {
+      "@context": "https://schema.org",
+      "@graph": [
+        ...baseGraph,
+        breadcrumb,
+        {
+          ...pageShared,
+          "@type": "TechArticle",
+          headline: name,
+          author: personRef,
+          about: { "@id": codeId },
+        },
+        {
+          "@type": "SoftwareSourceCode",
+          "@id": codeId,
+          name: "maskera",
+          description: meta.description,
+          version: productContract.packages.maskera,
+          programmingLanguage: ["TypeScript", "JavaScript"],
+          runtimePlatform: "Web browser, Node.js 18+",
+          codeRepository: REPO_URL,
+          license: MIT_LICENSE_URL,
+          author: personRef,
+          sameAs: [
+            "https://www.npmjs.com/package/maskera",
+            "https://www.npmjs.com/package/@maskera/core",
+          ],
+        },
+      ],
+    }
+  }
+
+  if (view === "docsClients") {
+    const steps =
+      locale === "sv"
+        ? [
+            {
+              "@type": "HowToStep",
+              position: 1,
+              name: "Installera eller starta lokal proxy",
+              text: "Kör npx -y @maskera/mcp wrap -- claude eller npx -y @maskera/mcp install claude-code --root . --no-raw-restore.",
+            },
+            {
+              "@type": "HowToStep",
+              position: 2,
+              name: "Verifiera noll läckor med påhittad svensk data",
+              text: "Kör npx -y @maskera/mcp doctor --root . för att få ett verifierat maskera-setup-receipt/v1 utan personuppgifter.",
+            },
+            {
+              "@type": "HowToStep",
+              position: 3,
+              name: "Läs och skriv känsliga filer via Maskera MCP",
+              text: "Använd maskera_read_file och maskera_write_file så att originaltexten stannar lokalt och återställs på disk.",
+            },
+          ]
+        : [
+            {
+              "@type": "HowToStep",
+              position: 1,
+              name: "Install or start the local proxy",
+              text: "Run npx -y @maskera/mcp wrap -- claude or npx -y @maskera/mcp install claude-code --root . --no-raw-restore.",
+            },
+            {
+              "@type": "HowToStep",
+              position: 2,
+              name: "Verify zero leaks with fictional Swedish data",
+              text: "Run npx -y @maskera/mcp doctor --root . to generate a zero-PII maskera-setup-receipt/v1.",
+            },
+            {
+              "@type": "HowToStep",
+              position: 3,
+              name: "Read and write sensitive files via Maskera MCP",
+              text: "Use maskera_read_file and maskera_write_file so raw text stays local and restores on disk.",
+            },
+          ]
+    return {
+      "@context": "https://schema.org",
+      "@graph": [
+        ...baseGraph,
+        breadcrumb,
+        {
+          ...pageShared,
+          "@type": "HowTo",
+          step: steps,
+        },
+      ],
+    }
+  }
+
+  if (view === "docsTroubleshooting" || view === "security" || view === "transparency") {
+    return {
+      "@context": "https://schema.org",
+      "@graph": [
+        ...baseGraph,
+        breadcrumb,
+        {
+          ...pageShared,
+          "@type": "TechArticle",
+          headline: name,
+          author: personRef,
+          ...(view === "security" || view === "transparency"
+            ? { citation: `${SITE_ORIGIN}/whitepaper.pdf` }
+            : {}),
+        },
+      ],
+    }
+  }
+
+  if (view === "industries") {
+    return {
+      "@context": "https://schema.org",
+      "@graph": [
+        ...baseGraph,
+        breadcrumb,
+        {
+          ...pageShared,
+          "@type": "CollectionPage",
+          mainEntity: {
+            "@type": "ItemList",
+            itemListElement: strings.industries.sections.map((section, index) => ({
+              "@type": "ListItem",
+              position: index + 1,
+              name: section.title,
+              description: section.body,
+              url: `${url}#${section.id}`,
+            })),
           },
-        ],
-      },
+        },
+      ],
     }
   }
 
   if (view === "about") {
     return {
-      ...shared,
-      "@type": ["AboutPage", "ContactPage"],
-      mainEntity: ORGANIZATION_JSON_LD,
-      isPartOf: {
-        "@type": "WebSite",
-        name: strings.meta.siteName,
-        url: viewUrl("demo", locale),
-      },
+      "@context": "https://schema.org",
+      "@graph": [
+        ...baseGraph,
+        breadcrumb,
+        {
+          ...pageShared,
+          "@type": ["AboutPage", "ContactPage"],
+          mainEntity: orgRef,
+        },
+      ],
     }
   }
 
   return {
-    ...shared,
-    "@type": "WebPage",
-    isPartOf: {
-      "@type": "WebSite",
-      name: strings.meta.siteName,
-      url: viewUrl("demo", locale),
-    },
+    "@context": "https://schema.org",
+    "@graph": [
+      ...baseGraph,
+      breadcrumb,
+      {
+        ...pageShared,
+        "@type": "WebPage",
+      },
+    ],
   }
 }
 
@@ -460,6 +901,7 @@ export function renderRouteHtml(view: View, locale: Locale = activeLocale): stri
     <link rel="manifest" href="${manifestPath(locale)}" />
     <title>${title}</title>
     <meta name="description" content="${description}" />
+    <meta name="robots" content="${ROBOTS_DIRECTIVE}" />
     <link rel="canonical" href="${url}" />
     <link rel="alternate" hreflang="sv" href="${alternateSv}" />
     <link rel="alternate" hreflang="en" href="${alternateEn}" />
