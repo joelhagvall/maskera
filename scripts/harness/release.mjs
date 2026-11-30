@@ -240,7 +240,7 @@ function syncSiblingWorkingTrees(version) {
   if (existsSync(seo)) writeFileSync(seo, bumpHagvallVersion(readFileSync(seo, "utf8"), version))
 }
 
-function verifyAndPushTags(tags) {
+function verifyTags(tags) {
   for (const { tag, dir } of tags) {
     const pkg = JSON.parse(git(ROOT, "show", `${tag}:${dir}/package.json`))
     const expected = tag.slice(tag.lastIndexOf("@") + 1)
@@ -250,6 +250,9 @@ function verifyAndPushTags(tags) {
       throw new Error(`${tag} is not in the history of HEAD`)
     }
   }
+}
+
+function pushTags(tags) {
   run("git", ["push", "origin", ...tags.map(({ tag }) => tag)])
 }
 
@@ -400,8 +403,8 @@ async function main() {
     syncSiblingWorkingTrees(released.maskera)
   }
 
-  step(`verify and push tags ${label}`)
-  verifyAndPushTags(tags)
+  step(`verify tags ${label}`)
+  verifyTags(tags)
   step("wait for npm")
   await waitForRegistry(tags)
 
@@ -511,6 +514,8 @@ async function main() {
     const before = dirtyBefore["hagvall-labs"].filter((path) => path !== "src/seo.ts")
     if (deliver("hagvall-labs", ["src/seo.ts"], message, before)) await deployHagvallLabs()
   }
+  step(`push tags ${label}`)
+  pushTags(tags)
   step(`done: ${label}`)
 }
 

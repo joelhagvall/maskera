@@ -151,3 +151,14 @@ test("the release runs the strict @maskera/mcp audit before changeset publish", 
   const publish = source.indexOf('run("pnpm", ["exec", "changeset", "publish"])')
   assert.ok(audit > 0 && publish > audit, "audit:full --release must run before publish")
 })
+
+test("pushTags runs after sibling model sync so pre-push check-ecosystem passes on model releases", () => {
+  const source = readFileSync(new URL("./release.mjs", import.meta.url), "utf8")
+  const cloudDeliver = source.indexOf('deliver("maskera-cloud"')
+  const extDeliver = source.indexOf('deliver("maskera-extension"')
+  const push = source.lastIndexOf("pushTags(tags)")
+  assert.ok(
+    cloudDeliver > 0 && extDeliver > 0 && push > cloudDeliver && push > extDeliver,
+    "pushTags(tags) must run after maskera-extension and maskera-cloud sync",
+  )
+})
