@@ -105,6 +105,8 @@ export function applyStaticHeaders(pathname: string, headers: Headers): void {
     headers.set("Content-Type", "application/manifest+json; charset=utf-8")
   } else if (pathname.endsWith(".md")) {
     headers.set("Content-Type", "text/markdown; charset=utf-8")
+  } else if (pathname.endsWith(".mjs")) {
+    headers.set("Content-Type", "text/javascript; charset=utf-8")
   }
 }
 

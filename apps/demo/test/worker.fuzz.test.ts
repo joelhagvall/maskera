@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { PAGE_PATHS } from "../src/paths"
 import { isCrossOriginEmbedPath, SECURITY_HEADERS } from "../src/site-headers"
-import { handleRequest, r2KeyForPathname, type WorkerEnv } from "../worker/index"
+import { ALLOWED_R2_KEYS, handleRequest, r2KeyForPathname, type WorkerEnv } from "../worker/index"
 
 /** Deterministic PRNG (Mulberry32) so fuzz regressions reproduce byte-for-byte. */
 function mulberry32(seed: number) {
@@ -169,12 +169,10 @@ describe("Cloudflare Worker security property fuzz", () => {
       }
     }
 
-    // Invariant 5: every key that reached R2 strictly matches the safe R2 pattern.
+    // Invariant 5: every key that reached R2 is strictly in ALLOWED_R2_KEYS (never .mjs or unknown).
     for (const key of r2KeysSeen) {
-      expect(key).toMatch(/^(?:models|ort)\/[A-Za-z0-9][A-Za-z0-9._/-]*$/)
-      expect(key).not.toContain("..")
-      expect(key).not.toContain("\\")
-      expect(key).not.toContain("//")
+      expect(ALLOWED_R2_KEYS.has(key)).toBe(true)
+      expect(key.endsWith(".mjs")).toBe(false)
       expect(r2KeyForPathname(`/${key}`)).toBe(key)
     }
   })

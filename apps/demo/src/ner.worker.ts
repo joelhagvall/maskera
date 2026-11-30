@@ -1,7 +1,7 @@
 import type { Redaction } from "@maskera/core"
 import { createNerRecognizer, redactWithNer } from "maskera"
 import { ruleDetectors } from "./detectors"
-import modelIntegrity from "./model-integrity.json"
+import { createVerifiedFetch, loadVerifiedModelFiles } from "./model-integrity"
 import modelMeta from "./model-meta.json"
 
 /** Messages from the worker to the main thread. */
@@ -22,38 +22,6 @@ export type NerWorkerMsg =
 // Everything heavy lives here: the Transformers.js import, the WASM runtime
 // and the model itself. The main thread only ever sees plain result objects.
 
-/**
- * sha256-verify the weights the worker is about to serve results from.
- *
- * The build already pins every model file (scripts/fetch-model.mjs), but the
- * demo loads with localModelPath, which disables @maskera/ner's hash check -
- * and that check is Node-only anyway. So a compromised deploy or a poisoned
- * HTTP cache could otherwise swap the weights silently.
- *
- * Read the bytes back from Transformers.js's own Cache Storage entry: that is
- * the exact buffer it just handed to onnxruntime, and it is a local read.
- * A plain fetch() here is NOT reliably local: the 35 MB brotli body is served
- * chunked without content-length, and browsers routinely decline to keep it
- * in the HTTP cache, so the "verification" turned into a second full download
- * (measured at 27 s on a slow route). Fall back to fetch only if the cache
- * entry is missing (quota, private mode, cache.put failure).
- */
-async function verifyModelIntegrity(cacheName: string): Promise<void> {
-  const path = `/models/${modelMeta.directory}/onnx/model_q4.onnx`
-  let res: Response | undefined
-  if (typeof caches !== "undefined") {
-    res = await caches
-      .open(cacheName)
-      .then((cache) => cache.match(path))
-      .catch(() => undefined)
-  }
-  res ??= await fetch(path)
-  if (!res.ok) throw new Error(`integrity fetch failed: ${res.status}`)
-  const digest = await crypto.subtle.digest("SHA-256", await res.arrayBuffer())
-  const hex = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("")
-  if (hex !== modelIntegrity.onnxSha256) throw new Error("model checksum mismatch")
-}
-
 const recognizerPromise = (async () => {
   // Self-host the ONNX WASM runtime (copied to /ort/ by scripts/fetch-model.mjs)
   // instead of Transformers.js's default jsDelivr CDN, so the demo makes zero
@@ -66,6 +34,30 @@ const recognizerPromise = (async () => {
   // environments where the runtime expects its Asyncify/WebNN build.
   if (onnxWasm) onnxWasm.wasmPaths = "/ort/"
 
+  const baseFetch = globalThis.fetch.bind(globalThis)
+
+  // Fetch and SHA-256 verify every model file BEFORE ONNX Runtime or the
+  // tokenizer parses a single byte. Poisoned Cache Storage entries are evicted
+  // and re-fetched; verified bytes are served directly from memory so there is
+  // neither a second download nor a TOCTOU gap.
+  const verifiedFiles = await loadVerifiedModelFiles({
+    cacheName: transformers.env.cacheKey,
+    fetchImpl: baseFetch,
+    onOnnxLoaded: (loaded) => {
+      postMessage({
+        type: "progress",
+        progress: Math.min(100, Math.floor((loaded / modelMeta.onnxBytes) * 100)),
+      } satisfies NerWorkerMsg)
+    },
+  })
+
+  const verifiedFetch = createVerifiedFetch({ baseFetch, verifiedFiles })
+  // Intercept both Transformers.js model reads and onnxruntime-web's fetch of
+  // R2-hosted /ort/*.wasm binaries so every R2 byte is hash-checked before use.
+  transformers.env.fetch = verifiedFetch
+  transformers.env.useBrowserCache = false
+  globalThis.fetch = verifiedFetch
+
   // Version suffix in the path busts the browser's Cache Storage when a new
   // model ships: Transformers.js caches by URL and never revalidates, so
   // returning visitors would silently keep the old weights forever.
@@ -76,36 +68,15 @@ const recognizerPromise = (async () => {
     allowRemoteModels: false,
     dtype: "q4",
     device: "auto",
-    // The monorepo carries the body-cancel fix for Transformers.js 4.2's
-    // local metadata probe, so the demo can safely show native byte progress.
-    // Registry consumers default to coarse start/ready events instead.
     nativeLocalProgress: true,
-    onProgress: (p) => {
-      const prog = p as { status?: string; file?: string; loaded?: number }
-      // Track the onnx weights only (41 of 41.6 MB): their bytes ARE the
-      // download for any bar purpose. Compute the percentage ourselves from
-      // `loaded` against the known file size: the event's own `progress` (and
-      // the aggregate progress_total) is pinned at 100 whenever the server
-      // omits content-length, which Vercel does for this file (brotli,
-      // chunked) - the very bug where the bar sat frozen at 100%.
-      if (
-        prog?.status === "progress" &&
-        typeof prog.loaded === "number" &&
-        prog.file?.endsWith(".onnx")
-      ) {
-        postMessage({
-          type: "progress",
-          // floor + cap: 100 must mean the download actually finished, since
-          // the UI switches to the "starting up" phase at 100.
-          progress: Math.min(100, Math.floor((prog.loaded / modelMeta.onnxBytes) * 100)),
-        } satisfies NerWorkerMsg)
-      }
-    },
   })
-  await recognizer.ready
-  // Reject before the UI ever sees "ready" if the served weights don't match
-  // the pinned hash; a mismatch surfaces as the regular load-error state.
-  await verifyModelIntegrity(transformers.env.cacheKey)
+  try {
+    await recognizer.ready
+  } finally {
+    // Release the temporary 43 MB pre-verified buffer once ONNX Runtime holds
+    // its own session copy.
+    verifiedFiles.clear()
+  }
   return recognizer
 })()
 

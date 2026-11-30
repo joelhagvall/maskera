@@ -1,0 +1,6 @@
+{
+  "ort-wasm-simd-threaded.asyncify.wasm": "e0c0c6d3e73d43b8a249972f8358f845b08cc16fec3c80efafdf8bed40366786",
+  "ort-wasm-simd-threaded.jsep.wasm": "ae61141f8fbf0a4e43fd7b4f4d40a1a115627f6facc4f33ddf84074a655e33ea",
+  "ort-wasm-simd-threaded.jspi.wasm": "61ee6e49e16e8989a7b889524c4403aa1ed79bcf3e04d5af2318477558d598f4",
+  "ort-wasm-simd-threaded.wasm": "f4f290847a4df02d0b93cdbf39b4b0e71acefbe80573e7e6b9342a7abd7b290a"
+}

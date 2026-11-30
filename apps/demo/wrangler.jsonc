@@ -4,6 +4,7 @@
   "main": "worker/index.ts",
   "compatibility_date": "2026-11-01",
   "workers_dev": false,
+  "preview_urls": false,
   "routes": [
     { "pattern": "maskera.dev", "custom_domain": true },
     { "pattern": "www.maskera.dev", "custom_domain": true }

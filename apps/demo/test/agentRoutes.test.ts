@@ -19,6 +19,8 @@ import { handleRequest, type WorkerEnv } from "../worker/index"
  */
 const read = (path: string) => readFileSync(resolve(__dirname, "..", path), "utf8")
 const wrangler = JSON.parse(read("wrangler.jsonc")) as {
+  workers_dev?: boolean
+  preview_urls?: boolean
   routes: { pattern: string; custom_domain?: boolean }[]
   assets: { run_worker_first: string[]; html_handling: string }
   r2_buckets: { binding: string; bucket_name: string }[]
@@ -89,6 +91,8 @@ describe("Cloudflare Worker and wrangler.jsonc", () => {
   it("labels the Markdown siblings text/markdown and binds maskera.dev", () => {
     const headersFile = renderCloudflareHeadersFile()
     expect(headersFile).toContain("/*.md\n  Content-Type: text/markdown; charset=utf-8")
+    expect(wrangler.workers_dev).toBe(false)
+    expect(wrangler.preview_urls).toBe(false)
     expect(wrangler.assets.html_handling).toBe("none")
     expect(wrangler.routes).toContainEqual({ pattern: "maskera.dev", custom_domain: true })
     expect(wrangler.r2_buckets).toContainEqual({

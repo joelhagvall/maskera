@@ -1,0 +1,206 @@
+import modelIntegrity from "./model-integrity.json"
+import modelMeta from "./model-meta.json"
+import ortIntegrity from "./ort-integrity.json"
+import { contentTypeForPath } from "./site-headers"
+
+export type IntegrityManifest = {
+  onnxSha256: string
+  files?: Record<string, string>
+}
+
+function defaultModelFiles(): Record<string, string> {
+  const manifest = modelIntegrity as IntegrityManifest
+  return manifest.files ?? { "onnx/model_q4.onnx": manifest.onnxSha256 }
+}
+
+export async function sha256Hex(bytes: Uint8Array): Promise<string> {
+  const copy = new Uint8Array(bytes.byteLength)
+  copy.set(bytes)
+  const digest = await crypto.subtle.digest("SHA-256", copy.buffer)
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("")
+}
+
+async function readResponseWithProgress(
+  res: Response,
+  onLoaded?: (loaded: number) => void,
+): Promise<Uint8Array> {
+  if (!res.body || !onLoaded) {
+    const buf = new Uint8Array(await res.arrayBuffer())
+    onLoaded?.(buf.byteLength)
+    return buf
+  }
+  const reader = res.body.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      if (value && value.byteLength > 0) {
+        chunks.push(value)
+        total += value.byteLength
+        onLoaded(total)
+      }
+    }
+  } finally {
+    reader.releaseLock()
+  }
+  const combined = new Uint8Array(total)
+  let offset = 0
+  for (const chunk of chunks) {
+    combined.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return combined
+}
+
+export interface LoadVerifiedModelOptions {
+  cacheName: string
+  directory?: string
+  files?: Record<string, string>
+  fetchImpl?: typeof fetch
+  cachesImpl?: CacheStorage
+  onOnnxLoaded?: (loaded: number) => void
+}
+
+/**
+ * Fetches (or reads from Cache Storage) and SHA-256 verifies every model file
+ * BEFORE ONNX Runtime or the tokenizer parses a single byte. If a Cache Storage
+ * entry fails verification, it is evicted and re-fetched with cache: "no-store".
+ */
+export async function loadVerifiedModelFiles(
+  options: LoadVerifiedModelOptions,
+): Promise<Map<string, Uint8Array>> {
+  const directory = options.directory ?? modelMeta.directory
+  const files = options.files ?? defaultModelFiles()
+  const fetchFn = options.fetchImpl ?? globalThis.fetch.bind(globalThis)
+  const cacheStorage = options.cachesImpl ?? (typeof caches !== "undefined" ? caches : undefined)
+  const cache = cacheStorage
+    ? await cacheStorage.open(options.cacheName).catch(() => undefined)
+    : undefined
+
+  const verified = new Map<string, Uint8Array>()
+
+  for (const [relPath, expectedHex] of Object.entries(files)) {
+    const urlPath = `/models/${directory}/${relPath}`
+    const isOnnx = relPath.endsWith(".onnx")
+
+    let bytes: Uint8Array | undefined
+    if (cache) {
+      const cached = await cache.match(urlPath).catch(() => undefined)
+      if (cached?.ok) {
+        const candidate = new Uint8Array(await cached.arrayBuffer())
+        if ((await sha256Hex(candidate)) === expectedHex) {
+          bytes = candidate
+          if (isOnnx) options.onOnnxLoaded?.(bytes.byteLength)
+        } else {
+          await cache.delete(urlPath).catch(() => {})
+        }
+      }
+    }
+
+    if (!bytes) {
+      const res = await fetchFn(urlPath, { cache: "no-store" })
+      if (!res.ok) throw new Error(`integrity fetch failed for ${urlPath}: ${res.status}`)
+      bytes = await readResponseWithProgress(res, isOnnx ? options.onOnnxLoaded : undefined)
+      const actualHex = await sha256Hex(bytes)
+      if (actualHex !== expectedHex) {
+        throw new Error(`model checksum mismatch for ${urlPath}`)
+      }
+      if (cache) {
+        const contentType = contentTypeForPath(urlPath) ?? "application/octet-stream"
+        const cacheBytes = new Uint8Array(bytes.byteLength)
+        cacheBytes.set(bytes)
+        await cache
+          .put(
+            urlPath,
+            new Response(cacheBytes.buffer, {
+              status: 200,
+              headers: {
+                "Content-Type": contentType,
+                "Content-Length": String(cacheBytes.byteLength),
+              },
+            }),
+          )
+          .catch(() => {})
+      }
+    }
+
+    verified.set(urlPath, bytes)
+  }
+
+  return verified
+}
+
+/**
+ * Wraps `fetch` so every verified model file is served from the in-memory
+ * verified buffer (preventing parse-before-verify and TOCTOU) and every R2
+ * `/ort/*.wasm` binary is SHA-256 verified before WebAssembly compiles it.
+ */
+export function createVerifiedFetch(options: {
+  baseFetch: typeof fetch
+  verifiedFiles: Map<string, Uint8Array>
+  ortWasmHashes?: Record<string, string>
+  origin?: string
+}): typeof fetch {
+  const ortWasmMap = new Map(
+    Object.entries(options.ortWasmHashes ?? (ortIntegrity as Record<string, string>)),
+  )
+  const origin =
+    options.origin ??
+    (typeof self !== "undefined" && self.location ? self.location.origin : "https://maskera.dev")
+
+  return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const rawUrl = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+    let pathname: string
+    try {
+      pathname = new URL(rawUrl, origin).pathname
+    } catch {
+      return options.baseFetch(input, init)
+    }
+
+    const verifiedBytes = options.verifiedFiles.get(pathname)
+    if (verifiedBytes) {
+      const method = (
+        init?.method ?? (input instanceof Request ? input.method : "GET")
+      ).toUpperCase()
+      const contentType = contentTypeForPath(pathname) ?? "application/octet-stream"
+      const headers = {
+        "Content-Type": contentType,
+        "Content-Length": String(verifiedBytes.byteLength),
+      }
+      if (method === "HEAD") {
+        return new Response(null, { status: 200, headers })
+      }
+      const copy = new Uint8Array(verifiedBytes.byteLength)
+      copy.set(verifiedBytes)
+      return new Response(copy.buffer, { status: 200, headers })
+    }
+
+    if (pathname.startsWith("/ort/") && pathname.endsWith(".wasm")) {
+      const filename = pathname.slice("/ort/".length)
+      const expectedHex = ortWasmMap.get(filename)
+      if (!expectedHex) {
+        throw new Error(`unexpected ORT WASM asset: ${pathname}`)
+      }
+      const res = await options.baseFetch(input, init)
+      if (!res.ok) return res
+      const bytes = new Uint8Array(await res.arrayBuffer())
+      const actualHex = await sha256Hex(bytes)
+      if (actualHex !== expectedHex) {
+        throw new Error(`ORT WASM checksum mismatch for ${pathname}`)
+      }
+      const copy = new Uint8Array(bytes.byteLength)
+      copy.set(bytes)
+      return new Response(copy.buffer, {
+        status: 200,
+        headers: {
+          "Content-Type": "application/wasm",
+          "Content-Length": String(copy.byteLength),
+        },
+      })
+    }
+
+    return options.baseFetch(input, init)
+  }
+}

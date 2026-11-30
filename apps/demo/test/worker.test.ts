@@ -187,11 +187,107 @@ describe("Cloudflare Worker routing", () => {
     assertSecurityHeaders(postRes)
 
     expect(assetCalls).toEqual([])
+    expect(onnxRes.headers.get("accept-ranges")).toBeNull()
     expect(r2Calls.map((c) => `${c.op}:${c.key}`)).toEqual([
       `get:${onnxKey}`,
       `head:${ortKey}`,
-      `get:${onnxKey}`,
+      `head:${onnxKey}`,
     ])
+  })
+
+  it("keeps executable /ort/*.mjs and model metadata in static ASSETS and blocks unallowlisted R2 probes", async () => {
+    const configPath = `/models/${modelMeta.directory}/config.json`
+    const ortLoaderPath = "/ort/ort-wasm-simd-threaded.jsep.mjs"
+    const { env, assetCalls, r2Calls } = makeEnv({
+      assets: {
+        [configPath]: { body: '{"id2label":{}}', contentType: "application/json" },
+        [ortLoaderPath]: { body: "export default {};", contentType: "text/javascript" },
+      },
+    })
+
+    const cfgRes = await handleRequest(new Request(`${ORIGIN}${configPath}`), env)
+    expect(cfgRes.status).toBe(200)
+    expect(cfgRes.headers.get("cache-control")).toBe(IMMUTABLE_CACHE_CONTROL)
+    assertSecurityHeaders(cfgRes)
+
+    const mjsRes = await handleRequest(new Request(`${ORIGIN}${ortLoaderPath}`), env)
+    expect(mjsRes.status).toBe(200)
+    expect(mjsRes.headers.get("content-type")).toBe("text/javascript; charset=utf-8")
+    expect(mjsRes.headers.get("cache-control")).toBe(ORT_CACHE_CONTROL)
+    assertSecurityHeaders(mjsRes)
+
+    // Unallowlisted R2 probes (random/stale model or wasm paths) never hit R2.
+    for (const probe of [
+      "/models/maskera-sv-ner-v21/onnx/model_q4.onnx",
+      "/models/random-nonexistent/onnx/model_q4.onnx",
+      "/ort/evil.wasm",
+    ]) {
+      expect(r2KeyForPathname(probe), probe).toBeNull()
+      const probeRes = await handleRequest(new Request(`${ORIGIN}${probe}`), env)
+      expect(probeRes.status, probe).toBe(404)
+      assertSecurityHeaders(probeRes)
+    }
+
+    expect(r2Calls).toEqual([])
+    expect(assetCalls).toContain(configPath)
+    expect(assetCalls).toContain(ortLoaderPath)
+  })
+
+  it("uses R2 head (never get) on cold If-None-Match: * and cancels cached streams on 304/HEAD", async () => {
+    const onnxKey = `models/${modelMeta.directory}/onnx/model_q4.onnx`
+    const payload = new Uint8Array([9, 8, 7])
+    const { env, r2Calls } = makeEnv({
+      r2: { [onnxKey]: { bytes: payload, etag: '"v22-etag"' } },
+    })
+
+    const coldWildcard = await handleRequest(
+      new Request(`${ORIGIN}/${onnxKey}`, { headers: { "if-none-match": "*" } }),
+      env,
+    )
+    expect(coldWildcard.status).toBe(304)
+    expect(r2Calls).toEqual([{ op: "head", key: onnxKey }])
+
+    let cancelCount = 0
+    const fakeCache = {
+      async match() {
+        const body = new ReadableStream({
+          start(controller) {
+            controller.enqueue(payload)
+          },
+          cancel() {
+            cancelCount += 1
+          },
+        })
+        return new Response(body, {
+          status: 200,
+          headers: { ETag: '"v22-etag"', "Content-Type": "application/octet-stream" },
+        })
+      },
+      async put() {},
+    }
+    const prevCaches = (globalThis as { caches?: unknown }).caches
+    ;(globalThis as { caches?: unknown }).caches = { default: fakeCache }
+    try {
+      const cached304 = await handleRequest(
+        new Request(`${ORIGIN}/${onnxKey}`, { headers: { "if-none-match": '"v22-etag"' } }),
+        env,
+      )
+      expect(cached304.status).toBe(304)
+
+      const cachedHead = await handleRequest(
+        new Request(`${ORIGIN}/${onnxKey}`, { method: "HEAD" }),
+        env,
+      )
+      expect(cachedHead.status).toBe(200)
+      expect(await cachedHead.text()).toBe("")
+      expect(cancelCount).toBe(2)
+    } finally {
+      if (prevCaches === undefined) {
+        delete (globalThis as { caches?: unknown }).caches
+      } else {
+        ;(globalThis as { caches?: unknown }).caches = prevCaches
+      }
+    }
   })
 
   it("blocks path traversal on R2 and static routes without touching storage", async () => {

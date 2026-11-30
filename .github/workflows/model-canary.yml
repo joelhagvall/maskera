@@ -19,12 +19,13 @@ on:
 
 permissions:
   contents: read
-  issues: write
 
 jobs:
   canary:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -35,6 +36,8 @@ jobs:
             latest-transformers: true
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v5
         with:
@@ -67,22 +70,31 @@ jobs:
           node eval/run-eval.mjs | tee "$GITHUB_STEP_SUMMARY" || \
             (echo "retrying once after 60s..." && sleep 60 && \
              node eval/run-eval.mjs | tee "$GITHUB_STEP_SUMMARY")
+
+  report-failure:
+    needs: canary
+    if: failure()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
       - name: Open or update an issue on failure
-        if: failure()
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          title="Model canary failed (${{ matrix.name }})"
+          title="Model canary failed"
           run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-          body="Weekly model canary failed on $(date -u +%F) for **${{ matrix.name }}**.
+          body="Weekly model canary failed on $(date -u +%F).
 
           The published model or its runtime path no longer meets the eval gates
           (span-F1 floor / leak ceiling), or failed to load entirely.
 
           Run: $run_url"
-          existing=$(gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[0].number // empty')
+          existing=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$title\"" --json number --jq '.[0].number // empty')
           if [ -n "$existing" ]; then
-            gh issue comment "$existing" --body "$body"
+            gh issue comment "$existing" --repo "$GITHUB_REPOSITORY" --body "$body"
           else
-            gh issue create --title "$title" --body "$body"
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
           fi

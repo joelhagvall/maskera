@@ -2,9 +2,10 @@
 //
 // Owns:
 // 1. Canonical host redirect (www.maskera.dev -> https://maskera.dev, 308).
-// 2. R2-backed delivery of large model weights (/models/*) and ONNX WASM
-//    runtimes (/ort/*) that exceed or approach Cloudflare's 25 MiB static asset
-//    file limit, fronted by Cloudflare Edge Cache with zero egress cost.
+// 2. R2-backed delivery of large binary assets ONLY (active model ONNX weights
+//    and ONNX WASM binaries) via an explicit build-time allowlist, fronted by
+//    Cloudflare Edge Cache with zero egress cost. Small model metadata and
+//    executable /ort/*.mjs loaders stay in immutable Workers Static Assets.
 // 3. Markdown content negotiation (Accept: text/markdown) on every page route,
 //    serving the prerendered HTML or Markdown sibling from Workers Static
 //    Assets with Vary: Accept and Link alternates.
@@ -19,7 +20,9 @@ import {
   notFoundJson,
   notFoundMarkdown,
 } from "../src/agent-responses"
+import modelMeta from "../src/model-meta.json"
 import { selectMediaType } from "../src/negotiate"
+import ortIntegrity from "../src/ort-integrity.json"
 import { ALIAS_REDIRECTS, markdownPathFor, PAGE_PATHS, SITE_ORIGIN } from "../src/paths"
 import {
   applySecurityHeaders,
@@ -58,7 +61,16 @@ const PAGE_TYPES = ["text/html", "text/markdown"] as const
 const NOT_FOUND_TYPES = ["text/markdown", "application/json", "text/html"] as const
 const HAS_EXTENSION = /\.[A-Za-z0-9]+$/
 const PAGE_PATH_SET = new Set(PAGE_PATHS)
-const R2_KEY_PATTERN = /^(?:models|ort)\/[A-Za-z0-9][A-Za-z0-9._/-]*$/
+
+/**
+ * Exact set of R2 object keys this deployment serves. Nonexistent probes and
+ * stale keys fail closed before touching MODELS_BUCKET; executable /ort/*.mjs
+ * loaders and small model JSON/vocab files are served from immutable ASSETS.
+ */
+export const ALLOWED_R2_KEYS: ReadonlySet<string> = new Set([
+  `models/${modelMeta.directory}/onnx/model_q4.onnx`,
+  ...Object.keys(ortIntegrity).map((name) => `ort/${name}`),
+])
 
 function hasUnsafePathSyntax(rawPathname: string): boolean {
   let current = rawPathname
@@ -83,17 +95,16 @@ export function normalizePathname(rawPathname: string): string {
 }
 
 /**
- * Validates and maps a `/models/...` or `/ort/...` URL pathname to a safe R2
- * object key. Returns null for any traversal, unexpected character or prefix.
+ * Validates and maps an allowlisted `/models/.../onnx/model_q4.onnx` or
+ * `/ort/*.wasm` pathname to its exact R2 object key. Returns null for any
+ * traversal, unexpected character, non-R2 file (e.g. `.mjs`/`.json`), or
+ * unallowlisted key.
  */
 export function r2KeyForPathname(rawPathname: string): string | null {
   if (hasUnsafePathSyntax(rawPathname)) return null
   const normalized = normalizePathname(rawPathname)
-  if (!normalized.startsWith("/models/") && !normalized.startsWith("/ort/")) return null
   const key = normalized.slice(1)
-  if (key.includes("..") || key.includes("//") || key.endsWith("/")) return null
-  if (!R2_KEY_PATTERN.test(key)) return null
-  return key
+  return ALLOWED_R2_KEYS.has(key) ? key : null
 }
 
 function responseBody(request: Request, text: string): string | null {
@@ -146,18 +157,39 @@ function getEdgeCache(): Cache | null {
   return cacheStorage.default ?? null
 }
 
+function buildR2Headers(pathname: string, object: R2ObjectLike): Headers {
+  const headers = new Headers()
+  object.writeHttpMetadata?.(headers)
+  const contentType = contentTypeForPath(pathname) ?? "application/octet-stream"
+  headers.set("Content-Type", contentType)
+  headers.set("Content-Length", String(object.size))
+  headers.set("ETag", object.httpEtag)
+  const cacheControl = cacheControlForPath(pathname)
+  if (cacheControl) headers.set("Cache-Control", cacheControl)
+  applySecurityHeaders(headers)
+  return headers
+}
+
+async function cancelStream(stream: ReadableStream | null | undefined): Promise<void> {
+  if (!stream) return
+  try {
+    await stream.cancel()
+  } catch {
+    // Already locked or closed.
+  }
+}
+
 async function handleR2Asset(
   request: Request,
   url: URL,
+  key: string,
   env: WorkerEnv,
   ctx?: ExecutionContextLike,
 ): Promise<Response> {
   if (request.method !== "GET" && request.method !== "HEAD") return methodNotAllowed()
 
-  const key = r2KeyForPathname(url.pathname)
-  if (!key) return notFound(request, normalizePathname(url.pathname), false)
-
   const pathname = `/${key}`
+  const ifNoneMatch = request.headers.get("if-none-match")
   const cache = getEdgeCache()
   const cacheKey = new Request(`${url.origin}${pathname}`, { method: "GET" })
 
@@ -166,38 +198,43 @@ async function handleR2Asset(
     if (cached) {
       const headers = new Headers(cached.headers)
       applySecurityHeaders(headers)
-      if (etagMatches(request.headers.get("if-none-match"), headers.get("etag") ?? "")) {
+      if (etagMatches(ifNoneMatch, headers.get("etag") ?? "")) {
+        await cancelStream(cached.body)
         return new Response(null, { status: 304, headers })
       }
-      return new Response(request.method === "HEAD" ? null : cached.body, {
+      if (request.method === "HEAD") {
+        await cancelStream(cached.body)
+        return new Response(null, { status: cached.status, headers })
+      }
+      return new Response(cached.body, {
         status: cached.status,
         headers,
       })
     }
   }
 
-  const object =
-    request.method === "HEAD" ? await env.MODELS_BUCKET.head(key) : await env.MODELS_BUCKET.get(key)
-
-  if (!object) return notFound(request, pathname, false)
-
-  const headers = new Headers()
-  object.writeHttpMetadata?.(headers)
-  const contentType = contentTypeForPath(pathname) ?? "application/octet-stream"
-  headers.set("Content-Type", contentType)
-  headers.set("Content-Length", String(object.size))
-  headers.set("ETag", object.httpEtag)
-  headers.set("Accept-Ranges", "bytes")
-  const cacheControl = cacheControlForPath(pathname)
-  if (cacheControl) headers.set("Cache-Control", cacheControl)
-  applySecurityHeaders(headers)
-
-  if (etagMatches(request.headers.get("if-none-match"), object.httpEtag)) {
-    return new Response(null, { status: 304, headers })
+  // On a cold cache miss, use HEAD first for HEAD requests or conditional
+  // If-None-Match probes so clients cannot open a 43 MB R2 body stream just
+  // to receive 304.
+  if (request.method === "HEAD" || ifNoneMatch) {
+    const headObj = await env.MODELS_BUCKET.head(key)
+    if (!headObj) return notFound(request, pathname, false)
+    const headers = buildR2Headers(pathname, headObj)
+    if (etagMatches(ifNoneMatch, headObj.httpEtag)) {
+      return new Response(null, { status: 304, headers })
+    }
+    if (request.method === "HEAD") {
+      return new Response(null, { status: 200, headers })
+    }
   }
 
-  if (request.method === "HEAD") {
-    return new Response(null, { status: 200, headers })
+  const object = await env.MODELS_BUCKET.get(key)
+  if (!object) return notFound(request, pathname, false)
+
+  const headers = buildR2Headers(pathname, object)
+  if (etagMatches(ifNoneMatch, object.httpEtag)) {
+    await cancelStream(object.body)
+    return new Response(null, { status: 304, headers })
   }
 
   const response = new Response(object.body ?? null, { status: 200, headers })
@@ -254,9 +291,12 @@ export async function handleRequest(
     return notFound(request, pathname, false)
   }
 
-  // Large model weights and ONNX WASM runtimes live in Cloudflare R2.
-  if (pathname.startsWith("/models/") || pathname.startsWith("/ort/")) {
-    return handleR2Asset(request, url, env, ctx)
+  // Only allowlisted large binary assets (ONNX weights + WASM runtimes) live
+  // in R2. Small model metadata and executable /ort/*.mjs loaders fall through
+  // to immutable Workers Static Assets below.
+  const r2Key = r2KeyForPathname(url.pathname)
+  if (r2Key) {
+    return handleR2Asset(request, url, r2Key, env, ctx)
   }
 
   // Locale-less redirect aliases (permanent 308).
@@ -270,14 +310,22 @@ export async function handleRequest(
     return new Response(null, { status: 308, headers })
   }
 
-  // Static files with extensions (incl. .md siblings, llms.txt, whitepaper.pdf).
+  // Static files with extensions (incl. .md siblings, llms.txt, whitepaper.pdf,
+  // model JSON/vocab files, and /ort/*.mjs loaders).
   if (HAS_EXTENSION.test(pathname)) {
     if (request.method !== "GET" && request.method !== "HEAD") return methodNotAllowed()
     const upstream = await fetchStaticAsset(env, url, pathname, request.method, request.headers)
-    if (upstream.status === 404) return notFound(request, pathname, false)
+    if (upstream.status === 404) {
+      await cancelStream(upstream.body)
+      return notFound(request, pathname, false)
+    }
     const headers = new Headers(upstream.headers)
     applyStaticHeaders(pathname, headers)
-    return new Response(request.method === "HEAD" ? null : upstream.body, {
+    if (request.method === "HEAD") {
+      await cancelStream(upstream.body)
+      return new Response(null, { status: upstream.status, headers })
+    }
+    return new Response(upstream.body, {
       status: upstream.status,
       headers,
     })
@@ -325,7 +373,11 @@ export async function handleRequest(
     headers.set("Vary", "Accept")
     headers.set("Content-Location", markdownPath)
     headers.set("Link", `<${pathname}>; rel="canonical"; type="text/html"`)
-    return new Response(request.method === "HEAD" ? null : mdResponse.body, {
+    if (request.method === "HEAD") {
+      await cancelStream(mdResponse.body)
+      return new Response(null, { status: mdResponse.status, headers })
+    }
+    return new Response(mdResponse.body, {
       status: mdResponse.status,
       headers,
     })
@@ -348,7 +400,11 @@ export async function handleRequest(
   headers.set("Cache-Control", PAGE_CACHE_CONTROL)
   headers.set("Vary", "Accept")
   headers.set("Link", `<${markdownPath}>; rel="alternate"; type="text/markdown"`)
-  return new Response(request.method === "HEAD" ? null : htmlResponse.body, {
+  if (request.method === "HEAD") {
+    await cancelStream(htmlResponse.body)
+    return new Response(null, { status: htmlResponse.status, headers })
+  }
+  return new Response(htmlResponse.body, {
     status: htmlResponse.status,
     headers,
   })

@@ -1,19 +1,21 @@
 #!/usr/bin/env node
 /**
- * Syncs large demo assets (/models/<current>/* and /ort/*) from apps/demo/dist
- * to the Cloudflare R2 bucket (`maskera-demo-assets`) with exact Content-Type
- * and Cache-Control metadata.
+ * Syncs ONLY the large binary R2 assets (models/<current>/onnx/model_q4.onnx
+ * and ort/*.wasm) from apps/demo/dist to the Cloudflare R2 bucket
+ * (`maskera-demo-assets`) with exact Content-Type and Cache-Control metadata.
+ * Every file is SHA-256 verified against src/model-integrity.json before upload.
  *
  * Usage:
  *   node scripts/sync-r2-assets.mjs [--bucket maskera-demo-assets] [--force] [--dry-run]
  */
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
-import { dirname, join, relative, resolve } from "node:path"
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
+import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import modelIntegrity from "../src/model-integrity.json" with { type: "json" }
 import modelMeta from "../src/model-meta.json" with { type: "json" }
+import ortIntegrity from "../src/ort-integrity.json" with { type: "json" }
 import { cacheControlForPath, contentTypeForPath } from "../src/site-headers.ts"
 
 const DEMO_ROOT = resolve(fileURLToPath(new URL("..", import.meta.url)))
@@ -33,20 +35,13 @@ function sha256File(path) {
   return createHash("sha256").update(readFileSync(path)).digest("hex")
 }
 
-function walk(dir, out = []) {
-  if (!existsSync(dir)) return out
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const full = join(dir, entry.name)
-    if (entry.isDirectory()) walk(full, out)
-    else if (entry.isFile()) out.push(full)
-  }
-  return out
-}
+const onnxKey = `models/${modelMeta.directory}/onnx/model_q4.onnx`
+const expectedByKey = new Map([
+  [onnxKey, modelIntegrity.onnxSha256],
+  ...Object.entries(ortIntegrity).map(([name, hash]) => [`ort/${name}`, hash]),
+])
 
-const modelDir = join(DIST_DIR, "models", modelMeta.directory)
-const ortDir = join(DIST_DIR, "ort")
-const onnxPath = join(modelDir, "onnx", "model_q4.onnx")
-
+const onnxPath = join(DIST_DIR, onnxKey)
 if (!existsSync(onnxPath)) {
   console.error(`Missing built ONNX weights at ${onnxPath}. Run pnpm --filter @maskera/demo build.`)
   process.exit(1)
@@ -56,16 +51,22 @@ if (onnxSize !== modelMeta.onnxBytes) {
   console.error(`ONNX size mismatch: ${onnxSize} !== ${modelMeta.onnxBytes}`)
   process.exit(1)
 }
-const onnxHash = sha256File(onnxPath)
-if (onnxHash !== modelIntegrity.onnxSha256) {
-  console.error(`ONNX sha256 mismatch: ${onnxHash} !== ${modelIntegrity.onnxSha256}`)
-  process.exit(1)
-}
 
-const files = [...walk(modelDir), ...walk(ortDir)].sort()
-if (files.length === 0) {
-  console.error("No R2 assets found under dist/models/ or dist/ort/.")
-  process.exit(1)
+const verifiedEntries = []
+for (const [key, expectedHash] of [...expectedByKey.entries()].sort(([a], [b]) =>
+  a.localeCompare(b),
+)) {
+  const file = join(DIST_DIR, key)
+  if (!existsSync(file)) {
+    console.error(`Missing R2 asset ${file}. Run pnpm --filter @maskera/demo build.`)
+    process.exit(1)
+  }
+  const actualHash = sha256File(file)
+  if (actualHash !== expectedHash) {
+    console.error(`SHA-256 mismatch for ${key}: ${actualHash} !== ${expectedHash}`)
+    process.exit(1)
+  }
+  verifiedEntries.push({ key, file, hash: actualHash })
 }
 
 let manifest = {}
@@ -81,10 +82,8 @@ const bucketManifest = { ...(manifest[bucket] ?? {}) }
 let uploaded = 0
 let skipped = 0
 
-for (const file of files) {
-  const key = relative(DIST_DIR, file).replaceAll("\\", "/")
+for (const { key, file, hash } of verifiedEntries) {
   const pathname = `/${key}`
-  const hash = sha256File(file)
   const contentType = contentTypeForPath(pathname) ?? "application/octet-stream"
   const cacheControl = cacheControlForPath(pathname) ?? "public, max-age=3600"
 
