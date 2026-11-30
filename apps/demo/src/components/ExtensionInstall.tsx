@@ -1,6 +1,7 @@
 import type { ReactElement } from "react"
+import { DEMO_ANCHOR } from "../constants"
 import { EXTENSION_BROWSERS, EXTENSION_DOWNLOAD_URL, heroTargets } from "../extensionBrowsers"
-import copy, { activeLocale } from "../i18n"
+import copy from "../i18n"
 import { AgentLogoStack, ArrowUpRightIcon, BROWSER_ICONS } from "../icons"
 import { navClick, type View, viewPaths } from "../routing"
 
@@ -15,51 +16,34 @@ export const SERVICES_SECTIONS = {
 } as const
 
 /**
- * Hero call to action. One primary button that fits the visitor: the store
- * button for their browser once that listing is live. A desktop browser
- * without its own listing yet (Firefox, Safari) still gets the extension,
- * named for the browsers it installs in today ("Se tillägget för Chrome och
- * Edge"), never an install button that ends at "Snart". Phones cannot run
- * desktop extensions, so they get the install section labelled as the
- * desktop extension, with no browser icon. The second button takes AI agents
- * to the docs, where the setup prompt is explained.
+ * Hero and closing call to action. One primary button fits the visitor: the
+ * store button for their browser once that listing is live. Visitors whose
+ * browser has no live store listing yet (Firefox, Safari, or phones) jump
+ * straight to the local demo in the hero, or to the products page in the
+ * closing section below the demo, with no browser icon. The second button
+ * takes AI agents to the docs, where the setup prompt is explained.
  */
 export function ExtensionHeroActions({
   go,
   goSection,
+  placement = "hero",
 }: {
   go: (view: View) => void
   goSection: (view: View, anchor: string) => void
+  placement?: "hero" | "closing"
 }) {
   const text = copy.extensionInstall
   const targets = heroTargets(EXTENSION_BROWSERS)
-  const installable = targets
-    .filter(({ visitor, storeUrl }) => visitor !== "mobile" && storeUrl)
-    .map(({ visitor }) => text.browsers[visitor as keyof typeof text.browsers].name)
-  const otherBrowserLabel =
-    installable.length > 0
-      ? text.heroOtherBrowser.replace(
-          "{browsers}",
-          new Intl.ListFormat(activeLocale, { type: "conjunction" }).format(installable),
-        )
-      : text.heroDesktopExtension
+  const fallbackHref =
+    placement === "closing" ? viewPaths.services : `${viewPaths.demo}#${DEMO_ANCHOR}`
+  const fallbackLabel = placement === "closing" ? text.closingProducts : text.heroTryNow
+  const onFallbackClick = navClick(
+    placement === "closing" ? () => go("services") : () => goSection("demo", DEMO_ANCHOR),
+  )
 
   const primary: ReactElement[] = targets.map(({ visitor, storeUrl, via }) => {
-    if (visitor === "mobile") {
-      return (
-        <a
-          key={visitor}
-          data-for={visitor}
-          className="hero-cta hero-cta-primary"
-          href={`${viewPaths.services}#${SERVICES_SECTIONS.extension}`}
-          onClick={navClick(() => goSection("services", SERVICES_SECTIONS.extension))}
-        >
-          {text.heroDesktopExtension}
-        </a>
-      )
-    }
-    const Icon = BROWSER_ICONS[visitor]
-    if (storeUrl) {
+    if (visitor !== "mobile" && storeUrl) {
+      const Icon = BROWSER_ICONS[visitor]
       const name = text.browsers[visitor].name
       return (
         <a
@@ -84,10 +68,10 @@ export function ExtensionHeroActions({
         key={visitor}
         data-for={visitor}
         className="hero-cta hero-cta-primary"
-        href={`${viewPaths.services}#${SERVICES_SECTIONS.extension}`}
-        onClick={navClick(() => goSection("services", SERVICES_SECTIONS.extension))}
+        href={fallbackHref}
+        onClick={onFallbackClick}
       >
-        {otherBrowserLabel}
+        {fallbackLabel}
       </a>
     )
   })

@@ -1218,8 +1218,8 @@
   "extensionInstall": {
     "heroAddTo": "Add to {browser}, it's free",
     "heroAddToVia": "Add to {browser} via {store}",
-    "heroOtherBrowser": "See the extension for {browsers}",
-    "heroDesktopExtension": "See the desktop extension",
+    "heroTryNow": "Try it now",
+    "closingProducts": "See products",
     "heroAgents": "Connect to your agent",
     "body": "No account is needed until you activate Pro.",
     "zipLead": "Waiting for your browser's store?",

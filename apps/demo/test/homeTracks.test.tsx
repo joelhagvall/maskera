@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { HomeProof, HomeTracks } from "../src/components/HomeTracks"
+import { HomeClosing, HomeProof, HomeTracks } from "../src/components/HomeTracks"
 import copy from "../src/i18n/sv.json"
 import { formatPct, summary } from "../src/independentBench"
 
@@ -31,5 +31,15 @@ describe("HomeTracks and HomeProof", () => {
     expect(local.textContent).toContain("43 MB")
     fireEvent.click(local)
     expect(go).toHaveBeenCalledWith("security")
+  })
+
+  it("uses the products fallback in HomeClosing so mobile and non-store browsers do not jump back up to the demo", () => {
+    const go = vi.fn()
+    const { container } = render(<HomeClosing go={go} goSection={vi.fn()} />)
+    const phone = container.querySelector<HTMLAnchorElement>('.hero-cta-primary[data-for="mobile"]')
+    expect(phone?.textContent).toBe(copy.extensionInstall.closingProducts)
+    expect(phone?.getAttribute("href")).toBe("/tjanster")
+    if (phone) fireEvent.click(phone)
+    expect(go).toHaveBeenCalledWith("services")
   })
 })

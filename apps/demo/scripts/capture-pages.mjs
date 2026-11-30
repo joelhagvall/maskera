@@ -31,9 +31,18 @@ import { chromium } from "playwright"
 const ROOT = resolve(fileURLToPath(new URL("..", import.meta.url)))
 const OUT = join(ROOT, "reports", "pages")
 
-const VIEWPORTS = [
+export const VIEWPORTS = [
   { id: "desktop", width: 1440, height: 900, isMobile: false },
-  { id: "mobile", width: 390, height: 844, isMobile: true },
+  {
+    id: "mobile",
+    width: 390,
+    height: 844,
+    isMobile: true,
+    // Match a phone user agent so theme-init.js sets html[data-browser="mobile"]
+    // and prova checks the real phone CTA rather than desktop Chrome's.
+    userAgent:
+      "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1",
+  },
 ]
 
 function arg(name, fallback) {
@@ -118,6 +127,7 @@ async function main() {
         deviceScaleFactor: 1,
         isMobile: vp.isMobile,
         hasTouch: vp.isMobile,
+        ...(vp.userAgent ? { userAgent: vp.userAgent } : {}),
         colorScheme: theme,
         reducedMotion: "reduce",
       })

@@ -1218,8 +1218,8 @@
   "extensionInstall": {
     "heroAddTo": "Lägg till i {browser}, gratis",
     "heroAddToVia": "Lägg till i {browser} via {store}",
-    "heroOtherBrowser": "Se tillägget för {browsers}",
-    "heroDesktopExtension": "Se tillägget för datorn",
+    "heroTryNow": "Testa direkt",
+    "closingProducts": "Se produkter",
     "heroAgents": "Koppla till din agent",
     "body": "Ingen inloggning krävs förrän du vill aktivera Pro.",
     "zipLead": "Väntar du på din webbläsares butik?",

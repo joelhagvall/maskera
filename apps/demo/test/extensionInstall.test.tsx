@@ -60,19 +60,20 @@ describe("ExtensionHeroActions", () => {
     expect(kinds).toEqual(["chrome", "edge", "firefox", "safari", "mobile"])
   })
 
-  it("points every desktop browser at the extension section while no store listing is live", () => {
+  it("points every visitor at the local demo in the hero while no store listing is live", () => {
     allSoon()
     const go = vi.fn()
     const goSection = vi.fn()
     const { container } = render(<ExtensionHeroActions go={go} goSection={goSection} />)
 
-    for (const visitor of ["chrome", "edge", "firefox", "safari"]) {
+    for (const visitor of ["chrome", "edge", "firefox", "safari", "mobile"]) {
       const button = heroButton(container, visitor)
-      expect(button.textContent).toBe(copy.extensionInstall.heroDesktopExtension)
-      expect(button.getAttribute("href")).toBe("/tjanster#tillagg")
+      expect(button.textContent).toBe(copy.extensionInstall.heroTryNow)
+      expect(button.getAttribute("href")).toBe("/#testa")
+      expect(button.querySelector("svg")).toBeNull()
     }
     fireEvent.click(heroButton(container, "firefox"))
-    expect(goSection).toHaveBeenLastCalledWith("services", "tillagg")
+    expect(goSection).toHaveBeenLastCalledWith("demo", "testa")
 
     const agents = screen.getByRole("link", { name: copy.extensionInstall.heroAgents })
     expect(agents.querySelectorAll(".agent-logo-badge")).toHaveLength(4)
@@ -81,15 +82,19 @@ describe("ExtensionHeroActions", () => {
     expect(go).toHaveBeenLastCalledWith("docs")
   })
 
-  it("names the browsers the extension installs in for Firefox and Safari, never an install button", () => {
+  it("jumps Firefox, Safari and phones to the local demo in the hero without a browser icon", () => {
     chromeLive()
-    const { container } = render(<ExtensionHeroActions go={vi.fn()} goSection={vi.fn()} />)
-    for (const visitor of ["firefox", "safari"]) {
+    const goSection = vi.fn()
+    const { container } = render(<ExtensionHeroActions go={vi.fn()} goSection={goSection} />)
+    for (const visitor of ["firefox", "safari", "mobile"]) {
       const button = heroButton(container, visitor)
-      expect(button.textContent).toBe("Se tillägget för Chrome och Edge")
-      expect(button.getAttribute("href")).toBe("/tjanster#tillagg")
+      expect(button.textContent).toBe(copy.extensionInstall.heroTryNow)
+      expect(button.getAttribute("href")).toBe("/#testa")
+      expect(button.getAttribute("target")).toBeNull()
       expect(button.querySelector("svg")).toBeNull()
     }
+    fireEvent.click(heroButton(container, "mobile"))
+    expect(goSection).toHaveBeenLastCalledWith("demo", "testa")
   })
 
   it("offers the Chrome Web Store to Chrome, and to Edge until Edge Add-ons is live", () => {
@@ -105,21 +110,28 @@ describe("ExtensionHeroActions", () => {
     const edge = heroButton(container, "edge")
     expect(edge.textContent).toBe("Lägg till i Edge via Chrome Web Store")
     expect(edge.getAttribute("href")).toBe("https://chromewebstore.google.com/detail/example")
-    expect(heroButton(container, "firefox").getAttribute("href")).toBe("/tjanster#tillagg")
+    expect(heroButton(container, "firefox").getAttribute("href")).toBe("/#testa")
   })
 
-  it("sends phones to the desktop extension section without a browser icon", () => {
+  it("links Firefox, Safari and phones to the products page in the closing section below the demo", () => {
     chromeLive()
-    const goSection = vi.fn()
-    const { container } = render(<ExtensionHeroActions go={vi.fn()} goSection={goSection} />)
+    const go = vi.fn()
+    const { container } = render(
+      <ExtensionHeroActions go={go} goSection={vi.fn()} placement="closing" />,
+    )
 
-    const phone = heroButton(container, "mobile")
-    expect(phone.textContent).toBe(copy.extensionInstall.heroDesktopExtension)
-    expect(phone.getAttribute("href")).toBe("/tjanster#tillagg")
-    expect(phone.getAttribute("target")).toBeNull()
-    expect(phone.querySelector("svg")).toBeNull()
-    fireEvent.click(phone)
-    expect(goSection).toHaveBeenLastCalledWith("services", "tillagg")
+    for (const visitor of ["firefox", "safari", "mobile"]) {
+      const button = heroButton(container, visitor)
+      expect(button.textContent).toBe(copy.extensionInstall.closingProducts)
+      expect(button.getAttribute("href")).toBe("/tjanster")
+      expect(button.getAttribute("target")).toBeNull()
+      expect(button.querySelector("svg")).toBeNull()
+    }
+    fireEvent.click(heroButton(container, "mobile"))
+    expect(go).toHaveBeenLastCalledWith("services")
+    expect(heroButton(container, "chrome").getAttribute("href")).toBe(
+      "https://chromewebstore.google.com/detail/example",
+    )
   })
 })
 
