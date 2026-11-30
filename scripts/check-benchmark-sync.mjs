@@ -578,29 +578,6 @@ await expectFragments("bench/README.md", [
     `counted ${redactionComparison.systems.maskera.fullHits}/${redactionComparison.corpus.annotations} (${redactionComparison.systems.maskera.fullHitRatePct}%) fully removed for Maskera q4 and ${redactionComparison.systems.logosguard.fullHits}/${redactionComparison.corpus.annotations} (${redactionComparison.systems.logosguard.fullHitRatePct}%) for`,
   ],
 ])
-await expectFragments("docs/TRANSPARENCY.md", [
-  ["transparency current release", `current ${contract.release}`],
-  [
-    "transparency curated claim",
-    `${curated.spanF1Pct}% span F1 and ${curated.leaks}/${curated.entities} leaks`,
-  ],
-  [
-    "transparency LinkedIn claim",
-    `${linkedinStyle.spanF1Pct}% span F1 with ${linkedinStyle.leaks}/${linkedinStyle.entities}`,
-  ],
-  [
-    "transparency current KBLab Maskera result",
-    `Maskera q4 masked ${comparison.normal.maskera.masked}/${comparison.corpus.entities} with original casing and ${comparison.lowercase.maskera.masked}/${comparison.corpus.entities} lowercased`,
-  ],
-  [
-    "transparency current KBLab result",
-    `KBLab fp32 masked ${comparison.normal.kblab.masked}/${comparison.corpus.entities} and ${comparison.lowercase.kblab.masked}/${comparison.corpus.entities}.`,
-  ],
-  [
-    "transparency LogosGuard comparison",
-    `Maskera ${contract.release} fully removed ${redactionComparison.systems.maskera.fullHits}/${redactionComparison.corpus.annotations} (${redactionComparison.systems.maskera.fullHitRatePct}%); LogosGuard ${redactionComparison.systems.logosguard.version} in`,
-  ],
-])
 await expectFragments("docs/PRODUCTION.md", [
   ["production release", `current ${contract.release} release`],
   [
@@ -747,8 +724,8 @@ if (independentNames) {
   ])
   await expectFragments("docs/TRANSPARENCY.md", [
     [
-      "transparency independent names",
-      `hid ${independentNames.maskedPct}%\n  of names (${formattedCount})`,
+      "transparency independent benchmark",
+      `Maskera ${contract.release} q4 hid ${independentNames.maskedPct}% of names (${formattedCount}), ${namesLowercase.maskedPct}% of lowercase names, ${places.maskedPct}% of places, and ${addresses.maskedPct}% of street addresses and postcodes, with a hit in ${overMasking.pct}% of entity-free SUC + SIC2 sentences.`,
     ],
   ])
 }

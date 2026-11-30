@@ -184,7 +184,7 @@
           {
             "id": "webblasare",
             "q": "Which browsers are supported?",
-            "a": "Chrome and Edge on desktop, both through the Chrome Web Store. Pro and Team need version 137 or later. Firefox and Safari are coming later."
+            "a": "Chrome and Edge on desktop, both through the Chrome Web Store. Pro and Team need version 137 or later."
           },
           {
             "id": "offline",
@@ -445,7 +445,7 @@
   },
   "developerApi": {
     "packageManagerLabel": "Package manager",
-    "codeExample": "import { createNerRecognizer, redactWithNer } from \"maskera\"\n\nconst recognizer = createNerRecognizer()\n\nconst { text, restore } = await redactWithNer(\n  \"hej jag heter anna karlsson, personnummer 19900101-2385, och bor i uppsala\",\n  { recognizer },\n)\n// text: \"hej jag heter [NAMN_1], personnummer [PERSONNUMMER_1], och bor i [PLATS_1]\"\n\nconst answer = await askAI(text) // any AI service\nrestore(answer) // placeholders become the originals again, locally",
+    "codeExample": "import { createNerRecognizer, redactWithNer } from \"maskera\"\n\nconst recognizer = createNerRecognizer()\n\nconst { text, restore } = await redactWithNer(\n  \"hej jag heter anna karlsson, personnummer 19900101-2385, och bor i uppsala\",\n  { recognizer },\n)\n// text: \"hej jag heter [NAMN_1], personnummer [PERSONNUMMER_1], och bor i [PLATS_1]\"\n\nconst answer = await askAI(text)\nrestore(answer)",
     "sharedLanguageLabel": "JS / TS",
     "diagramAlt": "Diagram of Maskera's two layers: your text is split between rules for fixed-format data and a Swedish AI model for free text, then merged into masked text.",
     "diagramOpen": "Open full size",
@@ -684,7 +684,7 @@
         "description": "Multilingual model, q4 ONNX"
       }
     },
-    "comparisonSummary": "Maskera hides the most names (including lowercase) and the most addresses. Presidio edges ahead on places and hits fewer sentences without personal data; its spaCy model is trained on SUC 3.0, one of the tests, which gives it an advantage there.",
+    "comparisonSummary": "Presidio's spaCy model is trained on SUC 3.0, one of the tests.",
     "testsTitle": "The tests",
     "tests": [
       {
@@ -946,7 +946,6 @@
     "trainingTitle": "How the model was trained",
     "limitsTitle": "Limitations",
     "limits": [
-      "Accuracy is measured and published, with method and known weak spots.",
       "Known weak points include table-like dumps, OCR noise and data written as words, such as ‘zero seven zero’. Capital letters, misspellings and messy number formats are, however, included in the tests.",
       "Masking is an additional protection layer, not a guarantee. Names and places are found probabilistically and can be missed. Keep other controls in place when an error could have serious consequences.",
       "Maskera supports data minimisation but does not guarantee regulatory compliance. The organisation using the tool remains the data controller."
@@ -995,7 +994,7 @@
         "title": "Cards, accounts and giro numbers",
         "body": "4242 4242 4242 4242 is Stripe's test card, SE42 8000 0890 1191 4616 8423 is Swedbank's test account and 991-2346 is Bankgirot's example value.",
         "cta": "See every source in the repository",
-        "href": "https://github.com/joelhagvall/maskera/blob/main/docs/TRANSPARENCY.md#test-data-used-in-the-demo"
+        "href": "https://github.com/joelhagvall/maskera/blob/main/docs/TEST_DATA.md#approved-sources"
       },
       {
         "title": "Email and addresses",
@@ -1389,7 +1388,7 @@
           "title": "Quickstart",
           "body": "One command starts a local proxy, checks that nothing leaks, and runs your agent through it. The background service and client installer are in the @maskera/mcp reference.",
           "codeLabel": "Terminal",
-          "code": "# Starts the proxy, checks 0 leaks, and runs Claude Code through it\nnpx -y @maskera/mcp wrap -- claude"
+          "code": "npx -y @maskera/mcp wrap -- claude"
         },
         {
           "id": "for-agenter",
@@ -1421,7 +1420,6 @@
         {
           "id": "verktyg",
           "title": "MCP tools",
-          "body": "Every tool declares inputSchema, outputSchema, and MCP annotations (readOnlyHint, destructiveHint, openWorldHint: false).",
           "table": {
             "headers": ["Tool", "Purpose", "Policy / boundary"],
             "rows": [
@@ -1527,7 +1525,7 @@
         {
           "id": "guard-install-doctor",
           "title": "Wrap, service, guard, install, and doctor",
-          "body": "The wrap command runs everything in one terminal, and service keeps the proxy running in the background (launchd on macOS, systemd on Linux). Use install to configure your client; guard blocks PII in hooks and pipes, and doctor tests the whole chain.",
+          "body": "The background service uses launchd on macOS and systemd on Linux.",
           "codeLabel": "Terminal",
           "code": "# Start local proxy + verify + launch agent in one terminal\nnpx -y @maskera/mcp wrap --open -- claude\n\n# Install or check a persistent local background service (127.0.0.1:8787)\nnpx -y @maskera/mcp service install --root . --no-raw-restore\nnpx -y @maskera/mcp service status\n\n# Configure client + guard hook + save zero-PII receipt (maskera-setup-receipt/v1)\nnpx -y @maskera/mcp install claude-code --root . --no-raw-restore \\\n  --apply --with-hook --receipt ./maskera-receipt.json\n\n# Redact a PDF, Word, Excel, or text file locally on disk\nnpx -y @maskera/mcp redact journal.pdf -o journal.masked.pdf\nnpx -y @maskera/mcp guard --file journal.pdf\n\n# Block PII in hooks (exits 2 on match, prints counts only)\necho '{\"prompt\":\"Ring 070-174 06 58\"}' | npx -y @maskera/mcp guard\n\n# Self-test local engine, roots, proxy, and live /mcp\nnpx -y @maskera/mcp doctor --root . --json",
           "table": {
@@ -1635,7 +1633,7 @@
             "rows": [
               [
                 "maskera + @huggingface/transformers",
-                "Deterministic Swedish rules + the maskera-sv-ner ONNX model (43 MB in q4, 59 MB in q8).",
+                "Deterministic Swedish rules + the maskera-sv-ner ONNX model (43 MB in q4, 65 MB in q8).",
                 "Free-form Swedish text with names, street addresses, places, and organisations."
               ],
               [

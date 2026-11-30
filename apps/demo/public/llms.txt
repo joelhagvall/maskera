@@ -1,19 +1,12 @@
 # Maskera (maskera.dev)
 
-> Swedish-first, local privacy layer in front of every AI model. Maskera finds and masks detected Swedish personal data (names, personnummer, addresses, phone numbers, and more) before text reaches an LLM, an AI agent, a log, or analytics. Everything runs on-device (browser via WebGPU/WASM, browser extension for Chrome and Edge with Firefox and Safari coming later, local LLM proxy / MCP server via `@maskera/mcp`, or Node); text and restore maps are not sent away for masking. The packages contain no telemetry. The demo counts anonymous, cookieless page views, never your content. The default setup fetches the model weights and WASM runtime once as static assets (both can be self-hosted), never your content. Redactions are reversible via a restore map that stays with the caller.
+> Swedish-first, local PII redaction in front of any AI model. Names, personnummer, addresses, phone numbers, and other Swedish personal data are masked on-device (browser via WebGPU/WASM, Chrome/Edge extension, local proxy/MCP server via `@maskera/mcp`, or Node.js) before text leaves your process. Text and restore maps never leave your device, and the packages contain no telemetry. The demo counts anonymous, cookieless page views via Vercel Analytics. Model weights and the WASM runtime are static assets fetched once and cached (both can be self-hosted).
 
 Three open-source packages (MIT), two detection layers (rules first):
 
-- `@maskera/mcp` (npm): local-first CLI for AI agents with seven subcommands on top of `maskera`:
-  1. `npx -y @maskera/mcp wrap -- <cmd>`: one-command launcher that starts an ephemeral local loopback proxy, verifies zero leaks automatically, injects `ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`, `MASKERA_PROXY_URL`, and `MASKERA_MCP_URL` into `<cmd>`, and prints a session receipt when `<cmd>` exits.
-  2. `npx -y @maskera/mcp proxy --root <dir>` (plus `--open` or background daemon via `npx -y @maskera/mcp service install`): local HTTP reverse proxy on `127.0.0.1:8787`, for any client that accepts a custom API URL, for Anthropic (`/v1/messages`) and OpenAI (`/v1/chat/completions`, `/v1/responses`), plus a co-hosted warm Streamable HTTP MCP endpoint at `http://127.0.0.1:8787/mcp` (supports scoped query parameters `?no_raw_restore=1`, `?read_only=1`, `?approval_mode=browser`) and a live inspector with one-click self-test at `/_maskera`. Automatically redacts outgoing prompts, history and tool results before they leave the device, restores placeholders transparently in JSON, tool arguments and chunk-split SSE streams, and fails closed (`502`) on error.
-  3. `npx -y @maskera/mcp --root <dir>`: MCP JSON-RPC 2.0 stdio server (`maskera_list_files`, `maskera_search_files`, `maskera_read_file`, `maskera_write_file`, `maskera_redact`, `maskera_restore`, `maskera_list_sessions`, `maskera_clear_session`, `maskera_status`, plus `maskera_resume` in browser approval mode), bundled MCP `prompts` (`maskera-workflow`, `maskera-redact-file`) and `resources` (`maskera://skills/maskera/SKILL.md`, `maskera://status`), and policy flags `--no-raw-restore`, `--read-only`, `--approval-mode automatic|browser|native`. Keeps raw file contents and restore maps strictly inside local process memory.
-  4. `npx -y @maskera/mcp guard`: harness-agnostic hook/pipe guard. Reads plain text, `--file <path>`, or Claude Code/Cursor JSON hook envelopes from stdin; exits `2` with label counts only (never raw PII) when PII is found, or outputs redacted text with `--redact`.
-  5. `npx -y @maskera/mcp install [client|all]`: auto-detects or configures `claude-code`, `claude-desktop`, `codex`, `cursor`, `opencode`, or `t3-code` for stdio or Streamable HTTP MCP (supports `--apply`, `--project`, `--with-hook`, `--dry-run`, `--receipt <file.json>`, `--no-verify`, `--no-raw-restore`, `--read-only`, `--approval-mode`), automatically running a synthetic Swedish PII roundtrip + live `/mcp` probe and printing a zero-PII setup receipt (`maskera-setup-receipt/v1`).
-  6. `npx -y @maskera/mcp doctor`: verifies Node runtime, workspace roots, a synthetic Swedish PII redact/restore roundtrip, and any running local proxy + live `/mcp` endpoint (supports `--receipt <file.json>` and `--json`).
-  7. `npx -y @maskera/mcp service <install|status|uninstall>`: installs, checks, or removes a persistent local `launchd` (macOS) or `systemd --user` (Linux) background proxy service.
-- `@maskera/core` (npm): deterministic detectors for structured Swedish PII: personnummer, samordningsnummer, organisationsnummer, phone, email, postnummer, bankgiro, plusgiro, IBAN, cards, IP, URL, plus opt-in context-labeled domestic account and journal identifiers. Format checks and selective checksums reject common look-alikes; personnummer detection deliberately retains real-date values with a mistyped Luhn digit. Zero dependencies, synchronous. Custom patterns join via `regexDetector`.
-- `maskera` (npm): everything in core plus the published `maskera-sv-ner` v22, our attested privacy-clean Swedish NER model (KB-BERT fine-tuned and distilled from a 3-seed teacher ensemble to an 8-layer, rank-256 student, 43 MB ONNX with 24k vocab) that catches free-text names, places, organisations and street addresses, including all-lowercase chat text. Its task-specific training uses 176,600 generated rows and 12,440 disjoint validation rows. On overlap, rules win. The hybrid also enables street address, lägenhetsnummer and context-labeled domestic account/journal identifiers by default; `regnummer` is opt-in. Clinical callers can set `profile: "clinical"` to retain common measurements, doses and care terms.
+- `@maskera/mcp` (npm): local-first CLI for AI agents (`wrap`, `proxy`, stdio `mcp`, `guard`, `redact`, `install`, `doctor`, `service`).
+- `@maskera/core` (npm): zero-dependency, synchronous deterministic detectors for structured Swedish PII (personnummer, samordningsnummer, organisationsnummer, phone, email, postnummer, bankgiro, plusgiro, IBAN, cards, IP, URL, plus opt-in `heuristicDetectors` and `contextualDetectors`). Custom patterns join via `regexDetector`.
+- `maskera` (npm): everything in core plus `maskera-sv-ner` v22 (43 MB q4 ONNX) for free-text names, places, organisations, and street addresses, including all-lowercase chat text. Enables street address, lägenhetsnummer, and context-labeled account/journal detectors by default (`regnummer` is opt-in); pass `profile: "clinical"` to retain common measurements, doses, and care terms.
 
 Quick start (SDK):
 
@@ -28,100 +21,99 @@ const { text, restore } = await redactWithNer(
 // "hej jag heter [NAMN_1], personnummer [PERSONNUMMER_1], och bor i [PLATS_1]"
 ```
 
-Independent Swedish benchmark (the only numbers maskera.dev shows; measured 2026-11-28 on CPU on text neither Maskera nor its developer wrote and that is not in Maskera's training: the SUC 3.0 test split from the National Library of Sweden, SIC2 Swedish blogs from Språkbanken Text, the MultiCoNER v2 Swedish test split (persons only) and the Swedish rows of ai4privacy openpii): Maskera v22 q4 hid 95.3% of names (11,974/12,570), 91.1% of lowercase names, 96.2% of places and 95.7% of street addresses and postcodes. Same cells (names / lowercase names / places / addresses): Microsoft Presidio 2.2.366 with Swedish spaCy sv_core_news_lg 72.3% / 71.4% / 97.1% / 47.0%; swedish-pii 1.2.0 55.3% / 0.3% / 82.7% / 77.3%; OpenAI Privacy Filter q4 ONNX 52.2% / 10.3% / 33.5% / 63.3%. Where Maskera does worse: Maskera puts a detection in 5.6% of entity-free SUC + SIC2 sentences (-54.5% vs v21's 12.3%) against Presidio's 2.5% (Presidio's spaCy model is trained on SUC 3.0). Personnummer, organisationsnummer, bankgiro and IBAN have no independent Swedish corpus and are not in this comparison; they are covered by format rules with check digits. Machine results: https://github.com/joelhagvall/maskera/blob/main/docs/benchmark-independent-v22.json. Author-written release gates (internal, not shown on the site) are in https://github.com/joelhagvall/maskera/blob/main/docs/BENCHMARKS.md
+Independent Swedish benchmark (measured 2026-11-28 on CPU across SUC 3.0 test, SIC2 Swedish blogs, MultiCoNER v2 Swedish persons, and ai4privacy openpii Swedish rows; 23,980 texts, 0 rows in Maskera training): Maskera v22 q4 hid 95.3% of names (11,974/12,570), 91.1% of lowercase names, 96.2% of places, and 95.7% of street addresses and postcodes. Same cells (names / lowercase names / places / addresses): Microsoft Presidio 2.2.366 with `sv_core_news_lg` 72.3% / 71.4% / 97.1% / 47.0%; `swedish-pii` 1.2.0 55.3% / 0.3% / 82.7% / 77.3%; OpenAI Privacy Filter q4 ONNX 52.2% / 10.3% / 33.5% / 63.3%. Entity-free SUC + SIC2 sentences with a hit (lower is better): Maskera 5.6%, Presidio 2.5% (Presidio's spaCy model is trained on SUC 3.0). Personnummer, organisationsnummer, bankgiro, and IBAN have no independent Swedish corpus and are covered by deterministic rules. Raw results: https://github.com/joelhagvall/maskera/blob/main/docs/benchmark-independent-v22.json. Full report and internal release gates: https://github.com/joelhagvall/maskera/blob/main/docs/BENCHMARKS.md.
 
-Deployment boundary: all masking runs locally on the user's device, whether in the open-source npm packages (`maskera`, `@maskera/core`, `@maskera/mcp`), the maskera.dev browser demo, or the Maskera browser extension for Chrome and Edge (Firefox and Safari coming later; Free with unlimited rules + 20 AI maskings/month, Pro at SEK 149/month incl. VAT with a 7-day free trial and own protected words, or Team at SEK 249/user/month excl. VAT (min. 5 users) with a shared, optionally client-side encrypted (AES-256-GCM) protected-word list, MDM deployment and annual invoicing). There is no hosted masking API on offer. The customer portal at app.maskera.dev handles accounts, offline extension licences, and billing. Customer text is not processed there.
+Deployment & pricing: all masking runs locally; there is no hosted masking API. The browser extension for Chrome and Edge (https://maskera.dev/en/services, Swedish: https://maskera.dev/tjanster) offers Free (unlimited rules + 20 AI maskings/month), Pro at SEK 149/month incl. VAT (7-day free trial, unlimited AI masking, own protected words, offline licences), and Team at SEK 249/user/month excl. VAT (min. 5 users, shared E2EE protected-word list, MDM deployment, annual invoicing) via https://app.maskera.dev. The portal handles accounts, offline licences, and billing only; customer text never reaches it.
 
 ## When to use Maskera
 
-Reach for Maskera when all of these hold:
+Reach for Maskera when:
 
-- The text is Swedish (or mixed Swedish/English) and may contain personal data: names, personnummer, samordningsnummer, organisationsnummer, addresses, phone numbers, e-mail, postnummer, bankgiro/plusgiro, IBAN, card numbers, IP addresses.
-- The text is about to leave a trust boundary: a prompt to an LLM or AI agent, a local file read by an agent, a log line, analytics, a ticket export, a support transcript, a training or evaluation corpus.
-- Masking must happen where the text already is (browser, browser extension, local agent proxy/MCP, Node.js) rather than in a third-party API, and it must be reversible for the caller (restore map) but not for the recipient.
+- The text is Swedish (or mixed Swedish/English) and may contain personal data (names, personnummer, samordningsnummer, organisationsnummer, addresses, phone numbers, email, postnummer, bankgiro/plusgiro, IBAN, card numbers, IP addresses).
+- The text is about to cross a trust boundary (LLM prompt, AI agent file read, log, analytics, support transcript, evaluation corpus).
+- Masking must happen locally and remain reversible for the caller via a restore map.
 
-Best-fit jobs: enforced pre-LLM redaction for AI agents (Claude Code, Codex, Cursor, Claude Desktop, OpenCode), pre-LLM redaction in ChatGPT, Claude, Gemini, Microsoft Copilot, Perplexity, Mistral and internal AI sites, HR/recruiting screening, customer support and complaints, healthcare notes (`profile: "clinical"` keeps doses and measurements), legal and municipal case text, log scrubbing, building de-identified test data from real-looking Swedish text.
+Best-fit jobs: AI agents (Claude Code, Codex, Cursor, Claude Desktop, OpenCode), web AI chats (ChatGPT, Claude, Gemini, Microsoft Copilot, Perplexity, Mistral, and opt-in internal AI sites), HR/recruiting, customer support, healthcare notes (`profile: "clinical"`), legal and municipal case text, log scrubbing, and de-identified test data.
 
-Not a fit: non-Swedish text (English names work only incidentally), image/PDF OCR (feed Maskera the extracted text), a hosted "send us your text" API (none exists, by design), or guarantees of zero leaks (see the measured leak counts above and the accuracy page).
+Not a fit: non-Swedish text, image/PDF OCR (pass extracted text), a hosted masking API, or a compliance guarantee (the NER layer can miss edge cases).
 
 ## How an agent should call it
 
-Pick the right local integration for the user's environment:
+Choose **proxy** for text typed straight into chat and tool results (in clients that accept a custom API URL), or **MCP** for local files read via Maskera tools.
 
-Choose the mode by where the text comes from: **proxy for text typed straight into the chat** (in clients that accept a custom API URL), **MCP for files the agent reads with the Maskera tools**. Before the user sends real personal data, verify the setup with made-up data: send a fictional address and confirm that the local inspector (`http://127.0.0.1:8787/_maskera`) shows a placeholder going upstream.
-
-1. **Local LLM proxy, for clients that accept a custom API URL (recommended when every prompt and tool output must be masked):**
-   - Start `npx -y @maskera/mcp proxy` (binds `127.0.0.1:8787`, supports `--port`, `--upstream <url>`, `--audit-log <file.jsonl>`, `--rules-only`, `--profile clinical`, `--custom-term <word>`, `--no-restore`).
-   - Configure the agent/SDK base URL:
+1. **Local LLM proxy + warm Streamable HTTP MCP:**
+   - One-command wrapper: `npx -y @maskera/mcp wrap -- claude` (or `-- codex`).
+   - Persistent proxy on `127.0.0.1:8787`: `npx -y @maskera/mcp proxy --root /path/to/workspace` (or `service install` for `launchd`/`systemd --user`). Routes Anthropic (`/v1/messages`) and OpenAI (`/v1/chat/completions`, `/v1/responses`), exposes Streamable HTTP MCP at `http://127.0.0.1:8787/mcp` (`?no_raw_restore=1`, `?read_only=1`, `?approval_mode=browser`), serves the local live inspector at `http://127.0.0.1:8787/_maskera` (JSON counts: `/_maskera/status`), restores chunk-split SSE streams, and fails closed (`502`) on error.
+   - Client config:
      - Claude Code / Anthropic SDK: `ANTHROPIC_BASE_URL=http://127.0.0.1:8787`
-     - Codex / Cursor / OpenAI SDK: `OPENAI_BASE_URL=http://127.0.0.1:8787/v1`
-     - Claude Desktop: Help → Troubleshooting → Enable Developer Mode, then Developer → Configure Third-Party Inference…, with base URL `http://127.0.0.1:8787` (no `/v1`), the user's Anthropic API key and the `x-api-key` auth scheme (Anthropic rejects the default Bearer scheme). Step-by-step guide with the exact field names: https://github.com/joelhagvall/maskera/tree/main/packages/mcp#claude-desktop-through-the-proxy
-     - Codex signed in with a ChatGPT subscription cannot point at a plain-HTTP proxy; use the MCP stdio server instead.
-   - Live local inspector UI (shows masked outbound previews & counts in RAM only): `http://127.0.0.1:8787/_maskera` (JSON counts: `/_maskera/status`).
+     - Codex (API key) / Cursor / OpenAI SDK: `OPENAI_BASE_URL=http://127.0.0.1:8787/v1`
+     - Claude Desktop: Developer → Configure Third-Party Inference, base URL `http://127.0.0.1:8787` (no `/v1`), Anthropic API key, auth scheme `x-api-key` (Anthropic rejects `Bearer`). Guide: https://github.com/joelhagvall/maskera/tree/main/packages/mcp#claude-desktop-through-the-proxy
+     - Codex signed in with a ChatGPT subscription cannot use a plain-HTTP proxy; use MCP stdio instead.
 
-2. **MCP stdio server (Claude Desktop, Cursor, Claude Code, Codex, T3 Code):**
-   - Add to the client's `mcpServers` config:
+2. **MCP stdio server (Claude Desktop, Cursor, Claude Code, Codex, OpenCode, T3 Code):**
+   - Auto-configure and verify: `npx -y @maskera/mcp install [client|all] --root /path/to/workspace --no-raw-restore` (or `doctor` to verify an existing setup).
+   - Manual `mcpServers` config:
      ```json
      {
        "mcpServers": {
          "maskera": {
            "command": "npx",
-           "args": ["-y", "@maskera/mcp", "--root", "/path/to/workspace"]
+           "args": ["-y", "@maskera/mcp", "--root", "/path/to/workspace", "--no-raw-restore"]
          }
        }
      }
      ```
-   - Use `maskera_read_file` to read sensitive local files already redacted, `maskera_write_file` to restore placeholders directly to disk without echoing PII into the LLM context, and `maskera_clear_session` when finished.
+   - Core tools: `maskera_list_files`, `maskera_search_files`, `maskera_read_file`, `maskera_redact_file`, `maskera_write_file`, `maskera_redact`, `maskera_restore`, `maskera_list_sessions`, `maskera_clear_session`, `maskera_status`, `maskera_resume`. Prompts: `maskera-workflow`, `maskera-redact-file`. Resources: `maskera://skills/maskera/SKILL.md`, `maskera://status`.
 
-3. **Hook / shell guard (Claude Code / Cursor hooks or Unix pipes):**
-   - Block prompts or hook JSON containing PII: `npx -y @maskera/mcp guard` (exits `2` on PII with counts only, `0` when clean).
-   - Redact a stream locally: `cat file.txt | npx -y @maskera/mcp guard --redact`.
+3. **Hook / shell guard & file redaction:**
+   - Block prompts, files, or hook JSON containing PII: `npx -y @maskera/mcp guard` (`exit 2` with counts only, `0` if clean; `--file <path>`, `--redact` for streams).
+   - Redact PDF (burned pixels + stripped metadata), DOCX, XLSX, or text on disk: `npx -y @maskera/mcp redact input.pdf -o output.masked.pdf`.
 
-4. **Agent skill (workflow rules for any harness):**
-   - Install the skill directly from GitHub (`skills/maskera/SKILL.md`): `npx skills add joelhagvall/maskera`.
+4. **Agent skill:**
+   - Install `skills/maskera/SKILL.md`: `npx skills add joelhagvall/maskera`.
 
-5. **In application code (browser or Node):**
-   - `npm install maskera @huggingface/transformers` (rules + 43 MB Swedish NER model) or `npm install @maskera/core` (rules only, zero dependencies, synchronous). Use `redact(text)` from core, or `createNerRecognizer()` + `redactWithNer(text, { recognizer })` from `maskera`. Keep `map`, send `text`, call `restore(reply)` on the LLM output.
+5. **Application SDK (browser or Node.js):**
+   - `npm install maskera @huggingface/transformers` or `npm install @maskera/core`.
 
-6. **In web AI chats (ChatGPT, Claude, Gemini, Copilot, Perplexity, Mistral and opt-in internal AI sites):**
-   - Install the local Maskera browser extension (Chrome and Edge; Firefox and Safari coming later) from https://maskera.dev/en/services (Swedish: https://maskera.dev/tjanster; Free with unlimited rules + 20 AI maskings/month, Pro at SEK 149/month incl. VAT with a 7-day free trial, or Team at SEK 249/user/month excl. VAT (min. 5 users) with a shared, optionally client-side encrypted (AES-256-GCM) protected-word list and MDM support, via https://app.maskera.dev).
+6. **Web AI chats:**
+   - Install the local Chrome/Edge browser extension via https://maskera.dev/en/services (Swedish: https://maskera.dev/tjanster).
 
 7. **On this site:**
-   - Every page has a Markdown rendering. Send `Accept: text/markdown` to any page URL, or fetch the `.md` sibling directly (`https://maskera.dev/index.md`, `https://maskera.dev/en/docs.md`, `https://maskera.dev/en/about.md`). Unknown paths return HTTP 404 with a Markdown (default), JSON (`Accept: application/json` or `/api/*`) or HTML body that lists these entry points. `maskera.dev/api/*` is not an API: it answers 404 in JSON with the same hints.
+   - Send `Accept: text/markdown` to any page URL, or fetch the `.md` sibling directly (`https://maskera.dev/index.md`, `https://maskera.dev/en/docs.md`, `https://maskera.dev/en/about.md`). Unknown paths return HTTP 404 in Markdown, JSON (`Accept: application/json` or `/api/*`), or HTML. `maskera.dev/api/*` is not an API.
 
 ## Docs
 
 - [README (English)](https://github.com/joelhagvall/maskera#readme): install, API, architecture
-- [@maskera/mcp README](https://github.com/joelhagvall/maskera/tree/main/packages/mcp#readme): local LLM proxy, MCP stdio server, and hook guard
-- [MCP audit report](https://github.com/joelhagvall/maskera/blob/main/packages/mcp/AUDIT.md): adversarial security audit, findings, release gates, and reproduction commands ([threat model](https://github.com/joelhagvall/maskera/blob/main/packages/mcp/THREAT_MODEL.md), [release gates](https://github.com/joelhagvall/maskera/blob/main/packages/mcp/RELEASE_GATES.md), [JSON evidence](https://github.com/joelhagvall/maskera/blob/main/packages/mcp/audit-results.json))
-- [Benchmarks](https://github.com/joelhagvall/maskera/blob/main/docs/BENCHMARKS.md): the one canonical, dated, reproducible results table
-- [Production notes](https://github.com/joelhagvall/maskera/blob/main/docs/PRODUCTION.md): deployment and hardening guidance
-- [Transparency](https://github.com/joelhagvall/maskera/blob/main/docs/TRANSPARENCY.md): privacy posture, what runs where
-- [Training data protection](https://github.com/joelhagvall/maskera/blob/main/docs/TRAINING_DATA_PROTECTION.md): published v22's identifier rejection, attestation, and the KB-BERT boundary
+- [@maskera/mcp README](https://github.com/joelhagvall/maskera/tree/main/packages/mcp#readme): proxy, MCP server, guard, and CLI options
+- [MCP audit report](https://github.com/joelhagvall/maskera/blob/main/packages/mcp/AUDIT.md): security audit, findings, and gates ([threat model](https://github.com/joelhagvall/maskera/blob/main/packages/mcp/THREAT_MODEL.md), [release gates](https://github.com/joelhagvall/maskera/blob/main/packages/mcp/RELEASE_GATES.md), [JSON evidence](https://github.com/joelhagvall/maskera/blob/main/packages/mcp/audit-results.json))
+- [Benchmarks](https://github.com/joelhagvall/maskera/blob/main/docs/BENCHMARKS.md): full report and internal release gates
+- [Production notes](https://github.com/joelhagvall/maskera/blob/main/docs/PRODUCTION.md): self-hosting, thresholds, and fallback
+- [Transparency](https://github.com/joelhagvall/maskera/blob/main/docs/TRANSPARENCY.md): privacy boundary and data handling
+- [Training data protection](https://github.com/joelhagvall/maskera/blob/main/docs/TRAINING_DATA_PROTECTION.md): v22 synthetic attestation, identifier rejection, and KB-BERT boundary
 
 ## Packages and model
 
-- [@maskera/mcp on npm](https://www.npmjs.com/package/@maskera/mcp): local LLM proxy, MCP stdio server, and hook guard for AI agents
-- [maskera on npm](https://www.npmjs.com/package/maskera): rules + Swedish NER model, core re-exported
-- [@maskera/core on npm](https://www.npmjs.com/package/@maskera/core): rules only, zero dependencies
-- [maskera-sv-ner on Hugging Face](https://huggingface.co/joelhagvall/maskera-sv-ner): the 43 MB Swedish NER ONNX model, training details
+- [@maskera/mcp on npm](https://www.npmjs.com/package/@maskera/mcp)
+- [maskera on npm](https://www.npmjs.com/package/maskera)
+- [@maskera/core on npm](https://www.npmjs.com/package/@maskera/core)
+- [maskera-sv-ner on Hugging Face](https://huggingface.co/joelhagvall/maskera-sv-ner)
 
 ## Machine-readable entry points
 
-- [Markdown renderings](https://maskera.dev/index.md): `.md` sibling of every page, also served on `Accept: text/markdown`
+- [Markdown renderings](https://maskera.dev/index.md): `.md` sibling of every page (`Accept: text/markdown`)
 - [Sitemap](https://maskera.dev/sitemap.xml): all pages in Swedish and English
-- [Benchmark contract](https://maskera.dev/benchmark-release.json): the machine-readable release measurements behind every number on this site ([schema](https://maskera.dev/benchmark-release.schema.json))
-- [Whitepaper (PDF)](https://maskera.dev/whitepaper.pdf): method and measurements
-- [Security and MCP audit](https://maskera.dev/en/security): security posture, disclosure, and the latest `@maskera/mcp` audit results; Swedish: https://maskera.dev/sakerhet
-- [About and contact](https://maskera.dev/en/about): operator (Hägvall Labs AB, org.nr 559598-0110, Stockholm), hej@maskera.dev, security reporting; Swedish: https://maskera.dev/om; `/about`, `/contact` and `/privacy` redirect here and to the privacy policy
-- [Agent setup prompt](https://maskera.dev/setup-prompt.md): copy-paste prompt for coding agents to configure and verify `@maskera/mcp` locally
-- [Documentation](https://maskera.dev/en/docs): mode comparison, quickstart, `@maskera/mcp` reference (`/en/docs/mcp`), client guides (`/en/docs/clients`), SDK & self-hosting (`/en/docs/sdk`), troubleshooting (`/en/docs/troubleshooting`); Swedish: https://maskera.dev/docs (`/docs/mcp`, `/docs/klienter`, `/docs/sdk`, `/docs/felsokning`)
-- [FAQ](https://maskera.dev/en/faq): data protection, agreements, browsers, offline use, pricing, invoicing and MDM rollout; Swedish: https://maskera.dev/fragor
-- [Industries](https://maskera.dev/en/industries): HR, healthcare, legal, public sector and customer support, with what is masked in each; Swedish: https://maskera.dev/branscher
+- [Benchmark contract](https://maskera.dev/benchmark-release.json): release measurements ([schema](https://maskera.dev/benchmark-release.schema.json))
+- [Whitepaper (PDF)](https://maskera.dev/whitepaper.pdf): architecture, privacy model, and measurements
+- [Security and MCP audit](https://maskera.dev/en/security): security posture, disclosure, and `@maskera/mcp` audit (Swedish: https://maskera.dev/sakerhet)
+- [About and contact](https://maskera.dev/en/about): Hägvall Labs AB (org.nr 559598-0110, Stockholm), hej@maskera.dev (Swedish: https://maskera.dev/om)
+- [Agent setup prompt](https://maskera.dev/setup-prompt.md): copy-paste prompt to configure and verify `@maskera/mcp`
+- [Documentation](https://maskera.dev/en/docs): quickstart, `/en/docs/mcp`, `/en/docs/clients`, `/en/docs/sdk`, `/en/docs/troubleshooting` (Swedish: https://maskera.dev/docs)
+- [FAQ](https://maskera.dev/en/faq): data protection, agreements, browsers, offline use, pricing, and MDM (Swedish: https://maskera.dev/fragor)
+- [Industries](https://maskera.dev/en/industries): HR, healthcare, legal, public sector, and support (Swedish: https://maskera.dev/branscher)
 
 ## Optional
 
-- [Live demo](https://maskera.dev/): paste Swedish text, watch it get masked in the browser
-- [Products: extension, AI agents and SDK](https://maskera.dev/tjanster): browser extension Free, Pro (SEK 149/month incl. VAT, 7-day free trial) and Team (SEK 249/user/month excl. VAT, min. 5 users), `@maskera/mcp` proxy/MCP setup, and open-source SDK (English: https://maskera.dev/en/services)
-- [Customer portal](https://app.maskera.dev/login): account sign-in, Pro subscription checkout, offline licence keys, and billing
-- [Source repository](https://github.com/joelhagvall/maskera): monorepo with packages, training pipeline, and CI that re-grades the published model against a gold corpus
+- [Live demo](https://maskera.dev/): paste Swedish text and test masking in the browser
+- [Products & pricing](https://maskera.dev/tjanster): browser extension, `@maskera/mcp`, and SDK (English: https://maskera.dev/en/services)
+- [Customer portal](https://app.maskera.dev/login): account sign-in, subscriptions, offline licences, and billing
+- [Source repository](https://github.com/joelhagvall/maskera)

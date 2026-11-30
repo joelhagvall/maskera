@@ -184,7 +184,7 @@
           {
             "id": "webblasare",
             "q": "Vilka webbläsare stöds?",
-            "a": "Chrome och Edge på dator, båda via Chrome Web Store. Pro och Team kräver version 137 eller senare. Firefox och Safari kommer senare."
+            "a": "Chrome och Edge på dator, båda via Chrome Web Store. Pro och Team kräver version 137 eller senare."
           },
           {
             "id": "offline",
@@ -445,7 +445,7 @@
   },
   "developerApi": {
     "packageManagerLabel": "Pakethanterare",
-    "codeExample": "import { createNerRecognizer, redactWithNer } from \"maskera\"\n\nconst recognizer = createNerRecognizer()\n\nconst { text, restore } = await redactWithNer(\n  \"hej jag heter anna karlsson, personnummer 19900101-2385, och bor i uppsala\",\n  { recognizer },\n)\n// text: \"hej jag heter [NAMN_1], personnummer [PERSONNUMMER_1], och bor i [PLATS_1]\"\n\nconst svar = await fragaAI(text) // valfri AI-tjänst\nrestore(svar) // platshållarna blir originalen igen, lokalt",
+    "codeExample": "import { createNerRecognizer, redactWithNer } from \"maskera\"\n\nconst recognizer = createNerRecognizer()\n\nconst { text, restore } = await redactWithNer(\n  \"hej jag heter anna karlsson, personnummer 19900101-2385, och bor i uppsala\",\n  { recognizer },\n)\n// text: \"hej jag heter [NAMN_1], personnummer [PERSONNUMMER_1], och bor i [PLATS_1]\"\n\nconst svar = await fragaAI(text)\nrestore(svar)",
     "sharedLanguageLabel": "JS / TS",
     "diagramAlt": "Diagram över Maskeras två lager: din text delas upp mellan regler för uppgifter med bestämt format och en svensk AI-modell för fri text, och slås samman till maskerad text.",
     "diagramOpen": "Öppna i full storlek",
@@ -684,7 +684,7 @@
         "description": "Flerspråkig modell, q4 ONNX"
       }
     },
-    "comparisonSummary": "Maskera döljer flest namn (även i gemener) och flest adresser. Presidio ligger marginellt högre på platser och träffar färre meningar utan personuppgifter; dess spaCy-modell är tränad på SUC 3.0, ett av testen, vilket ger den en fördel där.",
+    "comparisonSummary": "Presidios spaCy-modell är tränad på SUC 3.0, ett av testen.",
     "testsTitle": "Testerna",
     "tests": [
       {
@@ -946,7 +946,6 @@
     "trainingTitle": "Hur modellen tränats",
     "limitsTitle": "Begränsningar",
     "limits": [
-      "Träffsäkerheten är uppmätt och publicerad, med metod och kända svagheter.",
       "Kända svaga punkter är tabellartade dumpar, OCR-brus och uppgifter skrivna med bokstäver, som ‘noll sju noll’. Versaler, felstavningar och slarviga nummerformat ingår däremot i testerna.",
       "Maskering är ett extra skyddslager, inte en garanti. Namn och platser hittas sannolikhetsbaserat och kan missas. Behåll övriga kontroller när fel kan få stora konsekvenser.",
       "Maskera stödjer dataminimering men garanterar inte regelefterlevnad. Den som använder verktyget är fortsatt personuppgiftsansvarig."
@@ -995,7 +994,7 @@
         "title": "Kort, konto och giro",
         "body": "4242 4242 4242 4242 är Stripes testkort, SE42 8000 0890 1191 4616 8423 är Swedbanks testkonto och 991-2346 är Bankgirots exempelvärde.",
         "cta": "Se samtliga källor i repot",
-        "href": "https://github.com/joelhagvall/maskera/blob/main/docs/TRANSPARENCY.md#test-data-used-in-the-demo"
+        "href": "https://github.com/joelhagvall/maskera/blob/main/docs/TEST_DATA.md#approved-sources"
       },
       {
         "title": "E-post och adresser",
@@ -1389,7 +1388,7 @@
           "title": "Snabbstart",
           "body": "Ett kommando startar en lokal proxy, kontrollerar att inget läcker och kör din agent genom den. Bakgrundstjänst och klientinstallation finns i referensen för @maskera/mcp.",
           "codeLabel": "Terminal",
-          "code": "# Startar proxyn, kontrollerar 0 läckor och kör Claude Code genom den\nnpx -y @maskera/mcp wrap -- claude"
+          "code": "npx -y @maskera/mcp wrap -- claude"
         },
         {
           "id": "for-agenter",
@@ -1421,7 +1420,6 @@
         {
           "id": "verktyg",
           "title": "MCP-verktyg",
-          "body": "Samtliga verktyg deklarerar inputSchema, outputSchema och MCP-annoteringar (readOnlyHint, destructiveHint, openWorldHint: false).",
           "table": {
             "headers": ["Verktyg", "Vad det gör", "Policy / skydd"],
             "rows": [
@@ -1527,7 +1525,7 @@
         {
           "id": "guard-install-doctor",
           "title": "Wrap, service, guard, install och doctor",
-          "body": "Kommandot wrap kör allt i en terminal, och service håller proxyn igång i bakgrunden (launchd på macOS, systemd på Linux). Med install konfigurerar du klienten, guard stoppar PII i hooks och pipes, och doctor testar hela kedjan.",
+          "body": "Bakgrundstjänsten använder launchd på macOS och systemd på Linux.",
           "codeLabel": "Terminal",
           "code": "# Starta lokal proxy + verifiera + kör agent i samma terminal\nnpx -y @maskera/mcp wrap --open -- claude\n\n# Installera eller kontrollera lokal bakgrundstjänst (127.0.0.1:8787)\nnpx -y @maskera/mcp service install --root . --no-raw-restore\nnpx -y @maskera/mcp service status\n\n# Konfigurera klient + prompt-hook + spara kvitto (maskera-setup-receipt/v1)\nnpx -y @maskera/mcp install claude-code --root . --no-raw-restore \\\n  --apply --with-hook --receipt ./maskera-receipt.json\n\n# Maskera en PDF-, Word-, Excel- eller textfil lokalt på disk\nnpx -y @maskera/mcp redact journal.pdf -o journal.masked.pdf\nnpx -y @maskera/mcp guard --file journal.pdf\n\n# Blockera PII i hooks (exit 2 vid träff, loggar bara antal)\necho '{\"prompt\":\"Ring 070-174 06 58\"}' | npx -y @maskera/mcp guard\n\n# Självtesta lokal motor, rötter, proxy och live /mcp\nnpx -y @maskera/mcp doctor --root . --json",
           "table": {
@@ -1631,7 +1629,7 @@
             "rows": [
               [
                 "maskera + @huggingface/transformers",
-                "Deterministiska svenska regler + ONNX-modellen maskera-sv-ner (43 MB i q4, 59 MB i q8).",
+                "Deterministiska svenska regler + ONNX-modellen maskera-sv-ner (43 MB i q4, 65 MB i q8).",
                 "Fri svensk text med namn, adresser, orter och organisationer."
               ],
               [
