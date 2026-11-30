@@ -28,7 +28,7 @@ describe("HomeTracks and HomeProof", () => {
     expect(go).toHaveBeenCalledWith("accuracy")
 
     const local = screen.getByRole("link", { name: new RegExp(copy.homeProof.localDesc) })
-    expect(local.textContent).toContain("43 MB")
+    expect(local.textContent).toContain("68 MB")
     fireEvent.click(local)
     expect(go).toHaveBeenCalledWith("security")
   })

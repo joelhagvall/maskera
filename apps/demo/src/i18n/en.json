@@ -53,7 +53,7 @@
     "modelStarting": "Starting the AI model…",
     "modelLoading": "Loading Maskera's AI model…",
     "modelLoadingAria": "Loading Maskera's AI model",
-    "modelDownloadNote": "The first run downloads about 43 MB. The model is saved locally for your next visit.",
+    "modelDownloadNote": "The first run downloads about 68 MB. The model is saved locally for your next visit.",
     "modelError": "The AI model could not be loaded. Personal identity numbers, phone numbers and other fixed formats are still masked, but names and addresses in free text can be missed.",
     "modelRetry": "Try again",
     "modelReady": "Maskera's AI model is running"
@@ -643,7 +643,7 @@
       }
     ],
     "currentTitle": "Short summary",
-    "currentBody": "Share of values Maskera v22 hid in independent Swedish text, measured on 2026-11-28. Hidden means the value does not appear in the text that is sent, whatever label it got.",
+    "currentBody": "Share of values Maskera v24 hid in independent Swedish text, measured on 2026-11-30. Hidden means the value does not appear in the text that is sent, whatever label it got.",
     "cells": {
       "names": "Names",
       "namesLowercase": "Names in lowercase, as in chat",
@@ -668,7 +668,7 @@
     },
     "systems": {
       "maskera": {
-        "name": "Maskera v22",
+        "name": "Maskera v24",
         "description": "Swedish model and format rules, local"
       },
       "presidio": {
@@ -731,7 +731,7 @@
       "Personal identity numbers, organisation numbers, bankgiro and IBAN have no independent Swedish test text with valid values. They are found with format rules and check digits and are covered by the project's own tests on GitHub.",
       "No automatic masking is error-free. Review the text yourself when a mistake could have serious consequences."
     ],
-    "provenance": "Measured on CPU on 2026-11-28: Maskera v22 (q4), Presidio 2.2.366 with sv_core_news_lg 3.8.0, swedish-pii 1.2.0 and OpenAI Privacy Filter (q4 ONNX). The test texts are fetched from Hugging Face and Språkbanken Text when the test runs. Scripts and checksums are on GitHub.",
+    "provenance": "Measured on CPU on 2026-11-30: Maskera v24 (q4), Presidio 2.2.366 with sv_core_news_lg 3.8.0, swedish-pii 1.2.0 and OpenAI Privacy Filter (q4 ONNX). The test texts are fetched from Hugging Face and Språkbanken Text when the test runs. Scripts and checksums are on GitHub.",
     "demoCta": "Try the browser demo",
     "benchmarksCta": "Full report and scripts on GitHub"
   },
@@ -777,7 +777,7 @@
     "dataFlowTitle": "Data flow and network",
     "dataFlow": [
       "Your text and restoration key are never sent to Maskera. The rule layer has no network dependencies and the AI model runs locally in the browser or your own Node process.",
-      "On first use, the npm package downloads the AI model (43 MB) once as a regular static file and caches it locally. You can also host the model files on your own server with no external requests."
+      "On first use, the npm package downloads the AI model (68 MB) once as a regular static file and caches it locally. You can also host the model files on your own server with no external requests."
     ],
     "dpoTitle": "Brief for IT and data protection officers",
     "dpoIntro": "Summary of the six common questions during an internal review of Maskera Team. Print the page or save as PDF for your own ticket.",
@@ -954,8 +954,8 @@
     "fullDocsPrefix": "The complete technical disclosure and all source code are available on GitHub.",
     "fullDocsCta": "Read the full document",
     "training": {
-      "syntheticTitle": "Trained on 100% synthetic Swedish text (v22).",
-      "syntheticBody": "The model is trained on 176,600 generated Swedish texts, with zero customer data or real personal information. An automated filter blocks personal identity numbers, account numbers, emails, phone numbers and real street addresses before training starts.",
+      "syntheticTitle": "Trained on 100% synthetic Swedish text (v24).",
+      "syntheticBody": "The model is trained on 219,100 generated Swedish texts, with zero customer data or real personal information. An automated filter blocks personal identity numbers, account numbers, emails, phone numbers and real street addresses before training starts.",
       "policyCta": "Read the technical data-protection policy",
       "attestationBody": "Every release ships with verifiable SHA-256 checksums for the training data and scripts in the",
       "modelCardCta": "model card",
@@ -1619,7 +1619,7 @@
       "metaTitle": "SDK and operations",
       "metaDescription": "Mask Swedish personal data in browsers and Node.js with maskera and @maskera/core: clinical profile, custom rules, ONNX self-hosting, and production checklist.",
       "title": "SDK and operations",
-      "lede": "Use maskera (rules + 43 MB Swedish AI model) or @maskera/core (rules only, zero dependencies) directly in your own TypeScript or JavaScript code.",
+      "lede": "Use maskera (rules + 68 MB Swedish AI model) or @maskera/core (rules only, zero dependencies) directly in your own TypeScript or JavaScript code.",
       "summary": "Masking in your own TypeScript and JavaScript code.",
       "verifyTitle": "You know it worked when",
       "verifyBody": "The example below sends text without names or personnummer to the model, and restore(answer) brings back the exact original.",
@@ -1633,7 +1633,7 @@
             "rows": [
               [
                 "maskera + @huggingface/transformers",
-                "Deterministic Swedish rules + the maskera-sv-ner ONNX model (43 MB in q4, 65 MB in q8).",
+                "Deterministic Swedish rules + the maskera-sv-ner ONNX model (68 MB in q4, 100 MB in q8).",
                 "Free-form Swedish text with names, street addresses, places, and organisations."
               ],
               [
@@ -1656,7 +1656,7 @@
           "title": "Self-hosting the model and offline operation",
           "body": "By default, the model weights are fetched once from Hugging Face, checked with sha256 against a pinned commit, and cached locally. On air-gapped networks, download the model once and point to the folder.",
           "codeLabel": "TypeScript",
-          "code": "// Download the model once, pinned to the published revision:\n// hf download joelhagvall/maskera-sv-ner onnx/model_quantized.onnx config.json \\\n//   tokenizer.json tokenizer_config.json special_tokens_map.json \\\n//   --revision 908c11ee9837a21e254c73fcd33399e636367b4e \\\n//   --local-dir /opt/models/maskera-sv-ner-v22\n\n// q8 is fastest on Node CPU; use q4 in browsers\nconst recognizer = createNerRecognizer({\n  localModelPath: \"/opt/models\",\n  model: \"maskera-sv-ner-v22\",\n  allowRemoteModels: false,\n  dtype: \"q8\",\n})"
+          "code": "// Download the model once, pinned to the published revision:\n// hf download joelhagvall/maskera-sv-ner onnx/model_quantized.onnx config.json \\\n//   tokenizer.json tokenizer_config.json special_tokens_map.json \\\n//   --revision e0d5d017383c2732c5cc3c962fd1afdd73bb8035 \\\n//   --local-dir /opt/models/maskera-sv-ner-v24\n\n// q8 is fastest on Node CPU; use q4 in browsers\nconst recognizer = createNerRecognizer({\n  localModelPath: \"/opt/models\",\n  model: \"maskera-sv-ner-v24\",\n  allowRemoteModels: false,\n  dtype: \"q8\",\n})"
         },
         {
           "id": "driftchecklista",
@@ -1724,7 +1724,7 @@
           "title": "Running completely offline",
           "body": "When your workstation or server cannot reach Hugging Face, place the model directory on local disk and disable remote fetches.",
           "codeLabel": "Terminal",
-          "code": "# Install the package and download the model once, pinned to the published revision\nnpm install -g @maskera/mcp\nhf download joelhagvall/maskera-sv-ner onnx/model_q4.onnx config.json \\\n  tokenizer.json tokenizer_config.json special_tokens_map.json \\\n  --revision 908c11ee9837a21e254c73fcd33399e636367b4e \\\n  --local-dir /opt/models/maskera-sv-ner-v22\n\n# Then run with no network access\nMASKERA_MODEL_PATH=/opt/models \\\nMASKERA_MODEL_ID=maskera-sv-ner-v22 \\\nMASKERA_ALLOW_REMOTE_MODELS=0 \\\nmaskera-mcp doctor --root ."
+          "code": "# Install the package and download the model once, pinned to the published revision\nnpm install -g @maskera/mcp\nhf download joelhagvall/maskera-sv-ner onnx/model_q4.onnx config.json \\\n  tokenizer.json tokenizer_config.json special_tokens_map.json \\\n  --revision e0d5d017383c2732c5cc3c962fd1afdd73bb8035 \\\n  --local-dir /opt/models/maskera-sv-ner-v24\n\n# Then run with no network access\nMASKERA_MODEL_PATH=/opt/models \\\nMASKERA_MODEL_ID=maskera-sv-ner-v24 \\\nMASKERA_ALLOW_REMOTE_MODELS=0 \\\nmaskera-mcp doctor --root ."
         },
         {
           "id": "begransningar",

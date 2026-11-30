@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { execFileSync, spawnSync } from "node:child_process"
-import { mkdtempSync, rmSync, statSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import test from "node:test"
@@ -14,6 +14,7 @@ test("reusable training and benchmark shell scripts pass sh -n and --help", () =
     "training/run_gpu_sweep.sh",
     "training/colab_watch.sh",
     "bench/independent/run_candidate.sh",
+    "bench/independent/run_final_blind.sh",
   ]) {
     const abs = resolve(REPO_ROOT, rel)
     const syntax = spawnSync("sh", ["-n", abs], { encoding: "utf8" })
@@ -39,6 +40,7 @@ test("reusable Colab Python runners compile cleanly and expose --help", () => {
   })
   assert.equal(help.status, 0, help.stderr)
   assert.match(help.stdout, /--gpus/, "colab_hunt_gpu.py --help must document --gpus")
+  assert.match(help.stdout, /G4,A100/, "colab_hunt_gpu.py default GPU order must be G4,A100")
 })
 
 test("colab_watch.sh snapshot stays small and excludes model binaries and node_modules", () => {
@@ -100,4 +102,24 @@ test("run_candidate.sh refuses reserved baseline tags", () => {
     assert.notEqual(res.status, 0, `run_candidate.sh must reject reserved tag '${badTag}'`)
     assert.match(res.stderr, /Refusing reserved tag/i)
   }
+})
+
+test("colab_watch.sh verifies detached launch liveness and fails on DEAD processes", () => {
+  const src = readFileSync(resolve(REPO_ROOT, "training/colab_watch.sh"), "utf8")
+  assert.match(
+    src,
+    /LAUNCH_FAIL/,
+    "colab_watch.sh must fail loudly if detached launch does not start",
+  )
+  assert.match(
+    src,
+    /echo DEAD/,
+    "colab_watch.sh must detect dead remote processes instead of polling forever",
+  )
+  const runnerSrc = readFileSync(resolve(REPO_ROOT, "training/colab_runner.py"), "utf8")
+  assert.match(
+    runnerSrc,
+    /disk_usage/,
+    "colab_runner.py must check /content disk space and clear HF hub blobs when low",
+  )
 })

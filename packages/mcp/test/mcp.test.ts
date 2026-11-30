@@ -1206,7 +1206,7 @@ describe("MaskeraMcpServer JSON-RPC protocol and tools", () => {
     expect(slowLines.length).toBe(2)
     expect(slowLines[0]).toContain("Loading Swedish ONNX model")
     // The size follows the dtype being loaded: Node's default q8 is not the 43 MB q4.
-    expect(slowLines[0]).toContain("~65 MB")
+    expect(slowLines[0]).toContain("~100 MB")
     expect(slowLines[1]).toContain("ready (42ms)")
   })
 })

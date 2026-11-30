@@ -90,7 +90,7 @@ const logosGuard = scoreSystem(corpus, logosGuardPredictions, {
 
 const result = {
   schemaVersion: 1,
-  measuredAt: "2026-11-28",
+  measuredAt: "2026-11-30",
   corpus: {
     name: "Maskera privacy-safe Swedish domain regression corpus",
     sourceDirectory: "packages/ner/eval/domain-regression/corpus",

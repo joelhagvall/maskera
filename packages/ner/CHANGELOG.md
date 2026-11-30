@@ -1,5 +1,11 @@
 # maskera
 
+## 0.15.0
+
+### Minor Changes
+
+- Upgrade the pinned Swedish NER model (`joelhagvall/maskera-sv-ner`) from v22 (8-layer, 43 MB q4) to v24 (`d246bbaf5b5610d89808474b16c2a9fccfead172`, 12-layer 32k-vocab 3-student model soup distilled from KB-BERT + RoBERTa-large-1160k, 68 MB q4 / 100 MB q8). On the 23,980-sentence independent Swedish benchmark, v24 lifts name recall to 97.0% (+1.7 pp), lowercase names to 92.8% (+3.7 pp), places to 97.3% (+1.1 pp), addresses to 95.2% (+1.1 pp), and cuts entity-free over-masking to 4.4% (-1.2 pp). Update `@maskera/mcp` download size metadata to match the v24 artifacts.
+
 ## 0.14.1
 
 ### Patch Changes

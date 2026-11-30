@@ -189,7 +189,7 @@ describe("createMaskeraEngine and progress logger state machines", () => {
       vi.advanceTimersByTime(120)
       log({ phase: "error", model: "m", error: "checksum mismatch" })
       expect(lines).toHaveLength(2)
-      expect(lines[0]).toContain("~43 MB")
+      expect(lines[0]).toContain("~68 MB")
       expect(lines[1]).toContain("checksum mismatch")
     } finally {
       vi.useRealTimers()

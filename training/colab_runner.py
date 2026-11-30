@@ -13,6 +13,7 @@ Usage:
 import argparse
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -105,6 +106,17 @@ def main() -> None:
     args = parser.parse_args()
 
     import torch
+
+    free_gb = shutil.disk_usage("/content").free / (1024**3)
+    print(f"Disk free on /content: {free_gb:.1f} GB", flush=True)
+    if free_gb < 40.0:
+        hf_hub = Path("/root/.cache/huggingface/hub")
+        if hf_hub.exists():
+            print("Low disk (<40 GB): clearing /root/.cache/huggingface/hub (including hidden blobs)...", flush=True)
+            shutil.rmtree(hf_hub, ignore_errors=True)
+            hf_hub.mkdir(parents=True, exist_ok=True)
+            free_gb = shutil.disk_usage("/content").free / (1024**3)
+            print(f"Disk free after HF cache cleanup: {free_gb:.1f} GB", flush=True)
 
     run("nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv")
     if not torch.cuda.is_available():

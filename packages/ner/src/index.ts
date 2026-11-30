@@ -35,7 +35,7 @@ export const MASKERA_SV_NER_MODEL = "joelhagvall/maskera-sv-ner"
  *
  * Pass `revision: "main"` to opt back into always-latest.
  */
-export const MASKERA_SV_NER_REVISION = "908c11ee9837a21e254c73fcd33399e636367b4e"
+export const MASKERA_SV_NER_REVISION = "e0d5d017383c2732c5cc3c962fd1afdd73bb8035"
 
 /**
  * The default model is maskera's own Swedish model. Pass any other

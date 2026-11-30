@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "measuredAt": "2026-11-28",
+  "measuredAt": "2026-11-30",
   "corpus": {
     "name": "Maskera privacy-safe Swedish domain regression corpus",
     "sourceDirectory": "packages/ner/eval/domain-regression/corpus",
@@ -19,31 +19,31 @@
   "systems": {
     "maskera": {
       "name": "Maskera",
-      "version": "0.14.1 / maskera-sv-ner-v22",
+      "version": "0.15.0 / maskera-sv-ner-v24",
       "surface": "Local JavaScript pipeline, q4 ONNX on CPU, general profile",
       "artifact": {
-        "model": "maskera-sv-ner-v22",
+        "model": "maskera-sv-ner-v24",
         "dtype": "q4",
         "path": "onnx/model_q4.onnx",
-        "sha256": "698b0ae43b8022b0df2bb2e158f272c7d8756dea64d4f0254145eee2b0a015ce",
-        "bytes": 43252027
+        "sha256": "f9e56913d3fbe588665003c041f2879f6975a6fbd059ac0f3810d95030e8499f",
+        "bytes": 67764132
       },
       "files": [
         {
           "path": "tmp/maskera-domain.redacted.jsonl",
-          "sha256": "6485bd0263bb9f21665b0a0498cb66a7f5a4aae4e1686bd55f9cc505fe70682c",
-          "bytes": 83030
+          "sha256": "9e931ed93656fd8aed928c23597d4f40aa5e8163cae12f2bbb017cb74a255561",
+          "bytes": 83108
         }
       ],
       "totals": {
         "texts": 258,
         "annotations": 952,
-        "hits": 939,
-        "partials": 5,
+        "hits": 938,
+        "partials": 6,
         "misses": 8,
-        "redactions": 1281,
-        "fullHitRatePct": "98.6",
-        "leakRatePct": "1.4"
+        "redactions": 1254,
+        "fullHitRatePct": "98.5",
+        "leakRatePct": "1.5"
       },
       "categories": {
         "bank-forsakring": {
@@ -52,7 +52,7 @@
           "hits": 85,
           "partials": 0,
           "misses": 0,
-          "redactions": 98,
+          "redactions": 96,
           "fullHitRatePct": "100.0"
         },
         "support": {
@@ -61,7 +61,7 @@
           "hits": 10,
           "partials": 1,
           "misses": 0,
-          "redactions": 18,
+          "redactions": 17,
           "fullHitRatePct": "90.9"
         },
         "sjukhus": {
@@ -70,7 +70,7 @@
           "hits": 16,
           "partials": 0,
           "misses": 0,
-          "redactions": 24,
+          "redactions": 23,
           "fullHitRatePct": "100.0"
         },
         "epost": {
@@ -79,7 +79,7 @@
           "hits": 15,
           "partials": 0,
           "misses": 0,
-          "redactions": 26,
+          "redactions": 27,
           "fullHitRatePct": "100.0"
         },
         "chatt": {
@@ -106,7 +106,7 @@
           "hits": 15,
           "partials": 0,
           "misses": 0,
-          "redactions": 24,
+          "redactions": 23,
           "fullHitRatePct": "100.0"
         },
         "forum": {
@@ -115,7 +115,7 @@
           "hits": 7,
           "partials": 0,
           "misses": 0,
-          "redactions": 13,
+          "redactions": 12,
           "fullHitRatePct": "100.0"
         },
         "edge": {
@@ -124,7 +124,7 @@
           "hits": 20,
           "partials": 0,
           "misses": 0,
-          "redactions": 29,
+          "redactions": 28,
           "fullHitRatePct": "100.0"
         },
         "blandat-webb": {
@@ -139,11 +139,11 @@
         "edge2": {
           "texts": 20,
           "annotations": 65,
-          "hits": 60,
-          "partials": 1,
+          "hits": 59,
+          "partials": 2,
           "misses": 4,
-          "redactions": 89,
-          "fullHitRatePct": "92.3"
+          "redactions": 84,
+          "fullHitRatePct": "90.8"
         },
         "hyra-fastighet": {
           "texts": 18,
@@ -160,7 +160,7 @@
           "hits": 45,
           "partials": 0,
           "misses": 1,
-          "redactions": 51,
+          "redactions": 48,
           "fullHitRatePct": "97.8"
         },
         "juridik": {
@@ -169,7 +169,7 @@
           "hits": 109,
           "partials": 0,
           "misses": 0,
-          "redactions": 167,
+          "redactions": 164,
           "fullHitRatePct": "100.0"
         },
         "kansliga": {
@@ -178,7 +178,7 @@
           "hits": 80,
           "partials": 0,
           "misses": 0,
-          "redactions": 105,
+          "redactions": 99,
           "fullHitRatePct": "100.0"
         },
         "myndighet": {
@@ -187,7 +187,7 @@
           "hits": 84,
           "partials": 0,
           "misses": 0,
-          "redactions": 101,
+          "redactions": 98,
           "fullHitRatePct": "100.0"
         },
         "skola": {
@@ -205,7 +205,7 @@
           "hits": 22,
           "partials": 3,
           "misses": 3,
-          "redactions": 46,
+          "redactions": 43,
           "fullHitRatePct": "78.6"
         },
         "vard-psyk": {
@@ -214,7 +214,7 @@
           "hits": 73,
           "partials": 0,
           "misses": 0,
-          "redactions": 93,
+          "redactions": 96,
           "fullHitRatePct": "100.0"
         },
         "vard-remiss": {
@@ -223,7 +223,7 @@
           "hits": 76,
           "partials": 0,
           "misses": 0,
-          "redactions": 112,
+          "redactions": 111,
           "fullHitRatePct": "100.0"
         }
       },
@@ -437,8 +437,8 @@
         {
           "id": "bank-forsakring-07",
           "category": "bank-forsakring",
-          "maskedSha256": "1a193c3363b00f80f7d1b19e9439dcfef7385975e39e17e913d3232e0b7ca332",
-          "redactions": 5,
+          "maskedSha256": "5c4eb42ed95edb8e10556004778fc2b860120c413013976307491f92c82cee10",
+          "redactions": 4,
           "annotations": [
             {
               "materialCharacters": 10,
@@ -746,8 +746,8 @@
         {
           "id": "bank-forsakring-16",
           "category": "bank-forsakring",
-          "maskedSha256": "32f89481227481079d19a6ed8651289976f836afeae3b05e4adaf3984379a034",
-          "redactions": 6,
+          "maskedSha256": "0c049c74c93c822c577d0513955d5310561c912a4e0d81f913eaae60afc5293d",
+          "redactions": 5,
           "annotations": [
             {
               "materialCharacters": 9,
@@ -880,8 +880,8 @@
         {
           "id": "support-02",
           "category": "support",
-          "maskedSha256": "22e7dd61e1353c9f902deab3b4c8d1ad32ceae04e9ab3fce3d75f6afe268289d",
-          "redactions": 6,
+          "maskedSha256": "89104d062b8c533442841fc32688339d5f5fd0596479fcdab9acbe90df7153d1",
+          "redactions": 5,
           "annotations": [
             {
               "materialCharacters": 15,
@@ -953,8 +953,8 @@
         {
           "id": "vard-01",
           "category": "sjukhus",
-          "maskedSha256": "0c307c88e01c68b4ca9d757eb12e12d2296b5aa34c29930acb35cf6e558da670",
-          "redactions": 7,
+          "maskedSha256": "d1994eb114efe077d2b4d2bbbb3d8e0e9abc873fd4bb285626a1a11fbb056863",
+          "redactions": 6,
           "annotations": [
             {
               "materialCharacters": 14,
@@ -1046,7 +1046,7 @@
         {
           "id": "vard-04",
           "category": "sjukhus",
-          "maskedSha256": "3d5da333b2d470606c8c1a28775623b32ba3e581f4aa046b34cd3908d24dcc2f",
+          "maskedSha256": "3a19fd276f63cb288eeac29ef0fce7913b85285d47a3eed1ea4a5ecf647ea419",
           "redactions": 5,
           "annotations": [
             {
@@ -1077,8 +1077,8 @@
         {
           "id": "epost-01",
           "category": "epost",
-          "maskedSha256": "060121fe38c5f2a26f043f6e0e736dee936fa8f423cacb71967e37961ac3a3bb",
-          "redactions": 7,
+          "maskedSha256": "dd61e00aa980de4dcf75ed15539f6cc4f7ecc1e96eb734d962262be55f651740",
+          "redactions": 8,
           "annotations": [
             {
               "materialCharacters": 15,
@@ -1165,7 +1165,7 @@
         {
           "id": "epost-04",
           "category": "epost",
-          "maskedSha256": "c51782b93e3b7a21e533037aa440b7f72fda75653232287424578b52fa9b3d6c",
+          "maskedSha256": "1f06fda86deae560f09f1569ea1bd2218915585e69a9148c9923fd9ac4d3ecf1",
           "redactions": 7,
           "annotations": [
             {
@@ -1326,7 +1326,7 @@
         {
           "id": "hr-02",
           "category": "hr",
-          "maskedSha256": "57a4f7733e62344dbc11e5c4498146a6ffab3515e37830bc75c43fc188b51cb3",
+          "maskedSha256": "cbe3d0240c07de71df66ceaecfcf2105994a22ad0f2fd22e33ff154db6542346",
           "redactions": 7,
           "annotations": [
             {
@@ -1471,8 +1471,8 @@
         {
           "id": "ekonomi-03",
           "category": "ekonomi",
-          "maskedSha256": "6ad69be7d281e3485676717d89e494da5253f614f0d3513e35cd7146ab7157eb",
-          "redactions": 8,
+          "maskedSha256": "4e959eb02b5ce9c5f14df1b97ab63a94b485790fad9ba19c78d2f2009100324f",
+          "redactions": 7,
           "annotations": [
             {
               "materialCharacters": 12,
@@ -1580,8 +1580,8 @@
         {
           "id": "forum-03",
           "category": "forum",
-          "maskedSha256": "1469286b241da5674f1630a618124e07195c2a54f734e398e8fe6db021b3fed1",
-          "redactions": 4,
+          "maskedSha256": "1d110458ca26e36bd0722e0d63459e4fcf38647b66da48c5bc4712c9029b42ec",
+          "redactions": 3,
           "annotations": [
             {
               "materialCharacters": 12,
@@ -1664,7 +1664,7 @@
         {
           "id": "edge-03",
           "category": "edge",
-          "maskedSha256": "13c99d93b1129bcb32bd570e1c065e861ef99058f7fa78c2edd2128109deb251",
+          "maskedSha256": "999880f9c4a996cba2b889dd11e1d449b6628bc5df45c41ad059a5187446a3bb",
           "redactions": 6,
           "annotations": [
             {
@@ -1747,8 +1747,8 @@
         {
           "id": "edge-06",
           "category": "edge",
-          "maskedSha256": "fb4b84562ec083cedc756c9616e957366d6d5f2ae00a764e3566bfafdf5ec4af",
-          "redactions": 5,
+          "maskedSha256": "4c3fc170ff36ad88fee52be030de137331b9b296ce881353be6be376e6b027e1",
+          "redactions": 4,
           "annotations": [
             {
               "materialCharacters": 8,
@@ -2449,8 +2449,8 @@
         {
           "id": "edge2-08",
           "category": "edge2",
-          "maskedSha256": "48f4a3b618af2d2e8e9774e04b36d3620d9fffaf9c7924838f3da06a6faee2db",
-          "redactions": 6,
+          "maskedSha256": "5f55bcce093126ffd27e2ec445c482f4d9ecea4fd0518bd26ab82d6c1536494a",
+          "redactions": 2,
           "annotations": [
             {
               "materialCharacters": 13,
@@ -2470,8 +2470,8 @@
         {
           "id": "edge2-09",
           "category": "edge2",
-          "maskedSha256": "e3aac9e82d8ae42242cecc67e1ee2bcb7ad94fec6cc7dc7c09ef132359074162",
-          "redactions": 4,
+          "maskedSha256": "b8ad305847ed8a80033b04e8add5bdc4a1ab84ea3061da753cec117ef4aa3921",
+          "redactions": 5,
           "annotations": [
             {
               "materialCharacters": 9,
@@ -2527,8 +2527,8 @@
         {
           "id": "edge2-11",
           "category": "edge2",
-          "maskedSha256": "03c6f2736c7a930b62e6739a6392e95c177f96c4c532ce5f48304d1cff1d68e6",
-          "redactions": 4,
+          "maskedSha256": "cabeab8d0f4daa02ae17c1bcb915de50449900f1fdefce50098709efed33022a",
+          "redactions": 3,
           "annotations": [
             {
               "materialCharacters": 9,
@@ -2766,8 +2766,8 @@
         {
           "id": "edge2-20",
           "category": "edge2",
-          "maskedSha256": "78b65137bf2eb1b3b9f41cfce3e786440b73540889c835cfb0b086875306517c",
-          "redactions": 10,
+          "maskedSha256": "c3c390a651efff39efee1a41440c5a9120214385dae39cf802621e37a222c70c",
+          "redactions": 9,
           "annotations": [
             {
               "materialCharacters": 6,
@@ -2791,8 +2791,8 @@
             },
             {
               "materialCharacters": 21,
-              "retainedCharacters": 0,
-              "outcome": "hit"
+              "retainedCharacters": 4,
+              "outcome": "partial"
             },
             {
               "materialCharacters": 18,
@@ -2800,8 +2800,8 @@
               "outcome": "hit"
             }
           ],
-          "hits": 6,
-          "partials": 0,
+          "hits": 5,
+          "partials": 1,
           "misses": 0
         },
         {
@@ -2864,8 +2864,8 @@
         {
           "id": "hyra-fastighet-03",
           "category": "hyra-fastighet",
-          "maskedSha256": "68c02d2a045e2d628112ad3708305cad1221687b8a0c49955ffa865b0ea72d23",
-          "redactions": 5,
+          "maskedSha256": "28cc86d93e2c54b3b1f20ef5d396a59da70efe6cba9365d3e280ff0e48eef45a",
+          "redactions": 4,
           "annotations": [
             {
               "materialCharacters": 13,
@@ -2931,8 +2931,8 @@
         {
           "id": "hyra-fastighet-05",
           "category": "hyra-fastighet",
-          "maskedSha256": "27dab91cf8c6b02168e4aa49641f1e6ced9cdaf0df3e0c00226be1e990855792",
-          "redactions": 5,
+          "maskedSha256": "31df3be030270b570275bee135f6a726d8169af3b4d5ac8e0b10df0ee282d5da",
+          "redactions": 6,
           "annotations": [
             {
               "materialCharacters": 13,
@@ -3594,8 +3594,8 @@
         {
           "id": "intern-chatt-10",
           "category": "intern-chatt",
-          "maskedSha256": "19003f957fc34d88648d395defd97ab4fc64d4ecd4b987c902bdddd1518f06ab",
-          "redactions": 5,
+          "maskedSha256": "25551d34e469833b8e9dcde169cf9f28e8abdd5a9cd205a078670db4b06bc375",
+          "redactions": 4,
           "annotations": [
             {
               "materialCharacters": 3,
@@ -3672,8 +3672,8 @@
         {
           "id": "intern-chatt-13",
           "category": "intern-chatt",
-          "maskedSha256": "bb1f20b5c3b0d397de85f2bdb2377b3c6ee48f63612b90ece92548c9e9019fc8",
-          "redactions": 5,
+          "maskedSha256": "17953e78f5792c0cef87e8fd434da7eede80c3f30668abd8ced0d5c1d4478a4f",
+          "redactions": 4,
           "annotations": [
             {
               "materialCharacters": 16,
@@ -3792,8 +3792,8 @@
         {
           "id": "intern-chatt-18",
           "category": "intern-chatt",
-          "maskedSha256": "2f150dc5bc98f4256f090c494ffb2061cc7b9224d5270c855f3c99f53acc5a9f",
-          "redactions": 4,
+          "maskedSha256": "f888b6ee0597f08e300a8dbe8d81c27b9126739ecb83e1f5474c5f2de791c828",
+          "redactions": 3,
           "annotations": [
             {
               "materialCharacters": 14,
@@ -3890,7 +3890,7 @@
         {
           "id": "juridik-03",
           "category": "juridik",
-          "maskedSha256": "f5809da17cc5b22fe4a6fe7ac493fd1b3a355b3efb86933e18fba4d46fd1d41d",
+          "maskedSha256": "53102d9973726015470b7ab3c64cf013bf580f393c3d39a6d88327a91252338c",
           "redactions": 5,
           "annotations": [
             {
@@ -4039,8 +4039,8 @@
         {
           "id": "juridik-07",
           "category": "juridik",
-          "maskedSha256": "ccac4c5df45efa88b8bafed70fac4f1075f3602fa1f7a080e1def9293e03b8d6",
-          "redactions": 11,
+          "maskedSha256": "8622d23f4947d50a3dcd73a1e491ca87e883902c1485bb9f37eef284e9a327d8",
+          "redactions": 10,
           "annotations": [
             {
               "materialCharacters": 12,
@@ -4172,8 +4172,8 @@
         {
           "id": "juridik-10",
           "category": "juridik",
-          "maskedSha256": "6880c1bec6addf7d6f2ab7c77333d7a9f2eca56e52d67cd3ec61967ca030ede5",
-          "redactions": 10,
+          "maskedSha256": "df4bdcc1ac7959101fa6a35130f9ea349cf22c90032afedf4c7be0075c8904fb",
+          "redactions": 11,
           "annotations": [
             {
               "materialCharacters": 16,
@@ -4280,8 +4280,8 @@
         {
           "id": "juridik-13",
           "category": "juridik",
-          "maskedSha256": "adb85e451e1bc315dfffd80a6a83c889201b4888a1c0f3aa3f2122c635303591",
-          "redactions": 8,
+          "maskedSha256": "765722ff6e17ba5eb91f619716dab2613e47929a647999728ce51dcb708b9550",
+          "redactions": 7,
           "annotations": [
             {
               "materialCharacters": 14,
@@ -4439,7 +4439,7 @@
         {
           "id": "juridik-17",
           "category": "juridik",
-          "maskedSha256": "25b410edb381400cee72794ce98b8d11e8a26732a56c4ee26e55841cbe0bee31",
+          "maskedSha256": "0a4f169f1618475a0f58390447bc673ede44e03c5c45312ebfad168e45ffbd03",
           "redactions": 8,
           "annotations": [
             {
@@ -4536,8 +4536,8 @@
         {
           "id": "juridik-19",
           "category": "juridik",
-          "maskedSha256": "bbda97347b62d6c014834d77a57b40a57b61d7907ef13f9d78a3d7fd097ef6d1",
-          "redactions": 8,
+          "maskedSha256": "e04d57f24dce550592391b865d90430a558b7b7942c6bb21fdcccc2691837eac",
+          "redactions": 6,
           "annotations": [
             {
               "materialCharacters": 13,
@@ -4572,7 +4572,7 @@
         {
           "id": "kansliga-01",
           "category": "kansliga",
-          "maskedSha256": "23e22396558cf21d73a678865866967697a3c863cb8fc973f2ad55e6ddc70b23",
+          "maskedSha256": "6666d6b29dce65126c027ae6a87f8fb92797ee8daeae1296ac6ad14f19f8ab3c",
           "redactions": 7,
           "annotations": [
             {
@@ -4660,8 +4660,8 @@
         {
           "id": "kansliga-04",
           "category": "kansliga",
-          "maskedSha256": "607a196838ee4a2b8d05fd4ac082f2dbe77e1e7ff0f696bcb27729ddeccdd78f",
-          "redactions": 7,
+          "maskedSha256": "04f5d9ad448a59a3478cc36e903ea554a77dd3b0cde406e5b70eba57df8f65f4",
+          "redactions": 6,
           "annotations": [
             {
               "materialCharacters": 9,
@@ -4727,8 +4727,8 @@
         {
           "id": "kansliga-06",
           "category": "kansliga",
-          "maskedSha256": "08fa88f2ce1b13c9e04e3132a8bd496b78573b708cee5e9d6589d100ed8da8eb",
-          "redactions": 5,
+          "maskedSha256": "4b3492b308da6d0dc8c2163d95bfe06d46be9a77295962835ffff66346b36644",
+          "redactions": 4,
           "annotations": [
             {
               "materialCharacters": 5,
@@ -4892,8 +4892,8 @@
         {
           "id": "kansliga-11",
           "category": "kansliga",
-          "maskedSha256": "619e8e2bd01a92c59e176203bc2cc6dd0005abe8f421b13abed3f993e948c442",
-          "redactions": 8,
+          "maskedSha256": "a43fa0fed4a5a6196ce45985d4049149cf9701609ddb3dd73009557af770065b",
+          "redactions": 7,
           "annotations": [
             {
               "materialCharacters": 9,
@@ -4990,7 +4990,7 @@
         {
           "id": "kansliga-14",
           "category": "kansliga",
-          "maskedSha256": "8db300016395625e116405d2f4753e882b16ff3edb8f14f925a4345de91e722d",
+          "maskedSha256": "d082b8ce5de08e043536b7aaa111167fd42d95eee29652da93134e158f86ea22",
           "redactions": 6,
           "annotations": [
             {
@@ -5021,8 +5021,8 @@
         {
           "id": "kansliga-15",
           "category": "kansliga",
-          "maskedSha256": "74583727700d65a539ea0703de8fdaa0bae652d73fb4be50b80abad87d8a1524",
-          "redactions": 7,
+          "maskedSha256": "0dfab6eb896c484296a88d78d5694f59bcd9698ea65bd1963aa4558372f468e8",
+          "redactions": 5,
           "annotations": [
             {
               "materialCharacters": 15,
@@ -5088,8 +5088,8 @@
         {
           "id": "kansliga-17",
           "category": "kansliga",
-          "maskedSha256": "d51153f1d87bd2f3f1e4ccbf9b4d52e674e7477d22a5f31e2bf6ef996755bdfb",
-          "redactions": 7,
+          "maskedSha256": "35d70c5b100a1523c3a818cac854d0521b18e789edb745e123eccda6d7891734",
+          "redactions": 6,
           "annotations": [
             {
               "materialCharacters": 15,
@@ -5258,8 +5258,8 @@
         {
           "id": "myndighet-04",
           "category": "myndighet",
-          "maskedSha256": "099cfea5f898eaf2ee4c30b972761fed45b5f62a422f3aa40ac84e9853cbd09c",
-          "redactions": 5,
+          "maskedSha256": "227aaff61c1b689827c1188c17ee142ad9f54901ca413c9d81a5282b024a09b9",
+          "redactions": 6,
           "annotations": [
             {
               "materialCharacters": 13,
@@ -5289,8 +5289,8 @@
         {
           "id": "myndighet-05",
           "category": "myndighet",
-          "maskedSha256": "fa7de5a024557017912477249eb009fab97950e1effe2c83af4800c8b1d3ac1b",
-          "redactions": 5,
+          "maskedSha256": "d231a93fd784c49a886b11d413739becb45c7d55d4b3cab38a91b621807b431f",
+          "redactions": 4,
           "annotations": [
             {
               "materialCharacters": 15,
@@ -5320,7 +5320,7 @@
         {
           "id": "myndighet-06",
           "category": "myndighet",
-          "maskedSha256": "78bb6646478c7193b34bc9aa1cdb1a0eb61754612aed0e87786b4c31e6195faf",
+          "maskedSha256": "25c353d100430eeb744f0d528cbd991e216a77fa0f58359672890cc3e4d5eb24",
           "redactions": 9,
           "annotations": [
             {
@@ -5382,8 +5382,8 @@
         {
           "id": "myndighet-08",
           "category": "myndighet",
-          "maskedSha256": "ad7d7f2652884bacf292ff02d701b4eead4a457799b1de486fe524632d38bf7d",
-          "redactions": 5,
+          "maskedSha256": "1b21f9ce72da163b42e5182bb5ef22e7a555346edfa0056cae2739381ba622d2",
+          "redactions": 4,
           "annotations": [
             {
               "materialCharacters": 14,
@@ -5640,8 +5640,8 @@
         {
           "id": "myndighet-16",
           "category": "myndighet",
-          "maskedSha256": "f7f6de5c4b47ba99ee1e907c9615a8036cd4e46e2cf6a1c2e35fe4fc47ff04c7",
-          "redactions": 7,
+          "maskedSha256": "046e69bb13969586e9085b6a08d11f03158236debfab301e4bdbe8565c8f6814",
+          "redactions": 6,
           "annotations": [
             {
               "materialCharacters": 9,
@@ -5676,8 +5676,8 @@
         {
           "id": "myndighet-17",
           "category": "myndighet",
-          "maskedSha256": "0dfc260ed22f259fb3fc4798059c248521a34bdc3f0e727e4d9795c6906e0afc",
-          "redactions": 5,
+          "maskedSha256": "4f6f3a3a18647d387528dfa77f78501ada529bdb26f197064b2d80deb6bf0e76",
+          "redactions": 4,
           "annotations": [
             {
               "materialCharacters": 18,
@@ -5862,8 +5862,8 @@
         {
           "id": "skola-03",
           "category": "skola",
-          "maskedSha256": "c506cd3595238b508f57c3719d85af23748b991bb95310b7b9fbb5284555b304",
-          "redactions": 5,
+          "maskedSha256": "13427eb0d683494613c45763cfc6457fe564b2896614e7d77bde398c4bc2d125",
+          "redactions": 4,
           "annotations": [
             {
               "materialCharacters": 5,
@@ -5950,7 +5950,7 @@
         {
           "id": "skola-06",
           "category": "skola",
-          "maskedSha256": "af78f1b0e2b00057d1249da32259f4252f707149c94dbb2fc63c2ae258965208",
+          "maskedSha256": "9fa5ebcbcca9467c864dd006e335022f68d67d51519f8a231f44653f0390e66c",
           "redactions": 3,
           "annotations": [
             {
@@ -6007,8 +6007,8 @@
         {
           "id": "skola-08",
           "category": "skola",
-          "maskedSha256": "2c8217c2c93897d93821edfef749bc12d1b0affe16ab3fc042f4facb48239c67",
-          "redactions": 5,
+          "maskedSha256": "8e9fcb3a8950beb0f9ee2ce0e4f09fa3748d69e1f27fc148514a3647c27d6999",
+          "redactions": 6,
           "annotations": [
             {
               "materialCharacters": 14,
@@ -6328,8 +6328,8 @@
         {
           "id": "telefon-transkript-01",
           "category": "telefon-transkript",
-          "maskedSha256": "5e39222a0fbef020bf43223ecef6c03af00ab8957911e436739095e55a9e88db",
-          "redactions": 4,
+          "maskedSha256": "7911d40a2d916fd5b6b29d02f4413343cf607032ae9a6291a721df90bb2272ac",
+          "redactions": 3,
           "annotations": [
             {
               "materialCharacters": 19,
@@ -6360,12 +6360,12 @@
         {
           "id": "telefon-transkript-03",
           "category": "telefon-transkript",
-          "maskedSha256": "4d8f8bab475eea0717e405a8a37e3eb32760bc514b308bcabb4786128d641fb7",
+          "maskedSha256": "f971d94c04c9f8645ed676812d418ec6d230c71dcd14723b837a469ae21c7dd3",
           "redactions": 3,
           "annotations": [
             {
               "materialCharacters": 41,
-              "retainedCharacters": 16,
+              "retainedCharacters": 7,
               "outcome": "partial"
             },
             {
@@ -6476,8 +6476,8 @@
         {
           "id": "telefon-transkript-09",
           "category": "telefon-transkript",
-          "maskedSha256": "4baab654dcc9a57e6e2809b755c928eb9af2c2eac4a0dd0401564cae144de73f",
-          "redactions": 3,
+          "maskedSha256": "e9974ad8564c8b644146ccb037f57b63153ec601cd4bd4c9d3ac56ecd0381b03",
+          "redactions": 4,
           "annotations": [
             {
               "materialCharacters": 38,
@@ -6497,8 +6497,8 @@
         {
           "id": "telefon-transkript-10",
           "category": "telefon-transkript",
-          "maskedSha256": "e5f3238ecba59ff460443af694685d9a0d8fd83a74e056b36ce2a7de80ebdd01",
-          "redactions": 4,
+          "maskedSha256": "3e143eb9c9506ed7d408894c99a4568bb5af70acd69c5540cd3d68fa939dec51",
+          "redactions": 3,
           "annotations": [
             {
               "materialCharacters": 5,
@@ -6539,8 +6539,8 @@
         {
           "id": "telefon-transkript-12",
           "category": "telefon-transkript",
-          "maskedSha256": "fc4b4c15762c4bc4474540e620a0db8ce0c95d8a847de29f1f70e4aad8b2e489",
-          "redactions": 3,
+          "maskedSha256": "8140d8bb3930997577a769edc3aba4a58bf2246920123c6fa4c4203432fa584e",
+          "redactions": 2,
           "annotations": [
             {
               "materialCharacters": 8,
@@ -6571,7 +6571,7 @@
         {
           "id": "telefon-transkript-14",
           "category": "telefon-transkript",
-          "maskedSha256": "052373fae754775c5147ff19176c2bc13f9027ce692a9517db360bdcbcad2466",
+          "maskedSha256": "ccfe0d7ce3bae2e222fb98d9bf3811a31b93c1204a1d74e65ba583bc73dd1463",
           "redactions": 3,
           "annotations": [
             {
@@ -6581,7 +6581,7 @@
             },
             {
               "materialCharacters": 36,
-              "retainedCharacters": 17,
+              "retainedCharacters": 23,
               "outcome": "partial"
             }
           ],
@@ -6624,8 +6624,8 @@
         {
           "id": "telefon-transkript-17",
           "category": "telefon-transkript",
-          "maskedSha256": "8e876686a61a2a62e07eaa6b5ddb4c2401926141a5b219dd1f8e6857fc58b15a",
-          "redactions": 4,
+          "maskedSha256": "cce51baa3ea2f6c049d78218ff7a915090d94b08074ff254d5cf0262d9d239e6",
+          "redactions": 3,
           "annotations": [
             {
               "materialCharacters": 8,
@@ -6780,8 +6780,8 @@
         {
           "id": "vard-psyk-05",
           "category": "vard-psyk",
-          "maskedSha256": "4a5119508286534ce87c797062bc04f6a53ba3cb6d3fd18ca83e24f29770c228",
-          "redactions": 6,
+          "maskedSha256": "61e5b29534d6ac06f0b25b03d5dd2e8aa969858a12fdb3677765e6ccbe948ce3",
+          "redactions": 8,
           "annotations": [
             {
               "materialCharacters": 10,
@@ -6847,8 +6847,8 @@
         {
           "id": "vard-psyk-07",
           "category": "vard-psyk",
-          "maskedSha256": "ab792202de110b779763d54e3c7ad19753262b6accd1ca2b7e13dd036e900ac7",
-          "redactions": 2,
+          "maskedSha256": "dde729b6bf7a429dc791556dc103dd4aa4159e46e12a0576c14f03537ea717a4",
+          "redactions": 3,
           "annotations": [
             {
               "materialCharacters": 10,
@@ -6956,8 +6956,8 @@
         {
           "id": "vard-psyk-11",
           "category": "vard-psyk",
-          "maskedSha256": "45b2f8ca8a004b1085bb8cb410c674c48e8f74c746afe65aca8498c6e7014864",
-          "redactions": 5,
+          "maskedSha256": "849ea13957e1fa0cb5c38bb7a688f1ac71dc553add1ac9adee2fc92bf96cc322",
+          "redactions": 4,
           "annotations": [
             {
               "materialCharacters": 10,
@@ -6987,7 +6987,7 @@
         {
           "id": "vard-psyk-12",
           "category": "vard-psyk",
-          "maskedSha256": "09697b4abf91b4343dda28e2cdd6e4c02171480272583bc91d1f6efdcb2ccfce",
+          "maskedSha256": "d03a4db12e96bf4b54ba221c88db78464a28f1ad0bc54f24cc2d28b6b09c4161",
           "redactions": 3,
           "annotations": [
             {
@@ -7008,8 +7008,8 @@
         {
           "id": "vard-psyk-13",
           "category": "vard-psyk",
-          "maskedSha256": "955bcb5633e05577191bd4444070f859c78546cd52aebd832760c9892ecfba77",
-          "redactions": 9,
+          "maskedSha256": "7a370f490b0f7962001c892b662306c5ba065f97e5015b8d84d6324b62b03ed8",
+          "redactions": 8,
           "annotations": [
             {
               "materialCharacters": 11,
@@ -7225,8 +7225,8 @@
         {
           "id": "vard-psyk-20",
           "category": "vard-psyk",
-          "maskedSha256": "3b732335770987651701e5945cdc2bf7127fcd55c06c3060573763510a3820a9",
-          "redactions": 7,
+          "maskedSha256": "5d24b5f9046905bf4285ba442ba01417fbe0ee18e6146d1ce63a4e1742e681ae",
+          "redactions": 9,
           "annotations": [
             {
               "materialCharacters": 13,
@@ -7282,8 +7282,8 @@
         {
           "id": "vard-remiss-02",
           "category": "vard-remiss",
-          "maskedSha256": "5273b9dd9eca1ca5ca54165fddfc7123006e7a927c5bd5d70c7e30b4bcff1f78",
-          "redactions": 5,
+          "maskedSha256": "a524d0d7dca29eff513fee37538c1346b5928d43336145e757dfbde74d12c4e8",
+          "redactions": 4,
           "annotations": [
             {
               "materialCharacters": 13,
@@ -7313,8 +7313,8 @@
         {
           "id": "vard-remiss-03",
           "category": "vard-remiss",
-          "maskedSha256": "de5aae0cabbcf591b6e5a9d635e4205f2becbbaa3b4b445a268dedb805423b0a",
-          "redactions": 7,
+          "maskedSha256": "3f4b346c1190eae6d8cd2efd46655f09c2d0c6d7cf5a1faaabe7e555b23473c5",
+          "redactions": 5,
           "annotations": [
             {
               "materialCharacters": 17,
@@ -7339,8 +7339,8 @@
         {
           "id": "vard-remiss-04",
           "category": "vard-remiss",
-          "maskedSha256": "91ad39f96aee8340304dcf7b7568fdff89bc7a9fac52f060f67179561389cba7",
-          "redactions": 6,
+          "maskedSha256": "b24043dd5ae04d6df6945a0125e1757c0050edab61d7403df68d91a5dfcbf990",
+          "redactions": 8,
           "annotations": [
             {
               "materialCharacters": 13,
@@ -7370,8 +7370,8 @@
         {
           "id": "vard-remiss-05",
           "category": "vard-remiss",
-          "maskedSha256": "9955488aab35f632c912028900e9b3a74eb29d22d6b61a475968c01776aea1fb",
-          "redactions": 8,
+          "maskedSha256": "5753a1117f76692aafa354cf52a1226884b36f64a512161f292b093b3cff1a20",
+          "redactions": 9,
           "annotations": [
             {
               "materialCharacters": 16,
@@ -7411,8 +7411,8 @@
         {
           "id": "vard-remiss-06",
           "category": "vard-remiss",
-          "maskedSha256": "236cd32073465e329d01fdc4dd15f580bf99c1d50e416d105f2dfcba09e8ac7b",
-          "redactions": 7,
+          "maskedSha256": "783ae83f92a52be3f067e1ac76c4e1c7fadd0f2e859918cfa9fbd16574fa8e1c",
+          "redactions": 8,
           "annotations": [
             {
               "materialCharacters": 13,
@@ -7509,8 +7509,8 @@
         {
           "id": "vard-remiss-09",
           "category": "vard-remiss",
-          "maskedSha256": "2b442d2d65c6f86e9b674452d5d5364f5bf4f5b0da905420885ec82e009fd163",
-          "redactions": 7,
+          "maskedSha256": "14979f880194291f4433c662e4d117b2a44ef6dec2d8be71985cb64ceef8bdc7",
+          "redactions": 9,
           "annotations": [
             {
               "materialCharacters": 18,
@@ -7545,8 +7545,8 @@
         {
           "id": "vard-remiss-10",
           "category": "vard-remiss",
-          "maskedSha256": "ca90730b24f4e2202ae938d9f7227f63fb4052689f6bfa059c8a10c4ccaec2ec",
-          "redactions": 3,
+          "maskedSha256": "fa8766f486ad975a3541d85957c4e3faf55157e6bf72845dfb612161ae60ae9b",
+          "redactions": 4,
           "annotations": [
             {
               "materialCharacters": 17,
@@ -7633,8 +7633,8 @@
         {
           "id": "vard-remiss-13",
           "category": "vard-remiss",
-          "maskedSha256": "d30a5c7f373cefba05674c286ff0aba60ba328150341e5bd1415d4372c2150cb",
-          "redactions": 13,
+          "maskedSha256": "c6e49719d9b46ba773ffd9e75ab46e003eec633295af151340cd62f2db726edf",
+          "redactions": 12,
           "annotations": [
             {
               "materialCharacters": 16,
@@ -7684,7 +7684,7 @@
         {
           "id": "vard-remiss-14",
           "category": "vard-remiss",
-          "maskedSha256": "6f7c6533b50f0b186709b6ac390a22612ee7e6b6778b9bffddea22d4ac3f1e43",
+          "maskedSha256": "928e6eec7688b1f818b2b5b54ab01ec46630a5fade7ebf07ff3b02efde4b37f1",
           "redactions": 5,
           "annotations": [
             {
@@ -7710,8 +7710,8 @@
         {
           "id": "vard-remiss-15",
           "category": "vard-remiss",
-          "maskedSha256": "fa9c62a04a2195c4e518c01756d569fa37a10aeba1cd140e8842a5de785e8c38",
-          "redactions": 8,
+          "maskedSha256": "d6ff27440208ebac2efb28e580af1f5dd9d7171b2dab3fe62e2211556532abff",
+          "redactions": 7,
           "annotations": [
             {
               "materialCharacters": 16,
@@ -7746,7 +7746,7 @@
         {
           "id": "vard-remiss-16",
           "category": "vard-remiss",
-          "maskedSha256": "f552553dd728d85d2ce0c807d9ea22f7ec5e31510d77fce22b7b145f36dc0e84",
+          "maskedSha256": "31159aeb47327008da91e685679087c6fb767e3b926fa6dee7e879c75470f582",
           "redactions": 5,
           "annotations": [
             {
@@ -7777,8 +7777,8 @@
         {
           "id": "vard-remiss-17",
           "category": "vard-remiss",
-          "maskedSha256": "1bc24deaec923cf4215e50e4c3e12df353a73d16871ccfcf767e46f1990b78e8",
-          "redactions": 6,
+          "maskedSha256": "e75ee5c12cfe117b9ebd262f49c3713ac6b40258183f540db5a118ddabd44b20",
+          "redactions": 5,
           "annotations": [
             {
               "materialCharacters": 9,
@@ -7808,8 +7808,8 @@
         {
           "id": "vard-remiss-18",
           "category": "vard-remiss",
-          "maskedSha256": "f657e852fbb91467db02ef0e3487eaeadb2d19a27b6b7bf6e6cd9dbf17e2cd6c",
-          "redactions": 4,
+          "maskedSha256": "4599aa1a59ab958aab2a12f4566ad614ea68d3a5c9b6275dae23c1dc8b19a3b2",
+          "redactions": 2,
           "annotations": [
             {
               "materialCharacters": 10,

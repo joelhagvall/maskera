@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """
-Hunt for a fast Colab GPU (default order: H100, G4, A100) with a bounded timeout
+Hunt for a fast Colab GPU (default order: G4, A100) with a bounded timeout
 per probe, exiting immediately with code 0 as soon as one allocates so it never
 sits idle burning compute units.
 
 Usage:
-    python3 training/colab_hunt_gpu.py [--session maskera-fast] [--gpus H100,G4,A100] [--interval 300] [--timeout 25] [--rounds 36]
+    python3 training/colab_hunt_gpu.py [--session maskera-fast] [--gpus G4,A100] [--interval 300] [--timeout 25] [--rounds 36]
 """
 import argparse
 import subprocess
@@ -16,7 +16,7 @@ import time
 def main() -> None:
     parser = argparse.ArgumentParser(description="Probe Colab for a fast GPU and hold it once allocated.")
     parser.add_argument("--session", default="maskera-fast", help="Colab session name to allocate")
-    parser.add_argument("--gpus", default="H100,G4,A100", help="Comma-separated GPU preference order")
+    parser.add_argument("--gpus", default="G4,A100", help="Comma-separated GPU preference order (default: G4,A100)")
     parser.add_argument("--interval", type=int, default=300, help="Seconds between probe rounds")
     parser.add_argument("--timeout", type=int, default=25, help="Max seconds per colab new probe")
     parser.add_argument("--rounds", type=int, default=36, help="Max probe rounds before exiting 1")

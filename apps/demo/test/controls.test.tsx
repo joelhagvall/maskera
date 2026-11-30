@@ -21,7 +21,7 @@ describe("Controls accessibility", () => {
       "false",
     )
     expect(screen.getByRole("status").textContent).toContain("Startar AI-modellen")
-    expect(screen.getByText(/43 MB/)).toBeTruthy()
+    expect(screen.getByText(/68 MB/)).toBeTruthy()
   })
 
   it("announces model progress with progressbar semantics", () => {

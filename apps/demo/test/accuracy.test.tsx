@@ -58,14 +58,13 @@ describe("Accuracy", () => {
   it("states only comparisons the result supports", () => {
     const pct = (system: (typeof SYSTEMS)[number], cell: (typeof COVERAGE_CELLS)[number]) =>
       summary[system]?.[cell]?.maskedPct ?? -1
-    // "Maskera döljer flest namn (även i gemener) och flest adresser."
-    for (const cell of ["names", "namesLowercase", "addresses"] as const) {
+    // Maskera hides the most names (including lowercase), places and addresses.
+    for (const cell of ["names", "namesLowercase", "places", "addresses"] as const) {
       for (const system of SYSTEMS.filter((s) => s !== "maskera")) {
         expect(pct("maskera", cell), `${cell} vs ${system}`).toBeGreaterThan(pct(system, cell))
       }
     }
-    // "Presidio ligger marginellt högre på platser och träffar färre meningar utan personuppgifter."
-    expect(pct("presidio", "places")).toBeGreaterThan(pct("maskera", "places"))
+    // Presidio hits fewer sentences without personal data.
     const over = (system: (typeof SYSTEMS)[number]) => summary[system]?.overMasking?.pct ?? 100
     expect(over("presidio")).toBeLessThan(over("maskera"))
   })

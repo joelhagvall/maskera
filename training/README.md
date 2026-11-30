@@ -6,19 +6,19 @@ rule layer can't catch: **PER** (person), **LOC** (place), **ORG**
 phone, IBAN…) stays with `@maskera/core`'s deterministic detectors.
 
 > **Numbers note.** This file is the training *journal*: the tables below are
-> round-by-round history (v1 -> v22), measured with the Python harness
+> round-by-round history (v1 -> v24), measured with the Python harness
 > (overlap matching), kept for the lessons they carry. The canonical, dated
 > numbers for the **published** artifact live in
 > [`docs/BENCHMARKS.md`](../docs/BENCHMARKS.md), measured with the stricter
 > exact-span JS harness CI gates on. When the two disagree, BENCHMARKS.md wins.
-> Naming: the published Hub artifact is the **v22** privacy-clean round and is
-> byte-identical to the demo's `maskera-sv-ner-v22` folder. v1-v21 remain
+> Naming: the published Hub artifact is the **v24** privacy-clean round and is
+> byte-identical to the demo's `maskera-sv-ner-v24` folder. v1-v23 remain
 > historical journal entries.
 
-> **Current end-product comparison.** On 2026-11-28 the complete v22 hybrid
-> fully removed 939/952 (98.6%) annotated values across 258 synthetic Swedish
+> **Current end-product comparison.** On 2026-11-30 the complete v24 hybrid
+> fully removed 938/952 (98.5%) annotated values across 258 synthetic Swedish
 > domain texts; LogosGuard 2.4.4 in Chrome, Free/`Balanced`, removed 606/952
-> (63.7%). Partial/clear-text leaks were 5/8 and 49/297. This is
+> (63.7%). Partial/clear-text leaks were 6/8 and 49/297. This is
 > author-coupled evidence without a precision claim; settings, per-document
 > outcomes and capture hashes live in [`docs/BENCHMARKS.md`](../docs/BENCHMARKS.md).
 
@@ -1551,8 +1551,44 @@ overlap matching), Maskera masked 211/211 with original casing and 211/211
 lowercased; KBLab masked 205/211 and 187/211. Typed F1 was 91.6% vs 89.4% with
 original casing and 89.9% vs 83.2% lowercased (`docs/benchmark-kblab-v22.json`).
 
+**Release state (v22, superseded by v24):** published on the Hub at revision
+`908c11ee9837a21e254c73fcd33399e636367b4e`.
+
+### v24 12-layer rank-384 + cross-architecture RoBERTa soup round (PUBLISHED 2026-11-30)
+
+Rebuilt from the pinned KB-BERT revision using only `training/generate_data.mjs`
+and an audited 26,435-template 4-family multi-LLM synthetic Swedish prose pool
+(`LLM_PROSE_POOL=data/llm_prose_pool_v24_multi.json`, SHA-256
+`9914ebffe50a412d9c47d38059d25626f4b7beabe698e39d1bee63c009cf41a6`): 219,100
+train / 15,560 disjoint val rows (0 duplicates, 0.00% overlap, `LC_AUG=0.38`,
+`UC_AUG=0.07`, `LLM_CLEAN_LC_AUG=0.26`, `V24_BARE_STREET_SHARE=0.08`, plus
+v23 prose and v23h contrast slices). A cross-architecture 5-teacher ensemble
+(3 KB-BERT CC0 teachers + 2 `AI-Sweden-Models/roberta-large-1160k` MIT teachers)
+was distilled into 3 12-layer rank-384 factorised-FFN students with a 32k
+WordPiece vocabulary and averaged via uniform weight soup
+(`student-v24e-12l-roberta-soup-onnx`, q4 67,764,132 bytes, q8 99,698,446 bytes,
+fp32 392,372,414 bytes).
+
+| Gate | Result |
+| --- | --- |
+| synthetic gold | type F1 97.88%; type recall 97.88%; masked recall 98.31% |
+| rare surnames | 98.30% masked (289/294), 93.54% PER-typed, 5 leaks |
+| curated | 100.0% precision, 100.0% recall, 100.0% span F1, 100.0% labeled F1, 0/205 leaks |
+| revised synthetic ADR | 98.3% precision, 100.0% recall, 99.1% span F1, 99.1% labeled F1, 0/57 leaks; all 35 addresses exact |
+| LinkedIn-style | 98.1% precision, 100.0% recall, 99.1% span F1, 99.1% labeled F1, 0/53 leaks |
+
+On the 23,980-text independent Swedish benchmark (SUC 3.0, SIC2, MultiCoNER v2,
+ai4privacy; 0 rows in training), v24 lifted name coverage from 95.3% to 97.0%,
+lowercase name coverage from 91.1% to 92.8%, place coverage from 96.2% to 97.3%
+(beating Presidio's 97.1%), held address + postcode coverage at 95.2%, and cut
+over-masking on 10,800 entity-free sentences from 5.6% to 4.4% (-64.2% vs v21).
+On the 2026-11-30 KBLab lowermix comparison (121 texts, 211 PER/LOC/ORG entities,
+overlap matching), Maskera masked 209/211 with original casing and 208/211
+lowercased; KBLab masked 205/211 and 187/211. Typed F1 was 92.0% vs 89.4% with
+original casing and 92.0% vs 83.2% lowercased (`docs/benchmark-kblab-v24.json`).
+
 **Release state:** published on the Hub at revision
-`908c11ee9837a21e254c73fcd33399e636367b4e`; the npm source pin, demo hashes
+`e0d5d017383c2732c5cc3c962fd1afdd73bb8035`; the npm source pin, demo hashes
 and versioned demo folder all target the same artifact.
 
 ## Publish to Hugging Face (single hosted source)

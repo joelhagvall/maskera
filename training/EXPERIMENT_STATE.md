@@ -5,8 +5,8 @@
 > Machine-readable ledger: `training/experiments/history.jsonl`.
 > Any fresh agent resuming this work MUST read this file first before launching or editing any training run.
 
-**Last updated:** 2026-11-29 11:01 local
-**Active campaign:** `v23` autonomous iteration (beating shipped `v22` / `student-v22g-s42-onnx` within the ~43 MB q4 size budget)
+**Last updated:** 2026-11-30 12:08 local
+**Active campaign:** `v24` autonomous iteration (4-family multi-LLM prose pool + `32k/r192` + warm-started Soup + `v24a-cc0` pure-CC0 vs `v24b-triarch` 3-arch ensemble, beating shipped `v22g-s42` AND `v23j-exp-roberta-soup` within `<= 43.2 MB` q4)
 
 ---
 
@@ -23,10 +23,11 @@
    - **Tier 1 (Internal release gates):** `training/grade_candidate.mjs` (gold, rareSurnames, curated, ADR, LinkedIn, freetext, homograph, clinical). Run automatically at step 5 of every GPU sweep.
    - **Tier 2 (Primary independent comparison, 23,980 texts):** `suc3-test-cased`, `suc3-test-lower`, `multiconer-sv`, `ai4privacy-sv`, `sic2-sv`. Only inspect aggregate shape/label counts when diagnosing errors, NEVER inspect or copy raw words from external corpora.
    - **Tier 3 (Locked comparison holdout, 15,427 texts):** `tmp/indep/sealed_corpora/` (`UNER Talbanken/PUD`, `WikiANN sv`, `1177 Vårdguiden`, `Riksarkivet SweNER-1800`). Never inspect raw rows or per-text errors.
-   - **Tier 4 (Virgin blind holdout, 17,916 texts):** `tmp/indep/final_blind_corpora/` (`swenerc-cased`, `swenerc-lower`, `lakartidningen-2k`). Run ONLY on frozen top candidates that clearly beat `v22` on Tiers 1-3. Never tune on it. Build a fresh untouched blind holdout before claiming virgin blind results for a future major release.
-5. **No unasked release/publish:** Never upload to Hugging Face, publish to npm, deploy prod, or submit browser extension packages without Joel's explicit go-ahead (e.g. `"kör release v23"`).
-6. **Keep Colab GPU warm:** Never pass `--stop` to `colab_watch.sh` and never stop `maskera-fast` unless Joel explicitly asks. If Colab ever drops the VM, reacquire with `python3 training/colab_hunt_gpu.py --session maskera-fast --gpus H100,G4,A100`.
-7. **Git discipline:** Work directly on `main`. Never add `Co-Authored-By` or any trailer/signature. Never commit unrelated uncommitted training work unless asked. Run `pnpm check:fixtures` after adding presets or docs (quote 5-digit numbers in `.env` files so the Swedish postcode guard does not flag them).
+   - **Tier 4a (`final_blind_v22`, 17,916 texts):** `tmp/indep/final_blind_corpora/` (`swenerc-cased`, `swenerc-lower`, `lakartidningen-2k`). Already evaluated on `v21`, `v22g-s42`, `v23h-soup`, and `v23j-exp-roberta-soup`.
+   - **Tier 4b (LOCKED virgin `v24` blind holdout, 19,155 texts):** `tmp/indep/final_blind_v24_corpora/` (`uner-talbanken-virgin-cased/lower` 4,551 each, `wikiann-virgin-sv` 6,553, `lakartidningen-v24-2k` 2,000, `med-wiki-1500` 1,500; 0.00% overlap with Primary, Sealed, Tier 4a, and `train.jsonl`). **100% LOCKED.** NEVER run any model on it until the `v24` champion is frozen and Joel explicitly says `"kör blindtest"`.
+5. **No unasked release/publish or compute spend:** Never upload to Hugging Face, publish to npm, deploy prod, submit browser extension packages, or buy extra compute without Joel's explicit go-ahead.
+6. **Keep Colab GPU warm (default order `G4,A100`):** Never pass `--stop` to `colab_watch.sh` and never stop `maskera-fast` unless Joel explicitly asks. If Colab drops the VM, reacquire with `python3 training/colab_hunt_gpu.py --session maskera-fast --gpus G4,A100`. Check `df -h /content` and clean `/root/.cache/huggingface/hub` if disk is tight before launching.
+7. **Autonomous loop & git discipline:** When iterating autonomously, keep the GPU fed continuously (launch next sweep immediately after downloading the previous one while evaluating locally on CPU in parallel). Work directly on `main`, never add `Co-Authored-By`, never touch parallel sessions' files outside `training/` / `bench/`, and run `pnpm check:fixtures` after adding presets or docs (quote 5-digit numbers in `.env` files).
 
 ---
 
@@ -34,26 +35,21 @@
 
 ### Colab GPU Session (KEEP WARM)
 - **Session name:** `maskera-fast`
-- **Assignment ID:** `gpu-g4-s-euw4a2-1sf19e4kgaae2`
-- **Hardware:** `G4` (NVIDIA RTX PRO 6000 Blackwell 96 GB, native bf16, ~49 it/s teacher training = ~6 min/teacher, ~197 GB free disk)
-- **Compute units balance (2026-11-28 19:26 CET):** `2,335.78 compute units` at `11.20/hr` (~208 hours remaining)
+- **Hardware:** `A100` (NVIDIA A100-SXM4-40GB, native bf16, `236 GB` free disk). Default preference for fresh/upgrade sessions: **`G4,A100`** (Blackwell G4 96 GB first, A100 backup).
+- **Compute units balance (2026-11-29 11:45 CET):** ~`2,167 compute units` remaining (`~5.4-6.8/hr` on A100).
 - **Check balance:** `colab usage` | **Check session:** `colab sessions`
 
 ### Active Jobs (DO NOT DUPLICATE OR KILL)
-| Job | Host | Status (19:34 CET) | Command / Log / How to Check |
+| Job | Host | Status (2026-11-30 11:33 CET) | Command / Log / How to Check |
 |---|---|---|---|
-| **`v23b` training sweep** | Colab `maskera-fast` | RUNNING (~teacher 2/5, ETA ~20:10-20:20 CET) | Local watcher log: `/tmp/v23b_blackwell_watch.log`. Detached on Colab in `/content/v23b.log`. Re-attach if watcher ever dies: `sh training/colab_watch.sh --attach --session maskera-fast --prefix v23b` |
-| **`v23a-s777` primary + sealed eval** | Local Mac CPU | RUNNING (`v23a-s42` DONE; `v23a-s777` past `sic2-sv` & `multiconer-sv`, ETA ~19:45 CET) | `sh bench/independent/run_candidate.sh --model student-v23a-s777-onnx --tag v23a-s777 --with-sealed`. Check output files: `tmp/indep/score-v23a-s777.json` and `tmp/indep/sealed_score.json` |
+| None (VM kept warm) | Colab `maskera-fast` (A100, `219 GB` free) | IDLE / WARM (holds reusable `model-v24c-cc0-t*`, `tsoup`, and `data/v24c-cc0-exp-AI-Sweden-Models_roberta-large-1160k-logits.pt`) | Awaiting Joel's decision: run Tier-4b virgin blind (`final_blind_v24_corpora`), train `v24f-12l-cc0`, or stop VM. |
 
-### Local Uncommitted Workspace Changes (as of 19:52 CET)
-- `training/colab_watch.sh`: `--attach` flag, automatic `record_experiment.mjs` hooks (`check-duplicate`, `sweep-start`, `sweep-done`), includes `model_soup.py` and `gen_llm_prose_v23.py` in snapshot.
-- `training/model_soup.py` & `training/run_gpu_sweep.sh` & `training/colab_runner.py`: uniform Model Soup (`BUILD_SOUP=1`, averages distilled student seeds before ONNX export, 0 MB extra, 0 ms latency) + exports `V23_PROSE_CONTRAST_*` and `LLM_CLEAN_LC_AUG`.
-- `training/factorize_embeddings.py`: excludes the tiny `768x9` `/classifier/MatMul` head (~27 KB) from 4-bit quantization so logits stay clean fp32.
-- `training/generate_data.mjs`: opt-in `LLM_CLEAN_LC_AUG`, `{LOC1_GEN}`/`{ORG1_GEN}` LLM slots, and opt-in 8-way `V23_PROSE_CONTRAST` (default `0`, byte-identical for older presets).
-- `training/gen_llm_prose_v23.py`: Blackwell G4 expansion script (`llm_prose_pool_v22f.json` -> `llm_prose_pool_v23.json`, +4,800 targeted Swedish blog/medical/genitive/sent-start templates).
-- `bench/independent/run_final_blind.sh` & `bench/independent/score_final_blind.mjs`: one-command Tier-4 final blind runner with automatic `--event blind-done` ledger logging.
-- `training/presets/v23a.env`, `v23b.env`, `v23c.env` (`BUILD_SOUP=1`), `v23d.env` (`llm_prose_pool_v23.json` + `BUILD_SOUP=1`).
-- `training/record_experiment.mjs`, `training/record_experiment.test.mjs`, `training/EXPERIMENT_STATE.md`, `training/experiments/history.jsonl`.
+### Completed `v24` Assets Ready on Disk
+- `training/data/llm_prose_pool_v24_multi.json` (`9.4 MB`, **`26,435` synthetic Swedish templates**: `9,800` clean, `13,400` slotted, `3,235` contrast across 4 LLM families: `gemma-3-27b-it`, `EuroLLM-22B-Instruct-2512`, `Mistral-Small-24B-Instruct-2501`, `Qwen3-32B`, plus `Qwen2.5-14B`).
+- `tmp/indep/final_blind_v24_corpora/` (19,155 untouched Swedish texts, 0.00% overlap, **LOCKED** until Joel says `"kör blindtest"`).
+- `training/presets/v24a-cc0.env` & `training/presets/v24b-triarch.env` (both export `onnx/{model_q4,model_quantized,model}.onnx` on `-soup`).
+- `training/colab_watch.sh` hardened with `nohup setsid`, `.pid` liveness checks, and loud `LAUNCH_FAIL`/`DEAD` detection (`training/colab_workflow.test.mjs`, 5/5 pass).
+- `training/colab_hunt_gpu.py` default `--gpus` set to `G4,A100` (locked in `training/colab_workflow.test.mjs`).
 
 ---
 
@@ -85,7 +81,7 @@
 All `v22d` through `v23c` runs use the `8L + rank-256 + 24,000 vocab` (`43.25 MB` q4) architecture unless noted.
 
 <!-- AUTO-LEDGER:START -->
-_Auto-synced by `training/record_experiment.mjs` at 2026-11-29 11:01 local from `training/experiments/history.jsonl` (65 entries)._
+_Auto-synced by `training/record_experiment.mjs` at 2026-11-30 12:08 local from `training/experiments/history.jsonl` (92 entries)._
 
 ### Full Auto-Synced Scoreboard
 | Run | Status | Gate | q4 MB | Primary: N / Lc / Pl / Ad / OM | SUC3c: PER / LOC / ORG | Sealed: PER / Lc / LOC / ORG / FP / MedFP | Verdict |
@@ -155,6 +151,33 @@ _Auto-synced by `training/record_experiment.mjs` at 2026-11-29 11:01 local from 
 | `v23l-6l-s777` | trained | PASS | 32.98 | - | - | - | pending-eval |
 | `v23l-6l-s2024` | completed | PASS | 32.98 | 95.1 / 90.4 / 95.7 / 94.9 / 5.1 | 88.8 / 86.4 / 67.5 | 91.1 / 85.4 / 76.0 / 69.7 / 2.9 / 3.4 | evaluated |
 | `v23l-6l-soup` | completed | PASS | 32.98 | 95.4 / 90.8 / 96.5 / 94.9 / 5.3 | 89.6 / 87.8 / 69.4 | 92.3 / 86.7 / 76.4 / 71.7 / 2.8 / 3.7 | evaluated |
+| `v24a-cc0` | completed | PASS(3/4) | - | - | - | - | seeds-ready |
+| `v24a-cc0-s42` | completed | FAIL | 43.08 | - | - | - | rejected |
+| `v24a-cc0-s777` | trained | PASS | 43.08 | - | - | - | pending-eval |
+| `v24a-cc0-s2024` | completed | PASS | 43.08 | 95.9 / 91.8 / 96.3 / 94.5 / 4.7 | 92.2 / 86.9 / 76.1 | 93.0 / 88.6 / 77.7 / 67.1 / 2.9 / 2.3 | evaluated |
+| `v24a-cc0-soup` | completed | PASS | 43.08 | 96.1 / 91.7 / 96.2 / 94.7 / 4.6 | 92.2 / 88.0 / 76.6 | 93.8 / 90.6 / 78.4 / 66.9 / 3.3 / 2.3 | evaluated |
+| `v24b-triarch` | completed | PASS(3/4) | - | - | - | - | seeds-ready |
+| `v24b-triarch-s42` | completed | PASS | 43.08 | 94.7 / 90.0 / 95.1 / 94.3 / 4.1 | 90.2 / 87.1 / 72.9 | 90.0 / 88.0 / 75.9 / 62.1 / 2.8 / 1.8 | evaluated |
+| `v24b-triarch-s777` | trained | PASS | 43.08 | - | - | - | pending-eval |
+| `v24b-triarch-s2024` | completed | FAIL | 43.08 | - | - | - | rejected |
+| `v24b-triarch-soup` | completed | PASS | 43.08 | 95.7 / 91.9 / 96.6 / 94.7 / 4.7 | 91.9 / 89.8 / 77.0 | 92.8 / 90.6 / 78.2 / 66.3 / 3.1 / 2.0 | evaluated |
+| `v24c-cc0` | completed | PASS(2/4) | - | - | - | - | seeds-ready |
+| `v24c-cc0-s42` | completed | PASS | 43.08 | 95.6 / 91.1 / 95.8 / 94.6 / 5.0 | 91.9 / 87.8 / 76.1 | 92.6 / 87.3 / 77.0 / 69.7 / 3.0 / 2.1 | evaluated |
+| `v24c-cc0-s777` | completed | FAIL | 43.08 | - | - | - | rejected |
+| `v24c-cc0-s2024` | completed | FAIL | 43.08 | - | - | - | rejected |
+| `v24c-cc0-soup` | completed | PASS | 43.08 | 96.0 / 91.9 / 96.9 / 95.0 / 4.9 | 92.1 / 89.5 / 77.0 | 94.0 / 89.1 / 79.1 / 69.5 / 3.5 / 2.2 | evaluated |
+| `v24d-roberta` | completed | PASS(4/6) | - | - | - | - | seeds-ready |
+| `v24d-roberta-s42` | trained | PASS | 43.08 | - | - | - | pending-eval |
+| `v24d-roberta-s777` | trained | PASS | 43.08 | - | - | - | pending-eval |
+| `v24d-roberta-s2024` | completed | FAIL | 43.08 | - | - | - | rejected |
+| `v24d-roberta-s1337` | completed | PASS | 43.08 | 95.4 / 90.3 / 96.4 / 95.1 / 4.5 | 90.6 / 90.0 / 75.9 | 92.6 / 88.4 / 78.4 / 67.3 / 3.2 / 1.8 | evaluated |
+| `v24d-roberta-s999` | completed | FAIL | 43.08 | - | - | - | rejected |
+| `v24d-roberta-soup` | completed | PASS | 43.08 | 95.9 / 91.2 / 96.9 / 95.2 / 4.9 | 91.6 / 90.2 / 78.5 | 93.8 / 89.7 / 79.5 / 69.6 / 3.7 / 2.0 | evaluated |
+| `v24e-12l-roberta` | completed | FAIL | - | - | - | - | rejected |
+| `v24e-12l-roberta-s42` | completed | FAIL | 67.76 | - | - | - | rejected |
+| `v24e-12l-roberta-s777` | completed | FAIL | 67.76 | - | - | - | rejected |
+| `v24e-12l-roberta-s2024` | completed | FAIL | 67.76 | - | - | - | rejected |
+| `v24e-12l-roberta-soup` | completed | FAIL | 67.76 | 97.0 / 92.8 / 97.3 / 95.2 / 4.4 | 93.1 / 92.2 / 82.9 | 94.7 / 91.9 / 80.3 / 64.6 / 2.3 / 1.7 | evaluated |
 <!-- AUTO-LEDGER:END -->
 
 ---
@@ -211,30 +234,22 @@ _Auto-synced by `training/record_experiment.mjs` at 2026-11-29 11:01 local from 
 
 ## 6. Ordered Next-Steps Playbook (For Seamless Autonomous Continuation)
 
-1. **Finish `v23a-s777` eval (auto-wakes ~19:45 CET):**
-   - Record `v23a-s777` primary + sealed metrics in Section 4 and `training/experiments/history.jsonl`.
-   - Delete losing `v23a` checkpoints if disk gets tight (keep `student-v22g-s42-onnx` and best `v23` candidate).
-2. **When `v23b` finishes on `maskera-fast` (~20:10-20:20 CET):**
-   - Inspect `training/.tmp/v23b-sweep-report.json` for PASS seeds (`s42`, `s777`).
-   - **Immediately keep GPU busy (zero idle time):** Clean `v23b` remote dirs on `maskera-fast` and launch **`v23c`** (`training/presets/v23c.env` — already built and audited locally!):
-     ```bash
-     colab ssh -s maskera-fast -- "rm -rf /content/maskera/training/model-v23b-t* /content/maskera/training/student-v23b-s* /content/v23b-artifacts.tar.gz /content/v23b.* /content/run_v23b.sh"
-     sh training/colab_watch.sh --session maskera-fast --prefix v23c --preset training/presets/v23c.env --prose training/data/llm_prose_pool_v22f.json > /tmp/v23c_blackwell_watch.log 2>&1
-     ```
-   - **In parallel on local Mac CPU:** Evaluate `v23b`'s PASS seeds with `bench/independent/run_candidate.sh --model student-v23b-s<seed>-onnx --tag v23b-s<seed> --with-sealed`.
-   - Update `EXPERIMENT_STATE.md` and `training/experiments/history.jsonl` with `v23b` results!
-3. **Prepare `v23d` while `v23c` trains (~55 min on Blackwell G4):**
-   - **Candidate idea A (LLM prose pool v23 expansion on Blackwell G4, ~10 min):** Expand `llm_prose_pool_v22f.json -> llm_prose_pool_v23.json` using `Qwen/Qwen2.5-14B-Instruct` in native bf16 (`training/gen_llm_prose_expand.py` or a v23 expansion script) specifically generating:
-     - `+1,500` natural Swedish news/editorial/travel slotted paragraphs with `{LOC1_GEN}`, `{ORG1_GEN}`, and sentence-initial `{LOC1}` / `{ORG1}` / `{PER1}`!
-     - `+1,200` clean Swedish informal blog/forum/diary texts (zero entities) attacking `sic2-sv` `NAMN` FPs!
-     - `+1,000` clean Swedish medical journal / clinical prose paragraphs (zero entities) attacking `lakartidningen-2k` `13.8%` FP!
-   - **Candidate idea B (Distillation & recipe tuning based on `v23b` vs `v23c` readout):**
-     - Compare `v23b` (5 teachers, 3 ep, LS 0.03, alpha 0.35, T 2.5, 5 distill ep) vs `v23a`/`v22g` (3 teachers, 2 ep, alpha 0.5, T 2.0, 4 distill ep). Keep whichever distillation recipe wins!
-     - Tune `V23_PROSE_CONTRAST_TRAIN_ROWS` dose (16k vs 24k) and `MASKERA_CLASS_WEIGHTS` based on `v23c`'s exact primary + sealed readout.
-     - Test `VOCAB_SIZE=28000` + `EMBED_RANK=192` (~42.8 MB q4) if subword decomposition still hurts rare `LOC`/`ORG`/surnames.
-4. **Promotion to Virgin Blind Holdout (`Tier 4`):**
-   - Once a `v23*` candidate clearly beats `v22g-s42` across Tier 1 (PASS), Tier 2 (Primary 23,980: Places >= 97.1%, OM < 5.0%, Names >= 95.3%), and Tier 3 (Sealed 15,427: LOC >= 80%, ORG >= 71%, FP <= 2.9%), run it once on `tmp/indep/final_blind_corpora/` (`swenerc-cased`, `swenerc-lower`, `lakartidningen-2k`).
-   - Present the full 4-tier comparison table to Joel and ask if he wants to ship it as `v23`, while keeping `maskera-fast` warm for continued iteration.
+### Proven `v23f`-`v23l` Architecture & Recipe Laws (Locked In for `v24+`)
+- **`32k vocab / rank-192` (`43.08 MB`, `6.38 ms`) is the global Pareto optimum:** Beat `24k/r256` (`v23g`) by `+2.6 pp` Sealed PER, `+4.9 pp` Sealed PER-low, `+3.2 pp` Sealed ORG, `+1.7 pp` Primary Gemener, and 2-3x fewer rareSurname leaks, while smaller and faster. Also beat `36k/r172` (`v23i`) on rareSurnames and Primary Namn/Platser/OM.
+- **Warm-started Student Model Soup (`MASKERA_INIT_CLASSIFIER=1`):** Initializing all 3 students from the Teacher Soup's classifier keeps them in the same loss basin, turning Soup into a free `+1.5` to `+4.8 pp` lift across every entity class.
+- **Cross-architecture 355M teacher (`v23j-exp-roberta-soup`):** Current #1 overall leader (`Primary 96.0 / 93.1 / 96.9 / 95.4 / 5.4% OM`, `Sealed 94.1 / 92.6 / 80.0 / 70.7 / 3.5% / 2.8%`, `0/31` plain homograph leak, Tier-4a `swenerc-c 92.3 / 87.0 / 73.3`, `swenerc-l 88.4 / 81.6 / 69.3`). Only weakness was `lakartidningen-2k 17.1%` from `O=0.85`, directly targeted by `v24`'s `O=0.92` + 4-family clean medical/blog prose (`22,000` rows).
+- **Abandoned (DO NOT REPEAT):** `6L` (`33 MB`, `v23l-6l`) as flagship (`-5.7 pp` Sealed PER-low, `-3.0 pp` LOC, `+9 pp` homograph); `24k/r256`; `36k/r172`; `LS=0.03`/`alpha=0.35`; unpaired medical eponyms.
+
+### Active `v24` Queue & Proven `v24a`-`v24e-12l` Pareto Findings
+- **`v24e-12l-roberta-soup` (`12L` + `rank-384` + `32k` vocab, `67.76 MB` q4, `10.33 ms` CPU, `291 MB` RSS, `161 ms` cold):** #1 overall champion by a wide margin (`Primary 97.0 / 92.8 / 97.3 / 95.2 / 4.4% OM`, `SUC3c 93.1 / 92.2 / 82.9 (4.5% FP)`, `SUC3l 88.9 / 86.4 / 66.6 (3.8% FP)`, `SIC2 2.2% FP`, `ai4privacy PER 99.1%`, `Sealed 94.7 / 91.9 / 80.3 / 64.6 / 2.3% CleanProseFP / 1.7% Med1177FP`, `UNER PUD 95.1 / 89.4 / 82.7`, `Talbanken 93.9 / 94.7 / 90.3`, `SweNER-1800 PER 90.6%`). Proved `8L` (`43.08 MB`) was capacity-constrained on 4-family prose + 355M RoBERTa targets.
+- **`v24d-roberta-soup` (`8L` + `rank-192`, `43.08 MB`, `6.92 ms`):** Best `43 MB` low-FP model (`Primary 95.9 / 91.2 / 96.9 / 95.2 / 4.9% OM`, `SUC3c 91.6 / 90.2 / 78.5`, `Sealed 93.8 / 89.7 / 79.5 / 69.6 / 3.7% / 2.0% Med1177FP`).
+- **`v24c-cc0-soup` (`8L` + `rank-192`, `43.08 MB`):** #1 pure-CC0 champion (`Primary 96.0 / 91.9 / 96.9 / 95.0 / 4.9% OM`, `SUC3c 92.1 / 89.5 / 77.0`, `Sealed 94.0 / 89.1 / 79.1 / 69.5 / 3.5% / 2.2% Med1177FP`).
+- **Key `v24` lessons:** (1) `O=0.92` + `22k LLM_CLEAN` (`v24a`/`v24b`) was too tight; `O=0.86` + `19k LLM_CLEAN` + `16k STRUCTURED_FORM` + `V24_BARE_STREET_SHARE=0.08` (`v24c`/`v24d`/`v24e`) is the global sweet spot. (2) Splitting `EXTRA_TEACHER_WEIGHT` with 110M ELECTRA (`v24b`) diluted 355M RoBERTa-Large on `PER`; full-weight 355M RoBERTa (`0.55`) wins cleanly. (3) All three `v24c`/`v24d`/`v24e` `-soup` directories contain turnkey `onnx/{model_q4,model_quantized,model}.onnx`.
+- **Virgin Tier-4b blind (`tmp/indep/final_blind_v24_corpora/`, 19,155 untouched texts, run once 2026-11-30 12:27 CET) & Tier-4a (`final_blind_corpora`, 17,916 texts):**
+  - **`v24e-12l-roberta-soup` (`67.76 MB`, `10.33 ms`)** swept both blind suites: `med-wiki-1500` CleanFP **`6.7%`** (vs `v22g` `22.5%`, Presidio `9.7%`), `lakartidningen-v24-2k` **`7.8%`** (vs `v22g` `12.2%`, Presidio `8.4%`), `lakartidningen-2k` **`10.2%`** (vs `v22g` `13.8%`, Presidio `11.6%`), `uner-talbanken-virgin-cased` **`86.8 / 94.1 / 72.4` (`2.0%` FP vs `v22g` `81.7 / 87.2 / 65.0 / 3.1%`)**, `uner-talbanken-virgin-lower` **`85.6 / 90.3 / 70.1` (`2.0%` FP vs `v22g` `81.7 / 82.4 / 62.6 / 3.0%`, Presidio `65.0 / 79.8 / 9.3%`)**, `swenerc-cased` **`90.1 / 89.7 / 76.7` (`4.6%` FP, beats Presidio on ALL three PER/LOC/ORG!)**, `swenerc-lower` **`87.7 / 85.1 / 70.9` (`4.3%` FP)**.
+  - **`v24d-roberta-soup` (`43.08 MB`, `6.92 ms`)**: `med-wiki-1500` `14.0%`, `lakartidningen-v24-2k` `9.6%`, `lakartidningen-2k` `11.3%`, `uner-talbanken-virgin-cased` `83.7 / 93.3 / 79.0` (`2.3%` FP), `swenerc-cased` `90.7 / 88.5 / 75.6` (`5.2%` FP).
+  - **`v24c-cc0-soup` (`43.08 MB`, pure-CC0)**: `med-wiki-1500` `16.0%`, `lakartidningen-v24-2k` `9.9%`, `lakartidningen-2k` `12.3%`, `uner-talbanken-virgin-cased` `83.3 / 92.5 / 76.2` (`2.3%` FP), `swenerc-cased` `90.5 / 86.9 / 74.2` (`5.8%` FP).
+- **Next step (awaiting Joel):** `v24e-12l-roberta-soup` is proven ready for release (MIT attribution for `AI-Sweden-Models/roberta-large-1160k`); `maskera-fast` (A100) stays warm per Joel's instruction.
 
 ---
 

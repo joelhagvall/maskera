@@ -101,14 +101,26 @@ if [ "$ATTACH" -eq 0 ]; then
   colab ssh -s "$SESSION" -- "cat > /content/run_${PREFIX}.sh << 'EOF'
 #!/bin/bash
 set -e
+echo \$\$ > /content/${PREFIX}.pid
 python3 /content/colab_runner.py --prefix ${PREFIX} ${PRESET_ARG}
 EOF
 chmod +x /content/run_${PREFIX}.sh
-rm -f /content/${PREFIX}-artifacts.tar.gz /content/${PREFIX}.done /content/${PREFIX}.rc /content/${PREFIX}.log
-setsid bash -c '/content/run_${PREFIX}.sh > /content/${PREFIX}.log 2>&1; echo \$? > /content/${PREFIX}.rc; touch /content/${PREFIX}.done' < /dev/null > /dev/null 2>&1 &"
+rm -f /content/${PREFIX}-artifacts.tar.gz /content/${PREFIX}.done /content/${PREFIX}.rc /content/${PREFIX}.log /content/${PREFIX}.pid
+nohup setsid bash -c '/content/run_${PREFIX}.sh > /content/${PREFIX}.log 2>&1; echo \$? > /content/${PREFIX}.rc; touch /content/${PREFIX}.done' < /dev/null > /dev/null 2>&1 &
+sleep 3
+if [ ! -f /content/${PREFIX}.log ]; then
+  echo 'LAUNCH_FAIL: log not created' >&2
+  exit 1
+fi
+if [ ! -f /content/${PREFIX}.done ] && { [ ! -f /content/${PREFIX}.pid ] || ! kill -0 \$(cat /content/${PREFIX}.pid) 2>/dev/null; }; then
+  echo 'LAUNCH_FAIL: detached sweep exited before starting' >&2
+  cat /content/${PREFIX}.log >&2 || true
+  exit 1
+fi
+echo LAUNCH_OK pid=\$(cat /content/${PREFIX}.pid 2>/dev/null || echo done)"
 
-  sleep 12
-  colab ssh -s "$SESSION" -- "tail -n 25 /content/${PREFIX}.log || true"
+  sleep 8
+  colab ssh -s "$SESSION" -- "tail -n 25 /content/${PREFIX}.log"
   if [ -f "$REPO/training/record_experiment.mjs" ]; then
     node "$REPO/training/record_experiment.mjs" --event sweep-start --prefix "$PREFIX" ${PRESET:+--preset "$PRESET"} --session "$SESSION" || true
   fi
@@ -118,7 +130,7 @@ fi
 
 echo "== Polling every ${POLL_SECS}s until remote sweep completes =="
 while true; do
-  STATUS=$(perl -e 'alarm 25; exec @ARGV' colab ssh -s "$SESSION" -- "if [ -f /content/${PREFIX}.done ]; then echo DONE:\$(cat /content/${PREFIX}.rc); else echo RUNNING; tail -n 3 /content/${PREFIX}.log 2>/dev/null; fi" 2>&1 || echo "SSH_ERR")
+  STATUS=$(perl -e 'alarm 25; exec @ARGV' colab ssh -s "$SESSION" -- "if [ -f /content/${PREFIX}.done ]; then echo DONE:\$(cat /content/${PREFIX}.rc); elif [ -f /content/${PREFIX}.pid ] && kill -0 \$(cat /content/${PREFIX}.pid) 2>/dev/null; then echo RUNNING; tr '\r' '\n' < /content/${PREFIX}.log 2>/dev/null | grep -v '^[[:space:]]*\$' | tail -n 3 || true; else echo DEAD; tail -n 10 /content/${PREFIX}.log 2>/dev/null || true; fi" 2>&1 || echo "SSH_ERR")
   echo "[$(date +%H:%M:%S)] $STATUS"
   if echo "$STATUS" | grep -q "^DONE:"; then
     RC=$(echo "$STATUS" | grep "^DONE:" | head -n 1 | cut -d: -f2)
@@ -129,6 +141,11 @@ while true; do
       exit 1
     fi
     break
+  fi
+  if echo "$STATUS" | grep -q "^DEAD"; then
+    echo "ERROR: Remote sweep '$PREFIX' process is not running and no .done marker exists!" >&2
+    colab ssh -s "$SESSION" -- "tail -n 80 /content/${PREFIX}.log || true" >&2
+    exit 1
   fi
   sleep "$POLL_SECS"
 done

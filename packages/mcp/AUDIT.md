@@ -8,9 +8,9 @@
 
 ## Latest audit run
 
-- **Run:** 2026-11-29 (`full` lane, `--release` gate: every gate must PASS), commit `0f43eb060432`
-- **Package:** `@maskera/mcp@0.5.1`
-- **Model:** `joelhagvall/maskera-sv-ner` (v22, pinned revision `908c11ee9837a21e254c73fcd33399e636367b4e`)
+- **Run:** 2026-11-30 (`full` lane, `--release` gate: every gate must PASS), commit `51925f4e9ed3`
+- **Package:** `@maskera/mcp@0.5.2`
+- **Model:** `joelhagvall/maskera-sv-ner` (v24, pinned revision `e0d5d017383c2732c5cc3c962fd1afdd73bb8035`)
 - **Test machine:** Apple M4 Pro (12 cores), 24 GiB RAM, `darwin/arm64`, Node `v24.22.1`
 - **Checks:** PASS 31, FAIL 0, BLOCKED 0, NOT TESTED 3
 - **Release gates:** 10/10 PASS, verdict **CONDITIONALLY READY**
@@ -26,7 +26,7 @@
 | `offline-operation` | privacy-egress | **PASS** | Offline egress attempts blocked: 0 unexpected outbound connections |
 | `real-client-e2e` | integration | **PASS** | Real-client harnesses: 2 passed, 0 failed, 3 not tested; real CLI agents: PASS (claude, codex, opencode) |
 | `production-pipeline-quality` | probabilistic-ner-baseline | **PASS** | structuredRecall=100.0%, overallRecall=100.0%, roundtrip=100.0%, nonPiiRetention=95.0% |
-| `performance-and-soak` | reliability | **PASS** | coldStart=214.83ms, proxyP95=5.69ms, soakHeapDelta=0MB |
+| `performance-and-soak` | reliability | **PASS** | coldStart=147.5ms, proxyP95=5.95ms, soakHeapDelta=16.87MB |
 
 **Checks not tested in this run:**
 
@@ -34,19 +34,19 @@
 - `clients/cursor-ide-gui` (NOT_TESTED): Cursor.app installed, but IDE GUI session requires interactive sign-in; .cursor/mcp.json & beforeSubmitPrompt hook verified in unit/E2E tests
 - `clients/cloud-llm-live-opt-in` (NOT_TESTED): Opt-in only (zero paid API calls by default); run with `pnpm audit:clients -- --live --max-usd 0.25` to execute against live subscriptions
 
-**Real clients over the installed tarball:** 2.1.332 (Claude Code), codex-cli 0.172.0, opencode v2.4.2: claude/rules:pass(6375ms,redactions=7), claude/auto:pass(1465ms,redactions=22), codex/rules:pass(437ms,redactions=3), codex/auto:pass(711ms,redactions=26), opencode/rules:pass(1652ms,redactions=26), opencode/auto:pass(1907ms,redactions=41)
+**Real clients over the installed tarball:** 2.1.332 (Claude Code), codex-cli 0.172.0, opencode v2.4.2: claude/rules:pass(4110ms,redactions=7), claude/auto:pass(1541ms,redactions=14), codex/rules:pass(718ms,redactions=3), codex/auto:pass(798ms,redactions=34), opencode/rules:pass(1882ms,redactions=22), opencode/auto:pass(2062ms,redactions=27)
 
 ### Production-pipeline quality (12 unseen documents, `auto` mode)
 
-Measured through the live MCP server and HTTP proxy. The standalone column is the v22 release contract (`docs/benchmark-release.json`, reported in `docs/BENCHMARKS.md`) on its own, larger corpora, so the two columns are not the same test set.
+Measured through the live MCP server and HTTP proxy. The standalone column is the v24 release contract (`docs/benchmark-release.json`, reported in `docs/BENCHMARKS.md`) on its own, larger corpora, so the two columns are not the same test set.
 
-| Metric | Pipeline (`@maskera/mcp@0.5.1`) | Standalone v22 |
+| Metric | Pipeline (`@maskera/mcp@0.5.2`) | Standalone v24 |
 | --- | ---: | ---: |
-| Structured PII recall | 100.0% | 98.8% (structured regression) |
-| Overall entity recall | 100.0% | 99.0% (curated) |
-| Span precision | 94.5% | 99.5% (curated) |
-| Span F1 | 97.2% | 99.3% (curated) |
-| Document leakage rate | 0.0% | 1 leaks / 149 documents (curated) |
+| Structured PII recall | 100.0% | 98.9% (structured regression) |
+| Overall entity recall | 100.0% | 100.0% (curated) |
+| Span precision | 96.3% | 100.0% (curated) |
+| Span F1 | 98.1% | 100.0% (curated) |
+| Document leakage rate | 0.0% | 0 leaks / 149 documents (curated) |
 | Protected non-PII retention | 95.0% | not measured |
 | Round-trip restoration | 100.0% | not measured |
 
@@ -56,7 +56,7 @@ Measured through the live MCP server and HTTP proxy. The standalone column is th
 | `PERSONNUMMER` | 5 | 100.0% | 100.0% | 100.0% |
 | `EPOST` | 6 | 100.0% | 100.0% | 100.0% |
 | `TELEFON` | 6 | 100.0% | 100.0% | 100.0% |
-| `ADRESS` | 4 | 100.0% | 80.0% | 88.9% |
+| `ADRESS` | 4 | 100.0% | 100.0% | 100.0% |
 | `POSTNUMMER` | 2 | 100.0% | 100.0% | 100.0% |
 | `PLATS` | 4 | 100.0% | 100.0% | 100.0% |
 | `SAMORDNINGSNUMMER` | 1 | 100.0% | 100.0% | 100.0% |
@@ -72,21 +72,21 @@ Measured through the live MCP server and HTTP proxy. The standalone column is th
 
 One run on the machine above; latencies move with machine load, so compare against the gate ceilings in RELEASE_GATES.md, not run to run.
 
-- **CLI cold start (`--version`):** 214.83 ms
-- **Local ONNX model load:** 84 ms
-- **ONNX inference (cache disabled):** p50 13.33 ms, p95 18.06 ms, p99 18.06 ms
-- **HTTP proxy round trip:** p50 1.33 ms, p95 5.69 ms, p99 5.69 ms (median proxy overhead 0 ms)
-- **StreamingRestorer:** 10,000 chunks in 2.23 ms
-- **Concurrent burst:** 2066.56 req/s
-- **Soak:** 500 operations, heap delta 0 MB, `SessionVault` bounded: yes
+- **CLI cold start (`--version`):** 147.5 ms
+- **Local ONNX model load:** 115 ms
+- **ONNX inference (cache disabled):** p50 18.18 ms, p95 24.43 ms, p99 24.43 ms
+- **HTTP proxy round trip:** p50 1.27 ms, p95 5.95 ms, p99 5.95 ms (median proxy overhead 0 ms)
+- **StreamingRestorer:** 10,000 chunks in 2.34 ms
+- **Concurrent burst:** 2260.94 req/s
+- **Soak:** 500 operations, heap delta 16.87 MB, `SessionVault` bounded: yes
 
 ### Packed tarballs
 
 | Package | Bytes | SHA-256 |
 | --- | ---: | --- |
-| `@maskera/core` | 97092 | `ee8c3b4f0660cf38b3e48e140cdf56fe12355d6a0221ea5ebd6d1ce64450eb65` |
-| `maskera` | 147103 | `a4fab4103b77966272e7f0a622c8d8742425a960381506ecae7aa06569d5ab76` |
-| `@maskera/mcp` | 515868 | `edc690f4d31d9e1a719ebf94e98444450550fe05991be86139ad448e9a903e40` |
+| `@maskera/core` | 96617 | `b0088f83f03c835c3119943b45594118c365a49bbd4df6fd511f32473f7f5852` |
+| `maskera` | 146983 | `3a58f55eb5fe3fc4ef0c6c839306d7ba8a95d685c122f154ca675d4d091b5abc` |
+| `@maskera/mcp` | 524947 | `c5369fb1bcd78473236fcb41a9ebd0813138cf4bd645d5e286e3f174613c051f` |
 
 <!-- audit-results:end -->
 

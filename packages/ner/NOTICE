@@ -9,11 +9,14 @@ The default NER model loaded by this package is "maskera-sv-ner"
 (joelhagvall/maskera-sv-ner), maskera's own Swedish model. Its weights are
 MIT-licensed. It is a derivative of KB-BERT (KBLab/bert-base-swedish-cased),
 released CC0-1.0 (public domain) by the National Library of Sweden
-(Kungliga biblioteket), acknowledged gratefully.
+(Kungliga biblioteket), distilled using a cross-architecture teacher ensemble
+combining KB-BERT (CC0-1.0) and AI-Sweden-Models/roberta-large-1160k (MIT,
+AI Sweden / RISE), both acknowledged gratefully.
 
   Model:   https://huggingface.co/joelhagvall/maskera-sv-ner
   Base:    https://huggingface.co/KBLab/bert-base-swedish-cased
   Revision: ce7c3424687f042f1320e0528293d492c82918c4
+  Teacher: https://huggingface.co/AI-Sweden-Models/roberta-large-1160k (MIT)
 
 Note: this package does not bundle any weights; they are downloaded at
 runtime from the Hugging Face Hub (or served from your own origin via

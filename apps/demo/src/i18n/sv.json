@@ -53,7 +53,7 @@
     "modelStarting": "Startar AI-modellen…",
     "modelLoading": "Laddar Maskeras AI-modell…",
     "modelLoadingAria": "Laddar Maskeras AI-modell",
-    "modelDownloadNote": "Första gången hämtas cirka 43 MB. Modellen sparas lokalt till nästa besök.",
+    "modelDownloadNote": "Första gången hämtas cirka 68 MB. Modellen sparas lokalt till nästa besök.",
     "modelError": "AI-modellen kunde inte laddas. Personnummer, telefonnummer och andra fasta format maskeras ändå, men namn och adresser i fri text kan missas.",
     "modelRetry": "Försök igen",
     "modelReady": "Maskeras AI-modell är igång"
@@ -643,7 +643,7 @@
       }
     ],
     "currentTitle": "Kort sammanfattning",
-    "currentBody": "Andel uppgifter som Maskera v22 dolde i oberoende svensk text, mätt 2026-11-28. Dolt betyder att värdet inte syns i texten som skickas, oavsett vilken etikett det fick.",
+    "currentBody": "Andel uppgifter som Maskera v24 dolde i oberoende svensk text, mätt 2026-11-30. Dolt betyder att värdet inte syns i texten som skickas, oavsett vilken etikett det fick.",
     "cells": {
       "names": "Namn",
       "namesLowercase": "Namn i gemener, som i chatt",
@@ -668,7 +668,7 @@
     },
     "systems": {
       "maskera": {
-        "name": "Maskera v22",
+        "name": "Maskera v24",
         "description": "Svensk modell och formatregler, lokalt"
       },
       "presidio": {
@@ -731,7 +731,7 @@
       "Personnummer, organisationsnummer, bankgiro och IBAN saknar oberoende svensk testtext med giltiga värden. De hittas med formatregler och kontrollsiffror och testas i projektets egna tester på GitHub.",
       "Ingen automatisk maskering är felfri. Granska själv när ett misstag kan få stora konsekvenser."
     ],
-    "provenance": "Mätt på CPU 2026-11-28: Maskera v22 (q4), Presidio 2.2.366 med sv_core_news_lg 3.8.0, swedish-pii 1.2.0 och OpenAI Privacy Filter (q4 ONNX). Testtexterna hämtas från Hugging Face och Språkbanken Text när testet körs. Skript och checksummor ligger på GitHub.",
+    "provenance": "Mätt på CPU 2026-11-30: Maskera v24 (q4), Presidio 2.2.366 med sv_core_news_lg 3.8.0, swedish-pii 1.2.0 och OpenAI Privacy Filter (q4 ONNX). Testtexterna hämtas från Hugging Face och Språkbanken Text när testet körs. Skript och checksummor ligger på GitHub.",
     "demoCta": "Prova i webbläsardemon",
     "benchmarksCta": "Fullständig rapport och skript på GitHub"
   },
@@ -777,7 +777,7 @@
     "dataFlowTitle": "Dataflöde och nätverk",
     "dataFlow": [
       "Texten och nyckeln med originaluppgifterna skickas aldrig till Maskera. Regellagret har inga nätverksberoenden och AI-modellen körs lokalt i webbläsaren eller i din egen Node-process.",
-      "Första gången npm-paketet körs hämtas AI-modellen (43 MB) en gång som en vanlig statisk fil och sparas lokalt. Du kan även lägga modellfilerna på egen server helt utan externa anrop."
+      "Första gången npm-paketet körs hämtas AI-modellen (68 MB) en gång som en vanlig statisk fil och sparas lokalt. Du kan även lägga modellfilerna på egen server helt utan externa anrop."
     ],
     "dpoTitle": "Underlag för IT och dataskyddsombud",
     "dpoIntro": "Sammanfattning av de sex vanligaste frågorna vid intern granskning av Maskera Team. Skriv ut sidan eller spara som PDF för eget ärende.",
@@ -954,8 +954,8 @@
     "fullDocsPrefix": "Den fullständiga tekniska redovisningen och all källkod finns på GitHub.",
     "fullDocsCta": "Läs hela dokumentet",
     "training": {
-      "syntheticTitle": "Tränad på 100 % påhittad svensk text (v22).",
-      "syntheticBody": "Modellen är tränad på 176 600 genererade svenska texter, helt utan kunddata eller riktiga personuppgifter. Ett automatiskt filter stoppar personnummer, kontonummer, e-post, telefonnummer och riktiga gatuadresser innan träningen startar.",
+      "syntheticTitle": "Tränad på 100 % påhittad svensk text (v24).",
+      "syntheticBody": "Modellen är tränad på 219 100 genererade svenska texter, helt utan kunddata eller riktiga personuppgifter. Ett automatiskt filter stoppar personnummer, kontonummer, e-post, telefonnummer och riktiga gatuadresser innan träningen startar.",
       "policyCta": "Läs den tekniska dataskyddspolicyn",
       "attestationBody": "Varje version skeppas med en verifierbar checksumma (SHA-256) för träningsdatan och skripten i",
       "modelCardCta": "modellkortet",
@@ -1615,7 +1615,7 @@
       "metaTitle": "SDK och drift",
       "metaDescription": "Bygg in svensk PII-maskering i webbläsare och Node.js med maskera och @maskera/core: klinisk profil, egna regler, self-hosting av ONNX och driftschecklista.",
       "title": "SDK och drift",
-      "lede": "Använd maskera (regler + 43 MB svensk AI-modell) eller @maskera/core (endast regler, noll beroenden) direkt i egen TypeScript- eller JavaScript-kod.",
+      "lede": "Använd maskera (regler + 68 MB svensk AI-modell) eller @maskera/core (endast regler, noll beroenden) direkt i egen TypeScript- eller JavaScript-kod.",
       "summary": "Maskering i egen TypeScript- och JavaScript-kod.",
       "verifyTitle": "Du vet att det funkar när",
       "verifyBody": "Exemplet nedan skickar text utan namn och personnummer till modellen, och restore(answer) ger tillbaka exakt originalet.",
@@ -1629,7 +1629,7 @@
             "rows": [
               [
                 "maskera + @huggingface/transformers",
-                "Deterministiska svenska regler + ONNX-modellen maskera-sv-ner (43 MB i q4, 65 MB i q8).",
+                "Deterministiska svenska regler + ONNX-modellen maskera-sv-ner (68 MB i q4, 100 MB i q8).",
                 "Fri svensk text med namn, adresser, orter och organisationer."
               ],
               [
@@ -1652,7 +1652,7 @@
           "title": "Modellen på egen server och offline",
           "body": "I standardläget hämtas modellvikterna en gång från Hugging Face, kontrolleras med sha256 mot en låst commit och cachas lokalt. I slutna nät laddar du hem modellen en gång och pekar ut mappen.",
           "codeLabel": "TypeScript",
-          "code": "// Hämta modellen en gång, låst till den publicerade versionen:\n// hf download joelhagvall/maskera-sv-ner onnx/model_quantized.onnx config.json \\\n//   tokenizer.json tokenizer_config.json special_tokens_map.json \\\n//   --revision 908c11ee9837a21e254c73fcd33399e636367b4e \\\n//   --local-dir /opt/models/maskera-sv-ner-v22\n\n// q8 är snabbast på Node CPU; använd q4 i webbläsare\nconst recognizer = createNerRecognizer({\n  localModelPath: \"/opt/models\",\n  model: \"maskera-sv-ner-v22\",\n  allowRemoteModels: false,\n  dtype: \"q8\",\n})"
+          "code": "// Hämta modellen en gång, låst till den publicerade versionen:\n// hf download joelhagvall/maskera-sv-ner onnx/model_quantized.onnx config.json \\\n//   tokenizer.json tokenizer_config.json special_tokens_map.json \\\n//   --revision e0d5d017383c2732c5cc3c962fd1afdd73bb8035 \\\n//   --local-dir /opt/models/maskera-sv-ner-v24\n\n// q8 är snabbast på Node CPU; använd q4 i webbläsare\nconst recognizer = createNerRecognizer({\n  localModelPath: \"/opt/models\",\n  model: \"maskera-sv-ner-v24\",\n  allowRemoteModels: false,\n  dtype: \"q8\",\n})"
         },
         {
           "id": "driftchecklista",
@@ -1720,7 +1720,7 @@
           "title": "Köra helt utan internetåtkomst",
           "body": "Om din arbetsstation eller server blockerar Hugging Face kan du förladda modellfilerna i en lokal mapp och stänga av fjärrhämtning helt.",
           "codeLabel": "Terminal",
-          "code": "# Installera paketet och hämta modellen en gång, låst till den publicerade versionen\nnpm install -g @maskera/mcp\nhf download joelhagvall/maskera-sv-ner onnx/model_q4.onnx config.json \\\n  tokenizer.json tokenizer_config.json special_tokens_map.json \\\n  --revision 908c11ee9837a21e254c73fcd33399e636367b4e \\\n  --local-dir /opt/models/maskera-sv-ner-v22\n\n# Kör sedan helt utan nätverk\nMASKERA_MODEL_PATH=/opt/models \\\nMASKERA_MODEL_ID=maskera-sv-ner-v22 \\\nMASKERA_ALLOW_REMOTE_MODELS=0 \\\nmaskera-mcp doctor --root ."
+          "code": "# Installera paketet och hämta modellen en gång, låst till den publicerade versionen\nnpm install -g @maskera/mcp\nhf download joelhagvall/maskera-sv-ner onnx/model_q4.onnx config.json \\\n  tokenizer.json tokenizer_config.json special_tokens_map.json \\\n  --revision e0d5d017383c2732c5cc3c962fd1afdd73bb8035 \\\n  --local-dir /opt/models/maskera-sv-ner-v24\n\n# Kör sedan helt utan nätverk\nMASKERA_MODEL_PATH=/opt/models \\\nMASKERA_MODEL_ID=maskera-sv-ner-v24 \\\nMASKERA_ALLOW_REMOTE_MODELS=0 \\\nmaskera-mcp doctor --root ."
         },
         {
           "id": "begransningar",

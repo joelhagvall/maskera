@@ -8,7 +8,7 @@ Local Swedish PII redaction for any AI agent or LLM client:
 4. **`maskera-mcp redact` / `guard`**: redact local files on disk (burning PDF pixels and stripping metadata/hyperlinks) or block/redact PII in hooks and Unix pipelines.
 5. **`maskera-mcp install` / `doctor`**: configure supported clients, run a synthetic Swedish PII check, and print a zero-PII setup receipt.
 
-Redaction runs locally using `maskera` (deterministic Swedish rules + `joelhagvall/maskera-sv-ner`, ~65 MB in default `q8` on Node, ~43 MB in `q4`).
+Redaction runs locally using `maskera` (deterministic Swedish rules + `joelhagvall/maskera-sv-ner`, ~100 MB in default `q8` on Node, ~68 MB in `q4`).
 
 ## 1. Local LLM proxy + warm Streamable HTTP MCP
 

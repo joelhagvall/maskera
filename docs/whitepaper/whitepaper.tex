@@ -22,11 +22,11 @@
 \newcommand{\pkg}[1]{\texttt{#1}}
 
 \title{\textbf{Client-Side Redaction of Swedish\\Personally Identifiable Information}\\[0.6em]
-\large\textmd{maskera: deterministic rules and a 43\,MB on-device NER model\\that mask PII before text reaches an LLM, a log, or analytics}}
+\large\textmd{maskera: deterministic rules and a 68\,MB on-device NER model\\that mask PII before text reaches an LLM, a log, or analytics}}
 \author{Joel H\"agvall\\[0.2em]
 \normalsize\href{https://maskera.dev}{\texttt{maskera.dev}} \quad
 \normalsize\href{https://github.com/joelhagvall/maskera}{\texttt{github.com/joelhagvall/maskera}}}
-\date{November 28, 2026 \quad\textperiodcentered\quad Whitepaper v1.26}
+\date{November 30, 2026 \quad\textperiodcentered\quad Whitepaper v1.27}
 
 \begin{document}
 \maketitle
@@ -38,21 +38,21 @@ caller's own server process, before text is sent anywhere. Structured identifier
 organisation numbers, phone numbers, bank account references, and others) are
 caught by deterministic, format-aware rules with selective checksums. Names, places,
 organisations, and street addresses in free text are caught by a purpose-built
-Swedish NER model of 43\,MB, small enough to run where the text already is,
+Swedish NER model of 68\,MB, small enough to run where the text already is,
 including inside a browser tab. The input text never leaves the caller's
 environment, the packages collect no telemetry, and the mapping that restores
 masked values is held locally by the caller. In the default setup the browser
 downloads the static assets once from a public host; self-hosting those
 assets makes zero external requests. On independent Swedish text written by
 others and absent from Maskera's task training (SUC~3.0, SIC2 Swedish blogs,
-MultiCoNER~v2, and ai4privacy; 23,980 texts), the published v22 q4 pipeline
-hid 95.3\% of names (11,974/12,570), 91.1\% of lowercase names, 96.2\% of
-places, and 95.7\% of street addresses and postcodes, while triggering a
-detection in 5.6\% of entity-free sentences (down 54.5\% from 12.3\% in v21;
+MultiCoNER~v2, and ai4privacy; 23,980 texts), the published v24 q4 pipeline
+hid 97\% of names (12,198/12,570), 92.8\% of lowercase names, 97.3\% of
+places, and 95.2\% of street addresses and postcodes, while triggering a
+detection in 4.4\% of entity-free sentences (down 64.2\% from 12.3\% in v21;
 vs.\ 2.5\% for Microsoft Presidio with Swedish spaCy, which is trained on
 SUC~3.0). In a separate, author-coupled
 comparison on 211 synthetic Swedish names, places, and organisations, the same
-q4 artifact masked 211/211 with original casing and 211/211 lowercased; KBLab
+q4 artifact masked 209/211 with original casing and 208/211 lowercased; KBLab
 lowermix fp32 masked 205 and 187.
 maskera is a data-minimisation and data-protection-by-design tool, not a
 compliance guarantee; this document reports method and limitations with the
@@ -129,7 +129,7 @@ placeholders are the final stored form.
 \node[box, minimum height=14mm] (rules) at (5.0,1.2)
   {\textbf{Layer 1: rules}\\deterministic, format-aware\\\texttt{19900101-2385} $\rightarrow$\\\texttt{[PERSONNUMMER]}};
 \node[box, minimum height=14mm] (ner) at (5.0,-1.2)
-  {\textbf{Layer 2: NER model}\\43\,MB Swedish model, free text\\\texttt{anna karlsson} $\rightarrow$ \texttt{[NAMN]}};
+  {\textbf{Layer 2: NER model}\\68\,MB Swedish model, free text\\\texttt{anna karlsson} $\rightarrow$ \texttt{[NAMN]}};
 \node[box, fill=black!4, minimum height=16mm] (out) at (10.0,0)
   {\textbf{Masked output}\\rules win on overlap; restore key stays local};
 \draw[arr] (raw.east) -- (rules.west);
@@ -159,7 +159,7 @@ letters, is caught by \pkg{maskera-sv-ner}, a purpose-built Swedish
 named-entity-recognition model with four entity types: person, location,
 organisation, and street address. It handles text the way people actually
 type it: all lowercase (``hej jag heter anna karlsson''), ALL CAPS, and
-genitive forms. The model is 43\,MB and runs in the browser (WebGPU or WASM)
+genitive forms. The model is 68\,MB and runs in the browser (WebGPU or WASM)
 and in Node.
 
 \subsection{The hybrid rule: the deterministic layer always wins}
@@ -187,7 +187,7 @@ For completeness, two network calls exist in the default setup, both fetching
 static assets and never content:
 
 \begin{itemize}
-  \item \textbf{Model weights} ($\sim$43\,MB), downloaded once from the
+  \item \textbf{Model weights} ($\sim$68\,MB), downloaded once from the
         Hugging Face Hub or from a host of the caller's choosing, then cached.
   \item \textbf{The WASM runtime} for Transformers.js, loaded from a CDN.
 \end{itemize}
@@ -235,22 +235,26 @@ both answers are public.
 \begin{itemize}
   \item \textbf{Base model:} \pkg{KBLab/bert-base-}\allowbreak\pkg{swedish-cased},
         the National Library of Sweden's BERT, released under CC0. It was
-        fine-tuned for entity recognition, then distilled into a smaller
-        student model quantised to a 43\,MB ONNX artifact.
+        fine-tuned for entity recognition alongside an MIT-licensed
+        \pkg{AI-Sweden-Models/roberta-large-1160k} teacher ensemble, then
+        distilled into a 12-layer rank-384 student soup quantised to a 68\,MB
+        ONNX artifact.
   \item \textbf{Published v18 training data:} template-generated Swedish plus
         documented, openly licensed public Swedish corpora. No customer data
         was used. The dated sources remain in the v18 model card and training
         journal.
-  \item \textbf{Published privacy-clean v22:} the current release passed
-        every defined release gate using 176,600 generated training rows
-        and 12,440 disjoint validation rows (distilled from a 3-seed KB-BERT
-        teacher ensemble into an 8-layer rank-256 student with a 24k WordPiece
-        vocabulary, including multi-sentence paragraphs up to 256 tokens,
-        structured forms, an audited synthetic Swedish prose pool, and Swedish
-        precision/homograph contrasts). Customer data, logs,
+  \item \textbf{Published privacy-clean v24:} the current release passed
+        every defined release gate using 219,100 generated training rows
+        and 15,560 disjoint validation rows (distilled from a cross-architecture
+        5-teacher ensemble of 3 KB-BERT CC0 teachers and 2 MIT-licensed
+        \pkg{AI-Sweden-Models/roberta-large-1160k} teachers into a 12-layer
+        rank-384 3-student model soup with a 32k WordPiece vocabulary,
+        including multi-sentence paragraphs, structured forms, an audited
+        26,435-template 4-family multi-LLM synthetic Swedish prose pool, and
+        Swedish precision/homograph contrasts). Customer data, logs,
         forum posts, news, scraped text, public NER corpora and pseudo-labels
         are excluded from its task-specific training.
-  \item \textbf{v22 identifier exclusion:} a fail-closed scanner rejects every
+  \item \textbf{v24 identifier exclusion:} a fail-closed scanner rejects every
         row containing an IBAN or account-shaped string, identity or
         organisation number, phone, e-mail, URL, public IP, payment
         identifier, long account/card-like number or postal code. Every ADR
@@ -260,7 +264,7 @@ both answers are public.
         deterministic-rule test suite.
   \item \textbf{No user data:} nothing from people who use maskera enters
         training; no such collection exists.
-  \item \textbf{Attested v22 provenance:} exact train/validation row counts and
+  \item \textbf{Attested v24 provenance:} exact train/validation row counts and
         SHA-256 hashes are bound to the generator code hash. The audit-code
         hashes and data hashes travel with the published weights in
         \pkg{privacy-attestation.json}. Training, trimming, distillation,
@@ -272,11 +276,11 @@ both answers are public.
         and re-create every step.
 \end{itemize}
 
-The v22 attestation covers Maskera's task-specific data. It does not assert that
-the third-party KB-BERT checkpoint was itself pretrained on synthetic-only
-text. CC0 grants copyright permissions but is not a GDPR determination; that
-base-model boundary is documented explicitly in the repository's training
-data protection policy.
+The v24 attestation covers Maskera's task-specific data. It does not assert that
+the third-party KB-BERT or \pkg{roberta-large-1160k} checkpoints were themselves
+pretrained on synthetic-only text. Open licences grant copyright permissions
+but are not a GDPR determination; that base-model boundary is documented
+explicitly in the repository's training data protection policy.
 
 This openness supports the caller's own GDPR assessment of the component
 and their vendor-risk and EU AI Act documentation where applicable; it does
@@ -284,11 +288,11 @@ not determine which obligations apply.
 
 \section{Measured quality}
 
-The first tables below are the current privacy-clean v22 release snapshot.
+The first tables below are the current privacy-clean v24 release snapshot.
 After an explicit page break, the remaining quality and public-model
 comparison tables are retained as historical v18 evidence measured on
 \textbf{2026-07-19} with \pkg{maskera} version \pkg{0.6.4}. They must not be
-attributed to v22. Those measurements use q4 quantisation from v18 and
+attributed to v24. Those measurements use q4 quantisation from v18 and
 \textbf{exact character spans}, the strict criterion under which both start
 and end offsets must match. The canonical, always-current document is
 \pkg{docs/}\allowbreak\pkg{BENCHMARKS.md} in
@@ -298,11 +302,11 @@ heavily is \textbf{leakage}: the share of entities missed entirely and thus
 left unmasked. The appendix retains category-level failure modes only; raw
 external sentences were removed from the checkout.
 
-\subsection{Independent Swedish benchmark (v22, measured 2026-11-28)}
+\subsection{Independent Swedish benchmark (v24, measured 2026-11-30)}
 
-On \textbf{2026-11-28}, four local systems were evaluated on CPU with one shared
+On \textbf{2026-11-30}, four local systems were evaluated on CPU with one shared
 scorer (\pkg{bench/}\allowbreak\pkg{independent/}\allowbreak\pkg{score.mjs}) across four independent Swedish
-corpora absent from Maskera v22's task training: the SUC~3.0 test split from the
+corpora absent from Maskera v24's task training: the SUC~3.0 test split from the
 National Library of Sweden (12,923 sentences, normal casing and lowercased),
 SIC2 Swedish blogs from Spr\aa{}kbanken Text (809 sentences), MultiCoNER~v2
 Swedish test split (2,000 lowercase sentences, persons only), and the Swedish
@@ -318,8 +322,8 @@ the 10,800 entity-free sentences of SUC~3.0 (10,161) and SIC2 (639).
 \toprule
 System & Names & Lowercase & Places & Addresses & Clean hit \\
 \midrule
-\textbf{Maskera v22 q4 (43\,MB)} & \textbf{95.3\%} & \textbf{91.1\%} & 96.2\% & \textbf{95.7\%} & 5.6\% \\
-Presidio + sv spaCy & 72.3\% & 71.4\% & \textbf{97.1\%} & 47.0\% & \textbf{2.5\%} \\
+\textbf{Maskera v24 q4 (68\,MB)} & \textbf{97.0\%} & \textbf{92.8\%} & \textbf{97.3\%} & \textbf{95.2\%} & 4.4\% \\
+Presidio + sv spaCy & 72.3\% & 71.4\% & 97.1\% & 47.0\% & \textbf{2.5\%} \\
 swedish-pii 1.2.0 & 55.3\% & 0.3\% & 82.7\% & 77.3\% & 7.0\% \\
 OpenAI Privacy Filter q4 & 52.2\% & 10.3\% & 33.5\% & 63.3\% & 3.5\% \\
 \bottomrule
@@ -328,24 +332,24 @@ OpenAI Privacy Filter q4 & 52.2\% & 10.3\% & 33.5\% & 63.3\% & 3.5\% \\
 
 One main trade-off is reported openly: Presidio (whose
 \pkg{sv\_core\_news\_lg} model is trained on SUC~3.0, one of the corpora)
-over-masks less often (2.5\% vs.\ 5.6\% of entity-free sentences, down 54.5\%
-from 12.3\% in v21) and edges Maskera on places (97.1\% vs.\ 96.2\%), while
-Maskera v22 leads clearly on names (95.3\% vs.\ 72.3\%), lowercase names
-(91.1\% vs.\ 71.4\%), and street addresses + postcodes (95.7\% vs.\ 47.0\%) and
-now beats \pkg{swedish-pii} on clean-sentence precision (5.6\% vs.\ 7.0\%). On
-the informal SIC2 blog corpus, Maskera leads across all three entity types
-(71.8\% of names, 72.3\% of places, 52.4\% of organisations) with 7.7\%
-over-masking (down from 13.0\% in v21). Structured Swedish identifiers
+over-masks less often (2.5\% vs.\ 4.4\% of entity-free sentences, down 64.2\%
+from 12.3\% in v21), while
+Maskera v24 leads on all four coverage columns: names (97.0\% vs.\ 72.3\%),
+lowercase names (92.8\% vs.\ 71.4\%), places (97.3\% vs.\ 97.1\%), and street
+addresses + postcodes (95.2\% vs.\ 47.0\%), while beating \pkg{swedish-pii} on
+clean-sentence precision (4.4\% vs.\ 7.0\%). On the informal SIC2 blog corpus,
+Maskera achieves 69.4\% on names, 59.6\% on places, and 57.1\% on organisations
+with 2.2\% over-masking (down from 13.0\% in v21). Structured Swedish identifiers
 (personnummer, organisationsnummer, bankgiro, IBAN) have no independent Swedish
 corpus and are excluded from this table. Full per-corpus scores, checksums, and
 reproduction commands live in \pkg{docs/}\allowbreak\pkg{BENCHMARKS.md} and
-\pkg{docs/}\allowbreak\pkg{benchmark-independent-v22.json}.
+\pkg{docs/}\allowbreak\pkg{benchmark-independent-v24.json}.
 
-\subsection{Published v22 release snapshot}
+\subsection{Published v24 release snapshot}
 
-On \textbf{2026-11-28}, the attested q4 release plus the current packaged
+On \textbf{2026-11-30}, the attested q4 release plus the current packaged
 runtime passed every defined release gate. The published artifact is
-43,252,027 bytes. These synthetic or author-coupled checks are a release
+67,764,132 bytes. These synthetic or author-coupled checks are a release
 battery, not an independent universal quality estimate:
 
 \begin{table}[H]
@@ -354,30 +358,31 @@ battery, not an independent universal quality estimate:
 \toprule
 Set & Precision & Recall & Span $F_1$ & Labeled $F_1$ & Leaks \\
 \midrule
-Curated (205) & 99.5\% & 99.0\% & 99.3\% & 99.3\% & 1 \\
-Synthetic ADR (57) & 100.0\% & 100.0\% & 100.0\% & 100.0\% & 0 \\
-LinkedIn-style (53) & 94.4\% & 96.2\% & 95.3\% & 95.3\% & 0 \\
+Curated (205) & 100.0\% & 100.0\% & 100.0\% & 100.0\% & 0 \\
+Synthetic ADR (57) & 98.3\% & 100.0\% & 99.1\% & 99.1\% & 0 \\
+LinkedIn-style (53) & 98.1\% & 100.0\% & 99.1\% & 99.1\% & 0 \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-All 35 explicitly marked address spans in the revised ADR set are exact and
-labeled ADDRESS (35/35 ADDRESS-only precision), and every entity in the corpus
-is matched with exact span and label (100.0\% span and labeled $F_1$, 0 leaks).
-The rare-surname safety gate reaches 99.32\% masked recall
-(292/294, 2 leaks, 87.76\% PER-typed), well above its historical 94.9\% floor.
+All three release suites record zero leaks (0/205 curated, 0/57 synthetic ADR,
+0/53 LinkedIn-style). All 35 explicitly marked address spans in the revised ADR
+set are exact and labeled ADDRESS (35/35 ADDRESS-only precision, 99.1\% overall
+span and labeled $F_1$).
+The rare-surname safety gate reaches 98.30\% masked recall
+(289/294, 5 leaks, 93.54\% PER-typed), well above its historical 94.9\% floor.
 The Hub artifact and source package pin target revision
-\pkg{908c11ee9837a21e254c73fcd33399e636367b4e}.
+\pkg{e0d5d017383c2732c5cc3c962fd1afdd73bb8035}.
 
-The broader synthetic-gold gate records 97.68\% type $F_1$, 98.31\% type
-recall, and 99.58\% masked recall. CI gates both an $F_1$ floor and a leakage
+The broader synthetic-gold gate records 97.88\% type $F_1$, 97.88\% type
+recall, and 98.31\% masked recall. CI gates both an $F_1$ floor and a leakage
 ceiling; leakage remains the primary privacy metric because it counts values
 left entirely unmasked.
 
 \newpage
-\subsection{Current v22 comparison with KBLab lowermix}
+\subsection{Current v24 comparison with KBLab lowermix}
 
-On \textbf{2026-11-28}, the published 43\,MB q4 artifact and KBLab's published
+On \textbf{2026-11-30}, the published 68\,MB q4 artifact and KBLab's published
 496\,MB fp32 \pkg{bert-base-swedish-lowermix-reallysimple-ner} were run through
 the same Transformers token-classification pipeline on 121 hand-authored
 synthetic Swedish texts containing 211 comparable PER/LOC/ORG entities. The
@@ -390,24 +395,24 @@ product post-processing and its ADDRESS class are excluded.
 \toprule
 Casing & Model & Masked at all & Typed $F_1$ \\
 \midrule
-Original & \textbf{Maskera v22 q4} & \textbf{100.0\% (211/211)} & 91.6\% \\
+Original & \textbf{Maskera v24 q4} & \textbf{99.1\% (209/211)} & 92.0\% \\
 Original & KBLab lowermix fp32 & 97.2\% (205/211) & 89.4\% \\
-Lowercase & \textbf{Maskera v22 q4} & \textbf{100.0\% (211/211)} & \textbf{89.9\%} \\
+Lowercase & \textbf{Maskera v24 q4} & \textbf{98.6\% (208/211)} & \textbf{92.0\%} \\
 Lowercase & KBLab lowermix fp32 & 88.6\% (187/211) & 83.2\% \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-Maskera covered all 211/211 entities with original casing and all 211 lowercased,
-and led typed $F_1$ in both runs (91.6\% vs.\ 89.4\% original; 89.9\% vs.\
+Maskera covered 209/211 entities with original casing and 208/211 lowercased,
+and led typed $F_1$ in both runs (92.0\% vs.\ 89.4\% original; 92.0\% vs.\
 83.2\% lowercased). This is a \textbf{directional, author-coupled comparison}, not an
 independent universal ranking: Maskera's developer wrote the corpus. Exact
 model revisions, the pinned Python environment, machine output, and the
 \pkg{pnpm eval:kblab} command are published beside the canonical benchmark.
 
-\subsection{Current v22 end-product comparison with LogosGuard}
+\subsection{Current v24 end-product comparison with LogosGuard}
 
-On \textbf{2026-11-28}, the complete local Maskera v22 pipeline and
+On \textbf{2026-11-30}, the complete local Maskera v24 pipeline and
 LogosGuard 2.4.4's Chrome file-redaction flow (Free plan,
 \pkg{Balanced (recommended)}, same captured files from 2026-08-14) were run on
 the same 258 synthetic Swedish domain texts with 952 annotated PII strings. The
@@ -424,13 +429,13 @@ leak retains some, and a clear-text miss retains all.
 \toprule
 Product & Fully masked & Partial leaks & Clear-text misses \\
 \midrule
-\textbf{Maskera v22 q4} & \textbf{98.6\% (939/952)} & 5 & 8 \\
+\textbf{Maskera v24 q4} & \textbf{98.5\% (938/952)} & 6 & 8 \\
 LogosGuard 2.4.4 & 63.7\% (606/952) & 49 & 297 \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-Maskera fully removed 333 more annotated values, a 34.9 percentage-point
+Maskera fully removed 332 more annotated values, a 34.8 percentage-point
 difference in full-hit rate. This remains \textbf{directional,
 author-coupled evidence}, not an independent ranking: Maskera's developer
 wrote the synthetic corpus, and the corpus is not exhaustively annotated for
@@ -635,9 +640,9 @@ all, so the limitations are reported as plainly as the results.
         caught by the model (structured identifiers are caught by the rules
         regardless).
   \item \textbf{Over-masking on clean text.} On the 10,800 entity-free Swedish
-        sentences of SUC~3.0 and SIC2, Maskera v22 triggers a detection in
-        5.6\% of sentences (down from 12.3\% in v21 and 21.4\% in v20; vs.\
-        2.5\% for Presidio). High recall on lowercase and unusual names still
+        sentences of SUC~3.0 and SIC2, Maskera v24 triggers a detection in
+        4.4\% of sentences (down from 5.6\% in v22, 12.3\% in v21 and 21.4\% in
+        v20; vs.\ 2.5\% for Presidio). High recall on lowercase and unusual names still
         carries a small precision trade-off on ordinary words.
   \item \textbf{Domain coverage.} While the independent benchmark covers
         23,980 Swedish texts across news, fiction, government, blogs, Wikipedia,
@@ -732,7 +737,7 @@ Everything claimed in this document can be checked without asking us:
   \item \textbf{The model:} published openly on Hugging Face
         (\pkg{joelhagvall/maskera-sv-ner}) with a model card. The shipped
         artifact is \pkg{onnx/model\_q4.onnx}, SHA-256\\
-        {\footnotesize\texttt{698b0ae43b8022b0df2bb2e158f272c7d8756dea64d4f0254145eee2b0a015ce}};\\
+        {\footnotesize\texttt{f9e56913d3fbe588665003c041f2879f6975a6fbd059ac0f3810d95030e8499f}};\\
         the current hash always lives in \pkg{docs/BENCHMARKS.md}.
   \item \textbf{The numbers:} canonical in \pkg{docs/BENCHMARKS.md},
         dated and reproducible.
@@ -777,8 +782,8 @@ visible failure modes.
 
 \vfill
 \noindent\rule{\textwidth}{0.4pt}\par\smallskip
-{\footnotesize\raggedright maskera \textperiodcentered{} whitepaper v1.26
-\textperiodcentered{} November 28, 2026 \textperiodcentered{} Joel H\"agvall
+{\footnotesize\raggedright maskera \textperiodcentered{} whitepaper v1.27
+\textperiodcentered{} November 30, 2026 \textperiodcentered{} Joel H\"agvall
 \textperiodcentered{} maskera.dev. Current numbers live in
 \pkg{docs/BENCHMARKS.md}; where this document disagrees, that file wins.
 Not legal advice.\par}

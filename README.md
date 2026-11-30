@@ -13,7 +13,7 @@ npm install maskera @huggingface/transformers   # all-in-one: rules + Swedish AI
 ```ts
 import { createNerRecognizer, redactWithNer } from "maskera"
 
-const recognizer = createNerRecognizer() // 43 MB Swedish model, runs locally
+const recognizer = createNerRecognizer() // 68 MB Swedish model, runs locally
 const { text, restore } = await redactWithNer(
   "hej jag heter provnamn maskera, personnummer 19900101-2385, och bor i provbyn",
   { recognizer },
@@ -30,10 +30,10 @@ Text and restore maps never leave your device, and there is no telemetry. Rules 
 
 ## Two layers, rules first
 
-<img src="docs/layers.svg" alt="The two-layer design: input text forks into layer 1, deterministic format-aware rules for structured PII like personnummer, and layer 2, a 43 MB Swedish AI model that catches free text like names. Rules win on overlap, and the merged result is the masked output. The restore key stays on your device." width="100%">
+<img src="docs/layers.svg" alt="The two-layer design: input text forks into layer 1, deterministic format-aware rules for structured PII like personnummer, and layer 2, a 68 MB Swedish AI model that catches free text like names. Rules win on overlap, and the merged result is the masked output. The restore key stays on your device." width="100%">
 
 1. **`@maskera/core`**: deterministic detectors for structured Swedish PII (personnummer, samordningsnummer, organisationsnummer, phone, email, postnummer, bankgiro, plusgiro, IBAN, cards, IP, URL). Zero dependencies, synchronous, extensible via `regexDetector`.
-2. **`maskera`**: everything in core plus [`maskera-sv-ner`](https://huggingface.co/joelhagvall/maskera-sv-ner) (43 MB q4 ONNX). Catches free-text names, places, organisations and street addresses, including all-lowercase chat text and ALL CAPS.
+2. **`maskera`**: everything in core plus [`maskera-sv-ner`](https://huggingface.co/joelhagvall/maskera-sv-ner) (68 MB q4 ONNX). Catches free-text names, places, organisations and street addresses, including all-lowercase chat text and ALL CAPS.
 
 ### Use before an LLM call
 
@@ -47,12 +47,12 @@ Placeholders are stable within a call. For clinical text, pass `profile: "clinic
 
 ## Benchmarks
 
-Share of values hidden across four public Swedish corpora (measured 2026-11-28): the SUC 3.0 test split (National Library of Sweden), SIC2 Swedish blogs (Språkbanken Text), the MultiCoNER v2 Swedish test split (persons) and the Swedish rows of ai4privacy openpii. Raw results: [`docs/benchmark-independent-v22.json`](docs/benchmark-independent-v22.json).
+Share of values hidden across four public Swedish corpora (measured 2026-11-30): the SUC 3.0 test split (National Library of Sweden), SIC2 Swedish blogs (Språkbanken Text), the MultiCoNER v2 Swedish test split (persons) and the Swedish rows of ai4privacy openpii. Raw results: [`docs/benchmark-independent-v24.json`](docs/benchmark-independent-v24.json).
 
 | System | Names | Lowercase names | Places | Addresses + postcodes | Entity-free sentences with a hit (lower is better) |
 | --- | --- | --- | --- | --- | --- |
-| **Maskera v22 q4 (43 MB)** | **95.3%** | **91.1%** | 96.2% | **95.7%** | 5.6% |
-| Microsoft Presidio + sv spaCy | 72.3% | 71.4% | **97.1%** | 47.0% | **2.5%** |
+| **Maskera v24 q4 (68 MB)** | **97%** | **92.8%** | 97.3% | **95.2%** | 4.4% |
+| Microsoft Presidio + sv spaCy | 72.3% | 71.4% | 97.1% | 47.0% | **2.5%** |
 | swedish-pii 1.2.0 | 55.3% | 0.3% | 82.7% | 77.3% | 7.0% |
 | OpenAI Privacy Filter q4 | 52.2% | 10.3% | 33.5% | 63.3% | 3.5% |
 

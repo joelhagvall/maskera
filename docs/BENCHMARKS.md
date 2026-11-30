@@ -10,7 +10,7 @@ That release contract lives in
 the human report, package/model pins, public carrier files and whitepaper match
 that contract. Live canaries additionally compare npm, Hugging Face, GitHub,
 maskera.dev and app.maskera.dev; any mismatch is a release/deploy failure.
-Release CI also reruns every current v22 evaluation with `pnpm eval:release`
+Release CI also reruns every current v24 evaluation with `pnpm eval:release`
 and requires the recomputed result object to match the contract exactly. Two
 checksums make the reproduction boundary explicit: the suite checksum locks
 the corpora, scorers, runners and runtime source; the environment checksum
@@ -18,16 +18,16 @@ locks the selected resolved dependency closure that executes the evaluation.
 Type-only peers and unrelated build, lint, browser-audit and test-tool updates
 are outside that closure and cannot masquerade as changed accuracy evidence.
 The frozen suite checksum is
-`7527c22425259004ecabe3a6cbdfdb871d8cfd987e88f416bc89d6c55f24d907` and the
+`4f51c3b9d517b7d75f0f52f155652bbc62dfb7ae939f7800e244ad3bf00be27e` and the
 frozen evaluation-environment checksum is
 `e4be5f95e4df40c7352a23f9b9bbedf89b81a4dfeb8e2f5a46152536b1066f51`.
 
-- **Published:** 2026-11-28
+- **Published:** 2026-11-30
 - **Artifact:** [`joelhagvall/maskera-sv-ner`](https://huggingface.co/joelhagvall/maskera-sv-ner),
   `onnx/model_q4.onnx` (`dtype: "q4"`, the default and what the demo ships),
-  sha256 `698b0ae43b8022b0df2bb2e158f272c7d8756dea64d4f0254145eee2b0a015ce`,
-  Hub revision `908c11ee9837a21e254c73fcd33399e636367b4e`, 43,252,027 bytes.
-  This is the attested privacy-clean v22 release; see
+  sha256 `f9e56913d3fbe588665003c041f2879f6975a6fbd059ac0f3810d95030e8499f`,
+  Hub revision `e0d5d017383c2732c5cc3c962fd1afdd73bb8035`, 67,764,132 bytes.
+  This is the attested privacy-clean v24 release; see
   [training/README.md](../training/README.md).
 - **Pipeline:** the shipped `maskera` path (model + `reconstruct()`
   post-processing), graded by
@@ -36,18 +36,18 @@ frozen evaluation-environment checksum is
   see [method notes](#method-notes) for why older overlap-based numbers read higher.
 
 > **Comparison boundary:** the dated public-model comparison tables below still
-> describe historical v18 and must not be attributed to v22. Published v22 has
+> describe historical v18 and must not be attributed to v24. Published v24 has
 > its own release snapshot immediately below. Raw external eval copies and the
 > earlier real-looking address surfaces remain excluded from the checkout.
-> Those historical comparison rows used `maskera@0.6.4`; the current v22 npm
+> Those historical comparison rows used `maskera@0.6.4`; the current v24 npm
 > release is versioned separately and does not relabel them.
 
 <!-- independent-benchmark:start -->
 
 ## Independent Swedish benchmark (what maskera.dev shows)
 
-Measured 2026-11-28 on CPU, on Swedish text that neither Maskera nor its
-developer wrote, and that is not in Maskera's training (v22 trains only on
+Measured 2026-11-30 on CPU, on Swedish text that neither Maskera nor its
+developer wrote, and that is not in Maskera's training (v24 trains only on
 `training/generate_data.mjs` output). Every system ran on the same texts and
 is scored by one rule set (`bench/independent/score.mjs`). **Hidden** means the
 value is overlapped by any detection, whatever its label: what a masking
@@ -55,7 +55,7 @@ product is judged on. Pooled cells count each independent sentence once.
 
 | System | Names | Lowercase names | Places | Street addresses + postcodes | Entity-free sentences with a hit (SUC + SIC2) |
 |---|---|---|---|---|---|
-| **Maskera v22 (q4)** | 95.3% (11,974/12,570) | 91.1% (4,401/4,829) | 96.2% (5,530/5,749) | 95.7% (5,249/5,482) | 5.6% (608/10,800) |
+| **Maskera v24 (q4)** | 97.0% (12,198/12,570) | 92.8% (4,480/4,829) | 97.3% (5,592/5,749) | 95.2% (5,221/5,482) | 4.4% (473/10,800) |
 | Microsoft Presidio 2.2.366 + sv_core_news_lg 3.8.0 | 72.3% (9,087/12,570) | 71.4% (3,450/4,829) | 97.1% (5,581/5,749) | 47.0% (2,579/5,482) | 2.5% (269/10,800) |
 | swedish-pii 1.2.0 | 55.3% (6,955/12,570) | 0.3% (16/4,829) | 82.7% (4,756/5,749) | 77.3% (4,239/5,482) | 7.0% (757/10,800) |
 | OpenAI Privacy Filter (q4 ONNX) | 52.2% (6,567/12,570) | 10.3% (498/4,829) | 33.5% (1,924/5,749) | 63.3% (3,469/5,482) | 3.5% (373/10,800) |
@@ -66,7 +66,7 @@ product is judged on. Pooled cells count each independent sentence once.
 
 | System | ADDRESS hidden / F1 | CARD* hidden / F1 | EMAIL hidden / F1 | LOC hidden / F1 | PER hidden / F1 | PERSONNUMMER* hidden / F1 | PHONE* hidden / F1 | ZIPCODE hidden / F1 |
 |---|---|---|---|---|---|---|---|---|
-| Maskera v22 (q4) | 92.6% / 78.1% | 48.1% / 18.3% | 100.0% / 99.9% | 99.5% / 94.4% | 96.9% / 84.7% | 74.8% / 31.2% | 46.1% / 52.7% | 99.7% / 99.5% |
+| Maskera v24 (q4) | 91.8% / 89.8% | 47.9% / 18.3% | 100.0% / 99.9% | 99.2% / 94.7% | 99.1% / 91.6% | 74.5% / 31.2% | 46.0% / 52.7% | 99.6% / 99.4% |
 | Microsoft Presidio 2.2.366 + sv_core_news_lg 3.8.0 | 81.0% / 85.7% | 15.1% / 12.9% | 100.0% / 99.9% | 98.0% / 72.6% | 66.6% / 70.7% | 68.9% / 11.8% | 54.9% / 47.4% | 4.3% / 0.0% |
 | swedish-pii 1.2.0 | 85.2% / 78.3% | 26.9% / 42.3% | 100.0% / 99.7% | 99.2% / 93.6% | 65.3% / 56.2% | 75.0% / 49.5% | 26.2% / 38.3% | 67.4% / 80.5% |
 | OpenAI Privacy Filter (q4 ONNX) | 55.0% / 53.1% | 96.3% / 32.6% | 99.5% / 99.7% | 40.8% / 50.9% | 69.7% / 75.1% | 95.6% / 0.0% | 99.4% / 73.5% | 73.8% / 66.9% |
@@ -75,7 +75,7 @@ product is judged on. Pooled cells count each independent sentence once.
 
 | System | PER hidden / F1 |
 |---|---|
-| Maskera v22 (q4) | 95.4% / 87.7% |
+| Maskera v24 (q4) | 96.3% / 90.1% |
 | Microsoft Presidio 2.2.366 + sv_core_news_lg 3.8.0 | 68.8% / 76.2% |
 | swedish-pii 1.2.0 | 0.4% / 0.0% |
 | OpenAI Privacy Filter (q4 ONNX) | 13.2% / 21.3% |
@@ -84,7 +84,7 @@ product is judged on. Pooled cells count each independent sentence once.
 
 | System | LOC hidden / F1 | ORG hidden / F1 | PER hidden / F1 |
 |---|---|---|---|
-| Maskera v22 (q4) | 72.3% / 44.4% | 52.4% / 44.4% | 71.8% / 65.2% |
+| Maskera v24 (q4) | 59.6% / 41.9% | 57.1% / 45.5% | 69.4% / 75.0% |
 | Microsoft Presidio 2.2.366 + sv_core_news_lg 3.8.0 | 59.6% / 42.3% | 33.3% / 18.7% | 65.9% / 72.1% |
 | swedish-pii 1.2.0 | 34.0% / 22.6% | 19.0% / 0.0% | 66.5% / 59.6% |
 | OpenAI Privacy Filter (q4 ONNX) | 17.0% / 12.0% | 0.0% / 0.0% | 25.3% / 33.2% |
@@ -93,7 +93,7 @@ product is judged on. Pooled cells count each independent sentence once.
 
 | System | LOC hidden / F1 | ORG hidden / F1 | PER hidden / F1 |
 |---|---|---|---|
-| Maskera v22 (q4) | 86.2% / 81.0% | 67.5% / 48.1% | 91.6% / 83.3% |
+| Maskera v24 (q4) | 92.2% / 88.6% | 82.9% / 60.9% | 93.1% / 88.3% |
 | Microsoft Presidio 2.2.366 + sv_core_news_lg 3.8.0 | 95.3% / 92.6% | 75.5% / 69.8% | 95.4% / 93.8% |
 | swedish-pii 1.2.0 | 30.1% / 25.7% | 22.1% / 0.0% | 81.8% / 76.1% |
 | OpenAI Privacy Filter (q4 ONNX) | 9.7% / 3.6% | 3.5% / 0.0% | 39.5% / 47.6% |
@@ -102,7 +102,7 @@ product is judged on. Pooled cells count each independent sentence once.
 
 | System | LOC hidden / F1 | ORG hidden / F1 | PER hidden / F1 |
 |---|---|---|---|
-| Maskera v22 (q4) | 80.9% / 78.0% | 62.0% / 43.7% | 86.5% / 80.2% |
+| Maskera v24 (q4) | 86.4% / 85.4% | 66.6% / 51.6% | 88.9% / 86.5% |
 | Microsoft Presidio 2.2.366 + sv_core_news_lg 3.8.0 | 72.4% / 80.8% | 30.8% / 35.5% | 74.4% / 83.0% |
 | swedish-pii 1.2.0 | 0.8% / 0.0% | 2.4% / 0.0% | 0.2% / 0.0% |
 | OpenAI Privacy Filter (q4 ONNX) | 2.3% / 0.5% | 0.4% / 0.0% | 7.2% / 12.3% |
@@ -119,33 +119,32 @@ Notes:
 
 <!-- independent-benchmark:end -->
 
-## Published privacy-clean v22 release
+## Published privacy-clean v24 release
 
-- **Measured:** 2026-11-28 from a clean build of the current packaged pipeline.
-- **Artifact:** `student-v22g-s42-onnx`, published as Hub revision
-  `908c11ee9837a21e254c73fcd33399e636367b4e`; q4,
-  43,252,027 bytes, evaluated through the current packaged reconstruction and
+- **Measured:** 2026-11-30 from a clean build of the current packaged pipeline.
+- **Artifact:** `student-v24e-12l-roberta-soup-onnx`, published as Hub revision
+  `e0d5d017383c2732c5cc3c962fd1afdd73bb8035`; q4,
+  67,764,132 bytes, evaluated through the current packaged reconstruction and
   default whole-word precision guard.
 - **Release state:** every defined gate passes; the Hub, npm source pin and demo
   checksum map all target this exact artifact.
 
 | synthetic release set | precision | recall | span F1 | labeled F1 | leaks |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| curated, 149 documents / 205 entities | 99.5% | 99.0% | 99.3% | 99.3% | 1/205 (0.5%) |
-| synthetic ADR, 41 documents / 57 entities | 100.0% | 100.0% | **100.0%** | 100.0% | **0/57 (0.0%)** |
-| LinkedIn-style, 32 documents / 53 entities | 94.4% | 96.2% | 95.3% | 95.3% | **0/53 (0.0%)** |
+| curated, 149 documents / 205 entities | 100.0% | 100.0% | 100.0% | 100.0% | 0/205 (0.0%) |
+| synthetic ADR, 41 documents / 57 entities | 98.3% | 100.0% | **99.1%** | 99.1% | **0/57 (0.0%)** |
+| LinkedIn-style, 32 documents / 53 entities | 98.1% | 100.0% | 99.1% | 99.1% | **0/53 (0.0%)** |
 
-The synthetic ADR set contains 35 marked street-address spans. All 35 are
-found, labeled ADDRESS, and matched exactly, including the house number, with
-35/35 (100.0%) ADDRESS-only precision, and every non-address entity is matched
-with exact span and label (100.0% span F1 and 100.0% labeled F1). Synthetic ADR
-and LinkedIn-style record zero leaks; curated records 1 leak of 205 entities
-while raising exact-span precision from 97.6% to 99.5% and span/labeled F1 from
-98.8% to 99.3%.
+All three release gates record **zero leaks** (0/205 curated, 0/57 synthetic ADR,
+0/53 LinkedIn-style). The synthetic ADR set contains 35 marked street-address
+spans; all 35 are found, labeled ADDRESS, and matched exactly, including the
+house number (35/35 ADDRESS-only precision, 99.1% overall span and labeled F1).
+Curated hits 100.0% across precision, recall, span F1 and labeled F1 with 0 leaks,
+and LinkedIn-style rises from 95.3% to 99.1% span and labeled F1.
 
-### Current v22 comparison with KBLab lowermix
+### Current v24 comparison with KBLab lowermix
 
-Measured 2026-11-28 on the privacy-safe, hand-authored synthetic gold set:
+Measured 2026-11-30 on the privacy-safe, hand-authored synthetic gold set:
 121 Swedish texts with 211 cross-model-comparable PER / LOC / ORG entities.
 The same texts were also forced to lowercase. Both models ran through the same
 Transformers token-classification pipeline with overlap matching. Maskera used
@@ -156,15 +155,15 @@ post-processing and its ADDRESS class are excluded.
 
 | casing | model | masked at all | typed F1 |
 | --- | --- | ---: | ---: |
-| original | **Maskera v22 q4** | **100.0% (211/211)** | 91.6% |
+| original | **Maskera v24 q4** | **99.1% (209/211)** | 92.0% |
 | original | KBLab lowermix fp32 | 97.2% (205/211) | 89.4% |
-| lowercase | **Maskera v22 q4** | **100.0% (211/211)** | **89.9%** |
+| lowercase | **Maskera v24 q4** | **98.6% (208/211)** | **92.0%** |
 | lowercase | KBLab lowermix fp32 | 88.6% (187/211) | 83.2% |
 
 For masking, the safety result is whether an entity was covered at all:
-Maskera covered all 211/211 entities with original casing and all 211 in
+Maskera covered 209/211 entities with original casing and 208/211 in
 lowercase; KBLab missed 6 with original casing and 24 in lowercase. Maskera
-also led typed F1 in both runs (91.6% vs 89.4% original; 89.9% vs 83.2%
+also led typed F1 in both runs (92.0% vs 89.4% original; 92.0% vs 83.2%
 lowercase).
 
 This is a **directional, author-coupled comparison**, not an independent
@@ -172,8 +171,8 @@ universal ranking: Maskera's developer wrote the corpus, even though it is
 held out of training and outside the generator's templates. The q4-vs-fp32
 choice compares the artifacts users can actually obtain, not equal numeric
 precision. Reproduce with `pnpm eval:kblab`; the machine result is
-[`benchmark-kblab-v22.json`](benchmark-kblab-v22.json). Comparison suite
-checksum: `981e31722e4802559d2074f9f4c14e32ff58a9aa161efa5f86011537460a9ff8`.
+[`benchmark-kblab-v24.json`](benchmark-kblab-v24.json). Comparison suite
+checksum: `79e1ccffbb0fa527a05e0d8706d215280c5b826ff2ff6d5798ef6b444a392441`.
 Python environment checksum:
 `3e87b961ccb80856a45610d6b8d637b2fa3cc57b479794116ad912e63603c1ff`.
 
@@ -197,13 +196,13 @@ while requiring 7x larger weights (309 MB ONNX plus 34 MB tokenizer). Reproduce 
 `cd training && .venv/bin/python benchmark_bardsai_v20.py`; machine result:
 [`benchmark-bardsai-v20.json`](benchmark-bardsai-v20.json).
 
-### Current v22 end-product comparison with LogosGuard
+### Current v24 end-product comparison with LogosGuard
 
-Measured 2026-11-28 on the privacy-safe Swedish domain-regression corpus: 258
+Measured 2026-11-30 on the privacy-safe Swedish domain-regression corpus: 258
 synthetic texts across 19 categories with 952 annotated PII strings, including
 names, street addresses, personnummer, samordningsnummer, phone numbers, email,
 banking identifiers, and government, healthcare and legal language. Maskera
-0.14.0 ran the published v22 q4 artifact through the complete local JavaScript
+0.15.0 ran the published v24 q4 artifact through the complete local JavaScript
 pipeline on CPU. LogosGuard 2.4.4 ran through its Chrome file-redaction flow on
 the Free plan with `Balanced (recommended)` accuracy (same captured files from
 2026-08-14).
@@ -212,16 +211,16 @@ Both products use the same strict material-character scorer here. A full hit
 requires every Unicode letter or digit from the annotated value to be removed;
 retaining some characters is a partial leak, while retaining them all is a
 clear-text miss. This deliberately stricter definition re-scores Maskera at
-939/5/8 rather than reusing the structured regression runner's 941/3/8 row
+938/6/8 rather than reusing the structured regression runner's 942/2/8 row
 below.
 
 | product | fully masked | partial leaks | clear-text misses |
 | --- | ---: | ---: | ---: |
-| **Maskera v22 q4** | **98.6% (939/952)** | 5 | 8 |
+| **Maskera v24 q4** | **98.5% (938/952)** | 6 | 8 |
 | LogosGuard 2.4.4 | 63.7% (606/952) | 49 | 297 |
 
-Maskera fully removed 333 more annotated values. Some material remained in 13
-Maskera cases and 346 LogosGuard cases, a 34.9 percentage-point difference in
+Maskera fully removed 332 more annotated values. Some material remained in 14
+Maskera cases and 346 LogosGuard cases, a 34.8 percentage-point difference in
 full-hit rate. Precision is not reported: the corpus is intentionally complete
 for its 952 expected values, but not exhaustively annotated for every
 defensible name, place or organisation.
@@ -239,8 +238,8 @@ exported chunks manually in the pinned LogosGuard surface, then run
 `pnpm eval:logosguard:maskera` and `pnpm eval:logosguard:score`. Privacy-clean
 per-document outcomes, masked-text hashes and capture hashes are in
 [`benchmark-logosguard-2.4.4.json`](benchmark-logosguard-2.4.4.json).
-Product-comparison result checksum: `5946a02be6f05dc237cee22fc9d2ca0496316e3c6510107a4d026e9ff70e104e`.
-Product-comparison suite checksum: `677fee95fd0ecbde66c771c5ef22dd3914082be51e48dd5bfb1c251da9117e55`.
+Product-comparison result checksum: `4fdc0554aeed29528e7c923da2c2cd939b39fc8f6bf26207fc3f5fe9bfb20a1a`.
+Product-comparison suite checksum: `28a58e68f3b3a5c643da3b5f8986f0c029e46d7740c314c9e460b1b703097d0b`.
 Selected runtime-environment checksum:
 `e4be5f95e4df40c7352a23f9b9bbedf89b81a4dfeb8e2f5a46152536b1066f51`;
 corpus checksum:
@@ -321,36 +320,39 @@ and [`training/benchmark_privacy_filter_v20.py`](../training/benchmark_privacy_f
 
 Two additional aggregate gates also pass:
 
-| gate | v22 result | release floor |
+| gate | v24 result | release floor |
 | --- | ---: | ---: |
-| synthetic gold, type F1 | 97.68% | 90.0% |
-| synthetic gold, type recall | 98.31% | 92.0% |
-| synthetic gold, masked recall | 99.58% | 97.0% |
-| decomposing rare surnames, masked recall | 99.32% (292/294; 2 leaks) | >94.9% |
-| decomposing rare surnames, PER-typed recall | 87.76% | reported, not gated |
+| synthetic gold, type F1 | 97.88% | 90.0% |
+| synthetic gold, type recall | 97.88% | 92.0% |
+| synthetic gold, masked recall | 98.31% | 97.0% |
+| decomposing rare surnames, masked recall | 98.30% (289/294; 5 leaks) | >94.9% |
+| decomposing rare surnames, PER-typed recall | 93.54% | reported, not gated |
 
-v22 distills an 8-layer rank-256 KB-BERT student with a 24k WordPiece
-vocabulary from a 3-seed teacher ensemble trained on 176,600 attested synthetic
-rows and 12,440 disjoint validation rows, combining multi-sentence paragraph
-packing (up to 256 tokens), structured form rows, an audited 11,135-template
-synthetic Swedish prose pool, and Swedish precision/homograph contrasts.
-Compared with v21, independent name coverage rises from 94.6% to 95.3%, street
-address + postcode coverage rises from 95.3% to 95.7%, entity-free over-masking
-drops 54.5% (12.3% to 5.6%), synthetic-gold type F1 rises from 96.22% to 97.68%,
-and rare-surname masked recall rises from 95.24% (14 leaks) to 99.32% (2 leaks,
-87.76% PER-typed). Treat the release-gate figures above as synthetic or
+v24 distills a 12-layer rank-384 KB-BERT student with a 32k WordPiece
+vocabulary (3-student model soup) from a cross-architecture 5-teacher ensemble
+(3 KB-BERT + 2 `AI-Sweden-Models/roberta-large-1160k`) trained on 219,100
+attested synthetic rows and 15,560 disjoint validation rows, combining
+multi-sentence paragraph packing, structured form rows, an audited 26,435-template
+multi-LLM synthetic Swedish prose pool (4 model families), and Swedish
+precision/homograph contrasts.
+Compared with v22, independent name coverage rises from 95.3% to 97.0%,
+lowercase names rise from 91.1% to 92.8%, places rise from 96.2% to 97.3%
+(beating Presidio's 97.1%), entity-free over-masking drops from 5.6% to 4.4%
+(-64.2% vs v21's 12.3%), curated hits 100.0% (0 leaks), LinkedIn-style rises
+from 95.3% to 99.1%, and rare-surname PER-typed recall rises from 87.76% to
+93.54%. Treat the release-gate figures above as synthetic or
 author-coupled checks, not as an independent universal quality claim.
 
-## Structured-detector regression corpus (core rules + v22 hybrid)
+## Structured-detector regression corpus (core rules + v24 hybrid)
 
-- **Measured:** 2026-11-28 on the published `maskera-sv-ner-v22` q4 artifact.
+- **Measured:** 2026-11-30 on the published `maskera-sv-ner-v24` q4 artifact.
 - **Corpus:** 258 synthetic Swedish texts across 19 categories, with 952
   annotated PII strings. The privacy-safe corpus and its runner are tracked in
   [`packages/ner/eval/domain-regression/`](../packages/ner/eval/domain-regression/);
   structured values use the authority-published fixtures documented in
   [`docs/TEST_DATA.md`](TEST_DATA.md), and the prose was never sourced from
   customer, patient or case records.
-- **Pipeline:** `maskera-sv-ner-v22` q4 on CPU through `redactWithNer`, with the
+- **Pipeline:** `maskera-sv-ner-v24` q4 on CPU through `redactWithNer`, with the
   deterministic core rules and NER layer enabled.
 - **Scope:** author-coupled regression coverage, not an independent benchmark
   or a universal quality claim. The 98.0% full-hit floor is a repository
@@ -358,11 +360,11 @@ author-coupled checks, not as an independent universal quality claim.
 
 | run | full hits | partial leaks | clear-text misses | hit rate | classified junk redactions |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| tracked privacy-safe baseline, general default | **941** | **3** | **8** | **98.8%** | 92 / 1,281 (7.2%) |
+| tracked privacy-safe baseline, general default | **942** | **2** | **8** | **98.9%** | 65 / 1,254 (5.2%) |
 
-Compared with v21 (937/7/8, 98.4%, 112 classified junk candidates), v22 raises
-the full-hit rate to 941/952 (98.8%) while cutting unannotated candidate junk
-redactions by a further 17.9% (112 to 92). Clinical precision is measured
+Compared with v22 (941/3/8, 98.8%, 92 classified junk candidates), v24 raises
+the full-hit rate to 942/952 (98.9%) while cutting unannotated candidate junk
+redactions by a further 29.3% (92 to 65). Clinical precision is measured
 separately because the `profile: "clinical"` policy is opt-in rather than part
 of this default-pipeline run.
 
@@ -378,22 +380,22 @@ Set `MASKERA_REPORT=tmp/pii-domain.md` to write an ignored detailed report.
 `MASKERA_MODEL_PATH`, `MASKERA_MODEL`, `MASKERA_DTYPE` and
 `MASKERA_HIT_FLOOR` override the documented defaults.
 
-The official v22 NER release eval was rerun against the bundled q4 artifact on
-the same date: curated span F1 **99.3%** (1/205 leaks), matching the published
+The official v24 NER release eval was rerun against the bundled q4 artifact on
+the same date: curated span F1 **100.0%** (0/205 leaks), matching the published
 snapshot.
 
 ### Clinical profile comparison
 
 The same run was repeated with `profile: "clinical"` and compared on the three
 care categories (`sjukhus`, `vard-psyk`, `vard-remiss`): 165 annotated PII
-strings in total. Compared with v21 (33 general / 24 clinical classified junk),
-v22 reduces unannotated clinical junk further to 19 in the general profile and
-17 in the clinical profile while maintaining 165/165 masking recall.
+strings in total. Compared with v22 (19 general / 17 clinical classified junk),
+v24 reduces unannotated clinical junk further to 16 in both profiles while
+maintaining 165/165 masking recall.
 
 | profile | full hits | partial leaks | clear-text misses | classified junk redactions |
 | --- | ---: | ---: | ---: | ---: |
-| general default | **165** | **0** | **0** | 19 |
-| `clinical` | **165** | **0** | **0** | **17** (−10.5%) |
+| general default | **165** | **0** | **0** | 16 |
+| `clinical` | **165** | **0** | **0** | **16** |
 
 This is a synthetic, author-coupled regression comparison, not a clinical
 safety claim. “Classified junk” is the report's coarse heuristic for
@@ -402,9 +404,9 @@ a domain-authored gold set.
 
 ## Curated corpus (upper bound, regression tracker)
 
-> **Historical v18 snapshot: not a v22 result.** This and the following
+> **Historical v18 snapshot: not a v24 result.** This and the following
 > dated comparison sections are retained for transparency. The live Hub
-> default now serves v22, whose current release battery is reported above.
+> default now serves v24, whose current release battery is reported above.
 
 149 hand-authored Swedish sentences, 205 free-text entities
 (PERSON / LOCATION / ORGANIZATION), including hard negatives and
