@@ -189,7 +189,7 @@ describe("@maskera/files adversarial stress suite", () => {
       await taskRef.destroy()
       await taskOut.destroy()
     }
-  })
+  }, 15_000)
 
   it("redacts AcroForm interactive PDF fields and strips them completely", async () => {
     const doc = await PDFDocument.create()

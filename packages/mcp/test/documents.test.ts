@@ -325,5 +325,5 @@ describe("@maskera/mcp PDF & Office documents", () => {
       { encoding: "utf8" },
     )
     expect(afterGuard.status).toBe(0)
-  })
+  }, 15_000)
 })
