@@ -1,6 +1,15 @@
+import { readFileSync } from "node:fs"
+import { resolve } from "node:path"
 import { describe, expect, it } from "vitest"
+import { ogImagePath } from "../src/meta"
 import modelMeta from "../src/model-meta.json"
-import { ALIAS_REDIRECTS, markdownPathFor, PAGE_PATHS } from "../src/paths"
+import {
+  ALIAS_REDIRECTS,
+  markdownPathFor,
+  PAGE_PATHS,
+  pathsByLocale,
+  type View,
+} from "../src/paths"
 import {
   IMMUTABLE_CACHE_CONTROL,
   ORT_CACHE_CONTROL,
@@ -72,9 +81,9 @@ function makeEnv(
   return { env, assetCalls, r2Calls }
 }
 
-function assertSecurityHeaders(res: Response) {
+function assertSecurityHeaders(res: Response, overrides: Partial<Record<string, string>> = {}) {
   for (const [key, value] of Object.entries(SECURITY_HEADERS)) {
-    expect(res.headers.get(key), key).toBe(value)
+    expect(res.headers.get(key), key).toBe(overrides[key] ?? value)
   }
 }
 
@@ -236,11 +245,65 @@ describe("Cloudflare Worker routing", () => {
     assertSecurityHeaders(methodRes)
   })
 
-  it("renders _headers with every security header and immutable cache prefix", () => {
+  it("allows cross-origin embedding for public diagrams, OG cards and icons referenced externally", async () => {
+    const repoRoot = resolve(__dirname, "../../..")
+    const externalCarriers = [
+      "training/maskera-sv-ner-card/README.md",
+      "packages/ner/README.md",
+      "apps/demo/index.html",
+    ]
+    const embeddedPaths = new Set<string>()
+    for (const relPath of externalCarriers) {
+      const content = readFileSync(resolve(repoRoot, relPath), "utf8")
+      for (const match of content.matchAll(
+        /https:\/\/maskera\.dev(\/[^\s)"'>]+\.(?:svg|png|ico))/gi,
+      )) {
+        embeddedPaths.add(match[1])
+      }
+    }
+    for (const locale of ["sv", "en"] as const) {
+      for (const view of Object.keys(pathsByLocale[locale]) as View[]) {
+        embeddedPaths.add(ogImagePath(view, locale))
+      }
+    }
+    expect(embeddedPaths.has("/layers.svg")).toBe(true)
+    expect(embeddedPaths.has("/og.png")).toBe(true)
+    expect(embeddedPaths.has("/og-en.png")).toBe(true)
+
+    const assets: Record<string, { body: string; contentType: string }> = {
+      "/main-loader.js": { body: "console.log(1)", contentType: "text/javascript" },
+    }
+    for (const path of embeddedPaths) {
+      assets[path] = {
+        body: path.endsWith(".svg") ? "<svg/>" : "png",
+        contentType: path.endsWith(".svg") ? "image/svg+xml" : "image/png",
+      }
+    }
+    const { env } = makeEnv({ assets })
+
+    for (const path of embeddedPaths) {
+      const res = await handleRequest(new Request(`${ORIGIN}${path}`), env)
+      expect(res.status, path).toBe(200)
+      assertSecurityHeaders(res, { "Cross-Origin-Resource-Policy": "cross-origin" })
+    }
+
+    // Non-embed static assets keep same-origin CORP.
+    const scriptRes = await handleRequest(new Request(`${ORIGIN}/main-loader.js`), env)
+    expect(scriptRes.status).toBe(200)
+    assertSecurityHeaders(scriptRes)
+  })
+
+  it("renders _headers with every security header, cross-origin embed overrides and immutable cache prefix", () => {
     const headersFile = renderCloudflareHeadersFile()
     for (const [key, value] of Object.entries(SECURITY_HEADERS)) {
       expect(headersFile).toContain(`${key}: ${value}`)
     }
+    expect(headersFile).toContain(
+      "/layers.svg\n  ! Cross-Origin-Resource-Policy\n  Cross-Origin-Resource-Policy: cross-origin",
+    )
+    expect(headersFile).toContain(
+      "/og/*\n  ! Cross-Origin-Resource-Policy\n  Cross-Origin-Resource-Policy: cross-origin",
+    )
     expect(headersFile).toContain(`/models/${modelMeta.directory}/*`)
     expect(headersFile).toContain(`Cache-Control: ${IMMUTABLE_CACHE_CONTROL}`)
   })

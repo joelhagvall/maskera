@@ -28,6 +28,29 @@ export const MODEL_PATH_PREFIX = `/models/${modelMeta.directory}/`
 
 const IMMUTABLE_PREFIXES: readonly string[] = ["/assets/", "/fonts/", "/hero/", MODEL_PATH_PREFIX]
 
+/**
+ * Public diagrams, OpenGraph cards and site icons intentionally embedded from
+ * external origins (Hugging Face model card, npm README, social link previews).
+ * Everything else keeps `Cross-Origin-Resource-Policy: same-origin`.
+ */
+const CROSS_ORIGIN_EMBED_FILES: readonly string[] = [
+  "/layers.svg",
+  "/layers-dark.svg",
+  "/layers-sv.svg",
+  "/layers-sv-dark.svg",
+  "/og.png",
+  "/og-en.png",
+  "/favicon.svg",
+  "/favicon.ico",
+  "/favicon-96.png",
+  "/apple-touch-icon.png",
+  "/icon-192.png",
+  "/icon-512.png",
+  "/icon-maskable-512.png",
+]
+const CROSS_ORIGIN_EMBED_PATH_SET: ReadonlySet<string> = new Set(CROSS_ORIGIN_EMBED_FILES)
+const CROSS_ORIGIN_EMBED_PREFIXES: readonly string[] = ["/og/"]
+
 const MIME_BY_EXTENSION: Readonly<Record<string, string>> = {
   ".onnx": "application/octet-stream",
   ".wasm": "application/wasm",
@@ -41,6 +64,17 @@ const MIME_BY_EXTENSION: Readonly<Record<string, string>> = {
 
 export function isImmutablePath(pathname: string): boolean {
   return IMMUTABLE_PREFIXES.some((prefix) => pathname.startsWith(prefix))
+}
+
+export function isCrossOriginEmbedPath(pathname: string): boolean {
+  return (
+    CROSS_ORIGIN_EMBED_PATH_SET.has(pathname) ||
+    CROSS_ORIGIN_EMBED_PREFIXES.some((prefix) => pathname.startsWith(prefix))
+  )
+}
+
+export function resourcePolicyForPath(pathname: string): "same-origin" | "cross-origin" {
+  return isCrossOriginEmbedPath(pathname) ? "cross-origin" : "same-origin"
 }
 
 export function cacheControlForPath(pathname: string): string | null {
@@ -64,6 +98,7 @@ export function applySecurityHeaders(headers: Headers): void {
 
 export function applyStaticHeaders(pathname: string, headers: Headers): void {
   applySecurityHeaders(headers)
+  headers.set("Cross-Origin-Resource-Policy", resourcePolicyForPath(pathname))
   const cacheControl = cacheControlForPath(pathname)
   if (cacheControl) headers.set("Cache-Control", cacheControl)
   if (pathname.endsWith(".webmanifest")) {
@@ -79,11 +114,22 @@ export function applyStaticHeaders(pathname: string, headers: Headers): void {
  * them byte-synchronized with `SECURITY_HEADERS` and `IMMUTABLE_CACHE_CONTROL`.
  */
 export function renderCloudflareHeadersFile(): string {
+  const crossOriginRules = [
+    ...CROSS_ORIGIN_EMBED_FILES,
+    ...CROSS_ORIGIN_EMBED_PREFIXES.map((prefix) => `${prefix}*`),
+  ].flatMap((pattern) => [
+    pattern,
+    "  ! Cross-Origin-Resource-Policy",
+    "  Cross-Origin-Resource-Policy: cross-origin",
+    "",
+  ])
+
   const lines: string[] = [
     "# Generated from apps/demo/src/site-headers.ts: do not edit by hand.",
     "/*",
     ...Object.entries(SECURITY_HEADERS).map(([key, value]) => `  ${key}: ${value}`),
     "",
+    ...crossOriginRules,
     "/assets/*",
     `  Cache-Control: ${IMMUTABLE_CACHE_CONTROL}`,
     "",

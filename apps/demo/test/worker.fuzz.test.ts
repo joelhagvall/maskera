@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { PAGE_PATHS } from "../src/paths"
-import { SECURITY_HEADERS } from "../src/site-headers"
+import { isCrossOriginEmbedPath, SECURITY_HEADERS } from "../src/site-headers"
 import { handleRequest, r2KeyForPathname, type WorkerEnv } from "../worker/index"
 
 /** Deterministic PRNG (Mulberry32) so fuzz regressions reproduce byte-for-byte. */
@@ -35,6 +35,8 @@ const ADVERSARIAL_SEGMENTS = [
   "en",
   "tjanster",
   "index.md",
+  "layers.svg",
+  "og.png",
   "whitepaper.pdf",
   "foo\\bar",
   "bad%ZZ",
@@ -70,6 +72,12 @@ describe("Cloudflare Worker security property fuzz", () => {
             return new Response("<!doctype html><html></html>", {
               status: 200,
               headers: { "Content-Type": "text/html; charset=utf-8" },
+            })
+          }
+          if (url.pathname === "/layers.svg") {
+            return new Response("<svg/>", {
+              status: 200,
+              headers: { "Content-Type": "image/svg+xml" },
             })
           }
           if (url.pathname.endsWith(".md")) {
@@ -126,10 +134,17 @@ describe("Cloudflare Worker security property fuzz", () => {
 
       const res = await handleRequest(req, env)
 
-      // Invariant 1: every response carries every security header.
+      const normalized =
+        new URL(req.url).pathname.replace(/\/{2,}/g, "/").replace(/\/+$/, "") || "/"
+
+      // Invariant 1: every response carries every security header (with cross-origin
+      // CORP only for 200 public embeddable assets).
+      const expectedCorp =
+        res.status === 200 && isCrossOriginEmbedPath(normalized) ? "cross-origin" : "same-origin"
       for (const [key, value] of Object.entries(SECURITY_HEADERS)) {
+        const expected = key === "Cross-Origin-Resource-Policy" ? expectedCorp : value
         expect(res.headers.get(key), `iter ${i} ${method} ${host}${rawPath} header ${key}`).toBe(
-          value,
+          expected,
         )
       }
 
@@ -145,8 +160,6 @@ describe("Cloudflare Worker security property fuzz", () => {
       }
 
       // Invariant 4: unknown extensionless paths on apex never return 200.
-      const normalized =
-        new URL(req.url).pathname.replace(/\/{2,}/g, "/").replace(/\/+$/, "") || "/"
       if (
         host !== "https://www.maskera.dev" &&
         !pageSet.has(normalized) &&
