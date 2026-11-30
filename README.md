@@ -2,7 +2,13 @@
 
 # maskera
 
-> **Swedish PII redaction, on-device. Names, personnummer, and addresses are masked before your text reaches an LLM, a log, or analytics.**
+> **Pasting Swedish customer, patient, or employee text into an LLM leaks personal data, and generic PII tools miss Swedish personnummer, addresses, and lowercase names.** Maskera masks them locally on your device before text leaves, then restores the original values in the reply.
+
+- **On-device, zero telemetry:** text, model weights, and restore maps stay in your browser or Node process.
+- **Rules + 68 MB Swedish AI model:** catches personnummer, bankgiro, IBAN, phone numbers, plus free-text names (97% recall, 92.8% lowercase), places (97.3%), and addresses (95.2%).
+- **Reversible placeholders:** swaps PII for stable tokens like `[NAMN_1]` and restores them in the model's answer.
+- **Three ways to run:** TypeScript/JS packages (`maskera`, `@maskera/core`), local MCP server & HTTP proxy (`@maskera/mcp` with PDF, DOCX, and XLSX redaction), and Chrome/Edge/Firefox extension.
+- **Tunable for real workflows:** opt into `profile: "clinical"` for medical text or extend with custom `regexDetector` rules.
 
 <a href="https://maskera.dev"><img src="docs/demo.png" alt="maskera demo: Swedish text with highlighted PII on the left, and the same text with placeholders such as [NAMN_1] on the right" width="100%"></a>
 
@@ -21,11 +27,12 @@ const { text, restore } = await redactWithNer(
 // text -> "hej jag heter [NAMN_1], personnummer [PERSONNUMMER_1], och bor i [PLATS_1]"
 ```
 
-Text and restore maps never leave your device, and there is no telemetry. Rules only, zero dependencies: `npm install @maskera/core`. **[Live demo: maskera.dev](https://maskera.dev)**
+Rules only, zero dependencies: `npm install @maskera/core`. **[Live demo: maskera.dev](https://maskera.dev)**
 
-## Two ways to use it
+## Three ways to use it
 
 - **Open-source npm packages (MIT):** `@maskera/core` and `maskera` for browser and Node.js apps.
+- **AI agents, MCP & CLI ([`@maskera/mcp`](packages/mcp)):** local MCP server, HTTP proxy, and CLI for Claude Code, Codex, OpenCode, and Claude Desktop, including local PDF, DOCX, and XLSX redaction.
 - **Browser extension ([maskera.dev/tjanster](https://maskera.dev/tjanster) / [English](https://maskera.dev/en/services)):** masks locally inside ChatGPT, Claude, Gemini, Microsoft Copilot, Perplexity, Mistral and opt-in internal AI sites on Chrome, Edge and Firefox. Free tier included; paid plans via [app.maskera.dev](https://app.maskera.dev).
 
 ## Two layers, rules first
@@ -66,6 +73,7 @@ Full report and internal release gates: **[docs/BENCHMARKS.md](docs/BENCHMARKS.m
 | --- | --- |
 | [`@maskera/core`](packages/core) | Zero-dep detectors + redact/restore engine |
 | [`maskera`](packages/ner) | Swedish NER model + hybrid pipeline (`@maskera/core` re-exported) |
+| [`@maskera/mcp`](packages/mcp) | Local MCP server, HTTP proxy, CLI, and PDF/DOCX/XLSX redaction |
 | [`docs/PRODUCTION.md`](docs/PRODUCTION.md) | Self-hosting the model, thresholds, fallback and operational checklist |
 | [`docs/TRANSPARENCY.md`](docs/TRANSPARENCY.md) | Privacy boundary and what runs where |
 | [`docs/TRAINING_DATA_PROTECTION.md`](docs/TRAINING_DATA_PROTECTION.md) | Synthetic attestation, identifier rejection, KB-BERT boundary |

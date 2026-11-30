@@ -8,11 +8,14 @@ import {
   bumpExtensionZipVersion,
   bumpHagvallVersion,
   bumpMaskeraRange,
+  extractChangelogSection,
   findAuditEvidenceProblems,
   findUnbumpedReadmeChanges,
+  formatGitHubReleaseNotes,
   parseModelRevision,
   parsePorcelain,
   parseSyncModelResult,
+  planGitHubReleases,
   releaseTags,
 } from "./release.mjs"
 
@@ -161,4 +164,75 @@ test("pushTags runs after sibling model sync so pre-push check-ecosystem passes 
     cloudDeliver > 0 && extDeliver > 0 && push > cloudDeliver && push > extDeliver,
     "pushTags(tags) must run after maskera-extension and maskera-cloud sync",
   )
+})
+
+test("extractChangelogSection isolates a single version block and rejects missing entries", () => {
+  const md = [
+    "# maskera",
+    "",
+    "## 0.15.0",
+    "",
+    "### Minor Changes",
+    "",
+    "- Upgrade model to v24.",
+    "",
+    "## 0.14.1",
+    "",
+    "### Patch Changes",
+    "",
+    "- Faster chunking.",
+  ].join("\n")
+
+  assert.equal(
+    extractChangelogSection(md, "0.15.0"),
+    "### Minor Changes\n\n- Upgrade model to v24.",
+  )
+  assert.equal(extractChangelogSection(md, "0.14.1"), "### Patch Changes\n\n- Faster chunking.")
+  assert.throws(() => extractChangelogSection(md, "9.9.9"), /9\.9\.9 not found/)
+})
+
+test("planGitHubReleases puts flagship maskera last as Latest and skips already published tags", () => {
+  const tags = releaseTags({ core: "0.9.3", maskera: "0.15.0", mcp: "0.5.2" })
+  const changelogs = {
+    "packages/core": "# @maskera/core\n\n## 0.9.3\n\n- Core note.\n",
+    "packages/ner": "# maskera\n\n## 0.15.0\n\n- NER note.\n",
+    "packages/mcp": "# @maskera/mcp\n\n## 0.5.2\n\n- MCP note.\n",
+  }
+  const plan = planGitHubReleases(tags, {
+    readChangelog: (dir) => changelogs[dir],
+    releaseExists: (tag) => tag === "@maskera/core@0.9.3",
+  })
+
+  assert.deepEqual(
+    plan.map((item) => ({ tag: item.tag, action: item.action, latest: item.latest })),
+    [
+      { tag: "@maskera/core@0.9.3", action: "skip", latest: false },
+      { tag: "@maskera/mcp@0.5.2", action: "create", latest: false },
+      { tag: "maskera@0.15.0", action: "create", latest: true },
+    ],
+  )
+  assert.match(plan[1].notes, /MCP note\./)
+  assert.match(plan[1].notes, /https:\/\/www\.npmjs\.com\/package\/@maskera\/mcp\/v\/0\.5\.2/)
+  assert.match(plan[2].notes, /NER note\./)
+  assert.match(plan[2].notes, /https:\/\/www\.npmjs\.com\/package\/maskera\/v\/0\.15\.0/)
+})
+
+test("formatGitHubReleaseNotes produces npm link without em dashes", () => {
+  const notes = formatGitHubReleaseNotes({
+    name: "maskera",
+    version: "0.15.0",
+    changelogSection: "### Minor Changes\n\n- Upgrade model.",
+  })
+  assert.ok(!notes.includes("\u2014"))
+  assert.match(
+    notes,
+    /Published to npm: \[maskera@0\.15\.0\]\(https:\/\/www\.npmjs\.com\/package\/maskera\/v\/0\.15\.0\)/,
+  )
+})
+
+test("publishGitHubReleases runs after pushTags in release.mjs", () => {
+  const source = readFileSync(new URL("./release.mjs", import.meta.url), "utf8")
+  const push = source.lastIndexOf("pushTags(tags)")
+  const gh = source.lastIndexOf("publishGitHubReleases(tags)")
+  assert.ok(push > 0 && gh > push, "publishGitHubReleases(tags) must run after pushTags(tags)")
 })

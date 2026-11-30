@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { describe, it } from "node:test"
 import {
   buildMaskeraMime,
+  ENGLISH_SIGNATURE,
   SWEDISH_SIGNATURE,
   validateMaskeraDraft,
   verifyStoredDraft,
@@ -59,5 +60,58 @@ describe("maskera-gmail-draft", () => {
       language: "sv",
     })
     assert.deepEqual(problems, [])
+  })
+
+  it("adds In-Reply-To and References headers and verifies threadId for threaded English replies", () => {
+    const englishBody = [
+      "Hi Sam,",
+      "",
+      "Thanks for the note on Maskera (https://maskera.dev/en).",
+      "",
+      ENGLISH_SIGNATURE,
+    ].join("\n")
+    const msgId = "<abc123@mail.example.com>"
+    const mime = buildMaskeraMime({
+      to: "sam@example.com",
+      subject: "Re: Maskera",
+      body: englishBody,
+      language: "en",
+      inReplyTo: msgId,
+    })
+    assert.match(mime, /^In-Reply-To: <abc123@mail\.example\.com>$/m)
+    assert.match(mime, /^References: <abc123@mail\.example\.com>$/m)
+
+    const stored = {
+      message: {
+        threadId: "thread-42",
+        payload: {
+          headers: [
+            { name: "From", value: "Joel Hägvall <hej@maskera.dev>" },
+            { name: "Reply-To", value: "hej@maskera.dev" },
+            { name: "To", value: "sam@example.com" },
+            { name: "Subject", value: "Re: Maskera" },
+          ],
+          body: { data: Buffer.from(englishBody, "utf8").toString("base64url") },
+        },
+      },
+    }
+    assert.deepEqual(
+      verifyStoredDraft(stored, {
+        to: "sam@example.com",
+        subject: "Re: Maskera",
+        language: "en",
+        threadId: "thread-42",
+      }),
+      [],
+    )
+    assert.equal(
+      verifyStoredDraft(stored, {
+        to: "sam@example.com",
+        subject: "Re: Maskera",
+        language: "en",
+        threadId: "wrong-thread",
+      }).length,
+      1,
+    )
   })
 })

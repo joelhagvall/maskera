@@ -687,6 +687,10 @@ if (independentNames) {
   ])
   const modelSizeMb = Math.round(artifact.bytes / 1_000_000)
   await expectFragments("README.md", [
+    [
+      "README top feature metrics",
+      `**Rules + ${modelSizeMb} MB Swedish AI model:** catches personnummer, bankgiro, IBAN, phone numbers, plus free-text names (${independentNames.maskedPct}% recall, ${namesLowercase.maskedPct}% lowercase), places (${places.maskedPct}%), and addresses (${addresses.maskedPct}%).`,
+    ],
     ["README independent benchmark date", `(measured ${contract.publishedAt})`],
     ["README independent result link", `\`${independentComparison.resultFile}\``],
     [

@@ -23,6 +23,8 @@
  *      CI passed on that commit.
  *
  * `--after-publish` resumes at step 6 when the publish itself already ran.
+ * `--github-releases [--dry-run] [--json]` publishes (or previews) GitHub
+ * Releases from each package's CHANGELOG.md for the current tagged versions.
  * A sibling whose release files already hold someone else's uncommitted
  * changes is skipped with a message: this script never sweeps them up.
  */
@@ -186,6 +188,68 @@ export function releaseTags(versions) {
   return PACKAGES.map((pkg) => ({ ...pkg, tag: `${pkg.name}@${versions[pkg.key]}` }))
 }
 
+/** Extracts the markdown body of `## <version>` from a changesets CHANGELOG.md. */
+export function extractChangelogSection(changelogText, version) {
+  const escaped = version.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  const heading = new RegExp(`^##\\s+${escaped}\\s*$`, "m")
+  const startMatch = heading.exec(changelogText)
+  if (!startMatch) {
+    throw new Error(`version ${version} not found in CHANGELOG.md`)
+  }
+  const rest = changelogText.slice(startMatch.index + startMatch[0].length)
+  const nextHeading = /^##\s+/m.exec(rest)
+  const section = (nextHeading ? rest.slice(0, nextHeading.index) : rest).trim()
+  if (!section) {
+    throw new Error(`version ${version} has an empty CHANGELOG.md section`)
+  }
+  return section
+}
+
+/** Formats a GitHub Release body from a package changelog section. */
+export function formatGitHubReleaseNotes({ name, version, changelogSection }) {
+  const pkgUrl = `https://www.npmjs.com/package/${name}/v/${version}`
+  return `${changelogSection.trim()}\n\nPublished to npm: [${name}@${version}](${pkgUrl})`
+}
+
+/**
+ * Plans GitHub Releases for a set of package tags. Companion packages run first
+ * with `latest: false`, followed by flagship `maskera` with `latest: true`, so
+ * GitHub's Releases sidebar highlights `maskera@<version>` as Latest.
+ */
+export function planGitHubReleases(tags, { readChangelog, releaseExists }) {
+  const ordered = [
+    ...tags.filter((entry) => entry.key !== "maskera"),
+    ...tags.filter((entry) => entry.key === "maskera"),
+  ]
+  return ordered.map((entry) => {
+    const version = entry.tag.slice(entry.tag.lastIndexOf("@") + 1)
+    const latest = entry.key === "maskera"
+    if (releaseExists(entry.tag)) {
+      return {
+        ...entry,
+        version,
+        title: entry.tag,
+        latest,
+        action: "skip",
+        notes: "",
+      }
+    }
+    const changelogSection = extractChangelogSection(readChangelog(entry.dir), version)
+    return {
+      ...entry,
+      version,
+      title: entry.tag,
+      latest,
+      action: "create",
+      notes: formatGitHubReleaseNotes({
+        name: entry.name,
+        version,
+        changelogSection,
+      }),
+    }
+  })
+}
+
 function run(command, args, cwd = ROOT, { capture = false, allowFail = false } = {}) {
   const result = spawnSync(command, args, {
     cwd,
@@ -254,6 +318,53 @@ function verifyTags(tags) {
 
 function pushTags(tags) {
   run("git", ["push", "origin", ...tags.map(({ tag }) => tag)])
+}
+
+function ghReleaseExists(tag) {
+  const result = spawnSync("gh", ["release", "view", tag], {
+    cwd: ROOT,
+    stdio: "ignore",
+  })
+  if (result.error) throw result.error
+  return result.status === 0
+}
+
+function publishGitHubReleases(tags, { dryRun = false, json = false } = {}) {
+  const plan = planGitHubReleases(tags, {
+    readChangelog: (dir) => readFileSync(join(ROOT, dir, "CHANGELOG.md"), "utf8"),
+    releaseExists: (tag) => ghReleaseExists(tag),
+  })
+  if (dryRun) {
+    if (json) {
+      console.log(JSON.stringify(plan, null, 2))
+    } else {
+      for (const item of plan) {
+        console.log(
+          `\n[${item.action.toUpperCase()}] ${item.title}${item.latest ? " (Latest)" : ""}`,
+        )
+        if (item.notes) console.log(item.notes)
+      }
+    }
+    return plan
+  }
+  for (const item of plan) {
+    if (item.action === "skip") {
+      console.log(`GitHub release ${item.tag}: already exists, skipping`)
+      continue
+    }
+    run("gh", [
+      "release",
+      "create",
+      item.tag,
+      "--verify-tag",
+      "--title",
+      item.title,
+      "--notes",
+      item.notes,
+      item.latest ? "--latest" : "--latest=false",
+    ])
+  }
+  return plan
 }
 
 async function waitForRegistry(tags) {
@@ -332,9 +443,18 @@ async function deployHagvallLabs() {
 
 async function main() {
   const afterPublish = process.argv.includes("--after-publish")
+  const githubReleasesOnly = process.argv.includes("--github-releases")
+  const dryRun = process.argv.includes("--dry-run")
+  const json = process.argv.includes("--json")
   const released = versions()
   const tags = releaseTags(released)
   const label = tags.map(({ tag }) => tag).join(", ")
+
+  if (githubReleasesOnly) {
+    verifyTags(tags)
+    publishGitHubReleases(tags, { dryRun, json })
+    return
+  }
 
   if (
     git(ROOT, "status", "--porcelain", "--", ...PACKAGES.map((pkg) => `${pkg.dir}/package.json`))
@@ -516,6 +636,8 @@ async function main() {
   }
   step(`push tags ${label}`)
   pushTags(tags)
+  step(`github releases ${label}`)
+  publishGitHubReleases(tags)
   step(`done: ${label}`)
 }
 

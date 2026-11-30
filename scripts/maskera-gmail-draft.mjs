@@ -89,7 +89,14 @@ function wrapBase64(text) {
     .trimEnd()
 }
 
-export function buildMaskeraMime({ to, subject, body, language = "sv" }) {
+export function buildMaskeraMime({
+  to,
+  subject,
+  body,
+  language = "sv",
+  inReplyTo = "",
+  references = "",
+}) {
   const errors = validateMaskeraDraft({ to, subject, body, language, bcc: "" })
   if (errors.length > 0) {
     throw new Error(`maskera-outreach validation failed: ${errors.join("; ")}`)
@@ -100,12 +107,21 @@ export function buildMaskeraMime({ to, subject, body, language = "sv" }) {
     `Reply-To: ${SENDER_EMAIL}`,
     `To: ${to.trim()}`,
     `Subject: ${encodeHeaderWord(subject.trim())}`,
+  ]
+  if (inReplyTo.trim()) {
+    lines.push(`In-Reply-To: ${inReplyTo.trim()}`)
+  }
+  const refs = (references || inReplyTo).trim()
+  if (refs) {
+    lines.push(`References: ${refs}`)
+  }
+  lines.push(
     "MIME-Version: 1.0",
     "Content-Type: text/plain; charset=UTF-8",
     "Content-Transfer-Encoding: base64",
     "",
     wrapBase64(cleanBody),
-  ]
+  )
   return lines.join("\r\n")
 }
 
@@ -128,6 +144,9 @@ export function verifyStoredDraft(stored, expected) {
   }
   if ((headers.subject ?? "").trim() !== expected.subject.trim()) {
     errors.push(`Subject mismatch: ${headers.subject}`)
+  }
+  if (expected.threadId && stored?.message?.threadId !== expected.threadId) {
+    errors.push(`threadId mismatch: ${stored?.message?.threadId}`)
   }
   const bodyData = stored?.message?.payload?.body?.data ?? ""
   const decoded = Buffer.from(bodyData, "base64url")
@@ -197,13 +216,14 @@ async function upsertAndVerifyDraft(accessToken, spec) {
   const url = isUpdate
     ? `https://gmail.googleapis.com/gmail/v1/users/me/drafts/${encodeURIComponent(spec.draftId)}`
     : "https://gmail.googleapis.com/gmail/v1/users/me/drafts"
+  const message = spec.threadId ? { raw, threadId: spec.threadId } : { raw }
   const createResp = await fetch(url, {
     method: isUpdate ? "PUT" : "POST",
     headers: {
       Authorization: `Bearer ${accessToken}`,
       "Content-Type": "application/json",
     },
-    body: JSON.stringify(isUpdate ? { id: spec.draftId, message: { raw } } : { message: { raw } }),
+    body: JSON.stringify(isUpdate ? { id: spec.draftId, message } : { message }),
   })
   const created = await createResp.json()
   if (!createResp.ok || !created.id) {
