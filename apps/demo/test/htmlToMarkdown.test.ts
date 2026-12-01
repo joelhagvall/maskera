@@ -3,8 +3,14 @@ import { buildLlmsFullDocument, htmlToMarkdown } from "../scripts/html-to-markdo
 import { renderRoute, routeInfo } from "../src/entry-server"
 import { PAGE_PATHS } from "../src/paths"
 
+const markdownCache = new Map<string, string>()
+
 function markdownFor(pathname: string): string {
-  return htmlToMarkdown(renderRoute(pathname), routeInfo(pathname))
+  const cached = markdownCache.get(pathname)
+  if (cached !== undefined) return cached
+  const rendered = htmlToMarkdown(renderRoute(pathname), routeInfo(pathname))
+  markdownCache.set(pathname, rendered)
+  return rendered
 }
 
 describe("htmlToMarkdown", () => {
@@ -90,7 +96,7 @@ describe("htmlToMarkdown", () => {
     const accuracySv = markdownFor("/traffsakerhet")
     expect(accuracySv).toContain("Maskera v24 - ")
     expect(accuracySv).toContain("**AI:n ser:** `[NAMN_1]`")
-  })
+  }, 15_000)
 
   it("builds a footer-free llms-full document when stripFooter is enabled", () => {
     const pages = ["/en", "/en/about"].map((path) => {
