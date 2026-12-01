@@ -124,7 +124,21 @@ describe("Cloudflare Worker routing", () => {
       )
       expect(htmlLink).toContain('</llms.txt>; rel="describedby"; type="text/plain"')
       expect(htmlLink).toContain('</sitemap.xml>; rel="sitemap"; type="application/xml"')
-      expect(htmlLink).toContain('rel="alternate"; hreflang=')
+      const view = (Object.keys(pathsByLocale.sv) as View[]).find(
+        (v) => pathsByLocale.sv[v] === page || pathsByLocale.en[v] === page,
+      )
+      expect(view, page).toBeTruthy()
+      if (view) {
+        expect(htmlLink, page).toContain(
+          `<${ORIGIN}${pathsByLocale.sv[view]}>; rel="alternate"; hreflang="sv"`,
+        )
+        expect(htmlLink, page).toContain(
+          `<${ORIGIN}${pathsByLocale.en[view]}>; rel="alternate"; hreflang="en"`,
+        )
+        expect(htmlLink, page).toContain(
+          `<${ORIGIN}${pathsByLocale.sv[view]}>; rel="alternate"; hreflang="x-default"`,
+        )
+      }
       if (page === "/" || page === "/en") {
         expect(htmlLink).toContain(
           '</.well-known/agent-skills/index.json>; rel="https://agentskills.io/rel/index"; type="application/json"',

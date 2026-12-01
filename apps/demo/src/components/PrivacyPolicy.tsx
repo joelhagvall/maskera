@@ -2,7 +2,7 @@ import copy from "../i18n"
 import { ArrowUpRightIcon } from "../icons"
 import { linkify } from "../linkify"
 import { portalUrl } from "../portal"
-import type { View } from "../routing"
+import { navClick, type View, viewPaths } from "../routing"
 import { TopBar } from "./TopBar"
 
 export function PrivacyPolicy({ go }: { go: (view: View) => void }) {
@@ -35,6 +35,10 @@ export function PrivacyPolicy({ go }: { go: (view: View) => void }) {
             .
           </p>
           <p className="prose-body">
+            <a href={viewPaths.about} onClick={navClick(() => go("about"))}>
+              {copy.navigation.about}
+            </a>{" "}
+            ·{" "}
             <a href="https://hagvall-labs.com" target="_blank" rel="noreferrer">
               {copy.privacy.contactCta}
               <ArrowUpRightIcon size={13} />

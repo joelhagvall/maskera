@@ -189,7 +189,7 @@ describe("View chunk loader state machine", () => {
       // Click unloaded slow route first ("Integritetspolicy")
       fireEvent.click(screen.getByRole("link", { name: copy.navigation.privacyPolicy }))
       // Before it resolves, click already-loaded route ("Om Maskera")
-      fireEvent.click(screen.getByRole("link", { name: copy.navigation.about }))
+      fireEvent.click(screen.getAllByRole("link", { name: copy.navigation.about })[0])
       expect(window.location.pathname).toBe("/om")
 
       // Now the slow chunk finally resolves: it must NOT hijack the URL back to /integritetspolicy

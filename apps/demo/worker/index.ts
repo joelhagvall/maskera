@@ -87,7 +87,13 @@ function buildPageLinkHeader(pathname: string, markdownPath: string): string {
   ]
   const alt = ALTERNATE_LOCALE_PATH[pathname]
   if (alt) {
-    links.push(`<${SITE_ORIGIN}${alt.path}>; rel="alternate"; hreflang="${alt.locale}"`)
+    const svPath = alt.locale === "sv" ? alt.path : pathname
+    const enPath = alt.locale === "en" ? alt.path : pathname
+    links.push(
+      `<${SITE_ORIGIN}${svPath}>; rel="alternate"; hreflang="sv"`,
+      `<${SITE_ORIGIN}${enPath}>; rel="alternate"; hreflang="en"`,
+      `<${SITE_ORIGIN}${svPath}>; rel="alternate"; hreflang="x-default"`,
+    )
   }
   links.push(
     `</llms.txt>; rel="describedby"; type="text/plain"`,

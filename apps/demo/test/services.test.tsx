@@ -84,7 +84,7 @@ describe("Services", () => {
     // Setup lives in the docs only: no second copy of the agent card here.
     expect(agents.queryByRole("button", { name: copy.agentSetup.copyPromptCta })).toBeNull()
     fireEvent.click(agents.getByRole("link", { name: copy.services.agents.setupCta }))
-    expect(go).toHaveBeenCalledWith("docs")
+    expect(go).toHaveBeenCalledWith("docsMcp")
 
     // Own code
     const code = within(container.querySelector("#kod") as HTMLElement)

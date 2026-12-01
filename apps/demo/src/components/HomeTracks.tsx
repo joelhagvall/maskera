@@ -88,6 +88,9 @@ export function HomeTrust({ go }: { go: (view: View) => void }) {
         <a href={viewPaths.security} onClick={navClick(() => go("security"))}>
           {trust.securityCta} →
         </a>
+        <a href={viewPaths.industries} onClick={navClick(() => go("industries"))}>
+          {copy.navigation.industries} →
+        </a>
         <a href={viewPaths.faq} onClick={navClick(() => go("faq"))}>
           {trust.faqCta} →
         </a>

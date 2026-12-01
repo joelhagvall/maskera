@@ -253,8 +253,8 @@ export function Services({
               <div className="services-cta-row">
                 <a
                   className="ext-trial-cta"
-                  href={viewPaths.docs}
-                  onClick={navClick(() => go("docs"))}
+                  href={viewPaths.docsMcp}
+                  onClick={navClick(() => go("docsMcp"))}
                 >
                   {services.agents.setupCta}
                 </a>
@@ -318,6 +318,18 @@ export function Services({
             <span aria-hidden="true"> · </span>
             <a href={viewPaths.accuracy} onClick={navClick(() => go("accuracy"))}>
               {copy.accuracy.servicesCta}
+            </a>
+            <span aria-hidden="true"> · </span>
+            <a href={viewPaths.industries} onClick={navClick(() => go("industries"))}>
+              {copy.navigation.industries}
+            </a>
+            <span aria-hidden="true"> · </span>
+            <a href={viewPaths.faq} onClick={navClick(() => go("faq"))}>
+              {copy.navigation.faq}
+            </a>
+            <span aria-hidden="true"> · </span>
+            <a href={viewPaths.about} onClick={navClick(() => go("about"))}>
+              {copy.navigation.about}
             </a>
           </p>
         </article>

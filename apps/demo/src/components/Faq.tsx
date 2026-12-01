@@ -1,6 +1,6 @@
 import copy from "../i18n"
 import { linkify } from "../linkify"
-import type { View } from "../routing"
+import { navClick, type View, viewPaths } from "../routing"
 import { PageToc } from "./PageToc"
 import { TopBar } from "./TopBar"
 
@@ -40,7 +40,18 @@ export function Faq({ go }: { go: (view: View) => void }) {
           ))}
 
           <p className="prose-foot">
-            {faq.contactLead} <a href="mailto:hej@maskera.dev">{faq.contactCta}</a>
+            {faq.contactLead} <a href="mailto:hej@maskera.dev">{faq.contactCta}</a> ·{" "}
+            <a href={viewPaths.services} onClick={navClick(() => go("services"))}>
+              {copy.navigation.services}
+            </a>{" "}
+            ·{" "}
+            <a href={viewPaths.industries} onClick={navClick(() => go("industries"))}>
+              {copy.navigation.industries}
+            </a>{" "}
+            ·{" "}
+            <a href={viewPaths.about} onClick={navClick(() => go("about"))}>
+              {copy.navigation.about}
+            </a>
           </p>
         </article>
       </main>

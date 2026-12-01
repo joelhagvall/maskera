@@ -92,6 +92,16 @@ export function Industries({
                   {industries.teamCta}
                 </a>
               </li>
+              <li>
+                <a href={viewPaths.faq} onClick={navClick(() => go("faq"))}>
+                  {copy.navigation.faq}
+                </a>
+              </li>
+              <li>
+                <a href={viewPaths.accuracy} onClick={navClick(() => go("accuracy"))}>
+                  {copy.navigation.accuracy}
+                </a>
+              </li>
             </ul>
           </nav>
         </article>

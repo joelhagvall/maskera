@@ -24,7 +24,13 @@ import {
   routeHtmlViews,
   viewUrl,
 } from "../src/meta"
-import { PAGE_PATHS, pathsByLocale, type View } from "../src/paths"
+import {
+  markdownPathFor,
+  PAGE_PATHS,
+  pathsByLocale,
+  type View,
+  WELL_KNOWN_FILES,
+} from "../src/paths"
 
 const DEMO_ROOT = resolve(__dirname, "..")
 const read = (relPath: string) => readFileSync(resolve(DEMO_ROOT, relPath), "utf8")
@@ -394,6 +400,94 @@ describe("SEO & AI SEO invariants", () => {
     expect(lastmods.length).toBe(PAGE_PATHS.length)
     for (const date of lastmods) {
       expect(date >= benchmarkRelease.publishedAt, `stale sitemap lastmod ${date}`).toBe(true)
+    }
+  })
+
+  it("matches every SpeakableSpecification CSS selector against real rendered markup on all 30 pages", () => {
+    const matchesSelector = (html: string, selector: string): boolean => {
+      if (/^[a-z][a-z0-9]*$/i.test(selector)) {
+        return new RegExp(`<${selector}\\b`, "i").test(html)
+      }
+      if (selector.startsWith(".")) {
+        const cls = selector.slice(1).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+        return new RegExp(`class="[^"]*\\b${cls}\\b[^"]*"`).test(html)
+      }
+      if (selector.startsWith("#")) {
+        const id = selector.slice(1).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+        return new RegExp(`\\bid="${id}"`).test(html)
+      }
+      return false
+    }
+
+    for (const locale of ["sv", "en"] as const) {
+      for (const view of Object.keys(pathsByLocale[locale]) as View[]) {
+        const path = pathsByLocale[locale][view]
+        const markup = renderRoute(path)
+        const graph = jsonLdFor(view, locale)["@graph"] as Record<string, unknown>[]
+        for (const node of graph) {
+          const speakable = node.speakable as { cssSelector?: string[] } | undefined
+          for (const selector of speakable?.cssSelector ?? []) {
+            expect(
+              matchesSelector(markup, selector),
+              `${locale}/${view}: speakable selector "${selector}" missing in rendered HTML`,
+            ).toBe(true)
+          }
+        }
+      }
+    }
+  })
+
+  it("keeps every commercial, docs and trust page connected with >= 3 contextual body links and zero broken internal hrefs", () => {
+    const validInternal = new Set<string>([
+      ...PAGE_PATHS,
+      ...PAGE_PATHS.map(markdownPathFor),
+      ...WELL_KNOWN_FILES,
+    ])
+    const bodyLinksByPath = new Map<string, Set<string>>()
+
+    for (const path of PAGE_PATHS) {
+      const markup = renderRoute(path)
+      const main = markup.match(/<main\b[^>]*>([\s\S]*?)<\/main>/)?.[1] ?? ""
+      const targets = new Set<string>()
+      for (const match of main.matchAll(/href="(\/[^"#?]*)/g)) {
+        const target = match[1].replace(/\/+$/, "") || "/"
+        const isPublicFile =
+          target.length > 1 && existsSync(resolve(DEMO_ROOT, "public", target.slice(1)))
+        expect(
+          validInternal.has(target) || isPublicFile,
+          `broken internal link "${target}" inside <main> on ${path}`,
+        ).toBe(true)
+        if (target !== path) targets.add(target)
+      }
+      bodyLinksByPath.set(path, targets)
+    }
+
+    const coreViews: readonly View[] = [
+      "demo",
+      "services",
+      "industries",
+      "accuracy",
+      "security",
+      "faq",
+      "transparency",
+      "about",
+      "docs",
+      "docsMcp",
+      "docsClients",
+      "docsSdk",
+      "docsTroubleshooting",
+    ]
+    for (const locale of ["sv", "en"] as const) {
+      for (const view of coreViews) {
+        const target = pathsByLocale[locale][view]
+        const inbound = [...bodyLinksByPath.entries()]
+          .filter(([, links]) => links.has(target))
+          .map(([src]) => src)
+        expect(
+          inbound.length,
+          `${target} has only ${inbound.length} contextual inbound <main> links (${inbound.join(", ") || "none"})`,
+        ).toBeGreaterThanOrEqual(3)
+      }
     }
   })
 })

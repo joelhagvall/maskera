@@ -89,6 +89,18 @@ export function Transparency({ go }: { go: (view: View) => void }) {
               <ArrowUpRightIcon size={13} />
             </a>{" "}
             ·{" "}
+            <a href={viewPaths.services} onClick={navClick(() => go("services"))}>
+              {copy.navigation.services}
+            </a>{" "}
+            ·{" "}
+            <a href={viewPaths.industries} onClick={navClick(() => go("industries"))}>
+              {copy.navigation.industries}
+            </a>{" "}
+            ·{" "}
+            <a href={viewPaths.faq} onClick={navClick(() => go("faq"))}>
+              {copy.navigation.faq}
+            </a>{" "}
+            ·{" "}
             <a href={viewPaths.security} onClick={navClick(() => go("security"))}>
               {copy.navigation.security}
             </a>{" "}

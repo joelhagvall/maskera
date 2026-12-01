@@ -264,6 +264,21 @@ export function Accuracy({
                 </a>
               </li>
               <li>
+                <a href={viewPaths.services} onClick={navClick(() => go("services"))}>
+                  {copy.navigation.services}
+                </a>
+              </li>
+              <li>
+                <a href={viewPaths.docsSdk} onClick={navClick(() => go("docsSdk"))}>
+                  {copy.docs.nav.sdk}
+                </a>
+              </li>
+              <li>
+                <a href={viewPaths.industries} onClick={navClick(() => go("industries"))}>
+                  {copy.navigation.industries}
+                </a>
+              </li>
+              <li>
                 <a href={`${GITHUB}/blob/main/docs/BENCHMARKS.md`} target="_blank" rel="noreferrer">
                   {a.benchmarksCta}
                   <ArrowUpRightIcon size={13} />

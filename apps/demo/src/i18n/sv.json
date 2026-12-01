@@ -625,7 +625,7 @@
     }
   },
   "accuracy": {
-    "metaTitle": "Träffsäkerhet: svensk PII-benchmark",
+    "metaTitle": "Svensk PII-benchmark mot Presidio",
     "metaDescription": "Hur stor andel av namn, platser och adresser Maskera döljer i svensk text som vi inte har skrivit, jämfört med Presidio, swedish-pii och OpenAI Privacy Filter.",
     "title": "Hur bra hittar Maskera personuppgifter?",
     "lede": "Mätt på svensk text som vi inte har skrivit och som modellen aldrig tränats på: SUC 3.0 från Kungliga biblioteket, SIC2 från Språkbanken, MultiCoNER v2 och ai4privacy.",

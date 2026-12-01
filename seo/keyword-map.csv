@@ -1,0 +1,39 @@
+query,intent,monthly_volume,difficulty,target_url,status,current_position,last_checked
+maskera personuppgifter ai,commercial,unverified (no GSC/Ahrefs),unverified,https://maskera.dev/,live,not in top results (unverified),2026-12-01
+maskera personuppgifter webbläsartillägg pris,transactional,unverified (no GSC/Ahrefs),unverified,https://maskera.dev/tjanster,live,unverified,2026-12-01
+svensk pii benchmark presidio,commercial,unverified (no GSC/Ahrefs),unverified,https://maskera.dev/traffsakerhet,live,unverified,2026-12-01
+gdpr ai dataminimering lokal maskering,informational,unverified (no GSC/Ahrefs),unverified,https://maskera.dev/integritet,live,unverified,2026-12-01
+säkerhet dataskyddsombud ai maskering,commercial,unverified (no GSC/Ahrefs),unverified,https://maskera.dev/sakerhet,live,unverified,2026-12-01
+maskera personuppgifter hr vård juridik kommun,commercial,unverified (no GSC/Ahrefs),unverified,https://maskera.dev/branscher,live,unverified,2026-12-01
+pub avtal ai maskering frågor svar,commercial,unverified (no GSC/Ahrefs),unverified,https://maskera.dev/fragor,live,unverified,2026-12-01
+maskera dokumentation mcp sdk tillägg,navigational,unverified (no GSC/Ahrefs),unverified,https://maskera.dev/docs,live,unverified,2026-12-01
+mcp server maskera personuppgifter lokal proxy,commercial,unverified (no GSC/Ahrefs),unverified,https://maskera.dev/docs/mcp,live,unverified,2026-12-01
+claude code codex gdpr maskering guide,informational,unverified (no GSC/Ahrefs),unverified,https://maskera.dev/docs/klienter,live,unverified,2026-12-01
+typescript node sdk svensk pii maskering,commercial,unverified (no GSC/Ahrefs),unverified,https://maskera.dev/docs/sdk,live,unverified,2026-12-01
+maskera mcp felsökning,informational,unverified (no GSC/Ahrefs),unverified,https://maskera.dev/docs/felsokning,live,unverified,2026-12-01
+svensk testdata personnummer namn,informational,unverified (no GSC/Ahrefs),unverified,https://maskera.dev/testdata,live,unverified,2026-12-01
+maskera integritetspolicy,navigational,unverified (no GSC/Ahrefs),unverified,https://maskera.dev/integritetspolicy,live,unverified,2026-12-01
+om maskera hägvall labs kontakt,navigational,unverified (no GSC/Ahrefs),unverified,https://maskera.dev/om,live,unverified,2026-12-01
+swedish pii redaction local ai,commercial,unverified (no GSC/Ahrefs),unverified,https://maskera.dev/en,live,unverified,2026-12-01
+chrome extension mask pii chatgpt copilot gdpr,transactional,unverified (no GSC/Ahrefs),unverified,https://maskera.dev/en/services,live,not in top results (unverified),2026-12-01
+swedish pii benchmark microsoft presidio,commercial,unverified (no GSC/Ahrefs),unverified,https://maskera.dev/en/accuracy,live,not in top results (unverified),2026-12-01
+on-device pii masking gdpr transparency,informational,unverified (no GSC/Ahrefs),unverified,https://maskera.dev/en/privacy,live,unverified,2026-12-01
+mcp security audit dpo brief pii redaction,commercial,unverified (no GSC/Ahrefs),unverified,https://maskera.dev/en/security,live,unverified,2026-12-01
+swedish pii redaction hr healthcare legal public sector,commercial,unverified (no GSC/Ahrefs),unverified,https://maskera.dev/en/industries,live,unverified,2026-12-01
+gdpr ai masking faq dpa mdm,commercial,unverified (no GSC/Ahrefs),unverified,https://maskera.dev/en/faq,live,unverified,2026-12-01
+maskera documentation mcp sdk extension,navigational,unverified (no GSC/Ahrefs),unverified,https://maskera.dev/en/docs,live,unverified,2026-12-01
+mcp server pii redaction claude code codex,commercial,unverified (no GSC/Ahrefs),unverified,https://maskera.dev/en/docs/mcp,live,not in top results (unverified),2026-12-01
+claude code codex cursor pii redaction setup,informational,unverified (no GSC/Ahrefs),unverified,https://maskera.dev/en/docs/clients,live,unverified,2026-12-01
+typescript nodejs swedish pii redaction sdk,commercial,unverified (no GSC/Ahrefs),unverified,https://maskera.dev/en/docs/sdk,live,unverified,2026-12-01
+maskera mcp troubleshooting,informational,unverified (no GSC/Ahrefs),unverified,https://maskera.dev/en/docs/troubleshooting,live,unverified,2026-12-01
+swedish synthetic test data personnummer,informational,unverified (no GSC/Ahrefs),unverified,https://maskera.dev/en/test-data,live,unverified,2026-12-01
+maskera privacy policy,navigational,unverified (no GSC/Ahrefs),unverified,https://maskera.dev/en/privacy-policy,live,unverified,2026-12-01
+about maskera hagvall labs contact,navigational,unverified (no GSC/Ahrefs),unverified,https://maskera.dev/en/about,live,unverified,2026-12-01
+microsoft presidio swedish alternative,commercial,unverified (no GSC/Ahrefs),unverified,https://maskera.dev/en/vs-presidio,gap,none,2026-12-01
+microsoft presidio alternativ svenska,commercial,unverified (no GSC/Ahrefs),unverified,https://maskera.dev/jamfor/presidio,gap,none,2026-12-01
+avidentifiera.se alternativ lokalt,commercial,unverified (no GSC/Ahrefs),unverified,https://maskera.dev/jamfor/avidentifiera,gap,none,2026-12-01
+anonymisera text chatgpt gdpr svenska,commercial,unverified (no GSC/Ahrefs),unverified,https://maskera.dev/guider/chatgpt-gdpr,gap,none,2026-12-01
+microsoft copilot gdpr personuppgifter maskera,commercial,unverified (no GSC/Ahrefs),unverified,https://maskera.dev/guider/copilot-gdpr,gap,none,2026-12-01
+pseudonymisering vs anonymisering gdpr ai imy,informational,unverified (no GSC/Ahrefs),unverified,https://maskera.dev/guider/pseudonymisering-ai,gap,none,2026-12-01
+maskera pdf personuppgifter lokalt gratis,transactional,unverified (no GSC/Ahrefs),unverified,https://maskera.dev/guider/maskera-pdf,gap,none,2026-12-01
+anonym.legal alternative local mcp,commercial,unverified (no GSC/Ahrefs),unverified,https://maskera.dev/en/vs-anonym-legal,gap,none,2026-12-01

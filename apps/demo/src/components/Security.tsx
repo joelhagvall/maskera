@@ -141,6 +141,18 @@ export function Security({
             >
               {copy.security.extensionCta}
               <ArrowUpRightIcon size={13} />
+            </a>{" "}
+            ·{" "}
+            <a href={viewPaths.industries} onClick={navClick(() => go("industries"))}>
+              {copy.navigation.industries}
+            </a>{" "}
+            ·{" "}
+            <a href={viewPaths.faq} onClick={navClick(() => go("faq"))}>
+              {copy.navigation.faq}
+            </a>{" "}
+            ·{" "}
+            <a href={viewPaths.about} onClick={navClick(() => go("about"))}>
+              {copy.navigation.about}
             </a>
           </p>
         </article>
