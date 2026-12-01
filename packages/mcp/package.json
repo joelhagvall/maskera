@@ -1,7 +1,7 @@
 {
   "name": "@maskera/mcp",
   "mcpName": "io.github.joelhagvall/maskera",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "description": "Local Swedish PII redaction MCP server for AI agents (Claude, Cursor, Codex, T3 Code): mask local files and text before an LLM sees them, and restore answers locally on disk.",
   "type": "module",
   "license": "MIT",

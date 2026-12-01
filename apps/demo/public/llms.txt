@@ -4,7 +4,7 @@
 
 Three open-source packages (MIT), two detection layers (rules first):
 
-- `@maskera/mcp` (npm, v0.5.2): local-first CLI for AI agents (`wrap`, `proxy`, stdio `mcp`, `guard`, `redact`, `install`, `doctor`, `service`).
+- `@maskera/mcp` (npm, v0.5.3): local-first CLI for AI agents (`wrap`, `proxy`, stdio `mcp`, `guard`, `redact`, `install`, `doctor`, `service`).
 - `@maskera/core` (npm, v0.9.3): zero-dependency, synchronous deterministic detectors for structured Swedish PII (personnummer, samordningsnummer, organisationsnummer, phone, email, postnummer, bankgiro, plusgiro, IBAN, cards, IP, URL, plus opt-in `heuristicDetectors` and `contextualDetectors`). Custom patterns join via `regexDetector`.
 - `maskera` (npm, v0.15.0): everything in core plus `maskera-sv-ner` v24 (68 MB q4 ONNX) for free-text names, places, organisations, and street addresses, including all-lowercase chat text. Enables street address, lägenhetsnummer, and context-labeled account/journal detectors by default (`regnummer` is opt-in); pass `profile: "clinical"` to retain common measurements, doses, and care terms.
 

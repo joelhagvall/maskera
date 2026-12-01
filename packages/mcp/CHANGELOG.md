@@ -1,5 +1,11 @@
 # @maskera/mcp
 
+## 0.5.3
+
+### Patch Changes
+
+- Add `mcpName` (`io.github.joelhagvall/maskera`) and `server.json` metadata for Official MCP Registry verification.
+
 ## 0.5.2
 
 ### Patch Changes
