@@ -608,7 +608,10 @@
     "github": "GitHub",
     "faq": "FAQ",
     "industries": "Industries",
-    "docs": "Documentation"
+    "docs": "Documentation",
+    "vsPresidio": "Maskera vs Presidio",
+    "vsAvidentifiera": "Maskera vs Avidentifiera.se",
+    "guideChatgptGdpr": "Guide: AI and GDPR"
   },
   "footer": {
     "openSource": "Open source",
@@ -1748,5 +1751,178 @@
         }
       ]
     }
+  },
+  "comparePresidio": {
+    "metaTitle": "Maskera vs Microsoft Presidio",
+    "metaDescription": "Maskera vs Microsoft Presidio on Swedish text: 97.0% vs 72.3% names, 68 MB vs 245 MB, local ONNX vs Python, and where Presidio wins.",
+    "title": "Maskera vs Microsoft Presidio for Swedish PII",
+    "lede": "Across 23,980 zero-overlap Swedish texts, Maskera hides {maskeraNames} of names and {maskeraAddresses} of street addresses ({maskeraSize}), versus {presidioNames} of names and {presidioAddresses} of addresses for Microsoft Presidio ({presidioSize}). Presidio has lower over-masking ({presidioOver} vs {maskeraOver}) and broader multi-language Python support.",
+    "toc": [
+      { "href": "#matning", "label": "Independent benchmark" },
+      { "href": "#skillnader", "label": "Architecture and features" },
+      { "href": "#val", "label": "When to choose which" },
+      { "href": "#kod", "label": "Code comparison" }
+    ],
+    "benchmarkTitle": "Measured on zero-overlap Swedish text",
+    "benchmarkBody": "Both systems ran on CPU across SUC 3.0 test, SIC2 Swedish blogs, MultiCoNER v2 Swedish persons, and ai4privacy Swedish rows (23,980 texts never seen in Maskera training). Presidio ran at version 2.2.366 with spaCy sv_core_news_lg.",
+    "benchmarkCaption": "Comparison of Maskera and Microsoft Presidio on independent Swedish corpora",
+    "benchmarkNote": "Presidio's spaCy model is trained on SUC 3.0. Personnummer, organisationsnummer, bankgiro, and IBAN have no independent Swedish corpus and are handled by checksum-validated rules in both tools.",
+    "diffTitle": "Architecture and day-to-day fit",
+    "diffCaption": "Technical comparison between Maskera and Microsoft Presidio",
+    "diffCols": { "area": "Area", "maskera": "Maskera", "presidio": "Microsoft Presidio" },
+    "diffRows": [
+      {
+        "area": "Language focus",
+        "maskera": "Swedish-first (and mixed Swedish/English), trained for Swedish inflections and lowercase chat",
+        "presidio": "Multi-language framework (20+ languages via spaCy or Transformers)"
+      },
+      {
+        "area": "Runtime and size",
+        "maskera": "TypeScript/Node.js and browser (WebGPU/WASM), {maskeraSize} q4 ONNX model",
+        "presidio": "Python service/library, {presidioSize} for sv_core_news_lg"
+      },
+      {
+        "area": "Ready-to-use tools",
+        "maskera": "Browser extension (Chrome/Edge), local MCP server/proxy (@maskera/mcp), and npm SDK",
+        "presidio": "Python SDK and Docker services (no built-in browser extension or MCP server)"
+      },
+      {
+        "area": "License",
+        "maskera": "MIT (core, NER model, SDK, and @maskera/mcp)",
+        "presidio": "MIT"
+      }
+    ],
+    "chooseTitle": "When to choose each tool",
+    "chooseMaskeraTitle": "Choose Maskera when",
+    "chooseMaskera": [
+      "Your text is Swedish and includes street addresses, lowercase chat names, or Swedish formats like bankgiro and apartment numbers.",
+      "Redaction needs to run directly in the browser, inside a Node/TypeScript app, or in front of coding agents like Claude Code and Codex via @maskera/mcp.",
+      "Non-technical staff need a ready Chrome/Edge extension with local PDF, Word, and Excel redaction and no servers to operate."
+    ],
+    "choosePresidioTitle": "Choose Microsoft Presidio when",
+    "choosePresidio": [
+      "You need PII detection across many languages beyond Swedish and English in a single pipeline.",
+      "Your backend is already Python and you want a server-side microservice with the lowest possible over-masking ({presidioOver}).",
+      "You are building image and OCR redaction workflows on top of presidio-image-redactor."
+    ],
+    "codeTitle": "Code comparison",
+    "maskeraSnippet": "import { createNerRecognizer, redactWithNer } from \"maskera\"\n\nconst recognizer = createNerRecognizer()\nconst { text, restore } = await redactWithNer(\n  \"hej jag heter provnamn maskera, personnummer 19900101-2385, och bor i provbyn\",\n  { recognizer },\n)",
+    "presidioSnippet": "from presidio_analyzer import AnalyzerEngine\nfrom presidio_anonymizer import AnonymizerEngine\n\nanalyzer = AnalyzerEngine()\nanonymizer = AnonymizerEngine()\nresults = analyzer.analyze(text=sample, language=\"sv\")\nanonymized = anonymizer.anonymize(text=sample, analyzer_results=results)",
+    "asOf": "Details and measurements verified as of 2026-12-01 against Maskera v24 and Microsoft Presidio 2.2.366.",
+    "rawJsonCta": "Raw benchmark JSON on GitHub"
+  },
+  "compareAvidentifiera": {
+    "metaTitle": "Maskera vs Avidentifiera.se",
+    "metaDescription": "Comparison of Maskera and Avidentifiera.se for Swedish PII redaction: on-device browser extension, MCP, and MIT SDK versus cloud web UI with OCR and API.",
+    "title": "Maskera vs Avidentifiera.se for Swedish GDPR redaction",
+    "lede": "Maskera runs all redaction locally on the user's device (browser extension, @maskera/mcp, and open-source MIT SDK) so customer text never leaves the machine and no DPA is required with Maskera. Avidentifiera.se is a Swedish hosted service offering built-in OCR for scanned images and documents plus a REST/gRPC API.",
+    "toc": [
+      { "href": "#oversikt", "label": "Side-by-side comparison" },
+      { "href": "#val", "label": "When to choose which" },
+      { "href": "#gdpr", "label": "GDPR and DPA boundary" }
+    ],
+    "tableTitle": "Side-by-side comparison",
+    "tableCaption": "Comparison between Maskera and Avidentifiera.se",
+    "cols": { "area": "Area", "maskera": "Maskera", "avidentifiera": "Avidentifiera.se" },
+    "rows": [
+      {
+        "area": "Where text is processed",
+        "maskera": "100% locally in the browser or local process (no hosted masking server)",
+        "avidentifiera": "Swedish cloud web app and API (on-premise available in Enterprise)"
+      },
+      {
+        "area": "GDPR DPA (PUB-avtal)",
+        "maskera": "Not required for masked text because customer text never reaches Hägvall Labs AB",
+        "avidentifiera": "Applies when processing personal data via the cloud web UI or API"
+      },
+      {
+        "area": "Scanned images and OCR",
+        "maskera": "No built-in OCR (handles text plus text layers in PDF, DOCX, and XLSX)",
+        "avidentifiera": "Built-in OCR for PDF, Word, and image files (JPG, PNG, TIFF, etc.)"
+      },
+      {
+        "area": "AI chats and coding agents",
+        "maskera": "Chrome/Edge extension with in-place restore plus local MCP server/proxy for AI agents",
+        "avidentifiera": "Web document upload plus REST/gRPC API for backend integrations"
+      },
+      {
+        "area": "Pricing model",
+        "maskera": "Free (20 AI maskings/mo + unlimited rules), Pro SEK 149/mo incl. VAT, Team SEK 249/user/mo excl. VAT (min 5). MIT SDK/MCP",
+        "avidentifiera": "Free (50 pages/day, 1 user), Standard (1,000 pages/day), Advanced (2,500 pages/day + API), Enterprise by quote"
+      },
+      {
+        "area": "Open source and benchmarks",
+        "maskera": "MIT-licensed core, NER model, and reproducible benchmark on 23,980 Swedish texts",
+        "avidentifiera": "Proprietary commercial service (DevNordic AB)"
+      }
+    ],
+    "sourceNote": "Avidentifiera.se details verified on avidentifiera.se on 2026-12-01.",
+    "chooseTitle": "When to choose each tool",
+    "chooseMaskeraTitle": "Choose Maskera when",
+    "chooseMaskera": [
+      "Sensitive text must never leave the employee's machine to a third-party server just to be masked.",
+      "Staff use ChatGPT, Copilot, or Claude daily and want automatic local masking and in-browser restoration straight in the chat box.",
+      "Engineers want an open-source TypeScript/Node SDK or a local MCP server/proxy in front of coding agents."
+    ],
+    "chooseAvidentifieraTitle": "Choose Avidentifiera.se when",
+    "chooseAvidentifiera": [
+      "You need to redact scanned image-only PDFs, photos, or faxed documents with built-in OCR.",
+      "You want high-volume document batch redaction through a web portal or a managed REST/gRPC API.",
+      "You need visual redaction over image-based documents while preserving page layout."
+    ],
+    "gdprTitle": "Why the data boundary matters under GDPR",
+    "gdprBody": [
+      "A cloud redaction vendor creates an extra third-party transfer of raw personal data before the AI model even runs, which normally requires vendor review and a Data Processing Agreement. On-device redaction removes that hop."
+    ]
+  },
+  "gdprAiGuide": {
+    "metaTitle": "Mask Swedish PII for AI and GDPR",
+    "metaDescription": "How to mask Swedish personal data before using ChatGPT or Copilot under GDPR: data minimization, pseudonymization, and on-device redaction without a DPA.",
+    "title": "How to mask Swedish personal data for ChatGPT and Copilot under GDPR",
+    "lede": "You can use ChatGPT, Microsoft Copilot, and Claude on work text without exposing personal data by replacing names, personnummer, addresses, and contact details locally before sending. On-device masking keeps raw identifiers on your machine so the AI model only sees placeholders like [NAMN_1].",
+    "toc": [
+      { "href": "#gdpr", "label": "Why GDPR blocks raw prompts" },
+      { "href": "#pseudonymisering", "label": "Pseudonymization vs anonymization" },
+      { "href": "#steg", "label": "Three practical steps" },
+      { "href": "#pub-avtal", "label": "DPA with local masking" },
+      { "href": "#checklista", "label": "Team and public-sector checklist" }
+    ],
+    "whyTitle": "Why pasting personal data into AI chats conflicts with GDPR",
+    "whyBody": [
+      "Pasting a name, personnummer, email address, or identifying combination of details into an external AI chat is personal data processing under GDPR. Consumer plans lack a Data Processing Agreement (DPA), and even enterprise AI plans are bound by GDPR data minimization (Art. 5(1)(c)): do not transmit personal data when the task does not require it.",
+      "Summarizing an email, drafting a reply, or reviewing a case almost never requires the AI provider to know who the customer, patient, or applicant is."
+    ],
+    "pseudoTitle": "Pseudonymization vs anonymization in practice",
+    "pseudoBody": [
+      "Reversible masking with a local restore map is technically pseudonymization: \"Anna\" becomes [NAMN_1] in the text sent to the AI, while your device keeps the mapping locally to restore the answer. Because the AI provider never receives the key, exposure drops sharply while the output stays immediately usable.",
+      "Watch for indirect identifiers: a rare job title combined with a small town and date can still single out a person without a name. Add protected custom terms for client names and internal case IDs that must stay local."
+    ],
+    "stepsTitle": "Three practical steps in the browser",
+    "steps": [
+      {
+        "title": "Mask the text or file locally",
+        "body": "Paste text into Maskera's browser demo or install the Chrome/Edge extension. Rules and the local Swedish NER model mask text plus PDF, Word, and Excel attachments on-device."
+      },
+      {
+        "title": "Send only placeholders to the AI chat",
+        "body": "Review the highlights and send the prompt to ChatGPT, Copilot, or Claude. The restore map stays in local browser memory."
+      },
+      {
+        "title": "Restore the reply locally",
+        "body": "The extension swaps [NAMN_1] and other placeholders back in your browser view when the model replies."
+      }
+    ],
+    "dpaTitle": "Do you need a DPA with Maskera?",
+    "dpaBody": [
+      "No, not for the text you mask. Hägvall Labs AB never receives, stores, or processes your text or files because all detection and restoration run locally on your device (GDPR Art. 25, data protection by design).",
+      "For Team customers using shared encrypted word lists and licences, the IT and DPO brief is available on the security page."
+    ],
+    "checklistTitle": "Checklist for companies and public-sector teams",
+    "checklist": [
+      "Publish a clear AI policy separating personal accounts from approved company tools.",
+      "Require on-device masking so the privacy tool does not introduce a new cloud transfer.",
+      "Deploy the browser extension centrally via MDM (Intune, Jamf, or Google Workspace) on the Team plan to cover shadow AI.",
+      "In Swedish public sector: evaluate secrecy rules (OSL) separately."
+    ]
   }
 }

@@ -141,6 +141,9 @@ Choose **proxy** for text typed straight into chat and tool results (in clients 
 - [Documentation](https://maskera.dev/en/docs): quickstart, `/en/docs/mcp`, `/en/docs/clients`, `/en/docs/sdk`, `/en/docs/troubleshooting` (Swedish: https://maskera.dev/docs)
 - [FAQ](https://maskera.dev/en/faq): data protection, agreements, browsers, offline use, pricing, and MDM (Swedish: https://maskera.dev/fragor)
 - [Industries](https://maskera.dev/en/industries): HR, healthcare, legal, public sector, and support (Swedish: https://maskera.dev/branscher)
+- [Maskera vs Microsoft Presidio](https://maskera.dev/en/vs-presidio): benchmark and architecture comparison for Swedish PII (Swedish: https://maskera.dev/jamfor/presidio)
+- [Maskera vs Avidentifiera.se](https://maskera.dev/en/vs-avidentifiera): on-device masking vs hosted cloud OCR/API comparison (Swedish: https://maskera.dev/jamfor/avidentifiera)
+- [GDPR guide for AI chats](https://maskera.dev/en/guides/chatgpt-gdpr): masking Swedish personal data before ChatGPT and Copilot without a DPA (Swedish: https://maskera.dev/guider/chatgpt-gdpr)
 
 ## Optional
 

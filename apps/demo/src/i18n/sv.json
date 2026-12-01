@@ -608,7 +608,10 @@
     "github": "GitHub",
     "faq": "Frågor och svar",
     "industries": "Branscher",
-    "docs": "Dokumentation"
+    "docs": "Dokumentation",
+    "vsPresidio": "Maskera mot Presidio",
+    "vsAvidentifiera": "Maskera mot Avidentifiera.se",
+    "guideChatgptGdpr": "Guide: AI och GDPR"
   },
   "footer": {
     "openSource": "Öppen källkod",
@@ -1744,5 +1747,178 @@
         }
       ]
     }
+  },
+  "comparePresidio": {
+    "metaTitle": "Maskera mot Microsoft Presidio",
+    "metaDescription": "Maskera mot Microsoft Presidio på svensk text: 97,0% mot 72,3% namn, 68 MB mot 245 MB, lokal ONNX mot Python och var Presidio vinner.",
+    "title": "Maskera mot Microsoft Presidio för svensk PII",
+    "lede": "På 23 980 oberoende svenska texter döljer Maskera {maskeraNames} av namnen och {maskeraAddresses} av gatuadresserna ({maskeraSize}), mot {presidioNames} namn och {presidioAddresses} adresser för Microsoft Presidio ({presidioSize}). Presidio har lägre övermaskering ({presidioOver} mot {maskeraOver}) och stöder fler språk i Python.",
+    "toc": [
+      { "href": "#matning", "label": "Oberoende mätning" },
+      { "href": "#skillnader", "label": "Arkitektur och funktioner" },
+      { "href": "#val", "label": "När du ska välja vilket" },
+      { "href": "#kod", "label": "Kodexempel" }
+    ],
+    "benchmarkTitle": "Uppmätt på oberoende svensk text",
+    "benchmarkBody": "Båda verktygen kördes på CPU över SUC 3.0 test, SIC2 svenska bloggar, MultiCoNER v2 och svenska rader i ai4privacy (23 980 texter som aldrig ingått i Maskeras träning). Presidio kördes i version 2.2.366 med spaCy sv_core_news_lg.",
+    "benchmarkCaption": "Jämförelse mellan Maskera och Microsoft Presidio på oberoende svenska korpusar",
+    "benchmarkNote": "Presidios spaCy-modell är tränad på SUC 3.0. Personnummer, organisationsnummer, bankgiro och IBAN har ingen oberoende svensk korpus och hanteras i båda verktygen med regler och kontrollsiffror.",
+    "diffTitle": "Arkitektur och vardagsanvändning",
+    "diffCaption": "Teknisk jämförelse mellan Maskera och Microsoft Presidio",
+    "diffCols": { "area": "Område", "maskera": "Maskera", "presidio": "Microsoft Presidio" },
+    "diffRows": [
+      {
+        "area": "Språkfokus",
+        "maskera": "Svenska (och blandad svenska/engelska), tränad på svenska böjningar och gemener",
+        "presidio": "Flerspråkigt ramverk (20+ språk via spaCy eller Transformers)"
+      },
+      {
+        "area": "Körtid och storlek",
+        "maskera": "TypeScript/Node.js och webbläsare (WebGPU/WASM), {maskeraSize} q4 ONNX-modell",
+        "presidio": "Python-tjänst/bibliotek, {presidioSize} för sv_core_news_lg"
+      },
+      {
+        "area": "Färdiga verktyg",
+        "maskera": "Webbläsartillägg (Chrome/Edge), lokal MCP-server/proxy (@maskera/mcp) och npm-SDK",
+        "presidio": "Python SDK och Docker-tjänster (inget färdigt webbläsartillägg eller MCP-server)"
+      },
+      {
+        "area": "Licens",
+        "maskera": "MIT (kärna, NER-modell, SDK och @maskera/mcp)",
+        "presidio": "MIT"
+      }
+    ],
+    "chooseTitle": "När du ska välja vilket verktyg",
+    "chooseMaskeraTitle": "Välj Maskera när",
+    "chooseMaskera": [
+      "Dina texter är på svenska och innehåller gatuadresser, vardaglig chatt i gemener eller svenska format som bankgiro och lägenhetsnummer.",
+      "Maskeringen ska köras direkt i webbläsaren, i en Node/TypeScript-app eller framför AI-agenter som Claude Code och Codex via @maskera/mcp.",
+      "Medarbetare behöver ett färdigt Chrome/Edge-tillägg med lokal PDF-, Word- och Excel-maskering utan egen serverdrift."
+    ],
+    "choosePresidioTitle": "Välj Microsoft Presidio när",
+    "choosePresidio": [
+      "Du behöver PII-detektering på många olika språk utanför svenska och engelska i samma pipeline.",
+      "Din befintliga backend redan är byggd i Python och du vill ha en server-side mikrotjänst med lägst möjliga övermaskering ({presidioOver}).",
+      "Du bygger egna bild- och OCR-flöden ovanpå presidio-image-redactor."
+    ],
+    "codeTitle": "Kodexempel",
+    "maskeraSnippet": "import { createNerRecognizer, redactWithNer } from \"maskera\"\n\nconst recognizer = createNerRecognizer()\nconst { text, restore } = await redactWithNer(\n  \"hej jag heter provnamn maskera, personnummer 19900101-2385, och bor i provbyn\",\n  { recognizer },\n)",
+    "presidioSnippet": "from presidio_analyzer import AnalyzerEngine\nfrom presidio_anonymizer import AnonymizerEngine\n\nanalyzer = AnalyzerEngine()\nanonymizer = AnonymizerEngine()\nresults = analyzer.analyze(text=sample, language=\"sv\")\nanonymized = anonymizer.anonymize(text=sample, analyzer_results=results)",
+    "asOf": "Uppgifter och mätningar kontrollerade 2026-12-01 mot Maskera v24 och Microsoft Presidio 2.2.366.",
+    "rawJsonCta": "Rådata för mätningen på GitHub"
+  },
+  "compareAvidentifiera": {
+    "metaTitle": "Maskera mot Avidentifiera.se",
+    "metaDescription": "Jämförelse mellan Maskera och Avidentifiera.se: lokal maskering i webbläsare, MCP och SDK utan molnuppladdning mot molntjänst med OCR och REST-API.",
+    "title": "Maskera mot Avidentifiera.se för svensk GDPR-maskering",
+    "lede": "Maskera kör all maskering lokalt på användarens enhet (webbläsartillägg, @maskera/mcp och öppen MIT-kod) så kundtext aldrig lämnar datorn och inget PUB-avtal krävs med Maskera. Avidentifiera.se är en svensk molntjänst med inbyggd OCR för skannade bilder och dokument samt REST/gRPC-API.",
+    "toc": [
+      { "href": "#oversikt", "label": "Sid-vid-sida-jämförelse" },
+      { "href": "#val", "label": "När du ska välja vilket" },
+      { "href": "#gdpr", "label": "GDPR och PUB-avtal" }
+    ],
+    "tableTitle": "Sid-vid-sida-jämförelse",
+    "tableCaption": "Jämförelse mellan Maskera och Avidentifiera.se",
+    "cols": { "area": "Område", "maskera": "Maskera", "avidentifiera": "Avidentifiera.se" },
+    "rows": [
+      {
+        "area": "Var texten behandlas",
+        "maskera": "100% lokalt i webbläsaren eller den egna processen (ingen molnserver för maskering)",
+        "avidentifiera": "Svensk webbtjänst/API (on-premise erbjuds i Enterprise-plan)"
+      },
+      {
+        "area": "PUB-avtal (DPA)",
+        "maskera": "Krävs inte för maskerad text eftersom texten aldrig skickas till Hägvall Labs AB",
+        "avidentifiera": "Relevant vid molnbehandling via webbgränssnitt eller API"
+      },
+      {
+        "area": "Skannade bilder och OCR",
+        "maskera": "Ingen inbyggd OCR (hanterar text samt textlager i PDF, DOCX och XLSX)",
+        "avidentifiera": "Inbyggd OCR för PDF, Word och bildfiler (JPG, PNG, TIFF m.fl.)"
+      },
+      {
+        "area": "AI-chattar och agenter",
+        "maskera": "Chrome/Edge-tillägg med direktåterställning samt lokal MCP-server/proxy för AI-agenter",
+        "avidentifiera": "Webbuppladdning av filer samt REST/gRPC-API för systemintegration"
+      },
+      {
+        "area": "Prismodell",
+        "maskera": "Gratis (20 AI-maskeringar/mån + fria regler), Pro 149 kr/mån inkl. moms, Team 249 kr/anv/mån exkl. moms (min 5). Öppen SDK/MCP (MIT)",
+        "avidentifiera": "Kostnadsfri (50 sidor/dag, 1 anv), Standard (1 000 sidor/dag), Avancerad (2 500 sidor/dag + API), Enterprise på offert"
+      },
+      {
+        "area": "Öppen källkod och benchmark",
+        "maskera": "MIT-licensierad kärna, NER-modell och reproducerbar benchmark på 23 980 svenska texter",
+        "avidentifiera": "Sluten kommersiell tjänst (DevNordic AB)"
+      }
+    ],
+    "sourceNote": "Uppgifter om Avidentifiera.se kontrollerade på avidentifiera.se 2026-12-01.",
+    "chooseTitle": "När du ska välja vilket verktyg",
+    "chooseMaskeraTitle": "Välj Maskera när",
+    "chooseMaskera": [
+      "Känslig text aldrig får lämna datorn till en tredjepartsserver för att maskeras.",
+      "Medarbetare använder ChatGPT, Copilot eller Claude varje dag och behöver automatisk lokal maskering och återställning direkt i chattfältet.",
+      "Utvecklare vill köra ett öppet TypeScript/Node-SDK eller lokal MCP-server/proxy framför kodningsagenter."
+    ],
+    "chooseAvidentifieraTitle": "Välj Avidentifiera.se när",
+    "chooseAvidentifiera": [
+      "Du behöver avidentifiera skannade PDF-filer, foton eller bilddokument med inbyggd OCR.",
+      "Du vill hantera hög volym dokument via ett färdigt webbgränssnitt eller anropa ett REST/gRPC-API från ärendesystem.",
+      "Du behöver visuell maskering på bildbaserade dokument med bibehållen sidlayout."
+    ],
+    "gdprTitle": "Varför datagränsen spelar roll enligt GDPR",
+    "gdprBody": [
+      "Ett molnbaserat maskeringsverktyg skapar en extra tredjepartsöverföring av omaskerade personuppgifter redan innan AI-tjänsten får texten, vilket kräver riskbedömning och biträdesavtal. Lokal körning på enheten tar bort det ledet."
+    ]
+  },
+  "gdprAiGuide": {
+    "metaTitle": "Anonymisera text för AI och GDPR",
+    "metaDescription": "Så maskerar du svenska personuppgifter före ChatGPT och Copilot enligt GDPR: dataminimering, pseudonymisering och lokal maskering utan PUB-avtal.",
+    "title": "Anonymisera och maskera text för ChatGPT och Copilot enligt GDPR",
+    "lede": "Du kan använda ChatGPT, Microsoft Copilot och Claude i vardagen utan att exponera personuppgifter genom att byta ut namn, personnummer, adresser och kontaktuppgifter lokalt innan texten skickas. Med lokal maskering lämnar originaluppgifterna aldrig datorn och AI:n ser bara platshållare som [NAMN_1].",
+    "toc": [
+      { "href": "#gdpr", "label": "Varför GDPR sätter stopp" },
+      { "href": "#pseudonymisering", "label": "Pseudonymisering och anonymisering" },
+      { "href": "#steg", "label": "Tre steg i praktiken" },
+      { "href": "#pub-avtal", "label": "PUB-avtal vid lokal maskering" },
+      { "href": "#checklista", "label": "Checklista för team och kommun" }
+    ],
+    "whyTitle": "Varför inklistrade personuppgifter i AI-chattar bryter mot GDPR",
+    "whyBody": [
+      "Så fort du klistrar in ett namn, personnummer, e-postadress eller en unik kombination av detaljer i en extern AI-chatt sker en personuppgiftsbehandling. Privata konton saknar personuppgiftsbiträdesavtal (PUB-avtal), och även med företagslicens gäller GDPR:s princip om dataminimering (artikel 5.1 c): skicka inte fler personuppgifter än uppgiften kräver.",
+      "För att sammanfatta ett mejl, formulera ett svar eller granska ett ärende behöver språkmodellen sällan veta vem kunden, patienten eller kandidaten är."
+    ],
+    "pseudoTitle": "Pseudonymisering eller anonymisering i praktiken",
+    "pseudoBody": [
+      "Maskering med återställningsnyckel kallas tekniskt för pseudonymisering: \"Anna\" blir [NAMN_1] i texten som AI:n får, medan din egen enhet håller nyckeln lokalt för att återställa svaret efteråt. Eftersom AI-leverantören aldrig får tillgång till nyckeln minskar exponeringen kraftigt, samtidigt som det maskerade svaret går att läsa direkt.",
+      "Tänk ändå på indirekta identifierare: en unik kombination av yrkestitel, liten ort och datum kan peka ut en person även utan namn. Lägg till egna skyddade ord för klientnamn och ärendekoder som inte ska lämna datorn."
+    ],
+    "stepsTitle": "Tre steg för säker AI-användning i webbläsaren",
+    "steps": [
+      {
+        "title": "Maskera texten eller filen lokalt",
+        "body": "Klistra in text i Maskeras webbläsardemo eller installera Chrome/Edge-tillägget. Regler och lokal svensk NER-modell maskerar text samt PDF-, Word- och Excel-filer direkt på enheten."
+      },
+      {
+        "title": "Skicka bara platshållare till AI-chatten",
+        "body": "Granska markeringarna och skicka prompten till ChatGPT, Copilot eller Claude. Nyckeltabellen stannar i webbläsarens minne."
+      },
+      {
+        "title": "Återställ svaret lokalt",
+        "body": "Tillägget byter tillbaka [NAMN_1] och övriga platshållare direkt i din vy när svaret kommer tillbaka."
+      }
+    ],
+    "dpaTitle": "Behövs PUB-avtal med Maskera?",
+    "dpaBody": [
+      "Nej, inte för texten du maskerar. Hägvall Labs AB tar aldrig emot, lagrar eller behandlar din text eller dina dokument eftersom all maskering körs lokalt på din enhet (artikel 25, inbyggt dataskydd).",
+      "För Team-kunder som hanterar delade ordlistor och licenser finns underlag för IT och dataskyddsombud på säkerhetssidan."
+    ],
+    "checklistTitle": "Checklista för företag och offentlig sektor",
+    "checklist": [
+      "Skriv en tydlig AI-policy som skiljer på privata konton och godkända företagsverktyg.",
+      "Kräv att maskering sker lokalt på enheten så att skyddsverktyget inte blir en ny molnöverföring.",
+      "Rulla ut webbläsartillägget centralt via MDM (Intune, Jamf eller Google Workspace) i Team-planen för att stoppa skugg-AI.",
+      "Inom svensk offentlig sektor: pröva alltid offentlighets- och sekretesslagen (OSL) separat."
+    ]
   }
 }

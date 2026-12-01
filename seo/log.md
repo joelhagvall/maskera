@@ -13,3 +13,6 @@
   - Verified `https://maskera.dev/` in Google Search Console (HTML file) and submitted `sitemap.xml` (`Success`, 30 discovered pages).
   - Connected Bing Webmaster Tools via Google OAuth and imported `https://maskera.dev/` + `https://maskera.dev/sitemap.xml` (`0` errors).
   - Submitted `maskera-mcp` (`https://github.com/joelhagvall/maskera`) to Glama MCP Registry (in review). Documented current 2026 state of `mcp.so` ($39 paid-only), PulseMCP (paused, auto-ingests Official MCP Registry), Smithery (shut down proxy/CLI Oct 31, 2026), `modelcontextprotocol/servers` (no external PRs), and `punkpeye/awesome-mcp-servers` (waits on live Glama URL).
+- **2026-12-01 (Content pages + Official MCP Registry metadata, uncommitted per user ask):**
+  - Built bilingual comparison pages `/jamfor/presidio` (`/en/vs-presidio`) and `/jamfor/avidentifiera` (`/en/vs-avidentifiera`) plus GDPR AI guide `/guider/chatgpt-gdpr` (`/en/guides/chatgpt-gdpr`) with OG cards, `TechArticle` JSON-LD, sitemap entries, `llms.txt` links, >= 5 contextual inbound `<main>` links each, and social post drafts in `seo/social/`.
+  - Added `"mcpName": "io.github.joelhagvall/maskera"` to `packages/mcp/package.json`, created `packages/mcp/server.json`, and locked version/name/description invariants in `packages/mcp/test/registry-metadata.test.ts`.

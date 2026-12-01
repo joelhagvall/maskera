@@ -102,6 +102,19 @@ export function Industries({
                   {copy.navigation.accuracy}
                 </a>
               </li>
+              <li>
+                <a
+                  href={viewPaths.guideChatgptGdpr}
+                  onClick={navClick(() => go("guideChatgptGdpr"))}
+                >
+                  {copy.navigation.guideChatgptGdpr}
+                </a>
+              </li>
+              <li>
+                <a href={viewPaths.vsAvidentifiera} onClick={navClick(() => go("vsAvidentifiera"))}>
+                  {copy.navigation.vsAvidentifiera}
+                </a>
+              </li>
             </ul>
           </nav>
         </article>

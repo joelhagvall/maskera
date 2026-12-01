@@ -1,0 +1,24 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.joelhagvall/maskera",
+  "title": "Maskera MCP",
+  "description": "Local Swedish PII redaction MCP server, LLM proxy, and guard CLI for AI agents.",
+  "websiteUrl": "https://maskera.dev/en/docs/mcp",
+  "repository": {
+    "url": "https://github.com/joelhagvall/maskera",
+    "source": "github",
+    "subfolder": "packages/mcp"
+  },
+  "version": "0.5.2",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "@maskera/mcp",
+      "version": "0.5.2",
+      "runtimeHint": "npx",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
+}

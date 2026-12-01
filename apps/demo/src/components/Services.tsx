@@ -331,6 +331,18 @@ export function Services({
             <a href={viewPaths.about} onClick={navClick(() => go("about"))}>
               {copy.navigation.about}
             </a>
+            <span aria-hidden="true"> · </span>
+            <a href={viewPaths.vsPresidio} onClick={navClick(() => go("vsPresidio"))}>
+              {copy.navigation.vsPresidio}
+            </a>
+            <span aria-hidden="true"> · </span>
+            <a href={viewPaths.vsAvidentifiera} onClick={navClick(() => go("vsAvidentifiera"))}>
+              {copy.navigation.vsAvidentifiera}
+            </a>
+            <span aria-hidden="true"> · </span>
+            <a href={viewPaths.guideChatgptGdpr} onClick={navClick(() => go("guideChatgptGdpr"))}>
+              {copy.navigation.guideChatgptGdpr}
+            </a>
           </p>
         </article>
       </main>

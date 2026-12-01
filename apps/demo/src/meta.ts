@@ -46,6 +46,9 @@ const ARTICLE_VIEWS: ReadonlySet<View> = new Set([
   "docsTroubleshooting",
   "security",
   "transparency",
+  "vsPresidio",
+  "vsAvidentifiera",
+  "guideChatgptGdpr",
 ])
 
 const INITIAL_PUBLICATION_DATE = "2026-07-01"
@@ -192,6 +195,18 @@ export function pageMeta(locale: Locale): Record<View, ViewMeta> {
       title: strings.industries.metaTitle,
       description: strings.industries.metaDescription,
     },
+    vsPresidio: {
+      title: strings.comparePresidio.metaTitle,
+      description: strings.comparePresidio.metaDescription,
+    },
+    vsAvidentifiera: {
+      title: strings.compareAvidentifiera.metaTitle,
+      description: strings.compareAvidentifiera.metaDescription,
+    },
+    guideChatgptGdpr: {
+      title: strings.gdprAiGuide.metaTitle,
+      description: strings.gdprAiGuide.metaDescription,
+    },
   }
 }
 
@@ -216,6 +231,9 @@ export const routeHtmlViews = [
   "about",
   "faq",
   "industries",
+  "vsPresidio",
+  "vsAvidentifiera",
+  "guideChatgptGdpr",
 ] as const
 export type RouteHtmlView = (typeof routeHtmlViews)[number]
 
@@ -343,6 +361,12 @@ function breadcrumbLabel(view: Exclude<View, "demo">, locale: Locale): string {
       return strings.navigation.faq
     case "industries":
       return strings.navigation.industries
+    case "vsPresidio":
+      return strings.navigation.vsPresidio
+    case "vsAvidentifiera":
+      return strings.navigation.vsAvidentifiera
+    case "guideChatgptGdpr":
+      return strings.navigation.guideChatgptGdpr
   }
 }
 
@@ -408,6 +432,12 @@ function schemaNameFor(view: View, locale: Locale): string {
       return strings.docs.troubleshooting.title
     case "industries":
       return strings.industries.title
+    case "vsPresidio":
+      return strings.comparePresidio.title
+    case "vsAvidentifiera":
+      return strings.compareAvidentifiera.title
+    case "guideChatgptGdpr":
+      return strings.gdprAiGuide.title
     default:
       return strings.meta.siteName
   }
@@ -1027,7 +1057,14 @@ export function jsonLdFor(view: View, locale: Locale): { "@context": string; "@g
     }
   }
 
-  if (view === "docsTroubleshooting" || view === "security" || view === "transparency") {
+  if (
+    view === "docsTroubleshooting" ||
+    view === "security" ||
+    view === "transparency" ||
+    view === "vsPresidio" ||
+    view === "vsAvidentifiera" ||
+    view === "guideChatgptGdpr"
+  ) {
     return {
       "@context": "https://schema.org",
       "@graph": [
@@ -1040,7 +1077,7 @@ export function jsonLdFor(view: View, locale: Locale): { "@context": string; "@g
         },
         {
           ...articleShared,
-          ...(view === "security" || view === "transparency"
+          ...(view === "security" || view === "transparency" || view === "vsPresidio"
             ? { citation: `${SITE_ORIGIN}/whitepaper.pdf` }
             : {}),
         },

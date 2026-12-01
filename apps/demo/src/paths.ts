@@ -21,6 +21,9 @@ export type View =
   | "about"
   | "faq"
   | "industries"
+  | "vsPresidio"
+  | "vsAvidentifiera"
+  | "guideChatgptGdpr"
 
 export const SITE_ORIGIN = "https://maskera.dev"
 
@@ -41,6 +44,9 @@ export const pathsByLocale: Record<Locale, Record<View, string>> = {
     about: "/om",
     faq: "/fragor",
     industries: "/branscher",
+    vsPresidio: "/jamfor/presidio",
+    vsAvidentifiera: "/jamfor/avidentifiera",
+    guideChatgptGdpr: "/guider/chatgpt-gdpr",
   },
   en: {
     demo: "/en",
@@ -58,6 +64,9 @@ export const pathsByLocale: Record<Locale, Record<View, string>> = {
     about: "/en/about",
     faq: "/en/faq",
     industries: "/en/industries",
+    vsPresidio: "/en/vs-presidio",
+    vsAvidentifiera: "/en/vs-avidentifiera",
+    guideChatgptGdpr: "/en/guides/chatgpt-gdpr",
   },
 }
 

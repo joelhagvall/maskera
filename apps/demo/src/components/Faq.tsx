@@ -51,6 +51,14 @@ export function Faq({ go }: { go: (view: View) => void }) {
             ·{" "}
             <a href={viewPaths.about} onClick={navClick(() => go("about"))}>
               {copy.navigation.about}
+            </a>{" "}
+            ·{" "}
+            <a href={viewPaths.guideChatgptGdpr} onClick={navClick(() => go("guideChatgptGdpr"))}>
+              {copy.navigation.guideChatgptGdpr}
+            </a>{" "}
+            ·{" "}
+            <a href={viewPaths.vsPresidio} onClick={navClick(() => go("vsPresidio"))}>
+              {copy.navigation.vsPresidio}
             </a>
           </p>
         </article>

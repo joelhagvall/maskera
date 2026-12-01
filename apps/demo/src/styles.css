@@ -2149,6 +2149,16 @@ main:has(.prose-foot) + .footer {
   border-radius: 50%;
   background: var(--border-2);
 }
+.prose ol:not(:where(.hero-window *)) {
+  margin: 0;
+  padding-left: 22px;
+}
+.prose ol:not(:where(.hero-window *)) > li {
+  padding-left: 4px;
+}
+.prose ol:not(:where(.hero-window *)) > li::before {
+  content: none;
+}
 .prose strong:not(:where(.hero-window *)) {
   font-weight: 600;
   color: var(--fg);

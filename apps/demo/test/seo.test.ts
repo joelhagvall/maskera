@@ -476,6 +476,9 @@ describe("SEO & AI SEO invariants", () => {
       "docsClients",
       "docsSdk",
       "docsTroubleshooting",
+      "vsPresidio",
+      "vsAvidentifiera",
+      "guideChatgptGdpr",
     ]
     for (const locale of ["sv", "en"] as const) {
       for (const view of coreViews) {

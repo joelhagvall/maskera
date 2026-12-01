@@ -131,6 +131,11 @@ export function App({ initialView }: { initialView?: View }) {
   const AboutView = view === "about" ? getLoadedView("about") : undefined
   const FaqView = view === "faq" ? getLoadedView("faq") : undefined
   const IndustriesView = view === "industries" ? getLoadedView("industries") : undefined
+  const VsPresidioView = view === "vsPresidio" ? getLoadedView("vsPresidio") : undefined
+  const VsAvidentifieraView =
+    view === "vsAvidentifiera" ? getLoadedView("vsAvidentifiera") : undefined
+  const GuideChatgptGdprView =
+    view === "guideChatgptGdpr" ? getLoadedView("guideChatgptGdpr") : undefined
 
   return (
     <div className="app">
@@ -161,6 +166,13 @@ export function App({ initialView }: { initialView?: View }) {
       {FaqView && <FaqView go={go} />}
       {IndustriesView && (
         <IndustriesView go={go} goSection={goSection} onTryScenario={goScenario} />
+      )}
+      {VsPresidioView && <VsPresidioView go={go} onTryDemo={goDemo} />}
+      {VsAvidentifieraView && (
+        <VsAvidentifieraView go={go} goSection={goSection} onTryDemo={goDemo} />
+      )}
+      {GuideChatgptGdprView && (
+        <GuideChatgptGdprView go={go} goSection={goSection} onTryDemo={goDemo} />
       )}
       <Footer go={go} />
     </div>

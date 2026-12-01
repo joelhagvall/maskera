@@ -2,9 +2,11 @@ import { renderToString } from "react-dom/server"
 import { App } from "./App"
 import { About } from "./components/About"
 import { Accuracy } from "./components/Accuracy"
+import { VsAvidentifiera, VsPresidio } from "./components/ComparePages"
 import { DemoWorkspace } from "./components/DemoWorkspace"
 import { DocsClients, DocsMcp, DocsOverview, DocsSdk, DocsTroubleshooting } from "./components/Docs"
 import { Faq } from "./components/Faq"
+import { GdprAiGuide } from "./components/GdprAiGuide"
 import { Industries } from "./components/Industries"
 import { PrivacyPolicy } from "./components/PrivacyPolicy"
 import { Security } from "./components/Security"
@@ -41,6 +43,9 @@ registerViews({
   about: About,
   faq: Faq,
   industries: Industries,
+  vsPresidio: VsPresidio,
+  vsAvidentifiera: VsAvidentifiera,
+  guideChatgptGdpr: GdprAiGuide,
 })
 
 // Build-time prerender entry, driven by scripts/prerender.mjs after

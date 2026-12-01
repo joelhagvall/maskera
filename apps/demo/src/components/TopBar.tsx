@@ -37,6 +37,9 @@ export function TopBar({ current, go }: { current: View; go: (view: View) => voi
     about: copy.navigation.about,
     faq: copy.navigation.faq,
     industries: copy.navigation.industries,
+    vsPresidio: copy.navigation.vsPresidio,
+    vsAvidentifiera: copy.navigation.vsAvidentifiera,
+    guideChatgptGdpr: copy.navigation.guideChatgptGdpr,
   }
   const isDocsSubPage = current !== "demo" && current in docsSubPages
   const isDocsCurrent =

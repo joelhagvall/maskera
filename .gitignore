@@ -33,6 +33,8 @@ apps/demo/sakerhet/
 apps/demo/om/
 apps/demo/fragor/
 apps/demo/branscher/
+apps/demo/jamfor/
+apps/demo/guider/
 apps/demo/en/
 # recorded demo clips (scripts/record-demo.mjs output)
 apps/demo/*.mp4

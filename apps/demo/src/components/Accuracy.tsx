@@ -279,6 +279,16 @@ export function Accuracy({
                 </a>
               </li>
               <li>
+                <a href={viewPaths.vsPresidio} onClick={navClick(() => go("vsPresidio"))}>
+                  {copy.navigation.vsPresidio}
+                </a>
+              </li>
+              <li>
+                <a href={viewPaths.vsAvidentifiera} onClick={navClick(() => go("vsAvidentifiera"))}>
+                  {copy.navigation.vsAvidentifiera}
+                </a>
+              </li>
+              <li>
                 <a href={`${GITHUB}/blob/main/docs/BENCHMARKS.md`} target="_blank" rel="noreferrer">
                   {a.benchmarksCta}
                   <ArrowUpRightIcon size={13} />

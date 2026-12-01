@@ -106,6 +106,9 @@ export function viewFromPath(pathname: string): View {
   if (path === paths.about) return "about"
   if (path === paths.faq) return "faq"
   if (path === paths.industries) return "industries"
+  if (path === paths.vsPresidio) return "vsPresidio"
+  if (path === paths.vsAvidentifiera) return "vsAvidentifiera"
+  if (path === paths.guideChatgptGdpr) return "guideChatgptGdpr"
   return "demo"
 }
 

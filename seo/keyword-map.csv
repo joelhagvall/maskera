@@ -29,11 +29,13 @@ maskera mcp troubleshooting,informational,unverified (no GSC/Ahrefs),unverified,
 swedish synthetic test data personnummer,informational,unverified (no GSC/Ahrefs),unverified,https://maskera.dev/en/test-data,live,unverified,2026-12-01
 maskera privacy policy,navigational,unverified (no GSC/Ahrefs),unverified,https://maskera.dev/en/privacy-policy,live,unverified,2026-12-01
 about maskera hagvall labs contact,navigational,unverified (no GSC/Ahrefs),unverified,https://maskera.dev/en/about,live,unverified,2026-12-01
-microsoft presidio swedish alternative,commercial,unverified (no GSC/Ahrefs),unverified,https://maskera.dev/en/vs-presidio,gap,none,2026-12-01
-microsoft presidio alternativ svenska,commercial,unverified (no GSC/Ahrefs),unverified,https://maskera.dev/jamfor/presidio,gap,none,2026-12-01
-avidentifiera.se alternativ lokalt,commercial,unverified (no GSC/Ahrefs),unverified,https://maskera.dev/jamfor/avidentifiera,gap,none,2026-12-01
-anonymisera text chatgpt gdpr svenska,commercial,unverified (no GSC/Ahrefs),unverified,https://maskera.dev/guider/chatgpt-gdpr,gap,none,2026-12-01
-microsoft copilot gdpr personuppgifter maskera,commercial,unverified (no GSC/Ahrefs),unverified,https://maskera.dev/guider/copilot-gdpr,gap,none,2026-12-01
+microsoft presidio swedish alternative,commercial,unverified (no GSC/Ahrefs),unverified,https://maskera.dev/en/vs-presidio,ready (uncommitted),none,2026-12-01
+microsoft presidio alternativ svenska,commercial,unverified (no GSC/Ahrefs),unverified,https://maskera.dev/jamfor/presidio,ready (uncommitted),none,2026-12-01
+avidentifiera.se alternativ lokalt,commercial,unverified (no GSC/Ahrefs),unverified,https://maskera.dev/jamfor/avidentifiera,ready (uncommitted),none,2026-12-01
+avidentifiera.se local alternative swedish pii,commercial,unverified (no GSC/Ahrefs),unverified,https://maskera.dev/en/vs-avidentifiera,ready (uncommitted),none,2026-12-01
+anonymisera text chatgpt gdpr svenska,commercial,unverified (no GSC/Ahrefs),unverified,https://maskera.dev/guider/chatgpt-gdpr,ready (uncommitted),none,2026-12-01
+mask swedish personal data chatgpt copilot gdpr,commercial,unverified (no GSC/Ahrefs),unverified,https://maskera.dev/en/guides/chatgpt-gdpr,ready (uncommitted),none,2026-12-01
+microsoft copilot gdpr personuppgifter maskera,commercial,unverified (no GSC/Ahrefs),unverified,https://maskera.dev/guider/chatgpt-gdpr,ready (uncommitted),none,2026-12-01
 pseudonymisering vs anonymisering gdpr ai imy,informational,unverified (no GSC/Ahrefs),unverified,https://maskera.dev/guider/pseudonymisering-ai,gap,none,2026-12-01
 maskera pdf personuppgifter lokalt gratis,transactional,unverified (no GSC/Ahrefs),unverified,https://maskera.dev/guider/maskera-pdf,gap,none,2026-12-01
 anonym.legal alternative local mcp,commercial,unverified (no GSC/Ahrefs),unverified,https://maskera.dev/en/vs-anonym-legal,gap,none,2026-12-01

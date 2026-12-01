@@ -107,6 +107,14 @@ export function Transparency({ go }: { go: (view: View) => void }) {
             ·{" "}
             <a href={viewPaths.privacy} onClick={navClick(() => go("privacy"))}>
               {copy.navigation.privacyPolicy}
+            </a>{" "}
+            ·{" "}
+            <a href={viewPaths.guideChatgptGdpr} onClick={navClick(() => go("guideChatgptGdpr"))}>
+              {copy.navigation.guideChatgptGdpr}
+            </a>{" "}
+            ·{" "}
+            <a href={viewPaths.vsAvidentifiera} onClick={navClick(() => go("vsAvidentifiera"))}>
+              {copy.navigation.vsAvidentifiera}
             </a>
           </p>
         </article>

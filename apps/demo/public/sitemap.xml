@@ -270,4 +270,58 @@
     <changefreq>monthly</changefreq>
     <priority>0.7</priority>
   </url>
+  <url>
+    <loc>https://maskera.dev/jamfor/presidio</loc>
+    <xhtml:link rel="alternate" hreflang="sv" href="https://maskera.dev/jamfor/presidio" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://maskera.dev/en/vs-presidio" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://maskera.dev/jamfor/presidio" />
+    <lastmod>2026-12-01</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://maskera.dev/en/vs-presidio</loc>
+    <xhtml:link rel="alternate" hreflang="sv" href="https://maskera.dev/jamfor/presidio" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://maskera.dev/en/vs-presidio" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://maskera.dev/jamfor/presidio" />
+    <lastmod>2026-12-01</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://maskera.dev/jamfor/avidentifiera</loc>
+    <xhtml:link rel="alternate" hreflang="sv" href="https://maskera.dev/jamfor/avidentifiera" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://maskera.dev/en/vs-avidentifiera" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://maskera.dev/jamfor/avidentifiera" />
+    <lastmod>2026-12-01</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://maskera.dev/en/vs-avidentifiera</loc>
+    <xhtml:link rel="alternate" hreflang="sv" href="https://maskera.dev/jamfor/avidentifiera" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://maskera.dev/en/vs-avidentifiera" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://maskera.dev/jamfor/avidentifiera" />
+    <lastmod>2026-12-01</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://maskera.dev/guider/chatgpt-gdpr</loc>
+    <xhtml:link rel="alternate" hreflang="sv" href="https://maskera.dev/guider/chatgpt-gdpr" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://maskera.dev/en/guides/chatgpt-gdpr" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://maskera.dev/guider/chatgpt-gdpr" />
+    <lastmod>2026-12-01</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://maskera.dev/en/guides/chatgpt-gdpr</loc>
+    <xhtml:link rel="alternate" hreflang="sv" href="https://maskera.dev/guider/chatgpt-gdpr" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://maskera.dev/en/guides/chatgpt-gdpr" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://maskera.dev/guider/chatgpt-gdpr" />
+    <lastmod>2026-12-01</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+  </url>
 </urlset>

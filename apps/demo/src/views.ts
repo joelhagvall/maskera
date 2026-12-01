@@ -33,6 +33,20 @@ export interface ViewComponents {
     goSection?: (next: View, id: string) => void
     onTryScenario: (id: string) => void
   }>
+  vsPresidio: FunctionComponent<{
+    go: (next: View) => void
+    onTryDemo?: () => void
+  }>
+  vsAvidentifiera: FunctionComponent<{
+    go: (next: View) => void
+    goSection?: (next: View, id: string) => void
+    onTryDemo?: () => void
+  }>
+  guideChatgptGdpr: FunctionComponent<{
+    go: (next: View) => void
+    goSection?: (next: View, id: string) => void
+    onTryDemo?: () => void
+  }>
 }
 
 export type ViewLoadState<K extends View = View> =
@@ -101,6 +115,9 @@ const importers: ViewImporters = {
   about: () => import("./components/About").then((m) => m.About),
   faq: () => import("./components/Faq").then((m) => m.Faq),
   industries: () => import("./components/Industries").then((m) => m.Industries),
+  vsPresidio: () => import("./components/ComparePages").then((m) => m.VsPresidio),
+  vsAvidentifiera: () => import("./components/ComparePages").then((m) => m.VsAvidentifiera),
+  guideChatgptGdpr: () => import("./components/GdprAiGuide").then((m) => m.GdprAiGuide),
 }
 
 const registry = createViewRegistry(importers)
