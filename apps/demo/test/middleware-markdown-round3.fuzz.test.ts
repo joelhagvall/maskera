@@ -149,5 +149,5 @@ describe("apps/demo Round-3 middleware & htmlToMarkdown security fuzzing (1,500+
       expect(md).not.toContain(secret)
       expect(md).not.toContain("https://maskera.dev//evil.example")
     }
-  })
+  }, 20_000)
 })

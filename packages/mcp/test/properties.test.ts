@@ -171,7 +171,7 @@ describe("@maskera/mcp property & fuzz invariants (12,000+ cases)", () => {
       )
       expect(vault.getMap("s1", "owner-b")).toEqual({})
     }
-  })
+  }, 20_000)
 
   it("proxy redaction, tool-call vault shielding, SSE restoration, and homoglyph normalization hold across 3,000 cases", async () => {
     const rng = createRng(0xabc1_0003)

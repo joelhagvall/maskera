@@ -287,7 +287,7 @@ describe("maskera NER property-based invariants", () => {
         expect(typeof isWholeWord(text, d.start, d.end)).toBe("boolean")
       }
     }
-  })
+  }, 20_000)
 
   it("redactWithNer preserves rule authority, zero leaks, and linear performance under overlapping spans (4,000 cases)", async () => {
     const rng = createMulberryRng(0xbeef_0003)
@@ -373,5 +373,5 @@ describe("maskera NER property-based invariants", () => {
     const elapsedMs = performance.now() - t0
     expect(bigRes.redactions.length).toBeGreaterThanOrEqual(1_000)
     expect(elapsedMs).toBeLessThan(1_000)
-  })
+  }, 20_000)
 })

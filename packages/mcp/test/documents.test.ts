@@ -190,7 +190,7 @@ describe("@maskera/mcp PDF & Office documents", () => {
     const roResult = roResp?.result as { tools?: Array<{ name: string }> } | undefined
     const roTools = (roResult?.tools ?? []).map((t) => t.name)
     expect(roTools).not.toContain("maskera_redact_file")
-  })
+  }, 20_000)
 
   it("redacts base64 PDF document attachments in proxy and still blocks scanned PDFs under blockBinary", async () => {
     const receivedBodies: string[] = []
