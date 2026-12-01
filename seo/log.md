@@ -6,3 +6,10 @@
   3. Fixed dead `SpeakableSpecification` CSS selectors (`.hero-lede` -> `.lede` on `/` and `#hur-fungerar` on `/integritet`) in `apps/demo/src/meta.ts` + `apps/demo/index.html`, locked across all 30 pages in `apps/demo/test/seo.test.ts`.
   4. Updated Swedish `/traffsakerhet` title to `Svensk PII-benchmark mot Presidio · Maskera` and regenerated OG card `apps/demo/public/og/sv/accuracy.png`.
   5. Created `seo/` persistent state (`roast-roadmap.md`, `context.md`, `keyword-map.csv`, `backlog.md`, `ai-prompts.md`, `directories.md`, `competitors/`, `reports/2026-12-01.md`).
+- **2026-12-01 (Deploy, Search Console, Bing, Glama):**
+  - Deployed `apps/demo` + Google verification file (`apps/demo/public/googlea944a8263a037c90.html`) to Cloudflare Workers + R2 (`Current Version ID: 66ea6ddd-975e-420e-aa66-f0e927238453`).
+  - Verified live reciprocal HTTP `Link` `hreflang` (`sv`, `en`, `x-default`), `/traffsakerhet` title (`Svensk PII-benchmark mot Presidio · Maskera`), and outbound links (`/tjanster`, `/docs/sdk`, `/branscher`).
+  - Submitted all 30 URLs via IndexNow (`HTTP 200`).
+  - Verified `https://maskera.dev/` in Google Search Console (HTML file) and submitted `sitemap.xml` (`Success`, 30 discovered pages).
+  - Connected Bing Webmaster Tools via Google OAuth and imported `https://maskera.dev/` + `https://maskera.dev/sitemap.xml` (`0` errors).
+  - Submitted `maskera-mcp` (`https://github.com/joelhagvall/maskera`) to Glama MCP Registry (in review). Documented current 2026 state of `mcp.so` ($39 paid-only), PulseMCP (paused, auto-ingests Official MCP Registry), Smithery (shut down proxy/CLI Oct 31, 2026), `modelcontextprotocol/servers` (no external PRs), and `punkpeye/awesome-mcp-servers` (waits on live Glama URL).

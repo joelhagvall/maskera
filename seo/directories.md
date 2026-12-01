@@ -4,13 +4,14 @@ Owner: Joel. Every submission below uses verified facts from `docs/product-contr
 
 ## Priority 1: MCP Directories (direct AI-citation sources for `@maskera/mcp`)
 
-Targets (where `@mattzam/redact-mcp` and `mcp-server-conceal` currently win citations):
-- `https://mcp.so` (Submit server)
-- `https://glama.ai/mcp/servers` (Submit server)
-- `https://smithery.ai` (Publish MCP server)
-- `https://www.pulsemcp.com/servers` (Submit server)
-- `https://github.com/modelcontextprotocol/servers` (PR to Third-Party Servers list)
-- `https://github.com/punkpeye/awesome-mcp-servers` (PR under Security / Privacy)
+Targets (status verified 2026-12-01):
+- `https://glama.ai/mcp/servers` (**Submitted 2026-12-01** as `maskera-mcp` -> `https://github.com/joelhagvall/maskera`; awaiting Glama approval email for Dockerfile check & live URL)
+- `https://registry.modelcontextprotocol.io` (**Official MCP Registry** - recommended by PulseMCP because PulseMCP auto-ingests from it; requires adding `"mcpName": "io.github.joelhagvall/maskera"` to `packages/mcp/package.json` in the next npm release + `mcp-publisher publish`)
+- `https://github.com/punkpeye/awesome-mcp-servers` (**Blocked on Glama URL:** `CONTRIBUTING.md` requires a backlink to the live `glama.ai/mcp/servers/...` listing in the PR; open PR under `Security` once Glama approves)
+- `https://www.pulsemcp.com/submit` (**Paused** since 2026-09-03; auto-picks up from Official MCP Registry)
+- `https://mcp.so/submit` (**$39 one-time paid-only**; skipped pending Joel's spend approval)
+- `https://smithery.ai` (**Proxy/CLI/accounts shut down 2026-10-31**; curated registry powered by Arcade.dev)
+- `https://github.com/modelcontextprotocol/servers` (**Excluded:** `CONTRIBUTING.md` rejects external third-party PRs, reference servers only)
 
 ### Ready-to-paste MCP listing copy
 
