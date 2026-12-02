@@ -220,7 +220,7 @@
           {
             "id": "kostar",
             "q": "Vad kostar det?",
-            "a": "Gratis maskerar personnummer, telefonnummer och andra fasta format utan gräns, och namn och adresser med AI-modellen 20 gånger i månaden. Pro kostar 149 kr i månaden inklusive moms, med 7 dagar gratis. Team kostar 249 kr per användare och månad exklusive moms, från 5 användare. Agentverktygen och npm-paketen är gratis och öppen källkod."
+            "a": "Gratis maskerar personnummer, telefonnummer och andra fasta format utan gräns, och namn och adresser med AI-modellen 20 gånger i månaden. Pro kostar 149 kr i månaden inklusive moms, med 7 dagar gratis. Team kostar 249 kr per användare och månad exklusive moms, från 5 användare, med 30 dagar gratis. Agentverktygen och npm-paketen är gratis och öppen källkod."
           },
           {
             "id": "pro-team",
@@ -1211,7 +1211,7 @@
           "feature": "Betalning och avtal",
           "free": "Inget konto krävs",
           "pro": "Kort (7 dagar gratis)",
-          "team": "Kort eller årsfaktura (minst 5 användare)"
+          "team": "Kort (30 dagar gratis) eller årsfaktura (minst 5 användare)"
         }
       ],
       "trialPrice": "Pro: 149 kr/mån inkl. moms",
@@ -1220,8 +1220,8 @@
       "privacyCta": "Integritet för tillägget",
       "startTrialCta": "Testa Pro gratis i 7 dagar",
       "teamHeading": "Team: 249 kr/användare/mån exkl. moms",
-      "teamDetails": "Minst 5 användare. Betala med kort eller årsfaktura. Volympris på offert för större organisationer.",
-      "teamCta": "Starta Team",
+      "teamDetails": "30 dagar gratis, minst 5 användare. Kort eller årsfaktura. Volympris på offert för större organisationer.",
+      "teamCta": "Testa Team gratis i 30 dagar",
       "teamMailSubject": "Maskera Team",
       "teamInvoiceCta": "Be om årsfaktura",
       "teamDpoCta": "Underlag för IT och DPO"

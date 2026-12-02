@@ -30,6 +30,7 @@ export function checkContractConsistency({ contract, pkgVersions, svCopy, enCopy
       String(pro.priceSekMonthly),
       String(team.priceSekMonthly),
       String(pro.trialDays),
+      String(team.trialDays),
       String(free.monthlyAiLimit),
       String(team.minSeats),
     ]) {

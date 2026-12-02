@@ -15,7 +15,8 @@
     "team": {
       "priceSekMonthly": 249,
       "vatIncluded": false,
-      "minSeats": 5
+      "minSeats": 5,
+      "trialDays": 30
     }
   },
   "packages": {

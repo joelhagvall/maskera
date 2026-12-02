@@ -220,7 +220,7 @@
           {
             "id": "kostar",
             "q": "What does it cost?",
-            "a": "Free masks identity numbers, phone numbers and other fixed formats without limit, and names and addresses with the AI model 20 times a month. Pro costs SEK 149 a month including VAT, with 7 days free. Team costs SEK 249 per user and month excluding VAT, from 5 users. The agent tools and npm packages are free and open source."
+            "a": "Free masks identity numbers, phone numbers and other fixed formats without limit, and names and addresses with the AI model 20 times a month. Pro costs SEK 149 a month including VAT, with 7 days free. Team costs SEK 249 per user and month excluding VAT, from 5 users, with 30 days free. The agent tools and npm packages are free and open source."
           },
           {
             "id": "pro-team",
@@ -1211,7 +1211,7 @@
           "feature": "Billing and terms",
           "free": "No account needed",
           "pro": "Card (7 days free)",
-          "team": "Card or annual invoice (5+ users)"
+          "team": "Card (30 days free) or annual invoice (5+ users)"
         }
       ],
       "trialPrice": "Pro: SEK 149/month incl. VAT",
@@ -1220,8 +1220,8 @@
       "privacyCta": "Extension privacy",
       "startTrialCta": "Try Pro free for 7 days",
       "teamHeading": "Team: SEK 249/user/month excl. VAT",
-      "teamDetails": "Minimum 5 users. Pay by card or annual invoice. Volume pricing on quote for larger organisations.",
-      "teamCta": "Start Team",
+      "teamDetails": "30 days free, minimum 5 users. Card or annual invoice. Volume pricing on quote for larger organisations.",
+      "teamCta": "Try Team free for 30 days",
       "teamMailSubject": "Maskera Team",
       "teamInvoiceCta": "Request an annual invoice",
       "teamDpoCta": "Brief for IT and DPO"

@@ -44,7 +44,7 @@ The browser extension for Chrome and Edge (Chrome Web Store: https://chromewebst
 
 - Free: SEK 0 (unlimited deterministic rules + 20 local AI maskings/month, no account needed).
 - Pro at SEK 149/month incl. VAT (7-day free trial, unlimited local AI masking, own protected words, offline licences).
-- Team at SEK 249/user/month excl. VAT (min. 5 users, shared E2EE protected-word list, MDM deployment via Intune/Jamf/Google Workspace, annual invoicing, volume pricing on quote).
+- Team at SEK 249/user/month excl. VAT (30-day free trial, min. 5 users, shared E2EE protected-word list, MDM deployment via Intune/Jamf/Google Workspace, annual invoicing, volume pricing on quote).
 
 Subscriptions and offline licences are managed via https://app.maskera.dev. The portal handles accounts, offline licences, and billing only; customer text never reaches it.
 
