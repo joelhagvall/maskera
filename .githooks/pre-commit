@@ -10,6 +10,7 @@ node scripts/harness/check-product-sync.mjs
 node scripts/check-fixture-identifiers.mjs
 node scripts/qa/check-secrets.mjs
 node --test training/privacy_guard.test.mjs training/privacy_attestation.test.mjs
+node --test scripts/harness/private-training-boundary.test.mjs
 
 staged_lint=$(git diff --cached --name-only --diff-filter=ACMR | grep -E '\.(ts|tsx|js|jsx|mjs|cjs|json|css)$' || true)
 if [ -n "$staged_lint" ]; then

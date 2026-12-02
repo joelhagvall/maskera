@@ -1,5 +1,11 @@
 # maskera: Swedish NER training
 
+> **Repository boundary.** Active R&D training scripts, synthetic data
+> generators, presets, and experiment logs live in a private repository
+> (`maskera-training`). Published model weights (Hugging Face), model card,
+> independent benchmarks, evaluation sets, and privacy-attestation verifiers
+> remain public in this repository.
+
 Fine-tunes a Swedish token-classification model for the free-text entities the
 rule layer can't catch: **PER** (person), **LOC** (place), **ORG**
 (organisation), **ADR** (street address). Structured PII (personnummer, org-nr,

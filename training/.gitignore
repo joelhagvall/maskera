@@ -49,3 +49,37 @@ student-v*/
 # homograph name-list source downloads (SALDO is 71 MB)
 .cache/
 .tmp/
+
+# Private R&D training pipeline lives in sibling private repo ../maskera-training.
+# Never track or commit these files in public maskera (enforced by scripts/harness/private-training-boundary.test.mjs).
+ADDRESS_V19_RUNBOOK.md
+EXPERIMENT_STATE.md
+experiments/
+presets/
+audit_data.mjs
+colab_*
+convert_*.mjs
+distill.py
+domain-data.example.jsonl
+evaluate.py
+evaluate_public.py
+export_onnx.py
+extract_informal.py
+factorize_embeddings.py
+finetune_student.py
+gemini_synth_helper.mjs
+gen_*.mjs
+gen_*.py
+generate_data.mjs
+grade_candidate.mjs
+infer.py
+model_soup.py
+pseudo_label.py
+quantize_*.py
+record_experiment.mjs
+record_experiment.test.mjs
+run_*.sh
+screen_balanced.py
+train.py
+train_experimental_teacher.py
+trim_vocab.py
