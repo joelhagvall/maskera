@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs"
 import test from "node:test"
 import { AUDIT_FILES } from "../../packages/mcp/audit/summary.mjs"
 import {
+  assertInteractiveReleaseTty,
   bumpClaudeDesktopMcpPin,
   bumpCoreRange,
   bumpExtensionZipVersion,
@@ -235,4 +236,9 @@ test("publishGitHubReleases runs after pushTags in release.mjs", () => {
   const push = source.lastIndexOf("pushTags(tags)")
   const gh = source.lastIndexOf("publishGitHubReleases(tags)")
   assert.ok(push > 0 && gh > push, "publishGitHubReleases(tags) must run after pushTags(tags)")
+})
+
+test("assertInteractiveReleaseTty rejects non-TTY shells and points to release-from-agent.sh", () => {
+  assert.doesNotThrow(() => assertInteractiveReleaseTty(true))
+  assert.throws(() => assertInteractiveReleaseTty(false), /release-from-agent\.sh/)
 })

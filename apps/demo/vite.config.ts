@@ -64,6 +64,31 @@ function serveOrtInDev(): Plugin {
   }
 }
 
+/**
+ * Match Cloudflare Worker sub-route resolution in `vite preview` so `/tjanster`
+ * serves `dist/tjanster/index.html` instead of falling back to the root shell
+ * (which causes React hydration mismatch #418 without a trailing slash).
+ */
+function serveSubroutesInPreview(): Plugin {
+  return {
+    name: "serve-subroutes-in-preview",
+    configurePreviewServer(server) {
+      const distDir = fileURLToPath(new URL("./dist", import.meta.url))
+      server.middlewares.use((req, _res, next) => {
+        if (!req.url) return next()
+        const [pathname, query] = req.url.split("?")
+        if (pathname && pathname !== "/" && !pathname.endsWith("/") && !extname(pathname)) {
+          const candidate = join(distDir, pathname.slice(1), "index.html")
+          if (existsSync(candidate)) {
+            req.url = `${pathname}/index.html${query ? `?${query}` : ""}`
+          }
+        }
+        next()
+      })
+    },
+  }
+}
+
 // Localized HTML shells are generated from src/meta.ts (the same data
 // applyViewMeta uses for SPA navigation), so titles, descriptions and locale
 // alternates cannot drift from the client. Written at config load so dev,
@@ -85,7 +110,7 @@ for (const locale of ["sv", "en"] as const) {
 }
 
 export default defineConfig({
-  plugins: [react(), serveOrtInDev()],
+  plugins: [react(), serveOrtInDev(), serveSubroutesInPreview()],
   define: {
     __HERO_ASSET_HASHES__: JSON.stringify(heroAssetHashes()),
   },

@@ -63,6 +63,14 @@ const EXTENSION_SYNC_FILES = [
 const REGISTRY_WAIT_MS = 30 * 60 * 1000
 const CI_WAIT_MS = 60 * 60 * 1000
 
+export function assertInteractiveReleaseTty(isTTY = Boolean(process.stdin.isTTY)) {
+  if (!isTTY) {
+    throw new Error(
+      "pnpm release requires an interactive TTY for npm 2FA (otherwise npm fails with EOTP). From an agent, run scripts/harness/release-from-agent.sh.",
+    )
+  }
+}
+
 /** Rewrites `"maskera": "^x.y.z"` dependency ranges to the released version. */
 export function bumpMaskeraRange(packageJsonText, version) {
   return packageJsonText.replace(/("maskera":\s*")\^?[0-9][^"]*(")/g, `$1^${version}$2`)
@@ -508,6 +516,7 @@ async function main() {
   )
 
   if (!afterPublish) {
+    assertInteractiveReleaseTty()
     step("sync sibling working trees")
     syncSiblingWorkingTrees(released.maskera)
     step("build")

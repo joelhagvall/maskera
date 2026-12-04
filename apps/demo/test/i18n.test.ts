@@ -88,6 +88,23 @@ describe("localized copy", () => {
     }
   })
 
+  it.each([
+    ["sv", sv],
+    ["en", en],
+  ] as const)("never reintroduces dormant Gateway or hosted-masking copy (%s)", (_, strings) => {
+    const offenders = leafEntries(strings)
+      .filter(
+        ([, value]) =>
+          typeof value === "string" &&
+          /(?:\bgateway\b|(?<!\bno\s)\bhosted\s+masking\b)/i.test(value),
+      )
+      .map(([path]) => path)
+    expect(
+      offenders,
+      "Gateway is dormant behind 404; never add public Gateway or hosted-masking copy",
+    ).toEqual([])
+  })
+
   it("translates the interface without translating the simulated Swedish AI response", () => {
     expect(en.restoreDemo.stepTitle).not.toBe(sv.restoreDemo.stepTitle)
     expect(en.restoreDemo.joinWord).toBe(sv.restoreDemo.joinWord)

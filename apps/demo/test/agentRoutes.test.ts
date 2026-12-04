@@ -303,3 +303,22 @@ describe("published maskera.dev links", () => {
     },
   )
 })
+
+describe("generated HTML shell .gitignore entries", () => {
+  it("ignores every top-level prerendered route directory in root .gitignore", () => {
+    const gitignore = readFileSync(resolve(__dirname, "../../..", ".gitignore"), "utf8")
+    const lines = new Set(gitignore.split(/\r?\n/).map((line) => line.trim()))
+    const topSegments = [
+      ...new Set(
+        PAGE_PATHS.filter((path) => path !== "/").map((path) => path.slice(1).split("/")[0]),
+      ),
+    ].sort()
+    const missing = topSegments
+      .map((segment) => `apps/demo/${segment}/`)
+      .filter((entry) => !lines.has(entry))
+    expect(
+      missing,
+      "add each generated route directory to root .gitignore so vite.config.ts HTML shells stay untracked",
+    ).toEqual([])
+  })
+})

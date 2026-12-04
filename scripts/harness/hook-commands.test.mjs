@@ -101,3 +101,10 @@ test("hooks and release script enforce secret scan, demo privacy E2E and perform
   assert.match(releaseScript, /"check:secrets"/)
   assert.match(releaseScript, /"test:performance"/)
 })
+
+test("pre-commit, pre-push, test, and lint run repo-invariants", () => {
+  assert.match(preCommit, /scripts\/harness\/repo-invariants\.mjs/)
+  assert.match(prePush, /scripts\/harness\/repo-invariants\.mjs/)
+  assert.match(scripts.test, /pnpm check:invariants/)
+  assert.match(scripts.lint, /pnpm check:invariants/)
+})
