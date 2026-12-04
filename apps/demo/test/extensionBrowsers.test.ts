@@ -108,6 +108,12 @@ describe("EXTENSION_BROWSERS", () => {
       "firefox",
       "safari",
     ])
+    expect(EXTENSION_BROWSERS.find((b) => b.id === "chrome")?.storeUrl).toMatch(
+      /^https:\/\/chromewebstore\.google\.com\//,
+    )
+    expect(EXTENSION_BROWSERS.find((b) => b.id === "firefox")?.storeUrl).toBe(
+      "https://addons.mozilla.org/en-US/firefox/addon/maskera/",
+    )
     expect(EXTENSION_ZIP_VERSION).toMatch(/^\d+\.\d+\.\d+$/)
     expect(EXTENSION_DOWNLOAD_URL).toBe(
       `https://app.maskera.dev/downloads/maskera-extension-${EXTENSION_ZIP_VERSION}.zip`,

@@ -19,6 +19,9 @@ export { pathsByLocale, SITE_ORIGIN, type View }
 const REPO_URL = "https://github.com/joelhagvall/maskera"
 const MIT_LICENSE_URL = "https://opensource.org/license/mit"
 const HF_MODEL_URL = "https://huggingface.co/joelhagvall/maskera-sv-ner"
+const LIVE_STORE_URLS: readonly string[] = EXTENSION_BROWSERS.flatMap((browser) =>
+  browser.storeUrl ? [browser.storeUrl] : [],
+)
 const CHROME_STORE_URL =
   EXTENSION_BROWSERS.find((browser) => browser.id === "chrome")?.storeUrl ?? null
 
@@ -34,7 +37,7 @@ const APP_SAME_AS: readonly string[] = [
   "https://www.npmjs.com/package/@maskera/mcp",
   "https://www.npmjs.com/package/@maskera/core",
   HF_MODEL_URL,
-  ...(CHROME_STORE_URL ? [CHROME_STORE_URL] : []),
+  ...LIVE_STORE_URLS,
 ]
 
 const ARTICLE_VIEWS: ReadonlySet<View> = new Set([
@@ -639,6 +642,7 @@ export function jsonLdFor(view: View, locale: Locale): { "@context": string; "@g
                   isAccessibleForFree: true,
                   url: `${url}#tillagg`,
                   ...(CHROME_STORE_URL ? { installUrl: CHROME_STORE_URL } : {}),
+                  ...(LIVE_STORE_URLS.length ? { sameAs: LIVE_STORE_URLS } : {}),
                   downloadUrl: EXTENSION_DOWNLOAD_URL,
                   provider: orgRef,
                   offers: [

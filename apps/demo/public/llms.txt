@@ -1,6 +1,6 @@
 # Maskera (maskera.dev)
 
-> Swedish-first, local PII redaction in front of any AI model. Names, personnummer, addresses, phone numbers, and other Swedish personal data are masked on-device (browser via WebGPU/WASM, Chrome/Edge extension, local proxy/MCP server via `@maskera/mcp`, or Node.js) before text leaves your process. Text and restore maps never leave your device, the packages contain no telemetry, and maskera.dev is hosted on Cloudflare Workers with no analytics scripts or cookies. Model weights and the WASM runtime are static assets fetched once and cached (both can be self-hosted).
+> Swedish-first, local PII redaction in front of any AI model. Names, personnummer, addresses, phone numbers, and other Swedish personal data are masked on-device (browser via WebGPU/WASM, Chrome/Edge/Firefox extension, local proxy/MCP server via `@maskera/mcp`, or Node.js) before text leaves your process. Text and restore maps never leave your device, the packages contain no telemetry, and maskera.dev is hosted on Cloudflare Workers with no analytics scripts or cookies. Model weights and the WASM runtime are static assets fetched once and cached (both can be self-hosted).
 
 Three open-source packages (MIT), two detection layers (rules first):
 
@@ -40,7 +40,7 @@ All masking runs locally on the user's device; there is no hosted masking API an
 
 Entity identity: Maskera is developed and operated by Hägvall Labs AB (org.nr 559598-0110, Stockholm, Sweden; founder Joel Hägvall; contact `hej@maskera.dev`). Open-source engine, CLI, MCP server and Swedish NER model are MIT-licensed.
 
-The browser extension for Chrome and Edge (Chrome Web Store: https://chromewebstore.google.com/detail/maskera/gjllhfldkkmbdhjhldjkglcihjdicbbe; info: https://maskera.dev/en/services, Swedish: https://maskera.dev/tjanster) masks chat text plus attached PDF, Word (DOCX), Excel (XLSX), and text files locally:
+The browser extension for Chrome, Edge, and Firefox (Chrome Web Store: https://chromewebstore.google.com/detail/maskera/gjllhfldkkmbdhjhldjkglcihjdicbbe; Firefox Add-ons: https://addons.mozilla.org/en-US/firefox/addon/maskera/; info: https://maskera.dev/en/services, Swedish: https://maskera.dev/tjanster) masks chat text plus attached PDF, Word (DOCX), Excel (XLSX), and text files locally:
 
 - Free: SEK 0 (unlimited deterministic rules + 20 local AI maskings/month, no account needed).
 - Pro at SEK 149/month incl. VAT (7-day free trial, unlimited local AI masking, own protected words, offline licences).
@@ -99,7 +99,7 @@ Choose **proxy** for text typed straight into chat and tool results (in clients 
    - `npm install maskera @huggingface/transformers` or `npm install @maskera/core`.
 
 6. **Web AI chats:**
-   - Install the local Chrome/Edge browser extension via https://maskera.dev/en/services (Swedish: https://maskera.dev/tjanster).
+   - Install the local Chrome/Edge/Firefox browser extension via https://maskera.dev/en/services (Swedish: https://maskera.dev/tjanster).
 
 7. **On this site:**
    - Send `Accept: text/markdown` to any page URL, or fetch the `.md` sibling directly (`https://maskera.dev/index.md`, `https://maskera.dev/en/docs.md`, `https://maskera.dev/en/about.md`).
@@ -123,6 +123,7 @@ Choose **proxy** for text typed straight into chat and tool results (in clients 
 - [@maskera/core on npm](https://www.npmjs.com/package/@maskera/core)
 - [maskera-sv-ner on Hugging Face](https://huggingface.co/joelhagvall/maskera-sv-ner)
 - [Maskera on Chrome Web Store](https://chromewebstore.google.com/detail/maskera/gjllhfldkkmbdhjhldjkglcihjdicbbe)
+- [Maskera on Firefox Add-ons](https://addons.mozilla.org/en-US/firefox/addon/maskera/)
 
 ## Machine-readable entry points
 

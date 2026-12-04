@@ -1,12 +1,17 @@
 import { readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
+import benchmarkIndependent from "../../../docs/benchmark-independent-v24.json"
+import benchmarkRelease from "../../../docs/benchmark-release.json"
+import productContract from "../../../docs/product-contract.json"
+import { buildLlmsFullSvHeader } from "../scripts/html-to-markdown.mjs"
+import { notFoundMarkdown } from "../src/agent-responses"
 import {
   EXTENSION_BROWSERS,
   heroTargets,
   SUPPORTED_EXTENSION_BROWSERS,
 } from "../src/extensionBrowsers"
 import * as i18n from "../src/i18n"
-import { renderRouteHtml } from "../src/meta"
+import { jsonLdFor, renderRouteHtml } from "../src/meta"
 
 /**
  * Product facts the site repeats in prose, checked against the one place
@@ -94,14 +99,46 @@ describe("browsers the extension runs in", () => {
   })
 
   it.each(copies)(
-    "are all named where the services overview says where it runs, in %s",
+    "are all named where the services overview and FAQ say where it runs, in %s",
     (_l, copy) => {
       // The other direction: when a store listing goes live (storeUrl set), the
-      // overview, the FAQ, llms.txt and the portal copy must start naming it.
+      // overview, the FAQ, llms.txt and structured data must all start naming it.
       const runsIn = copy.services.overview.rows[1].values[0]
-      for (const name of SUPPORTED_EXTENSION_BROWSERS.split(", ")) expect(runsIn).toContain(name)
+      const browserFaq = copy.faq.groups
+        .flatMap((group) => group.items)
+        .find((item) => item.id === "webblasare")?.a
+      expect(browserFaq).toBeTruthy()
+      for (const name of SUPPORTED_EXTENSION_BROWSERS.split(", ")) {
+        expect(runsIn).toContain(name)
+        expect(browserFaq).toContain(name)
+      }
     },
   )
+
+  it("are all linked in llms.txt, llms-full-sv, 404 hints, index.html and JSON-LD once live", () => {
+    const liveUrls = EXTENSION_BROWSERS.flatMap((b) => (b.storeUrl ? [b.storeUrl] : []))
+    const indexHtml = readFileSync(new URL("../index.html", import.meta.url), "utf8")
+    const svFullHeader = buildLlmsFullSvHeader(
+      productContract,
+      benchmarkRelease,
+      benchmarkIndependent,
+    )
+    const notFound = notFoundMarkdown("/missing")
+    const demoApp = (jsonLdFor("demo", "sv")["@graph"] as Record<string, unknown>[]).find(
+      (node) => node["@type"] === "WebApplication",
+    ) as { sameAs?: string[] } | undefined
+
+    for (const name of SUPPORTED_EXTENSION_BROWSERS.split(", ")) {
+      expect(llms).toContain(name)
+      expect(svFullHeader).toContain(name)
+      expect(notFound).toContain(name)
+    }
+    for (const storeUrl of liveUrls) {
+      expect(llms).toContain(storeUrl)
+      expect(indexHtml).toContain(storeUrl)
+      expect(demoApp?.sameAs).toContain(storeUrl)
+    }
+  })
 
   it("are never claimed for an unshipped browser in llms.txt", () => {
     for (const browser of unshipped) {

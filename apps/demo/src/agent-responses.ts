@@ -21,7 +21,7 @@ const LINKS = {
 } as const
 
 const NO_API_HINT =
-  "maskera.dev hosts no HTTP masking API: masking runs locally in your browser, with the Maskera browser extension for Chrome and Edge, in front of AI agents via @maskera/mcp, or in your own Node.js process via the npm packages (maskera, @maskera/core)."
+  "maskera.dev hosts no HTTP masking API: masking runs locally in your browser, with the Maskera browser extension for Chrome, Edge, and Firefox, in front of AI agents via @maskera/mcp, or in your own Node.js process via the npm packages (maskera, @maskera/core)."
 
 function escapeHtml(value: string): string {
   return value

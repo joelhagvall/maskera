@@ -189,7 +189,7 @@
           {
             "id": "webblasare",
             "q": "Which browsers are supported?",
-            "a": "Chrome and Edge on desktop, both through the Chrome Web Store. Pro and Team need version 137 or later."
+            "a": "Chrome and Edge through the Chrome Web Store, and Firefox through Firefox Add-ons on desktop. Pro and Team need Chrome/Edge 137 or Firefox 129 or later."
           },
           {
             "id": "offline",
@@ -1100,7 +1100,7 @@
         {
           "label": "Runs in",
           "values": [
-            "Chrome and Edge",
+            "Chrome, Edge and Firefox",
             "Local proxy, MCP server and hooks",
             "The browser or Node 18+"
           ]
@@ -1783,7 +1783,7 @@
       },
       {
         "area": "Ready-to-use tools",
-        "maskera": "Browser extension (Chrome/Edge), local MCP server/proxy (@maskera/mcp), and npm SDK",
+        "maskera": "Browser extension (Chrome, Edge, and Firefox), local MCP server/proxy (@maskera/mcp), and npm SDK",
         "presidio": "Python SDK and Docker services (no built-in browser extension or MCP server)"
       },
       {
@@ -1797,7 +1797,7 @@
     "chooseMaskera": [
       "Your text is Swedish and includes street addresses, lowercase chat names, or Swedish formats like bankgiro and apartment numbers.",
       "Redaction needs to run directly in the browser, inside a Node/TypeScript app, or in front of coding agents like Claude Code and Codex via @maskera/mcp.",
-      "Non-technical staff need a ready Chrome/Edge extension with local PDF, Word, and Excel redaction and no servers to operate."
+      "Non-technical staff need a ready Chrome, Edge, and Firefox extension with local PDF, Word, and Excel redaction and no servers to operate."
     ],
     "choosePresidioTitle": "Choose Microsoft Presidio when",
     "choosePresidio": [
@@ -1842,7 +1842,7 @@
       },
       {
         "area": "AI chats and coding agents",
-        "maskera": "Chrome/Edge extension with in-place restore plus local MCP server/proxy for AI agents",
+        "maskera": "Chrome, Edge, and Firefox extension with in-place restore plus local MCP server/proxy for AI agents",
         "avidentifiera": "Web document upload plus REST/gRPC API for backend integrations"
       },
       {
@@ -1901,7 +1901,7 @@
     "steps": [
       {
         "title": "Mask the text or file locally",
-        "body": "Paste text into Maskera's browser demo or install the Chrome/Edge extension. Rules and the local Swedish NER model mask text plus PDF, Word, and Excel attachments on-device."
+        "body": "Paste text into Maskera's browser demo or install the Chrome, Edge, or Firefox extension. Rules and the local Swedish NER model mask text plus PDF, Word, and Excel attachments on-device."
       },
       {
         "title": "Send only placeholders to the AI chat",

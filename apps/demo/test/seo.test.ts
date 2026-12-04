@@ -143,6 +143,7 @@ describe("SEO & AI SEO invariants", () => {
         for (const sameAs of org?.sameAs ?? []) {
           expect(sameAs, where).not.toContain("npmjs.com")
           expect(sameAs, where).not.toContain("chromewebstore.google.com")
+          expect(sameAs, where).not.toContain("addons.mozilla.org")
           expect(sameAs, where).not.toContain("maskera-sv-ner")
         }
         // Organization contactPoint URLs must match the page's locale.

@@ -189,7 +189,7 @@
           {
             "id": "webblasare",
             "q": "Vilka webbläsare stöds?",
-            "a": "Chrome och Edge på dator, båda via Chrome Web Store. Pro och Team kräver version 137 eller senare."
+            "a": "Chrome och Edge via Chrome Web Store samt Firefox via Firefox Add-ons på dator. Pro och Team kräver Chrome/Edge 137 eller Firefox 129 eller senare."
           },
           {
             "id": "offline",
@@ -1100,7 +1100,7 @@
         {
           "label": "Körs i",
           "values": [
-            "Chrome och Edge",
+            "Chrome, Edge och Firefox",
             "Lokal proxy, MCP-server och hooks",
             "Webbläsaren eller Node 18+"
           ]
@@ -1779,7 +1779,7 @@
       },
       {
         "area": "Färdiga verktyg",
-        "maskera": "Webbläsartillägg (Chrome/Edge), lokal MCP-server/proxy (@maskera/mcp) och npm-SDK",
+        "maskera": "Webbläsartillägg (Chrome, Edge och Firefox), lokal MCP-server/proxy (@maskera/mcp) och npm-SDK",
         "presidio": "Python SDK och Docker-tjänster (inget färdigt webbläsartillägg eller MCP-server)"
       },
       {
@@ -1793,7 +1793,7 @@
     "chooseMaskera": [
       "Dina texter är på svenska och innehåller gatuadresser, vardaglig chatt i gemener eller svenska format som bankgiro och lägenhetsnummer.",
       "Maskeringen ska köras direkt i webbläsaren, i en Node/TypeScript-app eller framför AI-agenter som Claude Code och Codex via @maskera/mcp.",
-      "Medarbetare behöver ett färdigt Chrome/Edge-tillägg med lokal PDF-, Word- och Excel-maskering utan egen serverdrift."
+      "Medarbetare behöver ett färdigt tillägg för Chrome, Edge och Firefox med lokal PDF-, Word- och Excel-maskering utan egen serverdrift."
     ],
     "choosePresidioTitle": "Välj Microsoft Presidio när",
     "choosePresidio": [
@@ -1838,7 +1838,7 @@
       },
       {
         "area": "AI-chattar och agenter",
-        "maskera": "Chrome/Edge-tillägg med direktåterställning samt lokal MCP-server/proxy för AI-agenter",
+        "maskera": "Tillägg för Chrome, Edge och Firefox med direktåterställning samt lokal MCP-server/proxy för AI-agenter",
         "avidentifiera": "Webbuppladdning av filer samt REST/gRPC-API för systemintegration"
       },
       {
@@ -1897,7 +1897,7 @@
     "steps": [
       {
         "title": "Maskera texten eller filen lokalt",
-        "body": "Klistra in text i Maskeras webbläsardemo eller installera Chrome/Edge-tillägget. Regler och lokal svensk NER-modell maskerar text samt PDF-, Word- och Excel-filer direkt på enheten."
+        "body": "Klistra in text i Maskeras webbläsardemo eller installera tillägget för Chrome, Edge eller Firefox. Regler och lokal svensk NER-modell maskerar text samt PDF-, Word- och Excel-filer direkt på enheten."
       },
       {
         "title": "Skicka bara platshållare till AI-chatten",

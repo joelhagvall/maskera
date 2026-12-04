@@ -41,4 +41,4 @@ Targets:
 - **Name:** Maskera
 - **Website:** `https://maskera.dev/en`
 - **Tagline:** On-device Swedish PII redaction in front of any AI model
-- **Summary:** Maskera masks Swedish personal data (names, personnummer, addresses, phone numbers, emails, financial IDs) locally before text or documents reach AI chats or coding agents. Available as a Chrome/Edge extension (Free, Pro SEK 149/mo, Team SEK 249/user/mo), MIT-licensed `@maskera/mcp` proxy/MCP server, and TypeScript/Node SDK (`maskera`, `@maskera/core`). All processing stays on-device; no customer text ever leaves your machine and no DPA is required with Maskera.
+- **Summary:** Maskera masks Swedish personal data (names, personnummer, addresses, phone numbers, emails, financial IDs) locally before text or documents reach AI chats or coding agents. Available as a Chrome, Edge, and Firefox extension (Free, Pro SEK 149/mo, Team SEK 249/user/mo), MIT-licensed `@maskera/mcp` proxy/MCP server, and TypeScript/Node SDK (`maskera`, `@maskera/core`). All processing stays on-device; no customer text ever leaves your machine and no DPA is required with Maskera.

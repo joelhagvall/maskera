@@ -20,7 +20,10 @@ export const EXTENSION_BROWSERS: readonly ExtensionBrowser[] = [
     storeUrl: "https://chromewebstore.google.com/detail/maskera/gjllhfldkkmbdhjhldjkglcihjdicbbe",
   },
   { id: "edge", storeUrl: null },
-  { id: "firefox", storeUrl: null },
+  {
+    id: "firefox",
+    storeUrl: "https://addons.mozilla.org/en-US/firefox/addon/maskera/",
+  },
   { id: "safari", storeUrl: null },
 ]
 
@@ -85,8 +88,8 @@ const BROWSER_NAMES: Record<BrowserId, string> = {
 
 /**
  * The desktop browsers the extension installs in today, for structured data
- * ("Chrome, Edge"): those whose hero button links to a store, Edge included
- * through the Chrome Web Store. Grows by itself when a storeUrl is set.
+ * ("Chrome, Edge, Firefox"): those whose hero button links to a store, Edge
+ * included through the Chrome Web Store. Grows by itself when a storeUrl is set.
  */
 export const SUPPORTED_EXTENSION_BROWSERS = heroTargets(EXTENSION_BROWSERS)
   .filter(({ visitor, storeUrl }) => visitor !== "mobile" && storeUrl)

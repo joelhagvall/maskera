@@ -14,14 +14,14 @@ Last verified: 2026-12-01
 - **What it does:** Swedish-first, on-device PII redaction in front of any AI model. Detects and replaces Swedish names, personnummer, samordningsnummer, organisationsnummer, street addresses, lägenhetsnummer, postnummer, phone numbers, email, bankgiro, plusgiro, IBAN, cards, IP, URL, and context-labeled journal/account IDs locally with reversible placeholders (`[NAMN_1]`, `[PERSONNUMMER_1]`). Text and restore maps never leave the user's device. (`apps/demo/public/llms.txt`)
 - **Two detection layers:** Deterministic rules with checksum validation (`@maskera/core`) + local Swedish NER model (`maskera-sv-ner` v24, 68 MB q4 ONNX, MIT) for free-text names, places, organisations, and street addresses including lowercase chat text. (`apps/demo/public/llms.txt`, `docs/benchmark-release.json`)
 - **Three delivery tracks:**
-  1. **Browser extension (Chrome & Edge):** Commercial product. Masks chat text plus attached PDF, Word (DOCX), Excel (XLSX), and text files locally in AI chats (ChatGPT, Claude, Gemini, Microsoft Copilot, Perplexity, Mistral, opt-in internal sites). Chrome Web Store: `https://chromewebstore.google.com/detail/maskera/gjllhfldkkmbdhjhldjkglcihjdicbbe`. (`apps/demo/public/llms.txt`, `apps/demo/src/extensionBrowsers.ts`)
+  1. **Browser extension (Chrome, Edge & Firefox):** Commercial product. Masks chat text plus attached PDF, Word (DOCX), Excel (XLSX), and text files locally in AI chats (ChatGPT, Claude, Gemini, Microsoft Copilot, Perplexity, Mistral, opt-in internal sites). Chrome Web Store: `https://chromewebstore.google.com/detail/maskera/gjllhfldkkmbdhjhldjkglcihjdicbbe`, Firefox Add-ons: `https://addons.mozilla.org/en-US/firefox/addon/maskera/`. (`apps/demo/public/llms.txt`, `apps/demo/src/extensionBrowsers.ts`)
   2. **AI agents (`@maskera/mcp` v0.5.2, MIT):** Local LLM proxy (`wrap`, `proxy`), stdio/HTTP MCP server (11 tools, 2 prompts, 2 resources), shell/hook `guard`, and `redact` CLI for PDF/DOCX/XLSX. Works with Claude Code, Codex, Cursor, Claude Desktop, OpenCode, T3 Code. (`docs/product-contract.json`, `apps/demo/public/llms.txt`)
   3. **Open-source SDK (`maskera` v0.15.0, `@maskera/core` v0.9.3, MIT):** TypeScript/Node.js and browser library with `profile: "clinical"` option. (`docs/product-contract.json`, `apps/demo/public/llms.txt`)
 - **Dormant / excluded:** Hosted Gateway is dormant and hidden behind 404 since 2026-11-25. Never add public Gateway copy, prices, or links. (`AGENTS.md`, `docs/product-contract.json`)
 
 ## Primary conversions
 
-1. Browser extension install (Chrome Web Store / Edge) and upgrade to **Pro** (`149 kr/mån inkl. moms`, 7-day free trial) or **Team** (`249 kr/användare/mån exkl. moms`, min 5 users, shared E2EE protected-word list, MDM via Intune/Jamf/Google Workspace, annual invoice). (`docs/product-contract.json`, `apps/demo/src/components/Services.tsx`)
+1. Browser extension install (Chrome Web Store / Edge / Firefox Add-ons) and upgrade to **Pro** (`149 kr/mån inkl. moms`, 7-day free trial) or **Team** (`249 kr/användare/mån exkl. moms`, min 5 users, shared E2EE protected-word list, MDM via Intune/Jamf/Google Workspace, annual invoice). (`docs/product-contract.json`, `apps/demo/src/components/Services.tsx`)
 2. Developer adoption via `npx -y @maskera/mcp` or `npm install maskera`.
 
 ## Pricing (`docs/product-contract.json`)

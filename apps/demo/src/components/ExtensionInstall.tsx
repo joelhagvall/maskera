@@ -18,7 +18,7 @@ export const SERVICES_SECTIONS = {
 /**
  * Hero and closing call to action. One primary button fits the visitor: the
  * store button for their browser once that listing is live. Visitors whose
- * browser has no live store listing yet (Firefox, Safari, or phones) jump
+ * browser has no live store listing yet (Safari or phones) jump
  * straight to the local demo in the hero, or to the products page in the
  * closing section below the demo, with no browser icon. The second button
  * takes AI agents to the docs, where the setup prompt is explained.
