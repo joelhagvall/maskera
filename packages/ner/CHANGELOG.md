@@ -1,5 +1,11 @@
 # maskera
 
+## 0.16.0
+
+### Minor Changes
+
+- Upgrade the pinned Swedish NER model (`joelhagvall/maskera-sv-ner`) from v24 to v25 (`1ad153734ed977da054f06dfb063cfe99b08e2ff`, 12-layer 32k-vocab warm-started 7-student model soup distilled from a 3-seed KB-BERT + 5-seed RoBERTa-large-1160k teacher ensemble over 253,600 attested synthetic rows, 68 MB q4 / 100 MB q8). On the 23,980-sentence independent Swedish benchmark, v25 lifts name recall to 97.1% (+0.1 pp), lowercase names to 93.6% (+0.8 pp), places to 97.6% (+0.3 pp), street addresses + postcodes to 95.6% (+0.4 pp), and cuts entity-free over-masking to 4.3% (-0.1 pp).
+
 ## 0.15.0
 
 ### Minor Changes

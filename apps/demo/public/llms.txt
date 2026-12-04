@@ -4,9 +4,9 @@
 
 Three open-source packages (MIT), two detection layers (rules first):
 
-- `@maskera/mcp` (npm, v0.5.3): local-first CLI for AI agents (`wrap`, `proxy`, stdio `mcp`, `guard`, `redact`, `install`, `doctor`, `service`).
+- `@maskera/mcp` (npm, v0.5.4): local-first CLI for AI agents (`wrap`, `proxy`, stdio `mcp`, `guard`, `redact`, `install`, `doctor`, `service`).
 - `@maskera/core` (npm, v0.9.3): zero-dependency, synchronous deterministic detectors for structured Swedish PII (personnummer, samordningsnummer, organisationsnummer, phone, email, postnummer, bankgiro, plusgiro, IBAN, cards, IP, URL, plus opt-in `heuristicDetectors` and `contextualDetectors`). Custom patterns join via `regexDetector`.
-- `maskera` (npm, v0.15.0): everything in core plus `maskera-sv-ner` v24 (68 MB q4 ONNX) for free-text names, places, organisations, and street addresses, including all-lowercase chat text. Enables street address, lägenhetsnummer, and context-labeled account/journal detectors by default (`regnummer` is opt-in); pass `profile: "clinical"` to retain common measurements, doses, and care terms.
+- `maskera` (npm, v0.16.0): everything in core plus `maskera-sv-ner` v25 (68 MB q4 ONNX) for free-text names, places, organisations, and street addresses, including all-lowercase chat text. Enables street address, lägenhetsnummer, and context-labeled account/journal detectors by default (`regnummer` is opt-in); pass `profile: "clinical"` to retain common measurements, doses, and care terms.
 
 Quick start (SDK):
 
@@ -21,18 +21,18 @@ const { text, restore } = await redactWithNer(
 // "hej jag heter [NAMN_1], personnummer [PERSONNUMMER_1], och bor i [PLATS_1]"
 ```
 
-## Independent Swedish benchmark (v24 q4, 2026-11-30)
+## Independent Swedish benchmark (v25 q4, 2026-12-04)
 
-Measured on CPU across SUC 3.0 test, SIC2 Swedish blogs, MultiCoNER v2 Swedish persons, and ai4privacy openpii Swedish rows (23,980 texts, 0 rows in Maskera training): Maskera v24 q4 hid 97% of names (12,198/12,570), 92.8% of lowercase names, 97.3% of places, and 95.2% of street addresses and postcodes.
+Measured on CPU across SUC 3.0 test, SIC2 Swedish blogs, MultiCoNER v2 Swedish persons, and ai4privacy openpii Swedish rows (23,980 texts, 0 rows in Maskera training): Maskera v25 q4 hid 97.1% of names (12,208/12,570), 93.6% of lowercase names, 97.6% of places, and 95.6% of street addresses and postcodes.
 
 | Tool | Size | Names | Lowercase names | Places | Addresses & postcodes | Hit on entity-free sentence (lower is better) |
 | --- | --- | --- | --- | --- | --- | --- |
-| Maskera v24 q4 | 68 MB | 97.0% | 92.8% | 97.3% | 95.2% | 4.4% |
+| Maskera v25 q4 | 68 MB | 97.1% | 93.6% | 97.6% | 95.6% | 4.3% |
 | Microsoft Presidio 2.2.366 (`sv_core_news_lg`) | 245 MB | 72.3% | 71.4% | 97.1% | 47.0% | 2.5% |
 | `swedish-pii` 1.2.0 | 5 MB | 55.3% | 0.3% | 82.7% | 77.3% | 7.0% |
 | OpenAI Privacy Filter q4 ONNX | 945 MB | 52.2% | 10.3% | 33.5% | 63.3% | 3.5% |
 
-Presidio's spaCy model is trained on SUC 3.0. Personnummer, organisationsnummer, bankgiro, and IBAN have no independent Swedish corpus and are covered by deterministic rules with checksum validation. Raw results: https://github.com/joelhagvall/maskera/blob/main/docs/benchmark-independent-v24.json. Full report and internal release gates: https://github.com/joelhagvall/maskera/blob/main/docs/BENCHMARKS.md.
+Presidio's spaCy model is trained on SUC 3.0. Personnummer, organisationsnummer, bankgiro, and IBAN have no independent Swedish corpus and are covered by deterministic rules with checksum validation. Raw results: https://github.com/joelhagvall/maskera/blob/main/docs/benchmark-independent-v25.json. Full report and internal release gates: https://github.com/joelhagvall/maskera/blob/main/docs/BENCHMARKS.md.
 
 ## Deployment, GDPR/DPA, and pricing
 
@@ -114,7 +114,7 @@ Choose **proxy** for text typed straight into chat and tool results (in clients 
 - [Benchmarks](https://github.com/joelhagvall/maskera/blob/main/docs/BENCHMARKS.md): full report and internal release gates
 - [Production notes](https://github.com/joelhagvall/maskera/blob/main/docs/PRODUCTION.md): self-hosting, thresholds, and fallback
 - [Transparency](https://github.com/joelhagvall/maskera/blob/main/docs/TRANSPARENCY.md): privacy boundary and data handling
-- [Training data protection](https://github.com/joelhagvall/maskera/blob/main/docs/TRAINING_DATA_PROTECTION.md): v24 synthetic attestation, identifier rejection, and KB-BERT boundary
+- [Training data protection](https://github.com/joelhagvall/maskera/blob/main/docs/TRAINING_DATA_PROTECTION.md): v25 synthetic attestation, identifier rejection, and KB-BERT boundary
 
 ## Packages and model
 

@@ -197,7 +197,7 @@ await expectFragments("docs/BENCHMARKS.md", [
   ],
   [
     "current KBLab original row",
-    `| original | **Maskera ${contract.release} q4** | **${comparison.normal.maskera.maskedRecallPct}% (${comparison.normal.maskera.masked}/${comparison.corpus.entities})** | ${comparison.normal.maskera.typedF1Pct}% |`,
+    `| original | **Maskera ${contract.release} q4** | **${comparison.normal.maskera.maskedRecallPct}% (${comparison.normal.maskera.masked}/${comparison.corpus.entities})** | **${comparison.normal.maskera.typedF1Pct}%** |`,
   ],
   [
     "current KBLab lowercase row",
@@ -555,7 +555,7 @@ await expectFragments("training/maskera-sv-ner-card/README.md", [
   ["model-card historical boundary", `Historical ${historical.release} comparison metrics`],
   [
     "model-card current KBLab original row",
-    `| original | **maskera-sv-ner ${contract.release} q4** | **${comparison.normal.maskera.maskedRecallPct}% (${comparison.normal.maskera.masked}/${comparison.corpus.entities})** | ${comparison.normal.maskera.typedF1Pct}% |`,
+    `| original | **maskera-sv-ner ${contract.release} q4** | **${comparison.normal.maskera.maskedRecallPct}% (${comparison.normal.maskera.masked}/${comparison.corpus.entities})** | **${comparison.normal.maskera.typedF1Pct}%** |`,
   ],
   [
     "model-card current KBLab lowercase row",
@@ -607,7 +607,7 @@ await expectFragments(whitepaper.source, [
   ["whitepaper historical heading", `Historical ${historical.release}: curated corpus`],
   [
     "whitepaper current KBLab original row",
-    `Original & \\textbf{Maskera ${contract.release} q4} & \\textbf{${comparison.normal.maskera.maskedRecallPct}\\% (${comparison.normal.maskera.masked}/${comparison.corpus.entities})} & ${comparison.normal.maskera.typedF1Pct}\\%`,
+    `Original & \\textbf{Maskera ${contract.release} q4} & \\textbf{${comparison.normal.maskera.maskedRecallPct}\\% (${comparison.normal.maskera.masked}/${comparison.corpus.entities})} & \\textbf{${comparison.normal.maskera.typedF1Pct}\\%}`,
   ],
   [
     "whitepaper current KBLab lowercase row",
@@ -695,7 +695,7 @@ if (independentNames) {
     ["README independent result link", `\`${independentComparison.resultFile}\``],
     [
       "README independent Maskera row",
-      `| **Maskera ${contract.release} q4 (${modelSizeMb} MB)** | **${independentNames.maskedPct}%** | **${namesLowercase.maskedPct}%** | ${places.maskedPct}% | **${addresses.maskedPct}%** | ${overMasking.pct}% |`,
+      `| **Maskera ${contract.release} q4 (${modelSizeMb} MB)** | **${independentNames.maskedPct}%** | **${namesLowercase.maskedPct}%** | **${places.maskedPct}%** | **${addresses.maskedPct}%** | ${overMasking.pct}% |`,
     ],
   ])
   await expectFragments("packages/ner/README.md", [

@@ -138,7 +138,7 @@ def sha256_file(path):
 
 MASKERA_MODEL = os.environ.get("MASKERA_COMPETITOR_MODEL", "joelhagvall/maskera-sv-ner")
 MASKERA_REVISION = os.environ.get(
-    "MASKERA_COMPETITOR_REVISION", "e0d5d017383c2732c5cc3c962fd1afdd73bb8035"
+    "MASKERA_COMPETITOR_REVISION", "1ad153734ed977da054f06dfb063cfe99b08e2ff"
 )
 MASKERA_ONNX_FILE = os.environ.get("MASKERA_COMPETITOR_ONNX_FILE", "model_q4.onnx")
 KBLAB_LOWERMIX_MODEL = "KBLab/bert-base-swedish-lowermix-reallysimple-ner"

@@ -1,5 +1,13 @@
 # @maskera/demo
 
+## 0.0.44
+
+### Patch Changes
+
+- Upgrade demo self-hosted model bundle and benchmark copy to `maskera-sv-ner` v25 (`1ad153734ed977da054f06dfb063cfe99b08e2ff`) and whitepaper v1.28.
+- Updated dependencies
+  - maskera@0.16.0
+
 ## 0.0.43
 
 ### Patch Changes

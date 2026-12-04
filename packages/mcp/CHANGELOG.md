@@ -1,5 +1,13 @@
 # @maskera/mcp
 
+## 0.5.4
+
+### Patch Changes
+
+- Upgrade dependency to `maskera@0.16.0` with the attested privacy-clean `maskera-sv-ner` v25 model (`1ad153734ed977da054f06dfb063cfe99b08e2ff`, 68 MB q4 / 100 MB q8).
+- Updated dependencies
+  - maskera@0.16.0
+
 ## 0.5.3
 
 ### Patch Changes

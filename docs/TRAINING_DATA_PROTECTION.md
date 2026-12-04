@@ -72,16 +72,16 @@ not need them and they do not enter its weights.
 Run the local gates from `training/`:
 
 ```bash
-set -a && source presets/v24e-12l-roberta.env && set +a
-node generate_data.mjs 75000 5000
+set -a && source presets/v25p-12l-sweet75.env && set +a
+node generate_data.mjs 60000 4500
 node audit_data.mjs
 node privacy_attestation.mjs
 node verify_attestation.mjs data/privacy-attestation.json
 node --test privacy_guard.test.mjs privacy_attestation.test.mjs
 ```
 
-The published 2026-11-30 v24 artifact therefore contains 219,100 training
-rows and 15,560 disjoint validation rows. Its train, validation, prose-pool
+The published 2026-12-04 v25 artifact therefore contains 253,600 training
+rows and 18,820 disjoint validation rows. Its train, validation, prose-pool
 and generator SHA-256 values and those row counts are bound in the artifact's
 schema-2 `privacy-attestation.json`, published with the weights at the pinned
 Hub revision. The published weights carry that attestation unchanged.
@@ -97,7 +97,7 @@ copyright licence is not a GDPR determination and does not waive rights held
 by other people. Creative Commons itself notes that CC0 does not affect third
 parties' privacy or publicity rights.
 
-For that reason the accurate statement is: **the privacy-clean Maskera v24
+For that reason the accurate statement is: **the privacy-clean Maskera v25
 release adds no sourced real records, plausible real street/number pairs, or
 structured identifiers during fine-tuning or distillation.** An absolute
 claim about all information ever seen during KB-BERT pretraining would require

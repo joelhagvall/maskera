@@ -177,7 +177,10 @@ export async function runClientsAudit(options = {}) {
             if (!models) {
               const ollamaPort = await pickFreePort()
               ollamaBaseUrl = `http://127.0.0.1:${ollamaPort}`
-              spawnedOllama = spawn("ollama", ["serve"], {
+              const appOllama = "/Applications/Ollama.app/Contents/Resources/ollama"
+              const ollamaCmd =
+                process.platform === "darwin" && existsSync(appOllama) ? appOllama : "ollama"
+              spawnedOllama = spawn(ollamaCmd, ["serve"], {
                 env: { ...process.env, OLLAMA_HOST: `127.0.0.1:${ollamaPort}` },
                 stdio: "ignore",
               })

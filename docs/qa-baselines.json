@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-11-30",
+  "updatedAt": "2026-12-04",
   "policy": "Baselines are ratcheted and versioned. Never loosen tolerances, test data, or assertions to hide regressions.",
   "modelQuality": {
     "contractPath": "docs/benchmark-release.json",
-    "release": "v24",
-    "model": "maskera-sv-ner-v24",
+    "release": "v25",
+    "model": "maskera-sv-ner-v25",
     "onnxBytes": 67764132,
     "blindHoldoutRule": "Independent corpora and sealed holdouts under tmp/indep/sealed_corpora/ are strictly excluded from training and tuning."
   },

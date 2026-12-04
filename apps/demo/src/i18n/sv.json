@@ -656,7 +656,7 @@
       }
     ],
     "currentTitle": "Kort sammanfattning",
-    "currentBody": "Andel uppgifter som Maskera v24 dolde i oberoende svensk text, mätt 2026-11-30. Dolt betyder att värdet inte syns i texten som skickas, oavsett vilken etikett det fick.",
+    "currentBody": "Andel uppgifter som Maskera v25 dolde i oberoende svensk text, mätt 2026-12-04. Dolt betyder att värdet inte syns i texten som skickas, oavsett vilken etikett det fick.",
     "cells": {
       "names": "Namn",
       "namesLowercase": "Namn i gemener, som i chatt",
@@ -681,7 +681,7 @@
     },
     "systems": {
       "maskera": {
-        "name": "Maskera v24",
+        "name": "Maskera v25",
         "description": "Svensk modell och formatregler, lokalt"
       },
       "presidio": {
@@ -744,7 +744,7 @@
       "Personnummer, organisationsnummer, bankgiro och IBAN saknar oberoende svensk testtext med giltiga värden. De hittas med formatregler och kontrollsiffror och testas i projektets egna tester på GitHub.",
       "Ingen automatisk maskering är felfri. Granska själv när ett misstag kan få stora konsekvenser."
     ],
-    "provenance": "Mätt på CPU 2026-11-30: Maskera v24 (q4), Presidio 2.2.366 med sv_core_news_lg 3.8.0, swedish-pii 1.2.0 och OpenAI Privacy Filter (q4 ONNX). Testtexterna hämtas från Hugging Face och Språkbanken Text när testet körs. Skript och checksummor ligger på GitHub.",
+    "provenance": "Mätt på CPU 2026-12-04: Maskera v25 (q4), Presidio 2.2.366 med sv_core_news_lg 3.8.0, swedish-pii 1.2.0 och OpenAI Privacy Filter (q4 ONNX). Testtexterna hämtas från Hugging Face och Språkbanken Text när testet körs. Skript och checksummor ligger på GitHub.",
     "demoCta": "Prova i webbläsardemon",
     "benchmarksCta": "Fullständig rapport och skript på GitHub"
   },
@@ -967,8 +967,8 @@
     "fullDocsPrefix": "Den fullständiga tekniska redovisningen och all källkod finns på GitHub.",
     "fullDocsCta": "Läs hela dokumentet",
     "training": {
-      "syntheticTitle": "Tränad på 100 % påhittad svensk text (v24).",
-      "syntheticBody": "Modellen är tränad på 219 100 genererade svenska texter, helt utan kunddata eller riktiga personuppgifter. Ett automatiskt filter stoppar personnummer, kontonummer, e-post, telefonnummer och riktiga gatuadresser innan träningen startar.",
+      "syntheticTitle": "Tränad på 100 % påhittad svensk text (v25).",
+      "syntheticBody": "Modellen är tränad på 253 600 genererade svenska texter, helt utan kunddata eller riktiga personuppgifter. Ett automatiskt filter stoppar personnummer, kontonummer, e-post, telefonnummer och riktiga gatuadresser innan träningen startar.",
       "policyCta": "Läs den tekniska dataskyddspolicyn",
       "attestationBody": "Varje version skeppas med en verifierbar checksumma (SHA-256) för träningsdatan och skripten i",
       "modelCardCta": "modellkortet",
@@ -1665,7 +1665,7 @@
           "title": "Modellen på egen server och offline",
           "body": "I standardläget hämtas modellvikterna en gång från Hugging Face, kontrolleras med sha256 mot en låst commit och cachas lokalt. I slutna nät laddar du hem modellen en gång och pekar ut mappen.",
           "codeLabel": "TypeScript",
-          "code": "// Hämta modellen en gång, låst till den publicerade versionen:\n// hf download joelhagvall/maskera-sv-ner onnx/model_quantized.onnx config.json \\\n//   tokenizer.json tokenizer_config.json special_tokens_map.json \\\n//   --revision e0d5d017383c2732c5cc3c962fd1afdd73bb8035 \\\n//   --local-dir /opt/models/maskera-sv-ner-v24\n\n// q8 är snabbast på Node CPU; använd q4 i webbläsare\nconst recognizer = createNerRecognizer({\n  localModelPath: \"/opt/models\",\n  model: \"maskera-sv-ner-v24\",\n  allowRemoteModels: false,\n  dtype: \"q8\",\n})"
+          "code": "// Hämta modellen en gång, låst till den publicerade versionen:\n// hf download joelhagvall/maskera-sv-ner onnx/model_quantized.onnx config.json \\\n//   tokenizer.json tokenizer_config.json special_tokens_map.json \\\n//   --revision 1ad153734ed977da054f06dfb063cfe99b08e2ff \\\n//   --local-dir /opt/models/maskera-sv-ner-v25\n\n// q8 är snabbast på Node CPU; använd q4 i webbläsare\nconst recognizer = createNerRecognizer({\n  localModelPath: \"/opt/models\",\n  model: \"maskera-sv-ner-v25\",\n  allowRemoteModels: false,\n  dtype: \"q8\",\n})"
         },
         {
           "id": "driftchecklista",
@@ -1733,7 +1733,7 @@
           "title": "Köra helt utan internetåtkomst",
           "body": "Om din arbetsstation eller server blockerar Hugging Face kan du förladda modellfilerna i en lokal mapp och stänga av fjärrhämtning helt.",
           "codeLabel": "Terminal",
-          "code": "# Installera paketet och hämta modellen en gång, låst till den publicerade versionen\nnpm install -g @maskera/mcp\nhf download joelhagvall/maskera-sv-ner onnx/model_q4.onnx config.json \\\n  tokenizer.json tokenizer_config.json special_tokens_map.json \\\n  --revision e0d5d017383c2732c5cc3c962fd1afdd73bb8035 \\\n  --local-dir /opt/models/maskera-sv-ner-v24\n\n# Kör sedan helt utan nätverk\nMASKERA_MODEL_PATH=/opt/models \\\nMASKERA_MODEL_ID=maskera-sv-ner-v24 \\\nMASKERA_ALLOW_REMOTE_MODELS=0 \\\nmaskera-mcp doctor --root ."
+          "code": "# Installera paketet och hämta modellen en gång, låst till den publicerade versionen\nnpm install -g @maskera/mcp\nhf download joelhagvall/maskera-sv-ner onnx/model_q4.onnx config.json \\\n  tokenizer.json tokenizer_config.json special_tokens_map.json \\\n  --revision 1ad153734ed977da054f06dfb063cfe99b08e2ff \\\n  --local-dir /opt/models/maskera-sv-ner-v25\n\n# Kör sedan helt utan nätverk\nMASKERA_MODEL_PATH=/opt/models \\\nMASKERA_MODEL_ID=maskera-sv-ner-v25 \\\nMASKERA_ALLOW_REMOTE_MODELS=0 \\\nmaskera-mcp doctor --root ."
         },
         {
           "id": "begransningar",
@@ -1750,7 +1750,7 @@
   },
   "comparePresidio": {
     "metaTitle": "Maskera mot Microsoft Presidio",
-    "metaDescription": "Maskera mot Microsoft Presidio på svensk text: 97,0% mot 72,3% namn, 68 MB mot 245 MB, lokal ONNX mot Python och var Presidio vinner.",
+    "metaDescription": "Maskera mot Microsoft Presidio på svensk text: 97,1% mot 72,3% namn, 68 MB mot 245 MB, lokal ONNX mot Python och var Presidio vinner.",
     "title": "Maskera mot Microsoft Presidio för svensk PII",
     "lede": "På 23 980 oberoende svenska texter döljer Maskera {maskeraNames} av namnen och {maskeraAddresses} av gatuadresserna ({maskeraSize}), mot {presidioNames} namn och {presidioAddresses} adresser för Microsoft Presidio ({presidioSize}). Presidio har lägre övermaskering ({presidioOver} mot {maskeraOver}) och stöder fler språk i Python.",
     "toc": [
@@ -1804,7 +1804,7 @@
     "codeTitle": "Kodexempel",
     "maskeraSnippet": "import { createNerRecognizer, redactWithNer } from \"maskera\"\n\nconst recognizer = createNerRecognizer()\nconst { text, restore } = await redactWithNer(\n  \"hej jag heter provnamn maskera, personnummer 19900101-2385, och bor i provbyn\",\n  { recognizer },\n)",
     "presidioSnippet": "from presidio_analyzer import AnalyzerEngine\nfrom presidio_anonymizer import AnonymizerEngine\n\nanalyzer = AnalyzerEngine()\nanonymizer = AnonymizerEngine()\nresults = analyzer.analyze(text=sample, language=\"sv\")\nanonymized = anonymizer.anonymize(text=sample, analyzer_results=results)",
-    "asOf": "Uppgifter och mätningar kontrollerade 2026-12-01 mot Maskera v24 och Microsoft Presidio 2.2.366.",
+    "asOf": "Uppgifter och mätningar kontrollerade 2026-12-04 mot Maskera v25 och Microsoft Presidio 2.2.366.",
     "rawJsonCta": "Rådata för mätningen på GitHub"
   },
   "compareAvidentifiera": {
