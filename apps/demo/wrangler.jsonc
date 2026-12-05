@@ -6,8 +6,8 @@
   "workers_dev": false,
   "preview_urls": false,
   "routes": [
-    { "pattern": "maskera.dev", "custom_domain": true },
-    { "pattern": "www.maskera.dev", "custom_domain": true }
+    { "pattern": "maskera.dev/*", "zone_name": "maskera.dev" },
+    { "pattern": "www.maskera.dev/*", "zone_name": "maskera.dev" }
   ],
   "observability": {
     "enabled": true

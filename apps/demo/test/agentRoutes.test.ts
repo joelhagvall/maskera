@@ -21,7 +21,7 @@ const read = (path: string) => readFileSync(resolve(__dirname, "..", path), "utf
 const wrangler = JSON.parse(read("wrangler.jsonc")) as {
   workers_dev?: boolean
   preview_urls?: boolean
-  routes: { pattern: string; custom_domain?: boolean }[]
+  routes: { pattern: string; zone_name?: string; custom_domain?: boolean }[]
   assets: { run_worker_first: string[]; html_handling: string }
   r2_buckets: { binding: string; bucket_name: string }[]
 }
@@ -94,7 +94,15 @@ describe("Cloudflare Worker and wrangler.jsonc", () => {
     expect(wrangler.workers_dev).toBe(false)
     expect(wrangler.preview_urls).toBe(false)
     expect(wrangler.assets.html_handling).toBe("none")
-    expect(wrangler.routes).toContainEqual({ pattern: "maskera.dev", custom_domain: true })
+    // Use zone routes rather than Workers Custom Domains so Cloudflare serves
+    // the zone's Universal SSL cert (Let's Encrypt P-384 intermediate) instead
+    // of Google Trust Services WE1 (P-256 CA distrusted by Chrome 2027-03-15).
+    expect(wrangler.routes).toContainEqual({ pattern: "maskera.dev/*", zone_name: "maskera.dev" })
+    expect(wrangler.routes).toContainEqual({
+      pattern: "www.maskera.dev/*",
+      zone_name: "maskera.dev",
+    })
+    expect(wrangler.routes.every((route) => !route.custom_domain)).toBe(true)
     expect(wrangler.r2_buckets).toContainEqual({
       binding: "MODELS_BUCKET",
       bucket_name: "maskera-demo-assets",
