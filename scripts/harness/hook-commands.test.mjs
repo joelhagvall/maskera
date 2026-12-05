@@ -108,3 +108,8 @@ test("pre-commit, pre-push, test, and lint run repo-invariants", () => {
   assert.match(scripts.test, /pnpm check:invariants/)
   assert.match(scripts.lint, /pnpm check:invariants/)
 })
+
+test("pre-push falls back to system Chrome on macOS when PUPPETEER_EXECUTABLE_PATH is unset", () => {
+  assert.match(prePush, /PUPPETEER_EXECUTABLE_PATH/)
+  assert.match(prePush, /Google Chrome\.app\/Contents\/MacOS\/Google Chrome/)
+})
