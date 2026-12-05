@@ -4,7 +4,7 @@
 
 Microsoft Presidio is great in Python for 20+ languages, with low over-masking (2.5%).
 
-On 23,980 zero-overlap Swedish texts though, Presidio (`sv_core_news_lg`, 245 MB) hid 72.3% of names and 47.0% of street addresses. Maskera v24 (68 MB ONNX, MIT) hid 97.0% of names and 95.2% of addresses.
+On 23,980 zero-overlap Swedish texts though, Presidio (`sv_core_news_lg`, 245 MB) hid 72.3% of names and 47.0% of street addresses. Maskera v25 (68 MB ONNX, MIT) hid 97.1% of names and 95.6% of addresses.
 
 Full breakdown + raw JSON: https://maskera.dev/en/vs-presidio
 

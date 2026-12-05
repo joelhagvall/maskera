@@ -41,6 +41,11 @@ if [ -z "$MODEL" ] || [ -z "$TAG" ]; then
   exit 2
 fi
 
+if [ "${MASKERA_ALLOW_FINAL_BLIND:-0}" != "1" ]; then
+  echo "ERROR: refusing to run locked virgin blind evaluation ($CORPORA_DIR) without explicit approval (set MASKERA_ALLOW_FINAL_BLIND=1 only after approval)" >&2
+  exit 1
+fi
+
 cd "$REPO"
 
 if [ ! -f "$MODEL_PATH/$MODEL/onnx/model_q4.onnx" ]; then

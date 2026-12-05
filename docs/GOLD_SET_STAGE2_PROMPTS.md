@@ -36,8 +36,8 @@ phrasing. This set fills that without retaining real messages or sourced PII.
 5. Grade with the existing harness:
    ```bash
    CORPUS_FILE="./corpus-stage2.mjs" \
-   MASKERA_MODEL_PATH="$PWD/training" \
-   MASKERA_MODEL=student-v19-privacy-precision2-onnx \
+   MASKERA_MODEL_PATH="$PWD/apps/demo/public/models" \
+   MASKERA_MODEL="$(node -p 'require("./apps/demo/src/model-meta.json").directory')" \
    MASKERA_F1_FLOOR=0 MASKERA_LEAK_CEIL=1 \
    node packages/ner/eval/run-eval.mjs
    ```

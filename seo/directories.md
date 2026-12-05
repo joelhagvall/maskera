@@ -24,7 +24,7 @@ Targets (status verified 2026-12-01):
 - **One-liner (under 140 chars):**
   `Local-first MCP server, LLM proxy, and guard CLI that masks Swedish PII on-device before text reaches Claude, Codex, or Cursor.`
 - **Description:**
-  `@maskera/mcp` runs 100% locally on your machine to detect and replace Swedish personal data (names, personnummer, addresses, phone numbers, emails, bankgiro, IBAN) with reversible placeholders before prompts or files reach any LLM. Combines checksum-validated rules with the MIT-licensed 68 MB `maskera-sv-ner` ONNX model (97.0% names and 95.2% addresses hidden across 23,980 zero-overlap Swedish texts). Includes stdio/HTTP MCP server (11 tools for safe file read/write/redaction), local Anthropic/OpenAI proxy with streaming restoration, shell/hook `guard`, and PDF/DOCX/XLSX `redact`. Zero telemetry, zero cloud upload.
+  `@maskera/mcp` runs 100% locally on your machine to detect and replace Swedish personal data (names, personnummer, addresses, phone numbers, emails, bankgiro, IBAN) with reversible placeholders before prompts or files reach any LLM. Combines checksum-validated rules with the MIT-licensed 68 MB `maskera-sv-ner` ONNX model (97.1% names and 95.6% addresses hidden across 23,980 zero-overlap Swedish texts). Includes stdio/HTTP MCP server (11 tools for safe file read/write/redaction), local Anthropic/OpenAI proxy with streaming restoration, shell/hook `guard`, and PDF/DOCX/XLSX `redact`. Zero telemetry, zero cloud upload.
 - **Quick start command:**
   `npx -y @maskera/mcp install all --root /path/to/workspace --no-raw-restore`
 

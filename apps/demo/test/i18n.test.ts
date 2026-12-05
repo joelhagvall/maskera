@@ -105,6 +105,43 @@ describe("localized copy", () => {
     ).toEqual([])
   })
 
+  it.each([
+    ["sv", sv],
+    ["en", en],
+  ] as const)(
+    "never cites author-written internal release gates in public copy (%s)",
+    (_, strings) => {
+      const internalGateMarkers = [
+        /\bLogosGuard\b/i,
+        /\bBards AI\b/i,
+        /\bKBLab\s+lowermix\b/i,
+        /\b258\s+(?:texter|synthetic)\b/i,
+        /\b211\s+(?:av|of)\s+211\b/i,
+        /\b205\s+(?:uppgifter|entities)\b/i,
+        /\b0\/205\b/,
+        /\b0\/53\b/,
+        /\b100\.0%\s+span\s+F1\b/i,
+      ]
+      const offenders = leafEntries(strings)
+        .filter(
+          ([, value]) =>
+            typeof value === "string" && internalGateMarkers.some((re) => re.test(value)),
+        )
+        .map(([path]) => path)
+      expect(
+        offenders,
+        "Public site copy shows only independent benchmarks, never author-written internal release gates",
+      ).toEqual([])
+    },
+  )
+
+  it("never cites author-written internal release gates in public/llms.txt", () => {
+    const llms = readFileSync(resolve(__dirname, "../public/llms.txt"), "utf8")
+    for (const re of [/\bLogosGuard\b/i, /\bBards AI\b/i, /\bKBLab\s+lowermix\b/i, /\b0\/205\b/]) {
+      expect(llms, String(re)).not.toMatch(re)
+    }
+  })
+
   it("translates the interface without translating the simulated Swedish AI response", () => {
     expect(en.restoreDemo.stepTitle).not.toBe(sv.restoreDemo.stepTitle)
     expect(en.restoreDemo.joinWord).toBe(sv.restoreDemo.joinWord)

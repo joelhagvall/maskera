@@ -6,10 +6,14 @@
  *   3. docs/layers.svg <-> apps/demo/public/layers.svg byte parity.
  *   4. English-only .changeset/*.md entries (code-quoted identifiers allowed).
  *   5. @huggingface/transformers _get_file_metadata body-cancel patch carryover.
+ *   6. Local AGENTS.md size ratchet (only lowers).
+ *   7. No dormant Maskera hosted-Gateway copy in public docs/entry points.
+ *   8. No em dashes (\u2014) in docs, agent instructions, or mcp/files/demo/harness code & tests.
+ *   9. No obsolete benchmark-independent-v<old>.json imports in apps/demo.
  */
 import { execFileSync } from "node:child_process"
-import { existsSync, readdirSync, readFileSync } from "node:fs"
-import { join, resolve } from "node:path"
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
+import { basename, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
 const ROOT = resolve(fileURLToPath(new URL("../..", import.meta.url)))
@@ -20,6 +24,23 @@ const SWEDISH_PROSE_WORDS =
   /\b(?:och|för|med|som|inte|ett|denna|dessa|stöd|lägger|fixar|ändrar|uppdaterar|borttagen|hanterar|använder|svenska)\b/i
 
 const PINNED_TRANSFORMERS_VERSION = "4.2.0"
+
+/** Byte budgets for local agent instructions (ratchet: only lower, never raise). */
+export const MAX_AGENTS_MD_BYTES = 500
+export const MAX_OUTREACH_AGENTS_MD_BYTES = 300
+
+const PUBLIC_GATEWAY_CHECK_FILES = [
+  "README.md",
+  "docs/TRANSPARENCY.md",
+  "docs/PRODUCTION.md",
+  "apps/demo/public/llms.txt",
+  "apps/demo/index.html",
+]
+
+const DORMANT_GATEWAY_RE =
+  /(?:\bmaskera\s+gateway\b|\/api\/v1\/mask\b|(?<!\bno\s)(?<!\ba\s)\bhosted\s+masking(?:\s+api|\s+service|\s+server)?\b)/i
+
+const STALE_BENCH_IMPORT_RE = /benchmark-independent-v\d+\.json/g
 
 /** Pure check: work directly on `main` unless detached, CI, or explicitly overridden. */
 export function checkBranchPolicy({ ci, branch, allowBranch }) {
@@ -108,6 +129,151 @@ export function checkTransformersPatch({ patchedDependencies, patchContent }) {
   return []
 }
 
+/** Pure check: local AGENTS.md files must stay within their byte ratchet cap. */
+export function checkAgentsMdBudget({
+  agentsBytes,
+  outreachAgentsBytes,
+  maxAgentsBytes = MAX_AGENTS_MD_BYTES,
+  maxOutreachBytes = MAX_OUTREACH_AGENTS_MD_BYTES,
+}) {
+  const errors = []
+  if (typeof agentsBytes === "number" && agentsBytes > maxAgentsBytes) {
+    errors.push(
+      `AGENTS.md is ${agentsBytes} B, exceeding budget ${maxAgentsBytes} B (+${agentsBytes - maxAgentsBytes} B); convert rules into executable checks and prune prose instead of raising the budget`,
+    )
+  }
+  if (typeof outreachAgentsBytes === "number" && outreachAgentsBytes > maxOutreachBytes) {
+    errors.push(
+      `docs/outreach/AGENTS.md is ${outreachAgentsBytes} B, exceeding budget ${maxOutreachBytes} B (+${outreachAgentsBytes - maxOutreachBytes} B)`,
+    )
+  }
+  return errors
+}
+
+/** Pure check: public docs and entry points must not advertise dormant Maskera hosted Gateway. */
+export function checkNoDormantGatewayCopy(files) {
+  const errors = []
+  for (const { path, content } of files) {
+    const lines = content.split(/\r?\n/)
+    for (let i = 0; i < lines.length; i++) {
+      if (DORMANT_GATEWAY_RE.test(lines[i])) {
+        errors.push(
+          `${path}:${i + 1} references dormant Maskera Gateway or hosted masking; Gateway is dormant behind 404`,
+        )
+      }
+    }
+  }
+  return errors
+}
+
+/** Pure check: no em dashes (U+2014) in repo prose, docs, or agent instructions. */
+export function checkNoEmDashes(files) {
+  const errors = []
+  for (const { path, content } of files) {
+    const lines = content.split(/\r?\n/)
+    for (let i = 0; i < lines.length; i++) {
+      if (lines[i].includes("\u2014")) {
+        errors.push(
+          `${path}:${i + 1} contains an em dash (U+2014); use punctuation or a hyphen instead`,
+        )
+      }
+    }
+  }
+  return errors
+}
+
+/** Pure check: apps/demo source and tests must import only the active independent benchmark JSON. */
+export function checkNoStaleBenchmarkImports({ activeIndependentFile, files }) {
+  const errors = []
+  for (const { path, content } of files) {
+    const matches = content.match(STALE_BENCH_IMPORT_RE)
+    if (!matches) continue
+    for (const ref of new Set(matches)) {
+      if (ref !== activeIndependentFile) {
+        errors.push(
+          `${path} references stale "${ref}"; expected active "${activeIndependentFile}" from docs/benchmark-release.json`,
+        )
+      }
+    }
+  }
+  return errors
+}
+
+function collectFilesRecursive(dir, root, filterFn, out = []) {
+  if (!existsSync(dir)) return out
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name === "node_modules" || entry.name === "dist" || entry.name === "dist-ssr")
+      continue
+    const full = join(dir, entry.name)
+    if (entry.isDirectory()) {
+      collectFilesRecursive(full, root, filterFn, out)
+    } else if (filterFn(entry.name)) {
+      const rel = full.slice(root.length + 1).replaceAll("\\", "/")
+      out.push({ path: rel, content: readFileSync(full, "utf8") })
+    }
+  }
+  return out
+}
+
+function collectProseFilesForEmDashCheck(root) {
+  const files = []
+  const seen = new Set()
+  const add = (rel) => {
+    if (seen.has(rel)) return
+    const full = join(root, rel)
+    if (!existsSync(full) || statSync(full).isDirectory()) return
+    seen.add(rel)
+    files.push({ path: rel, content: readFileSync(full, "utf8") })
+  }
+  for (const localAgentFile of ["AGENTS.md", "docs/outreach/AGENTS.md"]) add(localAgentFile)
+  let tracked = []
+  try {
+    tracked = execFileSync(
+      "git",
+      [
+        "ls-files",
+        "-co",
+        "--exclude-standard",
+        "--",
+        "*.md",
+        "apps/demo/public/llms.txt",
+        "packages/mcp/src/*.ts",
+        "packages/mcp/test/*.ts",
+        "packages/files/src/*.ts",
+        "packages/files/test/*.ts",
+        "apps/demo/src/*.ts",
+        "apps/demo/src/*.tsx",
+        "apps/demo/src/**/*.ts",
+        "apps/demo/src/**/*.tsx",
+        "apps/demo/test/*.ts",
+        "apps/demo/test/*.tsx",
+        "scripts/harness/*.mjs",
+      ],
+      {
+        cwd: root,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+      },
+    )
+      .split("\n")
+      .map((line) => line.trim())
+      .filter(Boolean)
+  } catch {
+    tracked = [
+      "README.md",
+      "CONTRIBUTING.md",
+      "SECURITY.md",
+      "skills/maskera/SKILL.md",
+      "apps/demo/public/llms.txt",
+    ]
+  }
+  for (const rel of tracked) {
+    if (rel.endsWith("CHANGELOG.md")) continue
+    add(rel)
+  }
+  return files
+}
+
 function currentGitBranch(root) {
   try {
     return execFileSync("git", ["symbolic-ref", "--quiet", "--short", "HEAD"], {
@@ -160,6 +326,32 @@ export function auditRepoInvariants(root = ROOT, env = process.env) {
   const patchFile = transformersKey ? join(root, patchedDeps[transformersKey]) : null
   const patchContent = patchFile && existsSync(patchFile) ? readFileSync(patchFile, "utf8") : null
 
+  const agentsPath = join(root, "AGENTS.md")
+  const outreachAgentsPath = join(root, "docs", "outreach", "AGENTS.md")
+  const gatewayFiles = PUBLIC_GATEWAY_CHECK_FILES.filter((rel) => existsSync(join(root, rel))).map(
+    (rel) => ({ path: rel, content: readFileSync(join(root, rel), "utf8") }),
+  )
+  const releaseBenchPath = join(root, "docs", "benchmark-release.json")
+  const releaseBench = existsSync(releaseBenchPath)
+    ? JSON.parse(readFileSync(releaseBenchPath, "utf8"))
+    : null
+  const activeIndependentFile = releaseBench?.independentComparison?.resultFile
+    ? basename(releaseBench.independentComparison.resultFile)
+    : null
+  const staleBenchmarkErrors = !activeIndependentFile
+    ? ["docs/benchmark-release.json is missing independentComparison.resultFile"]
+    : checkNoStaleBenchmarkImports({
+        activeIndependentFile,
+        files: [
+          ...collectFilesRecursive(join(root, "apps", "demo", "src"), root, (n) =>
+            /\.(?:ts|tsx|mjs|js)$/.test(n),
+          ),
+          ...collectFilesRecursive(join(root, "apps", "demo", "test"), root, (n) =>
+            /\.(?:ts|tsx|mjs|js)$/.test(n),
+          ),
+        ],
+      })
+
   return [
     ...checkBranchPolicy({
       ci: Boolean(env.CI || env.VERCEL),
@@ -179,6 +371,15 @@ export function auditRepoInvariants(root = ROOT, env = process.env) {
       patchedDependencies: patchedDeps,
       patchContent,
     }),
+    ...checkAgentsMdBudget({
+      agentsBytes: existsSync(agentsPath) ? statSync(agentsPath).size : null,
+      outreachAgentsBytes: existsSync(outreachAgentsPath)
+        ? statSync(outreachAgentsPath).size
+        : null,
+    }),
+    ...checkNoDormantGatewayCopy(gatewayFiles),
+    ...checkNoEmDashes(collectProseFilesForEmDashCheck(root)),
+    ...staleBenchmarkErrors,
   ]
 }
 

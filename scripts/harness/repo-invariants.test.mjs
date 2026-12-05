@@ -2,9 +2,13 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import {
   auditRepoInvariants,
+  checkAgentsMdBudget,
   checkBranchPolicy,
   checkChangesetsEnglish,
   checkLayersSvgParity,
+  checkNoDormantGatewayCopy,
+  checkNoEmDashes,
+  checkNoStaleBenchmarkImports,
   checkPackageManagerLockfiles,
   checkTransformersPatch,
 } from "./repo-invariants.mjs"
@@ -98,6 +102,82 @@ test("checkTransformersPatch enforces the _get_file_metadata body-cancel fix and
     }).length,
     1,
   )
+})
+
+test("checkAgentsMdBudget enforces byte ratchets and skips absent files", () => {
+  assert.deepEqual(checkAgentsMdBudget({ agentsBytes: null, outreachAgentsBytes: null }), [])
+  assert.deepEqual(
+    checkAgentsMdBudget({
+      agentsBytes: 800,
+      outreachAgentsBytes: 300,
+      maxAgentsBytes: 1000,
+      maxOutreachBytes: 400,
+    }),
+    [],
+  )
+  const over = checkAgentsMdBudget({
+    agentsBytes: 1200,
+    outreachAgentsBytes: 550,
+    maxAgentsBytes: 1000,
+    maxOutreachBytes: 400,
+  })
+  assert.equal(over.length, 2)
+  assert.match(over[0], /AGENTS\.md/)
+  assert.match(over[1], /docs\/outreach\/AGENTS\.md/)
+})
+
+test("checkNoDormantGatewayCopy rejects hosted masking / Maskera Gateway while allowing negations", () => {
+  assert.deepEqual(
+    checkNoDormantGatewayCopy([
+      {
+        path: "apps/demo/public/llms.txt",
+        content: "There is no hosted masking API. Not a fit: a hosted masking API.\n",
+      },
+    ]),
+    [],
+  )
+  const bad = checkNoDormantGatewayCopy([
+    { path: "README.md", content: "Try Maskera Gateway at /api/v1/mask for hosted masking.\n" },
+  ])
+  assert.equal(bad.length, 1)
+  assert.match(bad[0], /README\.md:1/)
+})
+
+test("checkNoEmDashes rejects U+2014 in markdown and TypeScript test files and allows hyphens", () => {
+  assert.deepEqual(checkNoEmDashes([{ path: "README.md", content: "Clean - ASCII only.\n" }]), [])
+  const bad = checkNoEmDashes([
+    { path: "README.md", content: "Line 1\nHas em \u2014 dash\n" },
+    { path: "packages/mcp/test/vault-ttl.test.ts", content: "// expires \u2014 fail closed\n" },
+  ])
+  assert.equal(bad.length, 2)
+  assert.match(bad[0], /README\.md:2/)
+  assert.match(bad[1], /packages\/mcp\/test\/vault-ttl\.test\.ts:1/)
+})
+
+test("checkNoStaleBenchmarkImports flags obsolete benchmark-independent-v*.json imports", () => {
+  assert.deepEqual(
+    checkNoStaleBenchmarkImports({
+      activeIndependentFile: "benchmark-independent-v25.json",
+      files: [
+        {
+          path: "apps/demo/src/independentBench.ts",
+          content: 'import b from "../../../docs/benchmark-independent-v25.json"\n',
+        },
+      ],
+    }),
+    [],
+  )
+  const stale = checkNoStaleBenchmarkImports({
+    activeIndependentFile: "benchmark-independent-v25.json",
+    files: [
+      {
+        path: "apps/demo/test/seo.test.ts",
+        content: 'import b from "../../../docs/benchmark-independent-v24.json"\n',
+      },
+    ],
+  })
+  assert.equal(stale.length, 1)
+  assert.match(stale[0], /benchmark-independent-v24\.json/)
 })
 
 test("current repository passes all repo invariants", () => {

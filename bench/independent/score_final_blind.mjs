@@ -11,6 +11,7 @@
  */
 import { readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { basename, resolve } from "node:path"
+import { assertNotLockedBlindCorpus } from "./blind-lock.mjs"
 
 const args = process.argv.slice(2)
 const flag = (name, fallback) => {
@@ -20,6 +21,7 @@ const flag = (name, fallback) => {
 const corporaDir = resolve(flag("--corpora", "tmp/indep/final_blind_corpora"))
 const predsDir = resolve(flag("--preds", "tmp/indep/final_blind_preds"))
 const outPath = resolve(flag("--out", "tmp/indep/final_blind_v22_score.json"))
+assertNotLockedBlindCorpus([corporaDir])
 
 const overlap = (a, b) => Math.max(a.start, b.start) < Math.min(a.end, b.end)
 

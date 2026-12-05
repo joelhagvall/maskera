@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
-import benchmarkIndependent from "../../../docs/benchmark-independent-v24.json"
+import benchmarkIndependent from "../../../docs/benchmark-independent-v25.json"
 import benchmarkRelease from "../../../docs/benchmark-release.json"
 import productContract from "../../../docs/product-contract.json"
 import { buildLlmsFullSvHeader } from "../scripts/html-to-markdown.mjs"
