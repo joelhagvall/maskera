@@ -43,6 +43,7 @@ export type NerMachineEvent =
   | { type: "WORKER_PROGRESS"; progress: number }
   | { type: "WORKER_READY"; prewarm: readonly string[]; currentText: string }
   | { type: "WORKER_ERROR" }
+  | { type: "JOB_TIMEOUT"; id: number }
   | { type: "TEXT_CHANGED"; text: string }
   | { type: "DEBOUNCE_FIRED"; text: string }
   | { type: "WORKER_RESULT"; msg: Extract<NerWorkerMsg, { type: "result" }> }
@@ -51,6 +52,7 @@ export type NerMachineEffect =
   | { type: "post_job"; id: number; text: string }
   | { type: "schedule_debounce"; text: string }
   | { type: "cancel_debounce" }
+  | { type: "terminate_worker" }
 
 export interface SwedishNer {
   /**
@@ -72,6 +74,13 @@ export interface SwedishNer {
    * steady instead of reacting to the interim rules-only result.
    */
   pending: boolean
+  /**
+   * Runs arbitrary text (e.g. file sub-parts such as DOCX hyperlinks, field
+   * instructions, XLSX sheet names, or edited file exports) through the active
+   * hybrid NER worker. Fails closed (rejects) if the model is not ready,
+   * errors, or times out.
+   */
+  redactText: (input: string) => Promise<RedactResult>
 }
 
 /** Model answers kept per text; the model is deterministic, so they stay valid. */
@@ -79,6 +88,8 @@ const ANSWER_LIMIT = 64
 const NO_PREWARM: readonly string[] = []
 /** Typing pause before a new text is sent to the model. */
 const DEBOUNCE_MS = 80
+/** Liveness bound for a single worker inference before terminating and surfacing retry. */
+export const WORKER_JOB_TIMEOUT_MS = 30_000
 
 function normalizeActivation(activation: ModelActivation | number): ModelActivation {
   if (typeof activation === "number") {
@@ -278,6 +289,26 @@ export function transitionNerMachine(
         effects,
       }
 
+    case "JOB_TIMEOUT": {
+      if (state.phase.tag !== "ready" || state.scheduler.tag !== "running") {
+        return { state, effects }
+      }
+      if (state.scheduler.job.id !== event.id) {
+        return { state, effects }
+      }
+      effects.push({ type: "cancel_debounce" })
+      effects.push({ type: "terminate_worker" })
+      return {
+        state: {
+          ...state,
+          phase: { tag: "error" },
+          scheduler: { tag: "idle" },
+          prewarmQueue: [],
+        },
+        effects,
+      }
+    }
+
     case "TEXT_CHANGED":
       return scheduleUserText(state, event.text, effects)
 
@@ -448,8 +479,45 @@ export function useSwedishNer(
   const machineRef = useRef(machine)
   const workerRef = useRef<Worker | null>(null)
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const watchdogTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const nextRpcIdRef = useRef(-1)
+  const pendingRpcRef = useRef<
+    Map<
+      number,
+      {
+        resolve: (result: RedactResult) => void
+        reject: (err: Error) => void
+        timer: ReturnType<typeof setTimeout>
+      }
+    >
+  >(new Map())
   const prewarmRef = useRef(prewarm)
   const textRef = useRef(text)
+
+  const clearWatchdog = useCallback(() => {
+    if (watchdogTimerRef.current !== null) {
+      clearTimeout(watchdogTimerRef.current)
+      watchdogTimerRef.current = null
+    }
+  }, [])
+
+  const rejectPendingRpcs = useCallback((reason: string) => {
+    for (const entry of pendingRpcRef.current.values()) {
+      clearTimeout(entry.timer)
+      entry.reject(new Error(reason))
+    }
+    pendingRpcRef.current.clear()
+  }, [])
+
+  const terminateActiveWorker = useCallback(
+    (reason: string) => {
+      clearWatchdog()
+      rejectPendingRpcs(reason)
+      workerRef.current?.terminate()
+      workerRef.current = null
+    },
+    [clearWatchdog, rejectPendingRpcs],
+  )
 
   useEffect(() => {
     prewarmRef.current = prewarm
@@ -459,35 +527,82 @@ export function useSwedishNer(
     textRef.current = text
   }, [text])
 
-  const dispatch = useCallback((event: NerMachineEvent) => {
-    const { state: next, effects } = transitionNerMachine(machineRef.current, event)
-    if (next !== machineRef.current) {
-      machineRef.current = next
-      setMachine(next)
-    }
-    for (const effect of effects) {
-      switch (effect.type) {
-        case "cancel_debounce":
-          if (debounceTimerRef.current !== null) {
-            clearTimeout(debounceTimerRef.current)
-            debounceTimerRef.current = null
-          }
-          break
-        case "schedule_debounce":
-          if (debounceTimerRef.current !== null) {
-            clearTimeout(debounceTimerRef.current)
-          }
-          debounceTimerRef.current = setTimeout(() => {
-            debounceTimerRef.current = null
-            dispatch({ type: "DEBOUNCE_FIRED", text: effect.text })
-          }, DEBOUNCE_MS)
-          break
-        case "post_job":
-          workerRef.current?.postMessage({ id: effect.id, text: effect.text })
-          break
+  const dispatch = useCallback(
+    (event: NerMachineEvent) => {
+      const prev = machineRef.current
+      const { state: next, effects } = transitionNerMachine(prev, event)
+      if (next !== prev) {
+        machineRef.current = next
+        setMachine(next)
       }
-    }
-  }, [])
+      if (event.type === "WORKER_RESULT" && next !== prev) {
+        clearWatchdog()
+      } else if (event.type === "WORKER_ERROR" || event.type === "ACTIVATE") {
+        clearWatchdog()
+        rejectPendingRpcs("AI model worker unavailable")
+      }
+      for (const effect of effects) {
+        switch (effect.type) {
+          case "cancel_debounce":
+            if (debounceTimerRef.current !== null) {
+              clearTimeout(debounceTimerRef.current)
+              debounceTimerRef.current = null
+            }
+            break
+          case "schedule_debounce":
+            if (debounceTimerRef.current !== null) {
+              clearTimeout(debounceTimerRef.current)
+            }
+            debounceTimerRef.current = setTimeout(() => {
+              debounceTimerRef.current = null
+              dispatch({ type: "DEBOUNCE_FIRED", text: effect.text })
+            }, DEBOUNCE_MS)
+            break
+          case "terminate_worker":
+            terminateActiveWorker("AI model inference timed out")
+            break
+          case "post_job":
+            clearWatchdog()
+            watchdogTimerRef.current = setTimeout(() => {
+              watchdogTimerRef.current = null
+              dispatch({ type: "JOB_TIMEOUT", id: effect.id })
+            }, WORKER_JOB_TIMEOUT_MS)
+            workerRef.current?.postMessage({ id: effect.id, text: effect.text })
+            break
+        }
+      }
+    },
+    [clearWatchdog, rejectPendingRpcs, terminateActiveWorker],
+  )
+
+  const redactText = useCallback(
+    (input: string): Promise<RedactResult> => {
+      if (input === "") {
+        return Promise.resolve(redact("", { detectors: demoDetectors }))
+      }
+      const cached = machineRef.current.answers.get(input)
+      if (cached) {
+        return Promise.resolve(cached)
+      }
+      const worker = workerRef.current
+      if (machineRef.current.phase.tag !== "ready" || !worker) {
+        return Promise.reject(new Error("AI model is not ready"))
+      }
+      const id = nextRpcIdRef.current
+      nextRpcIdRef.current -= 1
+      return new Promise<RedactResult>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          pendingRpcRef.current.delete(id)
+          reject(new Error("AI model inference timed out"))
+          terminateActiveWorker("AI model inference timed out")
+          dispatch({ type: "WORKER_ERROR" })
+        }, WORKER_JOB_TIMEOUT_MS)
+        pendingRpcRef.current.set(id, { resolve, reject, timer })
+        worker.postMessage({ id, text: input })
+      })
+    },
+    [dispatch, terminateActiveWorker],
+  )
 
   // Spawn the worker after the first paint (double rAF fires after the
   // browser has rendered the initial frame), so hero and cards are visible
@@ -525,9 +640,27 @@ export function useSwedishNer(
             case "error":
               dispatch({ type: "WORKER_ERROR" })
               break
-            case "result":
+            case "result": {
+              const rpc = pendingRpcRef.current.get(msg.id)
+              if (rpc) {
+                pendingRpcRef.current.delete(msg.id)
+                clearTimeout(rpc.timer)
+                if (msg.ok) {
+                  const map = msg.map
+                  rpc.resolve({
+                    text: msg.text,
+                    map,
+                    redactions: msg.redactions,
+                    restore: (s) => restore(s, map),
+                  })
+                } else {
+                  rpc.reject(new Error("AI model inference failed"))
+                }
+                break
+              }
               dispatch({ type: "WORKER_RESULT", msg })
               break
+            }
           }
         }
       })
@@ -539,10 +672,9 @@ export function useSwedishNer(
         clearTimeout(debounceTimerRef.current)
         debounceTimerRef.current = null
       }
-      workerRef.current?.terminate()
-      workerRef.current = null
+      terminateActiveWorker("AI model worker restarted")
     }
-  }, [activationAttempt, dispatch])
+  }, [activationAttempt, dispatch, terminateActiveWorker])
 
   // Ask the worker to analyze (debounced) whenever the text changes while ready.
   useEffect(() => {
@@ -566,5 +698,5 @@ export function useSwedishNer(
     !machine.answers.has(text) &&
     machine.failedText !== text
 
-  return { result, phase: machine.phase, status, progress, analyzing, pending }
+  return { result, phase: machine.phase, status, progress, analyzing, pending, redactText }
 }

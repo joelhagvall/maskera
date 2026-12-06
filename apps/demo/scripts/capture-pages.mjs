@@ -12,10 +12,13 @@
  *
  * Run against a running dev server or preview (default http://127.0.0.1:5179):
  *   pnpm --filter @maskera/demo capture:pages [--base=URL] [--lang=sv|en|all] [--theme=light|dark]
- *     [--only=/tjanster,/en/services]
+ *     [--only=/tjanster,/en/services] [--save-baseline=PATH] [--baseline=PATH]
  *
  * --only keeps just the listed sitemap paths (after --lang), for checking one
  * page before and after an edit without shooting the whole site.
+ * --save-baseline writes metrics.json to PATH; --baseline compares current
+ * page geometry (h1 size, TOC rail box, height, overflow, console errors)
+ * against PATH and exits non-zero on regression.
  *
  * Writes to reports/pages/ (gitignored): <viewport>-<slug>.png,
  * sheet-<viewport>.html (a contact sheet with every page in one row) and
@@ -24,7 +27,7 @@
  * a page scrolls sideways.
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
-import { join, resolve } from "node:path"
+import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { chromium } from "playwright"
 
@@ -101,6 +104,98 @@ export function onlyPaths(paths, only, lang = "sv") {
   return paths.filter((p) => wanted.includes(p))
 }
 
+function metricKey(m) {
+  return `${m.viewport}|${m.theme}|${m.path}`
+}
+
+/**
+ * Pure geometry/regression comparator between two capture-pages metrics arrays.
+ * Non-vacuous: rejects empty baseline or current inputs instead of passing silently.
+ */
+export function diffPageMetrics(baseline, current, options = {}) {
+  const {
+    heightTolerancePct = 5,
+    heightTolerancePx = 24,
+    railTolerancePx = 4,
+    partial = false,
+  } = options
+
+  const regressions = []
+  if (!Array.isArray(baseline) || baseline.length === 0) {
+    regressions.push({ key: "baseline", reason: "baseline metrics list is empty" })
+    return { checkedCount: 0, regressions }
+  }
+  if (!Array.isArray(current) || current.length === 0) {
+    regressions.push({ key: "current", reason: "current metrics list is empty" })
+    return { checkedCount: 0, regressions }
+  }
+
+  const baseByKey = new Map(baseline.map((m) => [metricKey(m), m]))
+  const currentByKey = new Map(current.map((m) => [metricKey(m), m]))
+  let checkedCount = 0
+
+  for (const cur of current) {
+    const key = metricKey(cur)
+    const base = baseByKey.get(key)
+    if (!base) {
+      regressions.push({ key, reason: "page missing from baseline (re-save baseline to include)" })
+      continue
+    }
+    checkedCount += 1
+
+    if (base.h1 !== cur.h1) {
+      regressions.push({ key, reason: `h1 fontSize changed ${base.h1} -> ${cur.h1}` })
+    }
+
+    if ((base.rail === null) !== (cur.rail === null)) {
+      regressions.push({
+        key,
+        reason: `toc-rail presence changed (${base.rail ? "present" : "absent"} -> ${cur.rail ? "present" : "absent"})`,
+      })
+    } else if (base.rail && cur.rail) {
+      for (const axis of ["left", "right", "top"]) {
+        const delta = cur.rail[axis] - base.rail[axis]
+        if (Math.abs(delta) > railTolerancePx) {
+          regressions.push({
+            key,
+            reason: `toc-rail.${axis} shifted ${base.rail[axis]} -> ${cur.rail[axis]} (${delta > 0 ? "+" : ""}${delta}px, limit +/-${railTolerancePx}px)`,
+          })
+        }
+      }
+    }
+
+    const allowedHeightDelta = Math.max(
+      heightTolerancePx,
+      Math.round(base.height * (heightTolerancePct / 100)),
+    )
+    const heightDelta = cur.height - base.height
+    if (Math.abs(heightDelta) > allowedHeightDelta) {
+      regressions.push({
+        key,
+        reason: `height drifted ${base.height}px -> ${cur.height}px (${heightDelta > 0 ? "+" : ""}${heightDelta}px, limit +/-${allowedHeightDelta}px)`,
+      })
+    }
+
+    if (cur.overflowX > 0) {
+      regressions.push({ key, reason: `sideways overflow ${cur.overflowX}px` })
+    }
+    if ((cur.consoleErrors?.length ?? 0) > 0) {
+      regressions.push({ key, reason: `console/image errors (${cur.consoleErrors.length})` })
+    }
+  }
+
+  if (!partial) {
+    for (const base of baseline) {
+      const key = metricKey(base)
+      if (!currentByKey.has(key)) {
+        regressions.push({ key, reason: "baseline page missing from current capture" })
+      }
+    }
+  }
+
+  return { checkedCount, regressions }
+}
+
 function slug(path) {
   return path === "/" ? "hem" : path.replace(/^\//, "").replaceAll("/", "-")
 }
@@ -110,6 +205,9 @@ async function main() {
   const lang = arg("lang", "sv")
   const theme = arg("theme", "light")
   const only = arg("only", "")
+  const saveBaseline = arg("save-baseline", "")
+  const baselinePath = arg("baseline", "")
+  const heightTolerancePct = Number(arg("height-tolerance-pct", "5"))
   const paths = onlyPaths(
     sitemapPaths(readFileSync(join(ROOT, "public", "sitemap.xml"), "utf8"), lang),
     only,
@@ -194,6 +292,31 @@ ${cells}`,
   }
   writeFileSync(join(OUT, "metrics.json"), `${JSON.stringify(metrics, null, 2)}\n`)
   process.stdout.write(`wrote ${OUT}\n`)
+  if (saveBaseline) {
+    const absBaseline = resolve(saveBaseline)
+    mkdirSync(dirname(absBaseline), { recursive: true })
+    writeFileSync(absBaseline, `${JSON.stringify(metrics, null, 2)}\n`)
+    process.stdout.write(`saved baseline ${absBaseline} (${metrics.length} entries)\n`)
+  }
+  if (baselinePath) {
+    const absBaseline = resolve(baselinePath)
+    const baseline = JSON.parse(readFileSync(absBaseline, "utf8"))
+    const diff = diffPageMetrics(baseline, metrics, {
+      heightTolerancePct,
+      partial: Boolean(only),
+    })
+    writeFileSync(join(OUT, "diff.json"), `${JSON.stringify(diff, null, 2)}\n`)
+    if (diff.checkedCount === 0 || diff.regressions.length > 0) {
+      for (const r of diff.regressions) {
+        process.stderr.write(`regression [${r.key}]: ${r.reason}\n`)
+      }
+      process.exitCode = 1
+    } else {
+      process.stdout.write(
+        `baseline diff: PASS (${diff.checkedCount} page(s) within +/-${heightTolerancePct}% height tolerance)\n`,
+      )
+    }
+  }
   const overflowing = metrics.filter((m) => m.overflowX > 0)
   if (overflowing.length > 0) {
     for (const m of overflowing)

@@ -73,9 +73,11 @@ export function DemoWorkspace({
   const [downloadingFile, setDownloadingFile] = useState(false)
   const [downloadError, setDownloadError] = useState<string | null>(null)
   const lastDownloadUrlRef = useRef<string | null>(null)
+  const fileLoadSeqRef = useRef(0)
 
   useEffect(() => {
     return () => {
+      fileLoadSeqRef.current += 1
       if (lastDownloadUrlRef.current) {
         URL.revokeObjectURL(lastDownloadUrlRef.current)
         lastDownloadUrlRef.current = null
@@ -126,6 +128,11 @@ export function DemoWorkspace({
     if (!requestedScenarioId) return
     const target = scenarios.find((scenario) => scenario.id === requestedScenarioId)
     if (target) {
+      fileLoadSeqRef.current += 1
+      setFileLoading(false)
+      setLoadedFile(null)
+      setFileError(null)
+      setDownloadError(null)
       setActiveId(target.id)
       setText(target.text)
     }
@@ -133,6 +140,8 @@ export function DemoWorkspace({
   }, [requestedScenarioId, scenarios, onRequestedScenarioConsumed])
 
   function pick(s: Scenario) {
+    fileLoadSeqRef.current += 1
+    setFileLoading(false)
     setActiveId(s.id)
     setText(s.text)
     setLoadedFile(null)
@@ -144,6 +153,8 @@ export function DemoWorkspace({
   function edit(next: string) {
     setText(next)
     if (next === "") {
+      fileLoadSeqRef.current += 1
+      setFileLoading(false)
       setLoadedFile(null)
       setFileError(null)
       setDownloadError(null)
@@ -152,6 +163,8 @@ export function DemoWorkspace({
   }
 
   async function handleSelectFile(file: File) {
+    const reqId = fileLoadSeqRef.current + 1
+    fileLoadSeqRef.current = reqId
     setFileLoading(true)
     setFileError(null)
     setDownloadError(null)
@@ -159,17 +172,23 @@ export function DemoWorkspace({
     try {
       const mod = await import("../fileRedaction")
       const extracted = await mod.loadBrowserFile(file)
+      if (fileLoadSeqRef.current !== reqId) return
       setLoadedFile(extracted)
       setText(extracted.text)
     } catch {
+      if (fileLoadSeqRef.current !== reqId) return
       setLoadedFile(null)
       setFileError(copy.inputCard.fileError)
     } finally {
-      setFileLoading(false)
+      if (fileLoadSeqRef.current === reqId) {
+        setFileLoading(false)
+      }
     }
   }
 
   function handleClearFile() {
+    fileLoadSeqRef.current += 1
+    setFileLoading(false)
     setLoadedFile(null)
     setFileError(null)
     setDownloadError(null)
@@ -184,12 +203,14 @@ export function DemoWorkspace({
 
   async function handleDownloadFile() {
     if (!loadedFile || waitingForModel || modelFailedForFile || ner.status !== "ready") return
+    const reqId = fileLoadSeqRef.current
     setDownloadingFile(true)
     setDownloadError(null)
     try {
       const mod = await import("../fileRedaction")
       const precomputed = text === loadedFile.text && !ner.pending ? ner.result : null
-      const output = await mod.buildRedactedBrowserFile(loadedFile, precomputed)
+      const output = await mod.buildRedactedBrowserFile(loadedFile, ner.redactText, precomputed)
+      if (fileLoadSeqRef.current !== reqId) return
       if (lastDownloadUrlRef.current) {
         URL.revokeObjectURL(lastDownloadUrlRef.current)
       }
@@ -202,9 +223,13 @@ export function DemoWorkspace({
       anchor.click()
       anchor.remove()
     } catch {
-      setDownloadError(copy.outputCard.downloadError)
+      if (fileLoadSeqRef.current === reqId) {
+        setDownloadError(copy.outputCard.downloadError)
+      }
     } finally {
-      setDownloadingFile(false)
+      if (fileLoadSeqRef.current === reqId) {
+        setDownloadingFile(false)
+      }
     }
   }
 
@@ -217,7 +242,7 @@ export function DemoWorkspace({
 
   return (
     <>
-      <Header go={go} goSection={goSection} />
+      <Header go={go} goSection={goSection} onPrefetchDemo={activateModel} />
       <main id="main-content">
         <HomeProof go={go} />
         <HomeTracks goSection={goSection} />

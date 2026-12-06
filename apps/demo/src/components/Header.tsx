@@ -9,9 +9,11 @@ import { TopBar } from "./TopBar"
 export function Header({
   go,
   goSection,
+  onPrefetchDemo,
 }: {
   go: (view: View) => void
   goSection: (view: View, anchor: string) => void
+  onPrefetchDemo?: () => void
 }) {
   return (
     <header className="header">
@@ -41,7 +43,7 @@ export function Header({
           ))}{" "}
           {copy.header.browserLead} <strong>{copy.header.browserEmphasis}</strong>.
         </p>
-        <ExtensionHeroActions go={go} goSection={goSection} />
+        <ExtensionHeroActions go={go} goSection={goSection} onPrefetchDemo={onPrefetchDemo} />
         <HeroStage />
       </div>
     </header>

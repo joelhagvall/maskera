@@ -1,7 +1,6 @@
-import { type RedactResult, redact } from "@maskera/core"
+import type { RedactResult } from "@maskera/core"
 import { configurePdfWorker, extractFileText, type FileFormat, redactFile } from "@maskera/files"
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url"
-import { demoDetectors } from "./detectors"
 
 configurePdfWorker(pdfWorkerUrl)
 
@@ -53,7 +52,8 @@ export async function loadBrowserFile(file: File): Promise<LoadedDemoFile> {
 
 export async function buildRedactedBrowserFile(
   loaded: LoadedDemoFile,
-  precomputedResult: RedactResult | null,
+  redactWithModel: (docText: string) => Promise<RedactResult>,
+  precomputedResult: RedactResult | null = null,
 ): Promise<RedactedDownload> {
   const res = await redactFile(
     loaded.bytes,
@@ -61,7 +61,7 @@ export async function buildRedactedBrowserFile(
       if (precomputedResult && docText === loaded.text) {
         return precomputedResult
       }
-      return redact(docText, { detectors: demoDetectors })
+      return redactWithModel(docText)
     },
     {
       fileName: loaded.name,

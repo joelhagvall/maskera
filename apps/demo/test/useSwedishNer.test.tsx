@@ -2,7 +2,7 @@
 import { act, renderHook } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { NerWorkerMsg } from "../src/ner.worker"
-import { useSwedishNer } from "../src/useSwedishNer"
+import { useSwedishNer, WORKER_JOB_TIMEOUT_MS } from "../src/useSwedishNer"
 
 class FakeWorker {
   static instances: FakeWorker[] = []
@@ -247,5 +247,91 @@ describe("useSwedishNer model activation", () => {
     act(() => vi.advanceTimersByTime(1000))
     expect(worker.postMessage).toHaveBeenCalledTimes(3)
     unmount()
+  })
+
+  it("terminates a hung worker when inference exceeds the watchdog timeout and recovers on retry", () => {
+    vi.useFakeTimers()
+    const { result, rerender, unmount } = renderHook(
+      ({ activation }) => useSwedishNer("Anna Karlsson", activation),
+      { initialProps: { activation: 1 } },
+    )
+
+    act(() => vi.advanceTimersByTime(40))
+    const hungWorker = FakeWorker.instances[0]
+    act(() => hungWorker.emit({ type: "ready" }))
+    expect(result.current.analyzing).toBe(true)
+    expect(result.current.pending).toBe(true)
+
+    // Worker never responds: watchdog fires and restores liveness with error + retry path.
+    act(() => vi.advanceTimersByTime(WORKER_JOB_TIMEOUT_MS))
+    expect(hungWorker.terminate).toHaveBeenCalledOnce()
+    expect(result.current.status).toBe("error")
+    expect(result.current.analyzing).toBe(false)
+    expect(result.current.pending).toBe(false)
+
+    // Retry spins up a clean worker that answers normally.
+    rerender({ activation: 2 })
+    act(() => vi.advanceTimersByTime(40))
+    const freshWorker = FakeWorker.instances[1]
+    act(() => freshWorker.emit({ type: "ready" }))
+    answer(freshWorker, 0, { "[NAMN_1]": "Anna Karlsson" })
+    expect(result.current.status).toBe("ready")
+    expect(result.current.result.map).toEqual({ "[NAMN_1]": "Anna Karlsson" })
+    unmount()
+  })
+
+  it("exposes fail-closed redactText RPC that uses cache, calls worker for sub-parts, and rejects when unavailable", async () => {
+    vi.useFakeTimers()
+    const { result, unmount } = renderHook(
+      ({ activation }) => useSwedishNer("Anna Karlsson", activation),
+      { initialProps: { activation: 0 } },
+    )
+
+    // Dormant model fails closed.
+    await expect(result.current.redactText("Bo Ek")).rejects.toThrow("AI model is not ready")
+
+    // Activate and settle initial text.
+    const { rerender } = renderHook(() => null)
+    void rerender
+    unmount()
+
+    const active = renderHook(() => useSwedishNer("Anna Karlsson", 1))
+    act(() => vi.advanceTimersByTime(40))
+    const worker = FakeWorker.instances.at(-1)
+    if (!worker) throw new Error("Expected worker")
+    act(() => worker.emit({ type: "ready" }))
+    answer(worker, 0, { "[NAMN_1]": "Anna Karlsson" })
+
+    // Cached text returns immediately without posting to worker.
+    const callsBefore = worker.postMessage.mock.calls.length
+    const cached = await active.result.current.redactText("Anna Karlsson")
+    expect(cached.map).toEqual({ "[NAMN_1]": "Anna Karlsson" })
+    expect(worker.postMessage.mock.calls.length).toBe(callsBefore)
+
+    // Uncached sub-part (e.g. hyperlink or sheet name) posts a negative-id RPC to the worker.
+    const rpcPromise = active.result.current.redactText("Flik: Bo Ek")
+    const rpcCall = worker.postMessage.mock.calls.at(-1)?.[0] as { id: number; text: string }
+    expect(rpcCall.id).toBeLessThan(0)
+    expect(rpcCall.text).toBe("Flik: Bo Ek")
+    act(() =>
+      worker.emit({
+        type: "result",
+        id: rpcCall.id,
+        ok: true,
+        text: "Flik: [NAMN_1]",
+        map: { "[NAMN_1]": "Bo Ek" },
+        redactions: [],
+      }),
+    )
+    const rpcRes = await rpcPromise
+    expect(rpcRes.text).toBe("Flik: [NAMN_1]")
+    expect(rpcRes.restore("Flik: [NAMN_1]")).toBe("Flik: Bo Ek")
+
+    // Failed worker RPC rejects fail-closed.
+    const failedRpc = active.result.current.redactText("Trasig")
+    const failedCall = worker.postMessage.mock.calls.at(-1)?.[0] as { id: number }
+    act(() => worker.emit({ type: "result", id: failedCall.id, ok: false }))
+    await expect(failedRpc).rejects.toThrow("AI model inference failed")
+    active.unmount()
   })
 })

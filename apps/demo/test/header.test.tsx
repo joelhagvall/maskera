@@ -100,4 +100,17 @@ describe("Header", () => {
     expect(exposed.map((scene) => scene.getAttribute("data-stage"))).toEqual(["agent"])
     expect(container.querySelector('[data-stage="browser"]')?.hasAttribute("inert")).toBe(true)
   })
+
+  it("prefetches the demo model on pointerEnter or focus on the hero try-now CTA", () => {
+    const onPrefetchDemo = vi.fn()
+    render(<Header go={vi.fn()} goSection={vi.fn()} onPrefetchDemo={onPrefetchDemo} />)
+    const tryLinks = screen.getAllByRole("link", { name: copy.extensionInstall.heroTryNow })
+    expect(tryLinks.length).toBeGreaterThan(0)
+
+    fireEvent.pointerEnter(tryLinks[0])
+    expect(onPrefetchDemo).toHaveBeenCalledTimes(1)
+
+    fireEvent.focus(tryLinks[0])
+    expect(onPrefetchDemo).toHaveBeenCalledTimes(2)
+  })
 })

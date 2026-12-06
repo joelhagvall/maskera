@@ -3,8 +3,9 @@
  * Deterministic performance & bundle-size baseline gate.
  *
  * Enforces the committed ceilings in docs/qa-baselines.json across:
- *   - @maskera/core 100 KB dense & clean redaction speed
- *   - @maskera/files nested DOCX & PDF redaction speed
+ *   - @maskera/core 100 KB dense & clean redaction speed (median + p99 tail)
+ *   - @maskera/core 50 KB adversarial/ReDoS worst-case redaction speed (p99 tail)
+ *   - @maskera/files nested DOCX & PDF redaction speed (median + p99 tail)
  *   - Built JS/CSS bundle sizes across packages/core, packages/ner, packages/files,
  *     packages/mcp, apps/demo, and sibling maskera-extension (when built)
  *
@@ -16,15 +17,8 @@ import { createRequire } from "node:module"
 import { dirname, join, resolve } from "node:path"
 import { performance } from "node:perf_hooks"
 import { fileURLToPath, pathToFileURL } from "node:url"
-import { redact } from "../../packages/core/dist/index.js"
-import { redactFile } from "../../packages/files/dist/index.js"
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..")
-const filesRequire = createRequire(join(ROOT, "packages/files/package.json"))
-const { zipSync } = await import(pathToFileURL(filesRequire.resolve("fflate")).href)
-const { PDFDocument, rgb, StandardFonts } = await import(
-  pathToFileURL(filesRequire.resolve("pdf-lib")).href
-)
 const BASELINES = JSON.parse(readFileSync(join(ROOT, "docs/qa-baselines.json"), "utf8"))
 const SIBLING_EXT = resolve(ROOT, "../maskera-extension")
 
@@ -32,19 +26,58 @@ function kb(bytes) {
   return Number((bytes / 1024).toFixed(1))
 }
 
-function measureMedian(fn, runs = 5) {
-  fn() // warmup
+function roundMs(ms) {
+  return Number(ms.toFixed(2))
+}
+
+/** Pure nearest-rank percentile summary (non-vacuous: rejects empty sample lists). */
+export function summarizeSamples(samples) {
+  if (!Array.isArray(samples) || samples.length === 0) {
+    throw new Error("summarizeSamples requires at least one numeric sample")
+  }
+  const sorted = [...samples].sort((a, b) => a - b)
+  const at = (q) =>
+    sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil(sorted.length * q) - 1))]
+  return {
+    runs: sorted.length,
+    median: roundMs(at(0.5)),
+    p95: roundMs(at(0.95)),
+    p99: roundMs(at(0.99)),
+    max: roundMs(sorted[sorted.length - 1]),
+  }
+}
+
+/**
+ * Deterministic 50 KB pathological input combining ReDoS backtracking traps
+ * (long digit/hyphen runs, nested brackets/parens, near-match emails/URLs,
+ * mixed Cyrillic homoglyphs, and card/IBAN-like sequences).
+ */
+export function buildAdversarial50kbCorpus() {
+  const patterns = [
+    "1990-01-01-2385-9999-8888-7777 070-174 06 58 00 11 22 33 44 ",
+    "((((((([[[[[NAMN_1]]]]]))))))) [PERSONNUMMER_999999999999] ",
+    "a.b.c.d.e.f.g.h.i.j.k.l.m.n@sub.sub.sub.sub.example.com ",
+    "https://a.b.c.d.e.f.example.com/path/to/19900101-2385?x=1&y=2 ",
+    "Ann\u0430 Testsson Provgatan 12A 123 45 SE42 8000 0890 1191 4616 8423 ",
+    "4242-4242-4242-4242-0000-1111 202100-4748-9999 ",
+  ]
+  const block = `${patterns.join("\n")}\n`
+  return block.repeat(Math.ceil(50_000 / block.length)).slice(0, 50_000)
+}
+
+function measureSync(fn, runs = 25) {
+  fn() // warmup 1
+  fn() // warmup 2
   const samples = []
   for (let i = 0; i < runs; i++) {
     const start = performance.now()
     fn()
     samples.push(performance.now() - start)
   }
-  samples.sort((a, b) => a - b)
-  return Number(samples[Math.floor(samples.length / 2)].toFixed(2))
+  return summarizeSamples(samples)
 }
 
-async function measureAsyncMedian(fn, runs = 3) {
+async function measureAsync(fn, runs = 5) {
   await fn() // warmup
   const samples = []
   for (let i = 0; i < runs; i++) {
@@ -52,42 +85,56 @@ async function measureAsyncMedian(fn, runs = 3) {
     await fn()
     samples.push(performance.now() - start)
   }
-  samples.sort((a, b) => a - b)
-  return Number(samples[Math.floor(samples.length / 2)].toFixed(2))
+  return summarizeSamples(samples)
 }
 
 async function main() {
+  const { redact } = await import("../../packages/core/dist/index.js")
+  const { redactFile } = await import("../../packages/files/dist/index.js")
+  const filesRequire = createRequire(join(ROOT, "packages/files/package.json"))
+  const { zipSync } = await import(pathToFileURL(filesRequire.resolve("fflate")).href)
+  const { PDFDocument, rgb, StandardFonts } = await import(
+    pathToFileURL(filesRequire.resolve("pdf-lib")).href
+  )
+
   const jsonMode = process.argv.includes("--json")
   const checks = []
   const failures = []
 
-  const record = (name, actual, limit, unit) => {
+  const record = (name, actual, limit, unit, extra = undefined) => {
     const ok = actual <= limit
-    checks.push({ name, actual, limit, unit, status: ok ? "pass" : "fail" })
+    checks.push({ name, actual, limit, unit, status: ok ? "pass" : "fail", ...(extra ?? {}) })
     if (!ok) failures.push(`${name}: ${actual} ${unit} > limit ${limit} ${unit}`)
   }
 
-  // 1. @maskera/core 100 KB dense & clean throughput
+  // 1. @maskera/core 100 KB dense & clean throughput (median + p99 tail)
   const denseChunk =
     "Personnummer 19900101-2385, telefon 070-174 06 58, e-post anna.testsson@example.com, IBAN SE4280000890119146168423.\n"
   const dense100kb = denseChunk.repeat(Math.ceil(100_000 / denseChunk.length)).slice(0, 100_000)
   const cleanChunk = "Detta är vanlig svensk löptext utan några känsliga identifierare i texten.\n"
   const clean100kb = cleanChunk.repeat(Math.ceil(100_000 / cleanChunk.length)).slice(0, 100_000)
+  const adversarial50kb = buildAdversarial50kbCorpus()
 
-  record(
-    "core.100kbDense",
-    measureMedian(() => redact(dense100kb)),
-    BASELINES.performance.core100kbDenseMaxMs,
-    "ms",
-  )
-  record(
-    "core.100kbClean",
-    measureMedian(() => redact(clean100kb)),
-    BASELINES.performance.core100kbCleanMaxMs,
-    "ms",
-  )
+  const denseStats = measureSync(() => redact(dense100kb))
+  record("core.100kbDense.p99", denseStats.p99, BASELINES.performance.core100kbDenseMaxMs, "ms", {
+    median: denseStats.median,
+    p95: denseStats.p95,
+    max: denseStats.max,
+  })
+  const cleanStats = measureSync(() => redact(clean100kb))
+  record("core.100kbClean.p99", cleanStats.p99, BASELINES.performance.core100kbCleanMaxMs, "ms", {
+    median: cleanStats.median,
+    p95: cleanStats.p95,
+    max: cleanStats.max,
+  })
+  const advStats = measureSync(() => redact(adversarial50kb))
+  record("core.adversarial50kb.p99", advStats.p99, BASELINES.performance.coreReDoS50kbMaxMs, "ms", {
+    median: advStats.median,
+    p95: advStats.p95,
+    max: advStats.max,
+  })
 
-  // 2. @maskera/files DOCX + PDF latency
+  // 2. @maskera/files DOCX + PDF latency (median + p99 tail)
   const enc = new TextEncoder()
   const docx = zipSync({
     "[Content_Types].xml": enc.encode(
@@ -97,13 +144,15 @@ async function main() {
       `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${"<w:p><w:r><w:t>Personnummer 19900101-2385 anna.testsson@example.com</w:t></w:r></w:p>".repeat(40)}</w:body></w:document>`,
     ),
   })
+  const docxStats = await measureAsync(() =>
+    redactFile(docx, async (t) => redact(t), { fileName: "perf.docx" }),
+  )
   record(
-    "files.docx40Paragraphs",
-    await measureAsyncMedian(() =>
-      redactFile(docx, async (t) => redact(t), { fileName: "perf.docx" }),
-    ),
+    "files.docx40Paragraphs.p99",
+    docxStats.p99,
     BASELINES.performance.filesDocxNestedRedactMaxMs,
     "ms",
+    { median: docxStats.median, p95: docxStats.p95, max: docxStats.max },
   )
 
   const pdfDoc = await PDFDocument.create()
@@ -118,14 +167,14 @@ async function main() {
   })
   page.drawText("Telefon: 070-174 06 58", { x: 50, y: 715, size: 12, font, color: rgb(0, 0, 0) })
   const pdfBytes = new Uint8Array(await pdfDoc.save())
-  record(
-    "files.pdfBurnVerify",
-    await measureAsyncMedian(() =>
-      redactFile(pdfBytes, async (t) => redact(t), { fileName: "perf.pdf", verify: true }),
-    ),
-    BASELINES.performance.filesPdfRedactMaxMs,
-    "ms",
+  const pdfStats = await measureAsync(() =>
+    redactFile(pdfBytes, async (t) => redact(t), { fileName: "perf.pdf", verify: true }),
   )
+  record("files.pdfBurnVerify.p99", pdfStats.p99, BASELINES.performance.filesPdfRedactMaxMs, "ms", {
+    median: pdfStats.median,
+    p95: pdfStats.p95,
+    max: pdfStats.max,
+  })
 
   // 3. Built bundle size budgets
   const directArtifacts = [
@@ -194,8 +243,12 @@ async function main() {
     console.log(JSON.stringify(report, null, 2))
   } else {
     for (const c of checks) {
+      const detail =
+        typeof c.median === "number"
+          ? ` (median ${c.median} ${c.unit}, max ${c.max} ${c.unit})`
+          : ""
       console.log(
-        `[${c.status.toUpperCase()}] ${c.name}: ${c.actual ?? "missing"} ${c.unit} (limit ${c.limit} ${c.unit})`,
+        `[${c.status.toUpperCase()}] ${c.name}: ${c.actual ?? "missing"} ${c.unit}${detail} (limit ${c.limit} ${c.unit})`,
       )
     }
     if (failures.length > 0) {
@@ -206,7 +259,9 @@ async function main() {
   }
 }
 
-main().catch((err) => {
-  console.error(err)
-  process.exit(1)
-})
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  main().catch((err) => {
+    console.error(err)
+    process.exit(1)
+  })
+}

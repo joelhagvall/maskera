@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import test from "node:test"
 import { fileURLToPath } from "node:url"
+import { buildAdversarial50kbCorpus, summarizeSamples } from "./check-performance.mjs"
 import { scanTextForSecrets } from "./check-secrets.mjs"
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..")
@@ -52,4 +53,24 @@ test("package.json exposes every required standard QA release-gate command", () 
   ]) {
     assert.equal(typeof pkg.scripts[script], "string", `Missing root script ${script}`)
   }
+})
+
+test("summarizeSamples computes exact median, p95, p99, max and rejects empty arrays", () => {
+  assert.throws(() => summarizeSamples([]), /at least one/)
+  // 20 samples: 1..19 plus a single tail spike at 100
+  const samples = [100, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+  const stats = summarizeSamples(samples)
+  assert.equal(stats.runs, 20)
+  assert.equal(stats.median, 10)
+  assert.equal(stats.p95, 19)
+  assert.equal(stats.p99, 100)
+  assert.equal(stats.max, 100)
+})
+
+test("buildAdversarial50kbCorpus produces a deterministic 50 KB ReDoS & homoglyph payload", () => {
+  const corpus = buildAdversarial50kbCorpus()
+  assert.equal(corpus.length, 50_000)
+  assert.equal(corpus, buildAdversarial50kbCorpus())
+  assert.ok(corpus.includes("\u0430"), "should include Cyrillic homoglyph sample")
+  assert.ok(corpus.includes("(((((("), "should include nested punctuation sample")
 })

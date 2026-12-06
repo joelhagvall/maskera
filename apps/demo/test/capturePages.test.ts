@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { onlyPaths, VIEWPORTS } from "../scripts/capture-pages.mjs"
+import { diffPageMetrics, onlyPaths, VIEWPORTS } from "../scripts/capture-pages.mjs"
 
 describe("capture-pages --only", () => {
   const paths = ["/", "/utvecklare", "/tjanster"]
@@ -21,5 +21,71 @@ describe("capture-pages --only", () => {
     const mobile = VIEWPORTS.find((vp) => vp.id === "mobile")
     expect(mobile?.isMobile).toBe(true)
     expect(mobile?.userAgent).toMatch(/iPhone|Android|Mobile/i)
+  })
+})
+
+describe("capture-pages diffPageMetrics baseline comparison", () => {
+  const base = [
+    {
+      viewport: "desktop",
+      theme: "light",
+      path: "/",
+      h1: "48px",
+      rail: { left: 1000, right: 1220, top: 200 },
+      height: 2000,
+      overflowX: 0,
+      consoleErrors: [],
+    },
+    {
+      viewport: "mobile",
+      theme: "light",
+      path: "/tjanster",
+      h1: "32px",
+      rail: null,
+      height: 1800,
+      overflowX: 0,
+      consoleErrors: [],
+    },
+  ]
+
+  it("passes cleanly with >0 checked witnesses when metrics stay within tolerance", () => {
+    const current = [
+      { ...base[0], height: 2050, rail: { left: 1002, right: 1220, top: 200 } },
+      { ...base[1], height: 1815 },
+    ]
+    const diff = diffPageMetrics(base, current)
+    expect(diff.checkedCount).toBe(2)
+    expect(diff.regressions).toEqual([])
+  })
+
+  it("rejects empty baseline or empty current non-vacuously", () => {
+    expect(diffPageMetrics([], base).regressions).toHaveLength(1)
+    expect(diffPageMetrics(base, []).regressions).toHaveLength(1)
+  })
+
+  it("flags h1 size change, toc-rail drift, height drift, and missing routes", () => {
+    const drifted = [
+      {
+        ...base[0],
+        h1: "40px",
+        rail: { left: 1020, right: 1220, top: 200 },
+        height: 2400,
+      },
+    ]
+    const fullDiff = diffPageMetrics(base, drifted, { partial: false })
+    expect(fullDiff.checkedCount).toBe(1)
+    expect(fullDiff.regressions.map((r) => r.reason)).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("h1 fontSize changed"),
+        expect.stringContaining("toc-rail.left shifted"),
+        expect.stringContaining("height drifted"),
+        expect.stringContaining("baseline page missing"),
+      ]),
+    )
+
+    // Partial (--only) checks only the captured route without flagging uncaptured baseline entries
+    const partialDiff = diffPageMetrics(base, [base[0]], { partial: true })
+    expect(partialDiff.checkedCount).toBe(1)
+    expect(partialDiff.regressions).toEqual([])
   })
 })

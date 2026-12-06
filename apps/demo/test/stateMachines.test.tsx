@@ -87,6 +87,17 @@ describe("NER worker explicit state machine", () => {
       job: { id: 2, kind: "user", text: "Text B" },
       queuedUser: null,
     })
+
+    // Stale JOB_TIMEOUT for an older job id is a no-op
+    const staleTimeout = transitionNerMachine(next.state, { type: "JOB_TIMEOUT", id: 1 })
+    expect(staleTimeout.state).toBe(next.state)
+    expect(staleTimeout.effects).toEqual([])
+
+    // Matching JOB_TIMEOUT terminates the worker and moves to error/idle so liveness holds
+    const timedOut = transitionNerMachine(next.state, { type: "JOB_TIMEOUT", id: 2 })
+    expect(timedOut.state.phase).toEqual({ tag: "error" })
+    expect(timedOut.state.scheduler).toEqual({ tag: "idle" })
+    expect(timedOut.effects).toEqual([{ type: "cancel_debounce" }, { type: "terminate_worker" }])
   })
 })
 

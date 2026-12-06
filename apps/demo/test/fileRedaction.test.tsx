@@ -1,10 +1,83 @@
 // @vitest-environment jsdom
 import { redact } from "@maskera/core"
-import { fireEvent, render, screen } from "@testing-library/react"
+import { act, fireEvent, render, screen } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest"
+import { DemoWorkspace } from "../src/components/DemoWorkspace"
 import { InputCard } from "../src/components/InputCard"
 import { OutputCard } from "../src/components/OutputCard"
-import { buildMaskedFileName } from "../src/fileRedaction"
+import * as fileRedaction from "../src/fileRedaction"
+import {
+  buildMaskedFileName,
+  buildRedactedBrowserFile,
+  type LoadedDemoFile,
+} from "../src/fileRedaction"
+
+function crc32(bytes: Uint8Array): number {
+  let crc = 0xffffffff
+  for (let i = 0; i < bytes.length; i++) {
+    crc ^= bytes[i]
+    for (let j = 0; j < 8; j++) {
+      crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0)
+    }
+  }
+  return (crc ^ 0xffffffff) >>> 0
+}
+
+function buildStoredZip(files: Record<string, string>): Uint8Array {
+  const enc = new TextEncoder()
+  const localParts: Uint8Array[] = []
+  const centralParts: Uint8Array[] = []
+  let offset = 0
+
+  for (const [name, content] of Object.entries(files)) {
+    const nameBytes = enc.encode(name)
+    const dataBytes = enc.encode(content)
+    const crc = crc32(dataBytes)
+
+    const local = new Uint8Array(30 + nameBytes.length + dataBytes.length)
+    const lv = new DataView(local.buffer)
+    lv.setUint32(0, 0x04034b50, true)
+    lv.setUint16(4, 20, true)
+    lv.setUint32(14, crc, true)
+    lv.setUint32(18, dataBytes.length, true)
+    lv.setUint32(22, dataBytes.length, true)
+    lv.setUint16(26, nameBytes.length, true)
+    local.set(nameBytes, 30)
+    local.set(dataBytes, 30 + nameBytes.length)
+    localParts.push(local)
+
+    const central = new Uint8Array(46 + nameBytes.length)
+    const cv = new DataView(central.buffer)
+    cv.setUint32(0, 0x02014b50, true)
+    cv.setUint16(4, 20, true)
+    cv.setUint16(6, 20, true)
+    cv.setUint32(16, crc, true)
+    cv.setUint32(20, dataBytes.length, true)
+    cv.setUint32(24, dataBytes.length, true)
+    cv.setUint16(28, nameBytes.length, true)
+    cv.setUint32(42, offset, true)
+    central.set(nameBytes, 46)
+    centralParts.push(central)
+    offset += local.length
+  }
+
+  const centralSize = centralParts.reduce((s, p) => s + p.length, 0)
+  const eocd = new Uint8Array(22)
+  const ev = new DataView(eocd.buffer)
+  ev.setUint32(0, 0x06054b50, true)
+  ev.setUint16(8, centralParts.length, true)
+  ev.setUint16(10, centralParts.length, true)
+  ev.setUint32(12, centralSize, true)
+  ev.setUint32(16, offset, true)
+
+  const out = new Uint8Array(offset + centralSize + eocd.length)
+  let pos = 0
+  for (const part of [...localParts, ...centralParts, eocd]) {
+    out.set(part, pos)
+    pos += part.length
+  }
+  return out
+}
 
 describe("demo file & PDF support", () => {
   it("builds deterministic .masked filenames for PDF, DOCX, XLSX and text", () => {
@@ -105,5 +178,136 @@ describe("demo file & PDF support", () => {
     expect(screen.getByRole("alert").textContent).toContain("AI-modellen kunde inte laddas")
     fireEvent.click(btn)
     expect(onDownloadFile).not.toHaveBeenCalled()
+  })
+
+  it("reuses precomputed hybrid result for matching body text and invokes model redactor for sub-parts and edited text", async () => {
+    const docxBytes = buildStoredZip({
+      "[Content_Types].xml":
+        '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"></Types>',
+      "word/document.xml":
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Kontakt: Anna Lindqvist</w:t></w:r></w:p></w:body></w:document>',
+      "word/_rels/document.xml.rels":
+        '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.com/users/Anna%20Lindqvist" TargetMode="External"/></Relationships>',
+    })
+
+    const loaded: LoadedDemoFile = {
+      name: "kontakt.docx",
+      bytes: docxBytes,
+      format: "docx",
+      mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      text: "Kontakt: Anna Lindqvist",
+      scannedPages: [],
+      warnings: [],
+    }
+
+    const hybridBody = {
+      text: "Kontakt: [NAMN_1]",
+      map: { "[NAMN_1]": "Anna Lindqvist" },
+      redactions: [
+        {
+          label: "NAMN" as const,
+          value: "Anna Lindqvist",
+          placeholder: "[NAMN_1]",
+          start: 9,
+          end: 23,
+        },
+      ],
+      restore: (s: string) => s.replace("[NAMN_1]", "Anna Lindqvist"),
+    }
+
+    const redactWithModel = vi.fn(async (input: string) => {
+      if (input.includes("Anna%20Lindqvist")) {
+        const start = input.indexOf("Anna%20Lindqvist")
+        return {
+          text: input.replace("Anna%20Lindqvist", "[NAMN_1]"),
+          map: { "[NAMN_1]": "Anna%20Lindqvist" },
+          redactions: [
+            {
+              label: "NAMN" as const,
+              value: "Anna%20Lindqvist",
+              placeholder: "[NAMN_1]",
+              start,
+              end: start + "Anna%20Lindqvist".length,
+            },
+          ],
+          restore: (s: string) => s.replace("[NAMN_1]", "Anna%20Lindqvist"),
+        }
+      }
+      return hybridBody
+    })
+
+    // 1. With precomputed body: body reuses cached hybrid result, hyperlink still uses model redactor.
+    const out = await buildRedactedBrowserFile(loaded, redactWithModel, hybridBody)
+    expect(out.verified).toBe(true)
+    expect(redactWithModel).toHaveBeenCalledTimes(1)
+    expect(redactWithModel).toHaveBeenCalledWith("https://example.com/users/Anna%20Lindqvist")
+
+    // 2. Without precomputed body (e.g. user edited textarea): body ALSO goes through model redactor.
+    redactWithModel.mockClear()
+    const outEdited = await buildRedactedBrowserFile(loaded, redactWithModel, null)
+    expect(outEdited.verified).toBe(true)
+    expect(redactWithModel).toHaveBeenCalledTimes(2)
+    expect(redactWithModel).toHaveBeenCalledWith("Kontakt: Anna Lindqvist")
+
+    // 3. Model redactor error fails closed instead of silently degrading to rules-only.
+    const failingModel = vi.fn(async () => {
+      throw new Error("AI model is not ready")
+    })
+    await expect(buildRedactedBrowserFile(loaded, failingModel, null)).rejects.toThrow(
+      "AI model is not ready",
+    )
+  })
+
+  it("ignores stale async file loads when the user switches scenario before extraction finishes", async () => {
+    let resolveSlowFile: ((value: LoadedDemoFile) => void) | null = null
+    const loadSpy = vi.spyOn(fileRedaction, "loadBrowserFile").mockImplementation(
+      () =>
+        new Promise<LoadedDemoFile>((resolve) => {
+          resolveSlowFile = resolve
+        }),
+    )
+
+    try {
+      render(
+        <DemoWorkspace
+          go={vi.fn()}
+          goSection={vi.fn()}
+          onCoverage={vi.fn()}
+          requestedScenarioId={null}
+          onRequestedScenarioConsumed={vi.fn()}
+        />,
+      )
+
+      const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement
+      const slowPdf = new File(["%PDF-1.4"], "slow.pdf", { type: "application/pdf" })
+      fireEvent.change(fileInput, { target: { files: [slowPdf] } })
+
+      // User picks a scenario tab before slow.pdf finishes extracting.
+      const tabs = screen.getAllByRole("button").filter((b) => b.className.includes("tab"))
+      const targetTab = tabs[1]
+      expect(targetTab).toBeTruthy()
+      fireEvent.click(targetTab)
+
+      // Now the slow file resolves late: it must NOT overwrite the selected scenario or re-attach slow.pdf.
+      await act(async () => {
+        resolveSlowFile?.({
+          name: "slow.pdf",
+          bytes: new Uint8Array([1, 2, 3]),
+          format: "pdf",
+          mimeType: "application/pdf",
+          text: "Gammal PDF-text som inte får skriva över",
+          totalPages: 2,
+          scannedPages: [],
+          warnings: [],
+        })
+        await Promise.resolve()
+      })
+
+      const textarea = document.querySelector('textarea[name="source-text"]') as HTMLTextAreaElement
+      expect(textarea.value).not.toContain("Gammal PDF-text")
+      expect(screen.queryByText("slow.pdf")).toBeNull()
+    } finally {
+      loadSpy.mockRestore()
+    }
   })
 })

@@ -27,10 +27,12 @@ export function ExtensionHeroActions({
   go,
   goSection,
   placement = "hero",
+  onPrefetchDemo,
 }: {
   go: (view: View) => void
   goSection: (view: View, anchor: string) => void
   placement?: "hero" | "closing"
+  onPrefetchDemo?: () => void
 }) {
   const text = copy.extensionInstall
   const targets = heroTargets(EXTENSION_BROWSERS)
@@ -70,6 +72,8 @@ export function ExtensionHeroActions({
         className="hero-cta hero-cta-primary"
         href={fallbackHref}
         onClick={onFallbackClick}
+        onPointerEnter={placement === "hero" ? onPrefetchDemo : undefined}
+        onFocus={placement === "hero" ? onPrefetchDemo : undefined}
       >
         {fallbackLabel}
       </a>

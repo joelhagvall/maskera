@@ -33,33 +33,33 @@ export class ProxyInspector {
   private approvalsSnapshot: ApprovalSummary[] = []
   private seq = 0
 
+  private broadcast(payload: string): void {
+    for (const res of [...this.subscribers]) {
+      if (res.writableEnded || res.destroyed) {
+        this.subscribers.delete(res)
+        continue
+      }
+      try {
+        res.write(payload)
+      } catch {
+        this.subscribers.delete(res)
+      }
+    }
+  }
+
   record(entry: Omit<InspectedRequest, "id">): InspectedRequest {
     this.seq += 1
     const item: InspectedRequest = { id: `req_${this.seq}`, ...entry }
     this.items.unshift(item)
     if (this.items.length > MAX_EVENTS) this.items.length = MAX_EVENTS
 
-    const payload = `event: request\ndata: ${JSON.stringify(item)}\n\n`
-    for (const res of [...this.subscribers]) {
-      if (res.writableEnded || res.destroyed) {
-        this.subscribers.delete(res)
-        continue
-      }
-      res.write(payload)
-    }
+    this.broadcast(`event: request\ndata: ${JSON.stringify(item)}\n\n`)
     return item
   }
 
   publishApprovals(approvals: ApprovalSummary[]): void {
     this.approvalsSnapshot = approvals
-    const payload = `event: approvals\ndata: ${JSON.stringify({ approvals })}\n\n`
-    for (const res of [...this.subscribers]) {
-      if (res.writableEnded || res.destroyed) {
-        this.subscribers.delete(res)
-        continue
-      }
-      res.write(payload)
-    }
+    this.broadcast(`event: approvals\ndata: ${JSON.stringify({ approvals })}\n\n`)
   }
 
   list(): readonly InspectedRequest[] {
@@ -69,14 +69,7 @@ export class ProxyInspector {
   clear(): void {
     this.items.length = 0
     this.approvalsSnapshot = []
-    const payload = `event: cleared\ndata: {}\n\n`
-    for (const res of [...this.subscribers]) {
-      if (res.writableEnded || res.destroyed) {
-        this.subscribers.delete(res)
-        continue
-      }
-      res.write(payload)
-    }
+    this.broadcast(`event: cleared\ndata: {}\n\n`)
   }
 
   subscribe(res: ServerResponse, extraHeaders: Record<string, string> = {}): void {
@@ -171,6 +164,22 @@ export function renderInspectorHtml(info: {
     border-bottom: 1px solid var(--border);
   }
   h1 { margin: 0; font-size: 18px; font-weight: 650; letter-spacing: -0.02em; }
+  .title-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .conn-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--muted);
+    padding: 2px 8px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background: var(--bg-subtle);
+  }
+  .conn-status.is-live { color: var(--fg); }
+  .conn-status.is-err { color: var(--err); border-color: var(--err); background: var(--err-bg); }
+  .conn-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
   .sub { margin: 4px 0 0; font-size: 13px; color: var(--muted); }
   .actions { display: flex; gap: 8px; flex-wrap: wrap; }
   button {
@@ -184,8 +193,20 @@ export function renderInspectorHtml(info: {
     color: var(--fg);
     cursor: pointer;
   }
-  button:hover { background: var(--bg-subtle); }
+  button:hover:not(:disabled) { background: var(--bg-subtle); }
+  button:disabled { opacity: 0.55; cursor: not-allowed; }
   button.active, button.primary { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+  button.danger-confirm { border-color: var(--err); color: var(--err); background: var(--err-bg); }
+  .action-error {
+    margin: 14px 0 0;
+    padding: 10px 12px;
+    border: 1px solid var(--err);
+    border-radius: 6px;
+    background: var(--err-bg);
+    color: var(--err);
+    font-size: 12.5px;
+  }
+  .approval-err { color: var(--err); font-size: 12px; margin-top: 4px; }
   .stats {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -367,7 +388,10 @@ export function renderInspectorHtml(info: {
 <div class="wrap">
   <header>
     <div>
-      <h1>Maskera lokal proxy-inspektör</h1>
+      <div class="title-row">
+        <h1>Maskera lokal proxy-inspektör</h1>
+        <span id="conn-status" class="conn-status" role="status" aria-live="polite"><span class="conn-dot" aria-hidden="true"></span><span id="conn-label">Ansluter...</span></span>
+      </div>
       <p class="sub">Proxy: ${safeUrl} · MCP: ${safeMcpUrl} · läge: ${safeMode} · återställning: ${info.restoreResponses ? "på" : "av"} · enbart i lokalt RAM</p>
     </div>
     <div class="actions">
@@ -376,6 +400,7 @@ export function renderInspectorHtml(info: {
       <button id="clear-btn" type="button">Rensa minne</button>
     </div>
   </header>
+  <div id="action-error" class="action-error" role="alert" hidden></div>
 
   <section class="stats">
     <div class="stat"><div class="stat-k">Anrop</div><div class="stat-v" id="st-req">0</div></div>
@@ -395,6 +420,9 @@ export function renderInspectorHtml(info: {
   const receiptRoot = document.getElementById("receipt-root");
   const approvalsRoot = document.getElementById("approvals-root");
   const vaultRoot = document.getElementById("vault-root");
+  const connStatusEl = document.getElementById("conn-status");
+  const connLabelEl = document.getElementById("conn-label");
+  const actionErrorEl = document.getElementById("action-error");
   const selftestBtn = document.getElementById("selftest-btn");
   const revealBtn = document.getElementById("reveal-btn");
   const clearBtn = document.getElementById("clear-btn");
@@ -404,12 +432,20 @@ export function renderInspectorHtml(info: {
   const stModel = document.getElementById("st-model");
   const SAMPLE_PROMPT = "Skriv ett kort mejl till Anna Lindqvist (provnamn.maskera@example.com, 19900101-2385) och bekräfta mötet.";
   const VISIBLE_APPROVAL_STATUSES = new Set(["pending", "approved", "executing", "declined", "failed"]);
+  const CLEAR_CONFIRM_MS = 4000;
+  let clearConfirmTimer = null;
   const state = {
     connection: "connecting",
+    lastSyncAt: null,
+    statusError: null,
     items: [],
     approvals: [],
+    pendingApprovals: {},
+    approvalErrors: {},
+    clear: { phase: "idle" },
     selfTest: { phase: "idle" },
     vaultView: "hidden",
+    vaultError: null,
     expansion: { mode: "auto" },
   };
 
@@ -418,38 +454,167 @@ export function renderInspectorHtml(info: {
     return state.expansion.openIds.has(itemId);
   }
 
+  function renderConnection() {
+    if (!connStatusEl || !connLabelEl) return;
+    const syncSuffix = state.lastSyncAt ? " · synkad " + formatLocalTime(state.lastSyncAt) : "";
+    if (state.connection === "reconnecting" || state.statusError) {
+      connStatusEl.className = "conn-status is-err";
+      connLabelEl.textContent =
+        state.connection === "reconnecting"
+          ? "Återansluter..." + syncSuffix
+          : "Ingen kontakt med proxyn" + syncSuffix;
+      return;
+    }
+    if (state.connection === "live") {
+      connStatusEl.className = "conn-status is-live";
+      connLabelEl.textContent = "Ansluten" + syncSuffix;
+      return;
+    }
+    connStatusEl.className = "conn-status";
+    connLabelEl.textContent = "Ansluter...";
+  }
+
+  function renderClear() {
+    if (state.clear.phase === "running") {
+      clearBtn.disabled = true;
+      clearBtn.className = "";
+      clearBtn.textContent = "Rensar...";
+    } else if (state.clear.phase === "confirm") {
+      clearBtn.disabled = false;
+      clearBtn.className = "danger-confirm";
+      clearBtn.textContent = "Bekräfta rensning?";
+    } else {
+      clearBtn.disabled = false;
+      clearBtn.className = "";
+      clearBtn.textContent = "Rensa minne";
+    }
+    if (actionErrorEl) {
+      if (state.clear.phase === "error" && state.clear.message) {
+        actionErrorEl.hidden = false;
+        actionErrorEl.textContent = "Kunde inte rensa minnet: " + state.clear.message;
+      } else {
+        actionErrorEl.hidden = true;
+        actionErrorEl.textContent = "";
+      }
+    }
+  }
+
+  function cancelClearConfirm() {
+    if (clearConfirmTimer !== null) {
+      clearTimeout(clearConfirmTimer);
+      clearConfirmTimer = null;
+    }
+  }
+
+  function pruneApprovalMaps(approvals) {
+    const stillPending = new Set(
+      (approvals || []).filter((a) => a.status === "pending").map((a) => a.id),
+    );
+    for (const id of Object.keys(state.pendingApprovals)) {
+      if (!stillPending.has(id)) delete state.pendingApprovals[id];
+    }
+    for (const id of Object.keys(state.approvalErrors)) {
+      if (!stillPending.has(id)) delete state.approvalErrors[id];
+    }
+  }
+
   function transition(event) {
     switch (event.type) {
       case "sse_open":
         state.connection = "live";
+        state.statusError = null;
+        renderConnection();
         return;
       case "sse_error":
         state.connection = "reconnecting";
+        renderConnection();
         return;
       case "sse_init":
         state.connection = "live";
+        state.statusError = null;
+        state.lastSyncAt = new Date().toISOString();
         state.items = event.items || [];
         state.approvals = event.approvals || [];
+        pruneApprovalMaps(state.approvals);
+        renderConnection();
         renderApprovals();
         render();
         void refreshStatus();
         return;
       case "sse_approvals":
+        state.lastSyncAt = new Date().toISOString();
         state.approvals = event.approvals || [];
+        pruneApprovalMaps(state.approvals);
+        renderConnection();
         renderApprovals();
         void refreshStatus();
         return;
       case "sse_request":
+        state.lastSyncAt = new Date().toISOString();
         state.items.unshift(event.item);
         if (state.items.length > 100) state.items.length = 100;
+        renderConnection();
         render();
         void refreshStatus();
         if (state.vaultView === "revealed") void refreshVault();
         return;
+      case "status_ok":
+        state.lastSyncAt = event.time || new Date().toISOString();
+        state.statusError = null;
+        renderConnection();
+        return;
+      case "status_error":
+        state.statusError = event.message || "Okänt fel";
+        renderConnection();
+        return;
+      case "approval_submit":
+        state.pendingApprovals[event.id] = event.action;
+        delete state.approvalErrors[event.id];
+        renderApprovals();
+        return;
+      case "approval_settled": {
+        const apr = event.approval;
+        if (apr && apr.id) {
+          delete state.pendingApprovals[apr.id];
+          delete state.approvalErrors[apr.id];
+          const idx = state.approvals.findIndex((a) => a.id === apr.id);
+          if (idx >= 0) state.approvals[idx] = apr;
+        }
+        renderApprovals();
+        return;
+      }
+      case "approval_error":
+        delete state.pendingApprovals[event.id];
+        state.approvalErrors[event.id] = event.message || "Kunde inte skicka svar";
+        renderApprovals();
+        return;
+      case "clear_arm":
+        state.clear = { phase: "confirm" };
+        renderClear();
+        return;
+      case "clear_cancel":
+        if (state.clear.phase === "confirm") {
+          state.clear = { phase: "idle" };
+          renderClear();
+        }
+        return;
+      case "clear_start":
+        state.clear = { phase: "running" };
+        renderClear();
+        return;
+      case "clear_error":
+        state.clear = { phase: "error", message: event.message || "Okänt fel" };
+        renderClear();
+        return;
       case "cleared":
+        cancelClearConfirm();
         state.items = [];
         state.approvals = [];
+        state.pendingApprovals = {};
+        state.approvalErrors = {};
+        state.clear = { phase: "idle" };
         state.expansion = { mode: "auto" };
+        renderClear();
         renderApprovals();
         render();
         void refreshStatus();
@@ -467,6 +632,7 @@ export function renderInspectorHtml(info: {
       }
       case "toggle_vault":
         state.vaultView = state.vaultView === "revealed" ? "hidden" : "revealed";
+        state.vaultError = null;
         revealBtn.classList.toggle("active", state.vaultView === "revealed");
         revealBtn.textContent = state.vaultView === "revealed" ? "Dölj originalvärden" : "Visa originalvärden";
         void refreshVault();
@@ -563,6 +729,7 @@ export function renderInspectorHtml(info: {
   async function refreshStatus() {
     try {
       const r = await fetch("/_maskera/status");
+      if (!r.ok) throw new Error("HTTP " + r.status);
       const d = await r.json();
       stReq.textContent = String(d.requests_proxied ?? 0);
       stRed.textContent = String(d.total_redactions ?? 0);
@@ -571,16 +738,29 @@ export function renderInspectorHtml(info: {
       stModel.textContent = d.engine?.defaultMode === "rules"
         ? "Regler"
         : (d.engine?.nerError ? "Fel" : (d.engine?.nerLoaded ? "ONNX aktiv" : "Väntar"));
-    } catch {}
+      transition({ type: "status_ok", time: new Date().toISOString() });
+    } catch (err) {
+      transition({ type: "status_error", message: String(err) });
+    }
   }
 
   async function decideApproval(id, action) {
+    if (state.pendingApprovals[id]) return;
+    transition({ type: "approval_submit", id, action });
     try {
-      await fetch("/_maskera/approvals/" + encodeURIComponent(id) + "/" + action, {
+      const r = await fetch("/_maskera/approvals/" + encodeURIComponent(id) + "/" + action, {
         method: "POST",
         headers: { "x-maskera-action": "decide" },
       });
-    } catch {}
+      const body = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        throw new Error(body.error || "HTTP " + r.status);
+      }
+      transition({ type: "approval_settled", approval: body.approval || { id, status: action === "approve" ? "approved" : "declined" } });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      transition({ type: "approval_error", id, message: msg });
+    }
   }
 
   function renderApprovals() {
@@ -590,10 +770,13 @@ export function renderInspectorHtml(info: {
       return;
     }
     const rows = visible.map((a) => {
+      const pendingAct = state.pendingApprovals[a.id];
+      const errMsg = state.approvalErrors[a.id];
+      const errHtml = errMsg ? '<div class="approval-err" role="alert">Fel: ' + esc(errMsg) + "</div>" : "";
       const btns = a.status === "pending"
-        ? '<div class="actions"><button type="button" class="primary" data-apr="' + esc(a.id) + '" data-act="approve">Godkänn</button><button type="button" data-apr="' + esc(a.id) + '" data-act="decline">Neka</button></div>'
+        ? '<div class="actions"><button type="button" class="primary" data-apr="' + esc(a.id) + '" data-act="approve"' + (pendingAct ? " disabled" : "") + '>' + (pendingAct === "approve" ? "Godkänner..." : "Godkänn") + '</button><button type="button" data-apr="' + esc(a.id) + '" data-act="decline"' + (pendingAct ? " disabled" : "") + '>' + (pendingAct === "decline" ? "Nekar..." : "Neka") + "</button></div>"
         : '<span class="badge' + (a.status === "failed" ? " err" : "") + '">' + esc(a.status) + "</span>";
-      return '<div class="approval-row" id="approval-' + esc(a.id) + '"><div><strong>' + esc(a.tool) + '</strong> · ' + esc(a.reason) + '<div class="approval-meta">Förfrågan ' + esc(a.id) + (a.sessionId ? ' · session ' + esc(a.sessionId) : '') + ' · ' + esc(a.placeholderCount) + ' värden</div></div>' + btns + '</div>';
+      return '<div class="approval-row" id="approval-' + esc(a.id) + '"><div><strong>' + esc(a.tool) + '</strong> · ' + esc(a.reason) + '<div class="approval-meta">Förfrågan ' + esc(a.id) + (a.sessionId ? ' · session ' + esc(a.sessionId) : '') + ' · ' + esc(a.placeholderCount) + ' värden</div>' + errHtml + '</div>' + btns + '</div>';
     }).join("");
     approvalsRoot.innerHTML = '<section class="approvals"><h2>Väntande godkännanden (rå PII)</h2>' + rows + "</section>";
     for (const btn of approvalsRoot.querySelectorAll("button[data-apr]")) {
@@ -609,12 +792,19 @@ export function renderInspectorHtml(info: {
     if (state.vaultView !== "revealed") { vaultRoot.innerHTML = ""; return; }
     try {
       const r = await fetch("/_maskera/vault", { headers: { "x-maskera-reveal": "1" } });
+      if (!r.ok) throw new Error("HTTP " + r.status);
       const d = await r.json();
+      state.vaultError = null;
       const rows = (d.entries || []).map((e) => "<tr><td>" + esc(e.sessionId) + "</td><td><span class=\\"tok\\">" + esc(e.token) + "</span></td><td>" + esc(e.value) + "</td></tr>").join("");
       vaultRoot.innerHTML = '<section class="vault-box"><h2>Återställningsnyckel</h2>' +
         (rows ? "<table><thead><tr><th>Session</th><th>Platshållare</th><th>Originalvärde</th></tr></thead><tbody>" + rows + "</tbody></table>" : "<p>Inga lagrade värden än.</p>") +
         "</section>";
-    } catch {}
+    } catch (err) {
+      state.vaultError = err instanceof Error ? err.message : String(err);
+      vaultRoot.innerHTML = '<section class="vault-box"><h2>Återställningsnyckel</h2><p role="alert" class="approval-err">Kunde inte hämta valvet: ' + esc(state.vaultError) + '</p><button id="retry-vault-btn" type="button">Försök igen</button></section>';
+      const retryBtn = document.getElementById("retry-vault-btn");
+      if (retryBtn) retryBtn.addEventListener("click", () => { void refreshVault(); });
+    }
   }
 
   function render() {
@@ -662,9 +852,37 @@ export function renderInspectorHtml(info: {
   });
 
   clearBtn.addEventListener("click", async () => {
-    await fetch("/_maskera/clear", { method: "POST", headers: { "x-maskera-action": "clear" } });
-    transition({ type: "cleared" });
+    if (state.clear.phase === "running") return;
+    if (state.clear.phase !== "confirm") {
+      cancelClearConfirm();
+      transition({ type: "clear_arm" });
+      clearConfirmTimer = setTimeout(() => {
+        clearConfirmTimer = null;
+        transition({ type: "clear_cancel" });
+      }, CLEAR_CONFIRM_MS);
+      return;
+    }
+    cancelClearConfirm();
+    transition({ type: "clear_start" });
+    try {
+      const r = await fetch("/_maskera/clear", { method: "POST", headers: { "x-maskera-action": "clear" } });
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      transition({ type: "cleared" });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      transition({ type: "clear_error", message: msg });
+    }
   });
+
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape" && state.clear.phase === "confirm") {
+      cancelClearConfirm();
+      transition({ type: "clear_cancel" });
+    }
+  });
+
+  renderConnection();
+  renderClear();
 
   const es = new EventSource("/_maskera/events");
   es.addEventListener("open", () => transition({ type: "sse_open" }));

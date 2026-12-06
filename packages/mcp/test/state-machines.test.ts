@@ -1,3 +1,5 @@
+import type { ServerResponse } from "node:http"
+import { runInNewContext } from "node:vm"
 import type { NerRecognizer } from "maskera"
 import { describe, expect, it, vi } from "vitest"
 import {
@@ -8,6 +10,7 @@ import {
   createSseRestorer,
   createStdioMcpTransport,
   type ModelLoadEvent,
+  ProxyInspector,
   renderInspectorHtml,
   startMaskeraProxy,
 } from "../src/index"
@@ -250,6 +253,293 @@ describe("renderInspectorHtml explicit UI state", () => {
     expect(html).toContain('selfTest: { phase: "idle" }')
     expect(html).toContain('expansion: { mode: "auto" }')
     expect(html).toContain("function transition(event)")
+    expect(html).toContain('id="conn-status"')
+    expect(html).toContain("function renderConnection()")
+  })
+
+  it("evicts broken SSE subscribers without interrupting healthy ones", () => {
+    const inspector = new ProxyInspector()
+    const writtenHealthy: string[] = []
+    let brokenFail = false
+    const brokenRes = {
+      writableEnded: false,
+      destroyed: false,
+      writeHead: vi.fn(),
+      write: vi.fn(() => {
+        if (brokenFail) throw new Error("EPIPE")
+        return true
+      }),
+      on: vi.fn(),
+      end: vi.fn(),
+    } as unknown as ServerResponse
+    const healthyRes = {
+      writableEnded: false,
+      destroyed: false,
+      writeHead: vi.fn(),
+      write: vi.fn((chunk: string) => {
+        writtenHealthy.push(chunk)
+        return true
+      }),
+      on: vi.fn(),
+      end: vi.fn(),
+    } as unknown as ServerResponse
+
+    inspector.subscribe(brokenRes)
+    inspector.subscribe(healthyRes)
+    brokenFail = true
+
+    inspector.record({
+      timestamp: new Date().toISOString(),
+      method: "POST",
+      path: "/v1/messages",
+      upstream: "https://api.anthropic.com",
+      sessionId: "s_1",
+      status: 200,
+      streamed: false,
+      durationMs: 12,
+      redactions: 1,
+      counts: { NAMN: 1 },
+      redactedPreview: ["Hej [NAMN_1]"],
+    })
+    expect(writtenHealthy.some((s) => s.includes("event: request"))).toBe(true)
+    expect(brokenRes.write).toHaveBeenCalledTimes(2) // init + failed request
+
+    // Subsequent broadcast skips the evicted broken subscriber completely.
+    inspector.clear()
+    expect(brokenRes.write).toHaveBeenCalledTimes(2)
+    expect(writtenHealthy.some((s) => s.includes("event: cleared"))).toBe(true)
+  })
+
+  it("renders connection state, locks & rolls back approvals, and requires two-step clear confirmation", async () => {
+    const html = renderInspectorHtml({
+      url: "http://127.0.0.1:8787",
+      defaultMode: "auto",
+      restoreResponses: true,
+    })
+    const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/)
+    if (!scriptMatch?.[1]) throw new Error("Missing inline script in renderInspectorHtml")
+
+    type FakeListener = (ev?: unknown) => void
+    class FakeEl {
+      id: string
+      textContent = ""
+      className = ""
+      disabled = false
+      hidden = false
+      open = false
+      private _innerHTML = ""
+      private attrs = new Map<string, string>()
+      private listeners = new Map<string, FakeListener[]>()
+      classList = {
+        toggle: (cls: string, force?: boolean) => {
+          const set = new Set(this.className.split(/\s+/).filter(Boolean))
+          const active = force ?? !set.has(cls)
+          if (active) set.add(cls)
+          else set.delete(cls)
+          this.className = [...set].join(" ")
+        },
+      }
+      childButtons: FakeEl[] = []
+
+      constructor(id = "") {
+        this.id = id
+      }
+      get innerHTML() {
+        return this._innerHTML
+      }
+      set innerHTML(val: string) {
+        this._innerHTML = val
+        this.childButtons = []
+        for (const m of val.matchAll(
+          /<button[^>]*data-apr="([^"]+)"[^>]*data-act="([^"]+)"([^>]*)>/g,
+        )) {
+          const btn = new FakeEl()
+          btn.attrs.set("data-apr", m[1] ?? "")
+          btn.attrs.set("data-act", m[2] ?? "")
+          btn.disabled = /\bdisabled\b/.test(m[3] ?? "")
+          this.childButtons.push(btn)
+        }
+      }
+      getAttribute(name: string) {
+        return this.attrs.get(name) ?? null
+      }
+      addEventListener(type: string, fn: FakeListener) {
+        const list = this.listeners.get(type) ?? []
+        list.push(fn)
+        this.listeners.set(type, list)
+      }
+      click() {
+        for (const fn of this.listeners.get("click") ?? []) fn()
+      }
+      querySelectorAll(selector: string) {
+        if (selector === "button[data-apr]") return this.childButtons
+        return []
+      }
+    }
+
+    const elements = new Map<string, FakeEl>()
+    for (const id of [
+      "feed",
+      "receipt-root",
+      "approvals-root",
+      "vault-root",
+      "conn-status",
+      "conn-label",
+      "action-error",
+      "selftest-btn",
+      "reveal-btn",
+      "clear-btn",
+      "st-req",
+      "st-red",
+      "st-uniq",
+      "st-model",
+    ]) {
+      elements.set(id, new FakeEl(id))
+    }
+    const docListeners = new Map<string, FakeListener[]>()
+    const documentStub = {
+      getElementById: (id: string) => elements.get(id) ?? null,
+      addEventListener: (type: string, fn: FakeListener) => {
+        const list = docListeners.get(type) ?? []
+        list.push(fn)
+        docListeners.set(type, list)
+      },
+      createElement: () => new FakeEl(),
+    }
+
+    let esHandlers = new Map<string, FakeListener[]>()
+    class FakeEventSource {
+      constructor(_url: string) {
+        esHandlers = new Map()
+      }
+      addEventListener(type: string, fn: FakeListener) {
+        const list = esHandlers.get(type) ?? []
+        list.push(fn)
+        esHandlers.set(type, list)
+      }
+    }
+    const emitSse = (type: string, data?: unknown) => {
+      for (const fn of esHandlers.get(type) ?? []) {
+        fn(data === undefined ? {} : { data: JSON.stringify(data) })
+      }
+    }
+
+    let resolveApprove:
+      | ((val: { ok: boolean; status: number; json: () => Promise<unknown> }) => void)
+      | null = null
+    let clearStatus = 500
+    const fetchCalls: string[] = []
+    const fetchStub = vi.fn((url: string) => {
+      fetchCalls.push(url)
+      if (url === "/_maskera/status") {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({
+            requests_proxied: 1,
+            total_redactions: 2,
+            sessions: [],
+            engine: { defaultMode: "rules" },
+          }),
+        })
+      }
+      if (url.startsWith("/_maskera/approvals/")) {
+        return new Promise((resolve) => {
+          resolveApprove = resolve
+        })
+      }
+      if (url === "/_maskera/clear") {
+        return Promise.resolve({
+          ok: clearStatus === 200,
+          status: clearStatus,
+          json: async () => ({}),
+        })
+      }
+      return Promise.resolve({ ok: true, status: 200, json: async () => ({}) })
+    })
+
+    runInNewContext(scriptMatch[1], {
+      document: documentStub,
+      EventSource: FakeEventSource,
+      fetch: fetchStub,
+      setTimeout,
+      clearTimeout,
+      navigator: { clipboard: { writeText: vi.fn() } },
+      URL: { createObjectURL: vi.fn(), revokeObjectURL: vi.fn() },
+      Blob,
+    })
+
+    const mustGet = (id: string): FakeEl => {
+      const el = elements.get(id)
+      if (!el) throw new Error(`Missing element ${id}`)
+      return el
+    }
+    const connStatus = mustGet("conn-status")
+    const connLabel = mustGet("conn-label")
+    const approvalsRoot = mustGet("approvals-root")
+    const clearBtn = mustGet("clear-btn")
+    const actionError = mustGet("action-error")
+
+    // 1. Connection badge reacts to SSE lifecycle
+    expect(connLabel.textContent).toBe("Ansluter...")
+    emitSse("open")
+    expect(connStatus.className).toContain("is-live")
+    expect(connLabel.textContent).toContain("Ansluten")
+    emitSse("error")
+    expect(connStatus.className).toContain("is-err")
+    expect(connLabel.textContent).toContain("Återansluter...")
+
+    // 2. Approval click gives immediate pending state, prevents double-click, and rolls back on error
+    emitSse("init", {
+      items: [],
+      approvals: [
+        {
+          id: "apr_1",
+          tool: "maskera_restore",
+          reason: "restore",
+          sessionId: "s_1",
+          placeholderCount: 2,
+          status: "pending",
+        },
+      ],
+    })
+    expect(approvalsRoot.childButtons).toHaveLength(2)
+    approvalsRoot.childButtons[0]?.click()
+    expect(approvalsRoot.innerHTML).toContain("Godkänner...")
+    expect(approvalsRoot.childButtons[0]?.disabled).toBe(true)
+    // Second click while in flight must NOT issue a duplicate POST
+    approvalsRoot.childButtons[0]?.click()
+    expect(fetchCalls.filter((u) => u.includes("/_maskera/approvals/"))).toHaveLength(1)
+
+    // Failure rolls back disabled state and renders inline error alert
+    resolveApprove?.({
+      ok: false,
+      status: 500,
+      json: async () => ({ error: "Vault locked" }),
+    })
+    await new Promise((r) => setTimeout(r, 10))
+    expect(approvalsRoot.innerHTML).toContain("Vault locked")
+    expect(approvalsRoot.childButtons[0]?.disabled).toBe(false)
+
+    // 3. Clear button requires 2-step confirmation and surfaces errors cleanly
+    clearBtn.click()
+    expect(clearBtn.textContent).toBe("Bekräfta rensning?")
+    expect(fetchCalls.filter((u) => u === "/_maskera/clear")).toHaveLength(0)
+
+    // Second click calls /_maskera/clear -> 500 surfaces visible alert
+    clearBtn.click()
+    await new Promise((r) => setTimeout(r, 10))
+    expect(fetchCalls.filter((u) => u === "/_maskera/clear")).toHaveLength(1)
+    expect(actionError.hidden).toBe(false)
+    expect(actionError.textContent).toContain("HTTP 500")
+
+    // Retry succeeds -> clears alert and resets button
+    clearStatus = 200
+    clearBtn.click() // re-arm
+    clearBtn.click() // confirm
+    await new Promise((r) => setTimeout(r, 10))
+    expect(actionError.hidden).toBe(true)
+    expect(clearBtn.textContent).toBe("Rensa minne")
   })
 })
 
