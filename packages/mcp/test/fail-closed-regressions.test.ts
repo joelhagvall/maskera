@@ -1,8 +1,14 @@
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { createServer } from "node:http"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { zipSync } from "fflate"
+import { PDFDocument } from "pdf-lib"
 import { afterEach, describe, expect, it } from "vitest"
+import { createMaskeraEngine } from "../src/engine"
 import { renderInspectorHtml } from "../src/inspector"
 import { redactLlmRequestBody, startMaskeraProxy } from "../src/proxy"
+import { createMaskeraMcpServer } from "../src/server"
 
 const TEST_PNR = "19900101-2385"
 const TEST_EMAIL = "anna.testsson@example.com"
@@ -167,5 +173,68 @@ describe("@maskera/mcp fail-closed & XSS regression tests", () => {
     expect(html).toContain("esc(v)")
     expect(html).toContain("esc(it.status)")
     expect(html).toContain("esc(it.durationMs)")
+  })
+
+  it("blocks scanned image-only PDFs and corrupt fake.docx in maskera_redact_file without writing output", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "maskera-mcp-scanned-"))
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
+
+    // Real scanned image-only PDF (1x1 PNG XObject, 0 text layer)
+    const tinyPng = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4//8/AAX+Av4N70a4AAAAAElFTkSuQmCC",
+      "base64",
+    )
+    const doc = await PDFDocument.create()
+    const img = await doc.embedPng(tinyPng)
+    const page = doc.addPage([595, 842])
+    page.drawImage(img, { x: 40, y: 400, width: 400, height: 250 })
+    writeFileSync(join(dir, "scanned.pdf"), await doc.save())
+    writeFileSync(join(dir, "fake.docx"), `Plain text disguised as docx ${TEST_PNR}`)
+
+    const server = createMaskeraMcpServer({
+      allowedRoots: [dir],
+      engine: createMaskeraEngine({ defaultMode: "rules" }),
+    })
+    await server.handleMessage({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2024-11-05",
+        capabilities: {},
+        clientInfo: { name: "t", version: "1" },
+      },
+    })
+    await server.handleMessage({ jsonrpc: "2.0", method: "notifications/initialized" })
+
+    const scannedRes = await server.handleMessage({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "tools/call",
+      params: {
+        name: "maskera_redact_file",
+        arguments: { input_path: "scanned.pdf", output_path: "scanned.masked.pdf" },
+      },
+    })
+    const scannedResult = scannedRes?.result as {
+      isError?: boolean
+      content?: Array<{ text?: string }>
+    }
+    expect(scannedResult?.isError).toBe(true)
+    expect(scannedResult?.content?.[0]?.text ?? "").toMatch(/scanned|text layer|OCR/i)
+    expect(existsSync(join(dir, "scanned.masked.pdf"))).toBe(false)
+
+    const fakeRes = await server.handleMessage({
+      jsonrpc: "2.0",
+      id: 3,
+      method: "tools/call",
+      params: {
+        name: "maskera_redact_file",
+        arguments: { input_path: "fake.docx", output_path: "fake.masked.docx" },
+      },
+    })
+    const fakeResult = fakeRes?.result as { isError?: boolean }
+    expect(fakeResult?.isError).toBe(true)
+    expect(existsSync(join(dir, "fake.masked.docx"))).toBe(false)
   })
 })

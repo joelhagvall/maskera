@@ -724,6 +724,11 @@ async function main(): Promise<void> {
         `Post-redaction verification detected ${res.verificationLeaks.length} residual item(s); refused to write output.`,
       )
     }
+    if (res.scannedPages.length > 0) {
+      throw new Error(
+        `Blocked: PDF page(s) ${res.scannedPages.join(", ")} have no text layer (scanned image or outlined graphics) and cannot be redacted without OCR; refused to write unredacted output.`,
+      )
+    }
     const ext = extname(args.file)
     const stem = ext ? basename(args.file, ext) : basename(args.file)
     const targetPath = args.outFile ?? join(dirname(args.file), `${stem}.masked${ext}`)

@@ -1377,6 +1377,13 @@ export function createMaskeraMcpServer(options: MaskeraMcpOptions = {}): Maskera
             ),
           )
         }
+        if (redactedDoc.scannedPages.length > 0) {
+          return finish(
+            toolError(
+              `Blocked: PDF page(s) ${redactedDoc.scannedPages.join(", ")} have no text layer (scanned image or outlined graphics) and cannot be redacted without OCR; refused to write unredacted output.`,
+            ),
+          )
+        }
         const written = await files.writeBytes(resolvedOutputPath, redactedDoc.bytes, {
           overwrite: args.overwrite === true,
         })

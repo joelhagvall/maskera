@@ -164,6 +164,13 @@ describe("@maskera/files", () => {
     expect(detectFileFormat(xlsx, "sheet.dat").format).toBe("xlsx")
     expect(detectFileFormat(enc.encode("Hej Sverige"), "note.md").format).toBe("text")
     expect(detectFileFormat(TINY_PNG, "fake.txt").format).toBe("binary")
+    // Corrupt/misnamed container files whose bytes happen to be valid UTF-8 must fail closed
+    expect(detectFileFormat(enc.encode("<html>login error</html>"), "avtal.pdf").format).toBe(
+      "binary",
+    )
+    expect(detectFileFormat(enc.encode("not a zip archive"), "rapport.docx").format).toBe("binary")
+    expect(detectFileFormat(enc.encode("not a zip archive"), "budget.xlsx").format).toBe("binary")
+    expect(detectFileFormat(enc.encode("not a zip archive"), "slides.pptx").format).toBe("binary")
   })
 
   it("redacts and restores UTF-8 text files with leak verification", async () => {
@@ -299,6 +306,15 @@ describe("@maskera/files", () => {
     expect(extracted.scannedPages).toEqual([1])
     expect(extracted.warnings.length).toBeGreaterThan(0)
     expect(extracted.warnings[0]).toMatch(/scanned/i)
+
+    // Vector-outlined / drawn-only PDF pages with zero text layer are also flagged as scanned
+    const vecDoc = await PDFDocument.create()
+    const vecPage = vecDoc.addPage([595, 842])
+    vecPage.drawRectangle({ x: 50, y: 700, width: 400, height: 60 })
+    const vecExtracted = await extractFileText(new Uint8Array(await vecDoc.save()), {
+      fileName: "outlined.pdf",
+    })
+    expect(vecExtracted.scannedPages).toEqual([1])
   })
 
   it("verifyRedactedFile catches leaks when raw PII remains in a PDF", async () => {

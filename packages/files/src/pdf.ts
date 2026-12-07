@@ -703,10 +703,19 @@ async function inspectPdfDocument(
   const warnings: string[] = []
 
   const ops = pdfjs.OPS
-  const imageOpSet = new Set<number>([
+  const visualContentOpSet = new Set<number>([
     ops.paintImageXObject,
     ops.paintInlineImageXObject,
     ops.paintImageMaskXObject,
+    ops.constructPath,
+    ops.stroke,
+    ops.closeStroke,
+    ops.fill,
+    ops.eoFill,
+    ops.fillStroke,
+    ops.eoFillStroke,
+    ops.closeFillStroke,
+    ops.closeEOFillStroke,
   ])
 
   for (let pageNumber = 1; pageNumber <= doc.numPages; pageNumber++) {
@@ -722,7 +731,7 @@ async function inspectPdfDocument(
     let scanned = false
     if (text.trim().length < 10) {
       const opList = await page.getOperatorList().catch(() => null)
-      if (opList?.fnArray.some((fn: number) => imageOpSet.has(fn))) {
+      if (opList?.fnArray.some((fn: number) => visualContentOpSet.has(fn))) {
         scanned = true
         scannedPages.push(pageNumber)
       }

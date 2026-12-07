@@ -5,6 +5,32 @@ export const MAX_DEFAULT_FILE_BYTES = 25 * 1024 * 1024 // 25 MiB
 
 const UTF8_DECODER = new TextDecoder("utf-8", { fatal: true })
 
+const BINARY_CONTAINER_EXTENSIONS = new Set([
+  ".pdf",
+  ".docx",
+  ".xlsx",
+  ".pptx",
+  ".doc",
+  ".xls",
+  ".ppt",
+  ".odt",
+  ".ods",
+  ".zip",
+  ".gz",
+  ".tar",
+  ".7z",
+  ".rar",
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".gif",
+  ".webp",
+  ".heic",
+  ".tiff",
+  ".bmp",
+  ".ico",
+])
+
 const TEXT_MIME_BY_EXT: Record<string, string> = {
   ".txt": "text/plain",
   ".md": "text/markdown",
@@ -146,6 +172,17 @@ export function detectFileFormat(
       format: "binary",
       mimeType: normalizedMime || "application/zip",
       extension: ext || ".zip",
+    }
+  }
+
+  // Never silently downgrade a corrupt or misnamed binary/container file
+  // (e.g. an HTML error page saved as .pdf or plain text renamed to .docx)
+  // into plain text when its magic header failed to match above.
+  if (BINARY_CONTAINER_EXTENSIONS.has(ext)) {
+    return {
+      format: "binary",
+      mimeType: normalizedMime || "application/octet-stream",
+      extension: ext,
     }
   }
 

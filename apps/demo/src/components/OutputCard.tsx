@@ -93,7 +93,7 @@ export function OutputCard({
         <RedactedText text={result.text} />
       </div>
 
-      {canDownloadFile ? (
+      {canDownloadFile && !downloadBlocked ? (
         <p className="file-verified-note">{copy.outputCard.fileVerifiedNote}</p>
       ) : null}
 

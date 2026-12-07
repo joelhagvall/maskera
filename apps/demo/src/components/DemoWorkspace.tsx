@@ -200,9 +200,11 @@ export function DemoWorkspace({
     ner.status !== "error" &&
     (ner.status === "loading" || ner.status === "idle" || ner.pending)
   const modelFailedForFile = loadedFile !== null && ner.status === "error"
+  const scannedPagesForFile = loadedFile !== null && loadedFile.scannedPages.length > 0
+  const fileDownloadBlocked = modelFailedForFile || scannedPagesForFile
 
   async function handleDownloadFile() {
-    if (!loadedFile || waitingForModel || modelFailedForFile || ner.status !== "ready") return
+    if (!loadedFile || waitingForModel || fileDownloadBlocked || ner.status !== "ready") return
     const reqId = fileLoadSeqRef.current
     setDownloadingFile(true)
     setDownloadError(null)
@@ -291,9 +293,17 @@ export function DemoWorkspace({
             canDownloadFile={loadedFile !== null}
             downloadingFile={downloadingFile}
             waitingForModel={waitingForModel}
-            downloadBlocked={modelFailedForFile}
+            downloadBlocked={fileDownloadBlocked}
             downloadError={
-              downloadError ?? (modelFailedForFile ? copy.outputCard.downloadModelRequired : null)
+              downloadError ??
+              (modelFailedForFile
+                ? copy.outputCard.downloadModelRequired
+                : scannedPagesForFile && loadedFile
+                  ? copy.inputCard.scannedWarning.replace(
+                      "{pages}",
+                      loadedFile.scannedPages.join(", "),
+                    )
+                  : null)
             }
             onDownloadFile={handleDownloadFile}
           />

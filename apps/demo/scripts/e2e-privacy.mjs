@@ -208,6 +208,30 @@ async function createTestFiles(tmpDir) {
   const corruptPdfPath = join(tmpDir, "korrupt.pdf")
   writeFileSync(corruptPdfPath, "%PDF-1.7\ncorrupted-stream-bytes-not-a-valid-pdf\n%%EOF\n", "utf8")
 
+  // 5. Scanned image-only PDF (1x1 PNG XObject, 0 text layer)
+  const scannedPdfPath = join(tmpDir, "skannad.pdf")
+  const tinyPng = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4//8/AAX+Av4N70a4AAAAAElFTkSuQmCC",
+    "base64",
+  )
+  const scannedDoc = await PDFDocument.create()
+  const pngImg = await scannedDoc.embedPng(tinyPng)
+  const scannedPage = scannedDoc.addPage([595, 842])
+  scannedPage.drawImage(pngImg, { x: 40, y: 400, width: 400, height: 250 })
+  writeFileSync(scannedPdfPath, await scannedDoc.save())
+
+  // 6. Plain-text file masquerading as .docx (must fail closed, never downgrade to text)
+  const fakeDocxPath = join(tmpDir, "trasig.docx")
+  writeFileSync(fakeDocxPath, `Inte en riktig zip-fil: ${SYNTHETIC_PNR}`, "utf8")
+
+  // 7. UTF-8 BOM Swedish semicolon CSV
+  const bomCsvPath = join(tmpDir, "kunder-sv.csv")
+  writeFileSync(
+    bomCsvPath,
+    `\uFEFFNamn;Personnummer;Epost\r\n${SYNTHETIC_NAME};${SYNTHETIC_PNR};${SYNTHETIC_EMAIL}\r\n`,
+    "utf8",
+  )
+
   return {
     sampleText,
     txtPath,
@@ -215,6 +239,9 @@ async function createTestFiles(tmpDir) {
     xlsxPath,
     pdfPath,
     corruptPdfPath,
+    scannedPdfPath,
+    fakeDocxPath,
+    bomCsvPath,
     unzipSync,
     verifyRedactedFile,
   }
@@ -519,6 +546,43 @@ async function runBrowserSuite(browserName, origin, tmpDir, fixtures) {
     const downloadVisibleOnCorrupt = await downloadBtn.isVisible()
     if (downloadVisibleOnCorrupt) {
       throw new Error(`[${browserName}] Corrupt PDF left download button visible (fail-open)`)
+    }
+
+    // 5e. Corrupt/misnamed plain-text .docx fails closed (never silently downgraded to text)
+    currentStep = "upload-fake-docx"
+    await fileInput.setInputFiles(fixtures.fakeDocxPath)
+    await page
+      .getByText(sv.inputCard.fileError, { exact: true })
+      .waitFor({ state: "visible", timeout: 15_000 })
+    if (await downloadBtn.isVisible()) {
+      throw new Error(`[${browserName}] Misnamed plain-text .docx left download button visible`)
+    }
+
+    // 5f. Scanned image-only PDF blocks download and hides verified note
+    currentStep = "upload-scanned-pdf"
+    await fileInput.setInputFiles(fixtures.scannedPdfPath)
+    await page
+      .getByText(sv.inputCard.scannedWarning.replace("{pages}", "1"), { exact: true })
+      .first()
+      .waitFor({ state: "visible", timeout: 15_000 })
+    await downloadBtn.waitFor({ state: "visible", timeout: 5_000 })
+    if (!(await downloadBtn.isDisabled())) {
+      throw new Error(`[${browserName}] Scanned PDF must disable the download button`)
+    }
+    if (await page.locator(".file-verified-note").isVisible()) {
+      throw new Error(`[${browserName}] Scanned PDF must NOT display fileVerifiedNote`)
+    }
+
+    // 5g. UTF-8 BOM Swedish semicolon CSV redacts cleanly
+    currentStep = "upload-bom-csv"
+    const dlCsv = await uploadAndDownload(fixtures.bomCsvPath, ".masked.csv")
+    const csvContent = readFileSync(dlCsv, "utf8")
+    if (
+      csvContent.includes(SYNTHETIC_PNR) ||
+      csvContent.includes(SYNTHETIC_EMAIL) ||
+      !csvContent.includes("[PERSONNUMMER_1]")
+    ) {
+      throw new Error(`[${browserName}] UTF-8 BOM CSV redaction failed: ${csvContent}`)
     }
 
     // 6. Core sv + en routes: 0 overflow, 0 broken images (isolated tab per route so

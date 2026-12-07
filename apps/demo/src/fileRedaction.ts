@@ -74,6 +74,11 @@ export async function buildRedactedBrowserFile(
   if (!res.verified) {
     throw new Error("Verification failed: residual PII remained in the output file.")
   }
+  if (res.scannedPages.length > 0) {
+    throw new Error(
+      `Blocked: PDF page(s) ${res.scannedPages.join(", ")} lack a text layer and cannot be masked without OCR.`,
+    )
+  }
 
   const copy = new Uint8Array(res.bytes.byteLength)
   copy.set(res.bytes)
