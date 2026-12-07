@@ -222,7 +222,15 @@ function assertPrivacyNetwork(networkLog, origin, label) {
 
 async function runBrowserSuite(browserName, origin, tmpDir, fixtures) {
   const browserType = BROWSER_MAP[browserName]
-  const browser = await browserType.launch({ headless: true })
+  const launchOpts = { headless: true }
+  if (browserName === "chromium") {
+    const chromeBin = process.env.DEMO_E2E_CHROME_BIN?.trim()
+    if (chromeBin) {
+      launchOpts.executablePath = chromeBin
+      launchOpts.args = ["--no-sandbox", "--disable-dev-shm-usage"]
+    }
+  }
+  const browser = await browserType.launch(launchOpts)
   const networkLog = []
   const errors = []
   const dec = new TextDecoder()
