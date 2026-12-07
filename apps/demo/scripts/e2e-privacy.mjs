@@ -476,25 +476,55 @@ async function runBrowserSuite(browserName, origin, tmpDir, fixtures) {
       throw new Error(`[${browserName}] Corrupt PDF left download button visible (fail-open)`)
     }
 
-    // 6. Core sv + en routes: 0 overflow, 0 broken images
+    // 6. Core sv + en routes: 0 overflow, 0 broken images (isolated tab per route so
+    // WebKit never aborts an in-flight lazy chunk import from the previous route)
     for (const route of ["/tjanster/", "/docs/", "/en/", "/en/services/"]) {
       currentStep = `route:${route}`
-      await page.goto(`${origin}${route}`, { waitUntil: "networkidle", timeout: 20_000 })
-      const metrics = await page.evaluate(() => {
-        const overflow = Math.max(
-          0,
-          Math.ceil(document.documentElement.scrollWidth - window.innerWidth),
-        )
-        const brokenImages = Array.from(document.images).filter(
-          (img) => img.complete && img.naturalWidth === 0,
-        ).length
-        return { overflow, brokenImages }
+      const routePage = await context.newPage()
+      routePage.on("pageerror", (err) =>
+        errors.push(`[step=${currentStep}] pageerror: ${err.message} ${err.stack ?? ""}`.trim()),
+      )
+      routePage.on("console", (msg) => {
+        if (msg.type() === "error")
+          errors.push(`[step=${currentStep}] console.error: ${msg.text()}`)
       })
-      if (metrics.overflow > 0) {
-        throw new Error(`[${browserName}] Horizontal overflow (${metrics.overflow}px) on ${route}`)
-      }
-      if (metrics.brokenImages > 0) {
-        throw new Error(`[${browserName}] Broken images (${metrics.brokenImages}) on ${route}`)
+      routePage.on("requestfailed", (req) => {
+        const reason = req.failure()?.errorText ?? "unknown"
+        if (reason !== "net::ERR_ABORTED" && !reason.includes("cancelled")) {
+          errors.push(`[step=${currentStep}] requestfailed: ${req.url()} (${reason})`)
+        }
+      })
+      routePage.on("request", (req) => {
+        const postBuf = req.postDataBuffer()
+        networkLog.push({
+          url: req.url(),
+          method: req.method(),
+          headers: req.headers(),
+          postData: postBuf ? dec.decode(postBuf) : (req.postData() ?? ""),
+        })
+      })
+      try {
+        await routePage.goto(`${origin}${route}`, { waitUntil: "networkidle", timeout: 25_000 })
+        const metrics = await routePage.evaluate(() => {
+          const overflow = Math.max(
+            0,
+            Math.ceil(document.documentElement.scrollWidth - window.innerWidth),
+          )
+          const brokenImages = Array.from(document.images).filter(
+            (img) => img.complete && img.naturalWidth === 0,
+          ).length
+          return { overflow, brokenImages }
+        })
+        if (metrics.overflow > 0) {
+          throw new Error(
+            `[${browserName}] Horizontal overflow (${metrics.overflow}px) on ${route}`,
+          )
+        }
+        if (metrics.brokenImages > 0) {
+          throw new Error(`[${browserName}] Broken images (${metrics.brokenImages}) on ${route}`)
+        }
+      } finally {
+        await routePage.close()
       }
     }
 
