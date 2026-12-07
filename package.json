@@ -114,7 +114,10 @@
       "puppeteer-core": "25.19.0",
       "source-map-js": "1.2.2",
       "follow-redirects": "1.16.2",
-      "zod": "4.6.6"
+      "zod": "4.6.6",
+      "cross-spawn": "^7.1.2",
+      "ws@^7": "^7.5.14",
+      "ws@^8": "^8.23.0"
     },
     "onlyBuiltDependencies": [
       "esbuild",
