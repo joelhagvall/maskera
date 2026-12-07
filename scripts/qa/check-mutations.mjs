@@ -1,0 +1,276 @@
+#!/usr/bin/env node
+/**
+ * Fault-injection / mutation-testing gate for @maskera/core and @maskera/files.
+ *
+ * Copies built bundles into an isolated temp directory, plants targeted security
+ * mutations (PII leaks, restore corruption, canonicalization bypass, DOCX skip,
+ * zip-safety bypass, metadata-scrub bypass, fail-open verification), and proves
+ * that EVERY planted mutation is KILLED (0 surviving mutations).
+ *
+ * Non-vacuous: also verifies the unmutated control bundle PASSES every check
+ * and fails loudly if any mutation patch fails to match the built bundle.
+ */
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { createRequire } from "node:module"
+import { tmpdir } from "node:os"
+import { dirname, join, resolve } from "node:path"
+import { fileURLToPath, pathToFileURL } from "node:url"
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..")
+
+async function runCoreSecurityProbe(mod) {
+  const pnr = "19900101-2385"
+  const mail = "anna.testsson@example.com"
+  const obfMail = "anna.testsson\u200b@example.com"
+  const sample = `Patient ${pnr}, obf ${obfMail}, epost ${mail}.`
+
+  const res = mod.redact(sample)
+  if (res.text.includes(pnr)) throw new Error("KILLED: raw PNR leaked")
+  if (res.text.includes("anna.testsson\u200b@example.com")) {
+    throw new Error("KILLED: obfuscated ZWSP email leaked")
+  }
+  if (res.text.includes(mail)) throw new Error("KILLED: raw email leaked")
+
+  const restored = mod.restore(res.text, res.map)
+  if (restored !== sample) throw new Error("KILLED: restore() failed exact roundtrip")
+}
+
+async function runFilesSecurityProbe(filesMod, coreMod, zipSync, unzipSync) {
+  const enc = new TextEncoder()
+  const dec = new TextDecoder()
+  const docx = zipSync({
+    "[Content_Types].xml": enc.encode("<Types/>"),
+    "docProps/core.xml": enc.encode(
+      '<?xml version="1.0"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:creator>Anna Testsson</dc:creator></cp:coreProperties>',
+    ),
+    "word/document.xml": enc.encode(
+      '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Personnummer 19900101-2385</w:t></w:r></w:p></w:body></w:document>',
+    ),
+  })
+
+  const res = await filesMod.redactFile(docx, (t) => coreMod.redact(t), {
+    fileName: "mut.docx",
+    verify: true,
+  })
+  if (!res.verified || res.verificationLeaks.length > 0) {
+    throw new Error("KILLED: DOCX verification reported leak")
+  }
+  const rawParts = unzipSync(res.bytes)
+  const rawDocXml = dec.decode(rawParts["word/document.xml"])
+  if (rawDocXml.includes("19900101-2385")) {
+    throw new Error("KILLED: DOCX body leaked raw PNR")
+  }
+  const rawCoreXml = dec.decode(rawParts["docProps/core.xml"])
+  if (rawCoreXml.includes("Anna Testsson")) {
+    throw new Error("KILLED: DOCX raw docProps/core.xml leaked creator metadata")
+  }
+
+  // Zip-slip fail-closed check
+  const slipZip = zipSync({
+    "[Content_Types].xml": enc.encode("<Types/>"),
+    "word/document.xml": enc.encode("<w:document><w:body/></w:document>"),
+    "../escape.txt": enc.encode("bad"),
+  })
+  let slipRejected = false
+  try {
+    await filesMod.redactFile(slipZip, (t) => coreMod.redact(t), { fileName: "slip.docx" })
+  } catch {
+    slipRejected = true
+  }
+  if (!slipRejected) {
+    throw new Error("KILLED: zip-slip traversal accepted fail-open")
+  }
+
+  // Verify leak-detection non-vacuity (intentionally leaky output MUST fail verification)
+  const leakyBytes = enc.encode("Raw leak 19900101-2385 still present")
+  const verifyRes = await filesMod.verifyRedactedFile(leakyBytes, "text", ["19900101-2385"])
+  if (verifyRes.verified || verifyRes.leaks.length === 0) {
+    throw new Error("KILLED: verifyRedactedFile failed open on known leak")
+  }
+}
+
+export const MUTATIONS = [
+  {
+    id: "CORE-MUT-01-disable-pnr-detector",
+    target: "core",
+    apply(src) {
+      const target = "function isPersonnummerShape(value) {"
+      if (!src.includes(target)) return null
+      return src.replace(target, `${target} return false;`)
+    },
+  },
+  {
+    id: "CORE-MUT-02-break-restore",
+    target: "core",
+    apply(src) {
+      const target = "function restore(text, map) {"
+      if (!src.includes(target)) return null
+      return src.replace(target, `${target} return text;`)
+    },
+  },
+  {
+    id: "CORE-MUT-03-disable-canonicalize",
+    target: "core",
+    apply(src) {
+      const target = "function canonicalize(input) {"
+      if (!src.includes(target)) return null
+      return src.replace(target, `${target} return identityView(input);`)
+    },
+  },
+  {
+    id: "CORE-MUT-04-disable-email-detector",
+    target: "core",
+    apply(src) {
+      const target = "var email = {"
+      if (!src.includes(target)) return null
+      return src.replace(
+        target,
+        'var email = { label: "EPOST", detect: () => [] }; var _unusedEmail = {',
+      )
+    },
+  },
+  {
+    id: "FILES-MUT-01-skip-docx-replacement",
+    target: "files",
+    apply(src) {
+      const target =
+        "function applyXmlContainerReplacements(xml, containers, replacementsByContainer) {"
+      if (!src.includes(target)) return null
+      return src.replace(target, `${target} return xml;`)
+    },
+  },
+  {
+    id: "FILES-MUT-02-skip-zip-safety",
+    target: "files",
+    apply(src) {
+      const target = "throw new Error(`Archive contains unsafe entry path: $" + "{file.name}`);"
+      if (!src.includes(target)) return null
+      return src.replace(target, "/* mutated: allow traversal */")
+    },
+  },
+  {
+    id: "FILES-MUT-03-skip-metadata-scrub",
+    target: "files",
+    apply(src) {
+      const target = "function scrubXmlMetadata(xml, tagNames) {"
+      if (!src.includes(target)) return null
+      return src.replace(target, `${target} return { xml, found: {}, cleared: [] };`)
+    },
+  },
+  {
+    id: "FILES-MUT-04-fail-open-verify",
+    target: "files",
+    apply(src) {
+      const target = "async function verifyRedactedFile(bytes, format, originalSecrets, options) {"
+      if (!src.includes(target)) return null
+      return src.replace(target, `${target} return { verified: true, leaks: [] };`)
+    },
+  },
+]
+
+export async function runMutationSuite() {
+  const coreBundlePath = join(ROOT, "packages/core/dist/index.js")
+  const filesBundlePath = join(ROOT, "packages/files/dist/index.js")
+  const coreSrc = readFileSync(coreBundlePath, "utf8")
+  const filesSrc = readFileSync(filesBundlePath, "utf8")
+
+  const filesRequire = createRequire(join(ROOT, "packages/files/package.json"))
+  const { zipSync, unzipSync } = await import(pathToFileURL(filesRequire.resolve("fflate")).href)
+
+  const coreMod = await import(pathToFileURL(coreBundlePath).href)
+  const filesMod = await import(pathToFileURL(filesBundlePath).href)
+
+  // Control run: unmutated bundles MUST pass both probes cleanly (proves non-vacuity)
+  await runCoreSecurityProbe(coreMod)
+  await runFilesSecurityProbe(filesMod, coreMod, zipSync, unzipSync)
+
+  // Note: packages/files imports fflate/pdf-lib/pdfjs-dist relative to node_modules,
+  // so place the temporary mutated files directory inside packages/files/dist/.mut-tmp-
+  // or resolve via packages/files/node_modules. Using a temp dir inside ROOT/.tmp-mut
+  // works for core (0 deps); for files, create temp file next to packages/files/dist/
+  // and always remove it in finally.
+  const tmpCoreDir = mkdtempSync(join(tmpdir(), "maskera-mut-core-"))
+  const tmpFilesDir = mkdtempSync(join(ROOT, "packages/files/dist/.mut-"))
+  const results = []
+
+  try {
+    for (const mut of MUTATIONS) {
+      const baseSrc = mut.target === "core" ? coreSrc : filesSrc
+      const mutatedSrc = mut.apply(baseSrc)
+      if (mutatedSrc === null || mutatedSrc === baseSrc) {
+        results.push({
+          id: mut.id,
+          target: mut.target,
+          status: "error",
+          detail: "Mutation pattern did not match built bundle (stale mutation target)",
+        })
+        continue
+      }
+
+      const outPath =
+        mut.target === "core"
+          ? join(tmpCoreDir, `${mut.id}.mjs`)
+          : join(tmpFilesDir, `${mut.id}.mjs`)
+      writeFileSync(outPath, mutatedSrc, "utf8")
+      const mutatedMod = await import(`${pathToFileURL(outPath).href}?t=${Date.now()}`)
+
+      let killed = false
+      let reason = ""
+      try {
+        if (mut.target === "core") {
+          await runCoreSecurityProbe(mutatedMod)
+        } else {
+          await runFilesSecurityProbe(mutatedMod, coreMod, zipSync, unzipSync)
+        }
+      } catch (err) {
+        killed = true
+        reason = err instanceof Error ? err.message : String(err)
+      }
+
+      results.push({
+        id: mut.id,
+        target: mut.target,
+        status: killed ? "killed" : "survived",
+        detail: killed ? reason : "SURVIVED: security probe did not catch planted fault!",
+      })
+    }
+  } finally {
+    rmSync(tmpCoreDir, { recursive: true, force: true })
+    rmSync(tmpFilesDir, { recursive: true, force: true })
+  }
+
+  const killedCount = results.filter((r) => r.status === "killed").length
+  const survivedCount = results.filter((r) => r.status !== "killed").length
+
+  return {
+    checkedAt: new Date().toISOString(),
+    ok: survivedCount === 0 && killedCount === MUTATIONS.length,
+    total: MUTATIONS.length,
+    killed: killedCount,
+    survived: survivedCount,
+    results,
+  }
+}
+
+async function main() {
+  const jsonMode = process.argv.includes("--json")
+  const report = await runMutationSuite()
+  if (jsonMode) {
+    console.log(JSON.stringify(report, null, 2))
+  } else {
+    for (const r of report.results) {
+      console.log(`[${r.status.toUpperCase()}] ${r.id}: ${r.detail}`)
+    }
+    console.log(
+      `\nmutation gate (core + files): ${report.ok ? "PASS" : "FAIL"} (${report.killed}/${report.total} killed, ${report.survived} survived)`,
+    )
+  }
+  if (!report.ok) process.exit(1)
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  main().catch((err) => {
+    console.error(err)
+    process.exit(1)
+  })
+}

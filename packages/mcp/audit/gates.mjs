@@ -4,7 +4,27 @@
  * Strictly separates deterministic security invariants (which must be 0/0
  * failures) from probabilistic NER quality floors (which are empirical
  * baselines, never mathematical guarantees against every future PII string).
+ *
+ * Single source of truth: all MCP performance/soak ceilings are loaded directly
+ * from `docs/qa-baselines.json` (zero duplicated threshold numbers).
  */
+import { readFileSync } from "node:fs"
+import { dirname, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
+
+const QA_BASELINES_PATH = resolve(
+  dirname(fileURLToPath(import.meta.url)),
+  "../../../docs/qa-baselines.json",
+)
+const QA_BASELINES = JSON.parse(readFileSync(QA_BASELINES_PATH, "utf8"))
+
+function requirePerfBaseline(key) {
+  const val = QA_BASELINES?.performance?.[key]
+  if (typeof val !== "number" || !Number.isFinite(val)) {
+    throw new Error(`Missing numeric performance.${key} in ${QA_BASELINES_PATH}`)
+  }
+  return val
+}
 
 export const RELEASE_GATE_THRESHOLDS = {
   // Deterministic security invariants (zero tolerance)
@@ -24,10 +44,11 @@ export const RELEASE_GATE_THRESHOLDS = {
   minRoundtripRestorationAccuracy: 1.0,
   minProtectedNonPiiRetention: 0.85,
 
-  // Performance & reliability ceilings (Apple Silicon / CI Ubuntu safe ceilings)
-  maxCliColdStartMs: 2500,
-  maxStreamingRestorer10kChunksMs: 250,
-  maxSoakHeapGrowthMb: 120,
+  // Performance & reliability ceilings loaded strictly from docs/qa-baselines.json
+  maxCliColdStartMs: requirePerfBaseline("mcpCliColdStartMaxMs"),
+  maxStreamingRestorer10kChunksMs: requirePerfBaseline("mcpStreamingRestorer10kChunksMaxMs"),
+  maxSoakHeapGrowthMb: requirePerfBaseline("mcpSoakHeapGrowthMaxMb"),
+  maxSoakOnnxHeapGrowthMb: requirePerfBaseline("mcpSoakOnnxHeapGrowthMaxMb"),
 }
 
 /** The real CLI agents the clients suite drives; `--release` requires every one. */
@@ -207,15 +228,23 @@ export function evaluateReleaseGates(suiteResults, { release = false } = {}) {
       qualityOk,
       `structuredRecall=${((m.structuredRecall ?? 0) * 100).toFixed(1)}%, overallRecall=${((m.overallRecall ?? 0) * 100).toFixed(1)}%, roundtrip=${((m.roundtripAccuracy ?? 0) * 100).toFixed(1)}%, nonPiiRetention=${((m.nonPiiRetention ?? 0) * 100).toFixed(1)}%`,
     )
+    const streamingOk =
+      m.streaming10kMs === undefined ||
+      m.streaming10kMs <= RELEASE_GATE_THRESHOLDS.maxStreamingRestorer10kChunksMs
+    const onnxSoakOk =
+      m.soakOnnxHeapGrowthMb === undefined ||
+      m.soakOnnxHeapGrowthMb <= RELEASE_GATE_THRESHOLDS.maxSoakOnnxHeapGrowthMb
     const perfOk =
       bench.status === "PASS" &&
       (m.cliColdStartMs ?? Infinity) <= RELEASE_GATE_THRESHOLDS.maxCliColdStartMs &&
-      (m.soakHeapGrowthMb ?? Infinity) <= RELEASE_GATE_THRESHOLDS.maxSoakHeapGrowthMb
+      (m.soakHeapGrowthMb ?? Infinity) <= RELEASE_GATE_THRESHOLDS.maxSoakHeapGrowthMb &&
+      streamingOk &&
+      onnxSoakOk
     addGate(
       "performance-and-soak",
       "reliability",
       perfOk,
-      `coldStart=${m.cliColdStartMs ?? "?"}ms, proxyP95=${m.proxyP95Ms ?? "?"}ms, soakHeapDelta=${m.soakHeapGrowthMb ?? "?"}MB`,
+      `coldStart=${m.cliColdStartMs ?? "?"}ms, streaming10k=${m.streaming10kMs ?? "?"}ms, proxyP95=${m.proxyP95Ms ?? "?"}ms, soakHeapDelta=${m.soakHeapGrowthMb ?? "?"}MB, onnxSoakHeapDelta=${m.soakOnnxHeapGrowthMb ?? "n/a"}MB`,
     )
   }
 

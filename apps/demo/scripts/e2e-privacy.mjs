@@ -1,27 +1,32 @@
 #!/usr/bin/env node
 /**
- * Real-browser interactive E2E & network-level privacy verification for maskera.dev.
+ * Real-browser interactive E2E, stress, race & network-level privacy verification for maskera.dev.
  *
- * Serves the built static dist/ on loopback with production COOP/COEP headers,
- * exercises real text masking (rules + 43 MB local ONNX NER), restoration key,
- * file upload & redacted download, route navigation, and proves at the browser
- * network layer that:
- *   1. ZERO non-loopback network requests are made.
- *   2. ZERO POST/PUT/PATCH requests leave the browser.
- *   3. ZERO raw synthetic PII appears in any request URL, header, or body.
- *   4. ZERO console errors, page errors, broken images, or horizontal overflow.
+ * Serves the built static dist/ on loopback with production COOP/COEP headers across
+ * Chromium AND WebKit (configurable via --browsers=chromium,webkit or DEMO_E2E_BROWSERS):
+ *   1. Real hybrid text masking (rules + local ONNX NER) and local restore key.
+ *   2. Rapid overlapping inputs (15-burst Web Worker race -> final output matches last input, 0 stale overwrites).
+ *   3. Real .txt, .docx, and .pdf upload -> redacted download -> 0 raw PII + metadata stripped.
+ *   4. Corrupt .pdf upload -> fail-closed error UI, 0 page errors, download disabled.
+ *   5. 50 consecutive redactions without JS heap leak (CDP JSHeapUsedSize on Chromium vs docs/qa-baselines.json).
+ *   6. Aborted/corrupt ONNX model download in isolated context -> fail-closed modelError UI, export blocked.
+ *   7. Core sv + en routes -> 0 overflow, 0 broken images, 0 console/page errors.
+ *   8. Strict network-level privacy: 0 external requests, 0 POST/PUT/PATCH, 0 raw PII in network.
  */
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { createServer } from "node:http"
+import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { dirname, extname, join, resolve } from "node:path"
-import { fileURLToPath } from "node:url"
-import { chromium } from "playwright"
+import { fileURLToPath, pathToFileURL } from "node:url"
+import { chromium, webkit } from "playwright"
 import sv from "../src/i18n/sv.json" with { type: "json" }
 
 const DEMO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..")
+const REPO_ROOT = resolve(DEMO_ROOT, "../..")
 const DIST_DIR = join(DEMO_ROOT, "dist")
 const TIMEOUT_MS = Number(process.env.DEMO_E2E_TIMEOUT_MS ?? 120_000)
+const BASELINES = JSON.parse(readFileSync(join(REPO_ROOT, "docs/qa-baselines.json"), "utf8"))
 
 // Official Skatteverket / PTS / RFC 2606 / synthetic street values (fixture-safe)
 const SYNTHETIC_NAME = "Anna Testsson"
@@ -36,6 +41,7 @@ const PII_CANARIES = [
   SYNTHETIC_PHONE,
   SYNTHETIC_EMAIL,
   SYNTHETIC_STREET,
+  "race.final@example.com",
 ]
 
 const MIME_BY_EXT = {
@@ -54,6 +60,25 @@ const MIME_BY_EXT = {
   ".webmanifest": "application/manifest+json; charset=utf-8",
   ".woff2": "font/woff2",
   ".pdf": "application/pdf",
+}
+
+const BROWSER_MAP = { chromium, webkit }
+
+function parseBrowsers(argv) {
+  let raw = process.env.DEMO_E2E_BROWSERS ?? "chromium,webkit"
+  for (const arg of argv) {
+    if (arg.startsWith("--browsers=")) raw = arg.slice("--browsers=".length)
+  }
+  const names = raw
+    .split(",")
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean)
+  for (const name of names) {
+    if (!BROWSER_MAP[name]) {
+      throw new Error(`Unsupported browser "${name}". Expected one of: chromium, webkit`)
+    }
+  }
+  return names.length > 0 ? names : ["chromium"]
 }
 
 function startStaticServer(rootDir) {
@@ -96,19 +121,112 @@ function startStaticServer(rootDir) {
   })
 }
 
-async function main() {
-  if (!existsSync(join(DIST_DIR, "index.html"))) {
+async function createTestFiles(tmpDir) {
+  const filesRequire = createRequire(join(REPO_ROOT, "packages/files/package.json"))
+  const { zipSync, unzipSync } = await import(pathToFileURL(filesRequire.resolve("fflate")).href)
+  const { PDFDocument, rgb, StandardFonts } = await import(
+    pathToFileURL(filesRequire.resolve("pdf-lib")).href
+  )
+  const { verifyRedactedFile } = await import(
+    pathToFileURL(join(REPO_ROOT, "packages/files/dist/index.js")).href
+  )
+
+  const sampleText = `Patient ${SYNTHETIC_NAME}, personnummer ${SYNTHETIC_PNR}, bor på ${SYNTHETIC_STREET}. Telefon ${SYNTHETIC_PHONE}, mejl ${SYNTHETIC_EMAIL}.`
+  const enc = new TextEncoder()
+
+  // 1. TXT
+  const txtPath = join(tmpDir, "provfil.txt")
+  writeFileSync(txtPath, `${sampleText}\n`, "utf8")
+
+  // 2. DOCX with metadata + split runs
+  const docxPath = join(tmpDir, "provfil.docx")
+  const docxBytes = zipSync({
+    "[Content_Types].xml": enc.encode(
+      '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"></Types>',
+    ),
+    "docProps/core.xml": enc.encode(
+      `<?xml version="1.0"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:creator>${SYNTHETIC_NAME}</dc:creator></cp:coreProperties>`,
+    ),
+    "word/document.xml": enc.encode(
+      `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>${sampleText}</w:t></w:r></w:p></w:body></w:document>`,
+    ),
+  })
+  writeFileSync(docxPath, docxBytes)
+
+  // 3. Real PDF with PII + Author metadata
+  const pdfPath = join(tmpDir, "provfil.pdf")
+  const pdfDoc = await PDFDocument.create()
+  pdfDoc.setAuthor(SYNTHETIC_NAME)
+  const font = await pdfDoc.embedFont(StandardFonts.Helvetica)
+  const page = pdfDoc.addPage([595, 842])
+  page.drawText(`Patient: ${SYNTHETIC_NAME}`, {
+    x: 50,
+    y: 760,
+    size: 12,
+    font,
+    color: rgb(0, 0, 0),
+  })
+  page.drawText(`Personnummer: ${SYNTHETIC_PNR}`, {
+    x: 50,
+    y: 735,
+    size: 12,
+    font,
+    color: rgb(0, 0, 0),
+  })
+  page.drawText(`Telefon: ${SYNTHETIC_PHONE}`, {
+    x: 50,
+    y: 710,
+    size: 12,
+    font,
+    color: rgb(0, 0, 0),
+  })
+  page.drawText(`Epost: ${SYNTHETIC_EMAIL}`, { x: 50, y: 685, size: 12, font, color: rgb(0, 0, 0) })
+  writeFileSync(pdfPath, await pdfDoc.save())
+
+  // 4. Corrupt PDF
+  const corruptPdfPath = join(tmpDir, "korrupt.pdf")
+  writeFileSync(corruptPdfPath, "%PDF-1.7\ncorrupted-stream-bytes-not-a-valid-pdf\n%%EOF\n", "utf8")
+
+  return { sampleText, txtPath, docxPath, pdfPath, corruptPdfPath, unzipSync, verifyRedactedFile }
+}
+
+function assertPrivacyNetwork(networkLog, origin, label) {
+  const externalRequests = networkLog.filter((r) => {
+    if (r.url.startsWith("data:") || r.url.startsWith("blob:")) return false
+    return !r.url.startsWith(origin)
+  })
+  if (externalRequests.length > 0) {
     throw new Error(
-      `Missing built demo at ${DIST_DIR}. Run pnpm --filter @maskera/demo build first.`,
+      `[${label}] Unexpected external network requests: ${externalRequests.map((r) => r.url).join(", ")}`,
     )
   }
 
-  const { server, origin } = await startStaticServer(DIST_DIR)
-  const tmpDir = mkdtempSync(join(tmpdir(), "maskera-demo-e2e-"))
-  const browser = await chromium.launch({ headless: true })
+  const mutatingRequests = networkLog.filter(
+    (r) => !["GET", "HEAD", "OPTIONS"].includes(r.method.toUpperCase()),
+  )
+  if (mutatingRequests.length > 0) {
+    throw new Error(
+      `[${label}] Unexpected non-GET network requests: ${mutatingRequests.map((r) => `${r.method} ${r.url}`).join(", ")}`,
+    )
+  }
 
+  for (const req of networkLog) {
+    const hay = `${req.url}\n${req.headers}\n${req.postData}`
+    for (const canary of PII_CANARIES) {
+      if (hay.includes(canary) || hay.includes(encodeURIComponent(canary))) {
+        throw new Error(`[${label}] Raw PII canary leaked in network request to ${req.url}`)
+      }
+    }
+  }
+}
+
+async function runBrowserSuite(browserName, origin, tmpDir, fixtures) {
+  const browserType = BROWSER_MAP[browserName]
+  const browser = await browserType.launch({ headless: true })
   const networkLog = []
   const errors = []
+  const dec = new TextDecoder()
+  let heapDeltaMb = null
 
   try {
     const context = await browser.newContext({
@@ -117,9 +235,18 @@ async function main() {
     })
     const page = await context.newPage()
 
-    page.on("pageerror", (err) => errors.push(`pageerror: ${err.message}`))
+    let currentStep = "init"
+    page.on("pageerror", (err) =>
+      errors.push(`[step=${currentStep}] pageerror: ${err.message} ${err.stack ?? ""}`.trim()),
+    )
     page.on("console", (msg) => {
-      if (msg.type() === "error") errors.push(`console.error: ${msg.text()}`)
+      if (msg.type() === "error") errors.push(`[step=${currentStep}] console.error: ${msg.text()}`)
+    })
+    page.on("requestfailed", (req) => {
+      const reason = req.failure()?.errorText ?? "unknown"
+      if (reason !== "net::ERR_ABORTED" && !reason.includes("cancelled")) {
+        errors.push(`[step=${currentStep}] requestfailed: ${req.url()} (${reason})`)
+      }
     })
     page.on("request", (req) => {
       networkLog.push({
@@ -130,7 +257,7 @@ async function main() {
       })
     })
 
-    // 1. Load home page, scroll to demo, wait for local 43 MB ONNX model to reach ready
+    // 1. Load home page, scroll to demo, wait for local ONNX model ready
     await page.goto(`${origin}/`, { waitUntil: "load", timeout: 30_000 })
     const demoHeading = page.locator("#testa")
     await demoHeading.scrollIntoViewIfNeeded()
@@ -138,11 +265,9 @@ async function main() {
       .getByText(sv.controls.modelReady, { exact: true })
       .waitFor({ state: "visible", timeout: TIMEOUT_MS })
 
-    // 2. Type synthetic Swedish PII and assert real hybrid (rules + ONNX NER) masking
-    const sampleText = `Patient ${SYNTHETIC_NAME}, personnummer ${SYNTHETIC_PNR}, bor på ${SYNTHETIC_STREET}. Telefon ${SYNTHETIC_PHONE}, mejl ${SYNTHETIC_EMAIL}.`
+    // 2. Hybrid masking + restore key
     const editor = page.locator("textarea").first()
-    await editor.fill(sampleText)
-
+    await editor.fill(fixtures.sampleText)
     const outputBox = page.locator(".output").first()
     await page.waitForFunction(
       ({ pnr, email, name }) => {
@@ -162,52 +287,191 @@ async function main() {
     const maskedOutput = (await outputBox.textContent()) ?? ""
     for (const canary of [SYNTHETIC_NAME, SYNTHETIC_PNR, SYNTHETIC_PHONE, SYNTHETIC_EMAIL]) {
       if (maskedOutput.includes(canary)) {
-        throw new Error(`Demo masked output leaked raw PII: ${canary}`)
+        throw new Error(`[${browserName}] Demo masked output leaked raw PII: ${canary}`)
       }
     }
 
-    // 3. Open local restoration key and verify it stays strictly client-side
     const showKeyBtn = page.getByRole("button", { name: sv.outputCard.showKey })
     await showKeyBtn.click()
     await page.locator("#restore-map").waitFor({ state: "visible", timeout: 5_000 })
     const mapText = (await page.locator("#restore-map").textContent()) ?? ""
     if (!mapText.includes(SYNTHETIC_PNR) || !mapText.includes(SYNTHETIC_EMAIL)) {
-      throw new Error("Local restore map did not display masked entries")
+      throw new Error(`[${browserName}] Local restore map did not display masked entries`)
     }
 
-    // 4. Upload a real synthetic PII file, download masked artifact, verify 0 raw PII in output
-    const uploadPath = join(tmpDir, "provfil.txt")
-    writeFileSync(uploadPath, `${sampleText}\n`, "utf8")
-    const fileInput = page.locator('input[type="file"]').first()
-    await fileInput.setInputFiles(uploadPath)
-
-    const downloadBtn = page.locator("button.file-download-btn")
-    await downloadBtn.waitFor({ state: "visible", timeout: 10_000 })
+    // 3. Rapid overlapping inputs (Web Worker race test: 15 rapid bursts)
+    for (let i = 0; i < 14; i += 1) {
+      await editor.fill(
+        `BURST_${i}: Patient ${SYNTHETIC_NAME} ${SYNTHETIC_PNR} burst${i}@example.com`,
+      )
+    }
+    const finalRaceMarker = "FINAL_RACE_WINNER_999"
+    await editor.fill(
+      `${finalRaceMarker}: ${SYNTHETIC_NAME}, ${SYNTHETIC_PNR}, race.final@example.com, ${SYNTHETIC_PHONE}.`,
+    )
     await page.waitForFunction(
-      () => {
-        const btn = document.querySelector("button.file-download-btn")
-        return btn instanceof HTMLButtonElement && !btn.disabled
+      ({ marker, pnr, email, name }) => {
+        const txt = document.querySelector(".output")?.textContent ?? ""
+        return (
+          txt.includes(marker) &&
+          txt.includes("[PERSONNUMMER_1]") &&
+          txt.includes("[EPOST_1]") &&
+          !txt.includes("BURST_") &&
+          !txt.includes(pnr) &&
+          !txt.includes(email) &&
+          !txt.includes(name)
+        )
       },
-      null,
+      {
+        marker: finalRaceMarker,
+        pnr: SYNTHETIC_PNR,
+        email: "race.final@example.com",
+        name: SYNTHETIC_NAME,
+      },
       { timeout: 30_000 },
     )
+    // Pause briefly to ensure no stale delayed worker response overwrites the final state
+    await page.waitForTimeout(350)
+    const afterSettle = (await outputBox.textContent()) ?? ""
+    if (!afterSettle.includes(finalRaceMarker) || afterSettle.includes("BURST_")) {
+      throw new Error(
+        `[${browserName}] Web Worker race: stale earlier burst overwrote final output: ${afterSettle}`,
+      )
+    }
 
-    const [download] = await Promise.all([page.waitForEvent("download"), downloadBtn.click()])
-    const downloadedPath = join(tmpDir, download.suggestedFilename())
-    await download.saveAs(downloadedPath)
-    const downloadedText = readFileSync(downloadedPath, "utf8")
-    for (const canary of [SYNTHETIC_NAME, SYNTHETIC_PNR, SYNTHETIC_PHONE, SYNTHETIC_EMAIL]) {
-      if (downloadedText.includes(canary)) {
-        throw new Error(`Downloaded masked file leaked raw PII: ${canary}`)
+    // 4. 50 consecutive redactions without JS heap leak (Chromium CDP heap check)
+    let cdp = null
+    const readHeapBytes = async () => {
+      if (!cdp) return null
+      const { metrics } = await cdp.send("Performance.getMetrics")
+      const entry = metrics.find((m) => m.name === "JSHeapUsedSize")
+      return entry ? entry.value : null
+    }
+    if (browserName === "chromium") {
+      cdp = await context.newCDPSession(page)
+      await cdp.send("Performance.enable")
+    }
+    const heapBefore = await readHeapBytes()
+    const rounds = browserName === "chromium" ? 50 : 10
+    for (let r = 0; r < rounds; r += 1) {
+      const tag = `ROUND_${r}_OK`
+      await editor.fill(
+        `${tag}: ${SYNTHETIC_NAME} ${SYNTHETIC_PNR} round${r}@example.com ${SYNTHETIC_PHONE}`,
+      )
+      await page.waitForFunction(
+        ({ expectedTag, pnr }) => {
+          const txt = document.querySelector(".output")?.textContent ?? ""
+          return txt.includes(expectedTag) && txt.includes("[PERSONNUMMER_1]") && !txt.includes(pnr)
+        },
+        { expectedTag: tag, pnr: SYNTHETIC_PNR },
+        { timeout: 15_000 },
+      )
+    }
+    const heapAfter = await readHeapBytes()
+    if (heapBefore !== null && heapAfter !== null) {
+      heapDeltaMb = Number(Math.max(0, (heapAfter - heapBefore) / (1024 * 1024)).toFixed(2))
+      const limitMb = BASELINES?.stress?.demo50RedactionsHeapGrowthMaxMb ?? 40
+      if (heapDeltaMb > limitMb) {
+        throw new Error(
+          `[${browserName}] 50-redaction JS heap leak: +${heapDeltaMb} MB > limit ${limitMb} MB`,
+        )
       }
     }
-    if (!downloadedText.includes("[PERSONNUMMER_1]")) {
-      throw new Error("Downloaded masked file missing expected [PERSONNUMMER_1] placeholder")
+
+    // 5. Real TXT, DOCX, PDF upload & redacted download verification
+    const fileInput = page.locator('input[type="file"]').first()
+    const downloadBtn = page.locator("button.file-download-btn")
+
+    const uploadAndDownload = async (filePath, expectedExt) => {
+      const removeBtn = page.getByRole("button", { name: sv.inputCard.removeFile })
+      if (await removeBtn.isVisible()) {
+        await removeBtn.click()
+        await downloadBtn.waitFor({ state: "hidden", timeout: 5_000 })
+      }
+      await fileInput.setInputFiles(filePath)
+      await downloadBtn.waitFor({ state: "visible", timeout: 15_000 })
+      await page.waitForFunction(
+        () => {
+          const btn = document.querySelector("button.file-download-btn")
+          return btn instanceof HTMLButtonElement && !btn.disabled
+        },
+        null,
+        { timeout: 45_000 },
+      )
+      const [download] = await Promise.all([page.waitForEvent("download"), downloadBtn.click()])
+      const suggested = download.suggestedFilename()
+      if (!suggested.endsWith(expectedExt)) {
+        throw new Error(
+          `[${browserName}] Expected download ending with "${expectedExt}", got "${suggested}"`,
+        )
+      }
+      const dlPath = join(tmpDir, `${browserName}-${Date.now()}-${suggested}`)
+      await download.saveAs(dlPath)
+      return dlPath
     }
 
-    // 5. Navigate core sv + en routes and verify 0 overflow, 0 broken images, 0 errors
+    // 5a. TXT
+    const dlTxt = await uploadAndDownload(fixtures.txtPath, ".masked.txt")
+    const txtContent = readFileSync(dlTxt, "utf8")
+    for (const canary of [SYNTHETIC_NAME, SYNTHETIC_PNR, SYNTHETIC_PHONE, SYNTHETIC_EMAIL]) {
+      if (txtContent.includes(canary)) {
+        throw new Error(`[${browserName}] Downloaded TXT leaked raw PII: ${canary}`)
+      }
+    }
+    if (!txtContent.includes("[PERSONNUMMER_1]")) {
+      throw new Error(`[${browserName}] Downloaded TXT missing [PERSONNUMMER_1]`)
+    }
+
+    // 5b. DOCX
+    const dlDocx = await uploadAndDownload(fixtures.docxPath, ".masked.docx")
+    const docxParts = fixtures.unzipSync(new Uint8Array(readFileSync(dlDocx)))
+    const docxBody = dec.decode(docxParts["word/document.xml"])
+    const docxCore = dec.decode(docxParts["docProps/core.xml"])
+    for (const canary of [SYNTHETIC_NAME, SYNTHETIC_PNR, SYNTHETIC_PHONE, SYNTHETIC_EMAIL]) {
+      if (docxBody.includes(canary) || docxCore.includes(canary)) {
+        throw new Error(`[${browserName}] Downloaded DOCX leaked raw PII/metadata: ${canary}`)
+      }
+    }
+    if (!docxBody.includes("[PERSONNUMMER_1]")) {
+      throw new Error(`[${browserName}] Downloaded DOCX missing [PERSONNUMMER_1]`)
+    }
+
+    // 5c. PDF
+    currentStep = "upload-pdf"
+    const dlPdf = await uploadAndDownload(fixtures.pdfPath, ".masked.pdf")
+    const pdfBytes = new Uint8Array(readFileSync(dlPdf))
+    const pdfVerify = await fixtures.verifyRedactedFile(pdfBytes, "pdf", [
+      SYNTHETIC_NAME,
+      SYNTHETIC_PNR,
+      SYNTHETIC_PHONE,
+      SYNTHETIC_EMAIL,
+    ])
+    if (!pdfVerify.verified || pdfVerify.leaks.length > 0) {
+      throw new Error(
+        `[${browserName}] Downloaded PDF failed leak verification: ${pdfVerify.leaks.join(", ")}`,
+      )
+    }
+
+    // 5d. Corrupt PDF fails closed gracefully (error UI visible, download not shown, 0 pageerror)
+    currentStep = "upload-corrupt-pdf"
+    const removeBeforeCorrupt = page.getByRole("button", { name: sv.inputCard.removeFile })
+    if (await removeBeforeCorrupt.isVisible()) {
+      await removeBeforeCorrupt.click()
+      await downloadBtn.waitFor({ state: "hidden", timeout: 5_000 })
+    }
+    await fileInput.setInputFiles(fixtures.corruptPdfPath)
+    await page
+      .getByText(sv.inputCard.fileError, { exact: true })
+      .waitFor({ state: "visible", timeout: 15_000 })
+    const downloadVisibleOnCorrupt = await downloadBtn.isVisible()
+    if (downloadVisibleOnCorrupt) {
+      throw new Error(`[${browserName}] Corrupt PDF left download button visible (fail-open)`)
+    }
+
+    // 6. Core sv + en routes: 0 overflow, 0 broken images
     for (const route of ["/tjanster/", "/docs/", "/en/", "/en/services/"]) {
-      await page.goto(`${origin}${route}`, { waitUntil: "load", timeout: 20_000 })
+      currentStep = `route:${route}`
+      await page.goto(`${origin}${route}`, { waitUntil: "networkidle", timeout: 20_000 })
       const metrics = await page.evaluate(() => {
         const overflow = Math.max(
           0,
@@ -219,51 +483,101 @@ async function main() {
         return { overflow, brokenImages }
       })
       if (metrics.overflow > 0) {
-        throw new Error(`Horizontal overflow (${metrics.overflow}px) on ${route}`)
+        throw new Error(`[${browserName}] Horizontal overflow (${metrics.overflow}px) on ${route}`)
       }
       if (metrics.brokenImages > 0) {
-        throw new Error(`Broken images (${metrics.brokenImages}) on ${route}`)
+        throw new Error(`[${browserName}] Broken images (${metrics.brokenImages}) on ${route}`)
       }
     }
 
-    // 6. Strict network-level privacy assertions across the entire session
-    const externalRequests = networkLog.filter((r) => {
-      if (r.url.startsWith("data:") || r.url.startsWith("blob:")) return false
-      return !r.url.startsWith(origin)
-    })
-    if (externalRequests.length > 0) {
-      throw new Error(
-        `Unexpected external network requests: ${externalRequests.map((r) => r.url).join(", ")}`,
-      )
-    }
-
-    const mutatingRequests = networkLog.filter(
-      (r) => !["GET", "HEAD", "OPTIONS"].includes(r.method.toUpperCase()),
-    )
-    if (mutatingRequests.length > 0) {
-      throw new Error(
-        `Unexpected non-GET network requests: ${mutatingRequests.map((r) => `${r.method} ${r.url}`).join(", ")}`,
-      )
-    }
-
-    for (const req of networkLog) {
-      const hay = `${req.url}\n${req.headers}\n${req.postData}`
-      for (const canary of PII_CANARIES) {
-        if (hay.includes(canary) || hay.includes(encodeURIComponent(canary))) {
-          throw new Error(`Raw PII canary leaked in browser network request to ${req.url}`)
-        }
-      }
-    }
-
+    assertPrivacyNetwork(networkLog, origin, browserName)
     if (errors.length > 0) {
-      throw new Error(`Browser console/page errors:\n${errors.join("\n")}`)
+      throw new Error(`[${browserName}] Browser console/page errors:\n${errors.join("\n")}`)
     }
+    await context.close()
 
-    console.log(
-      `demo e2e-privacy: PASS (local ONNX masked text + file download verified, ${networkLog.length} same-origin GETs, 0 external requests, 0 PII leaks, 0 console errors)`,
-    )
+    // 7. Aborted / corrupt model download fail-closed verification in isolated context
+    const corruptContext = await browser.newContext({ serviceWorkers: "block" })
+    const corruptPage = await corruptContext.newPage()
+    const corruptNet = []
+    const corruptPageErrors = []
+    corruptPage.on("pageerror", (err) => corruptPageErrors.push(err.message))
+    corruptPage.on("request", (req) => {
+      corruptNet.push({
+        url: req.url(),
+        method: req.method(),
+        postData: req.postData() ?? "",
+        headers: JSON.stringify(req.headers()),
+      })
+    })
+    await corruptPage.route("**/models/**/*.onnx*", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/octet-stream",
+        body: Buffer.from("CORRUPTED_TRUNCATED_ONNX_PAYLOAD"),
+      })
+    })
+    await corruptPage.goto(`${origin}/`, { waitUntil: "load", timeout: 30_000 })
+    await corruptPage.locator("#testa").scrollIntoViewIfNeeded()
+    await corruptPage.locator(".status.model-error").waitFor({ state: "visible", timeout: 30_000 })
+    const readyShown = await corruptPage
+      .getByText(sv.controls.modelReady, { exact: true })
+      .isVisible()
+    if (readyShown) {
+      throw new Error(`[${browserName}] Corrupt ONNX download falsely displayed modelReady`)
+    }
+    // Uploading a file while model failed must block export fail-closed
+    await corruptPage.locator('input[type="file"]').first().setInputFiles(fixtures.txtPath)
+    await corruptPage
+      .getByText(sv.outputCard.downloadModelRequired, { exact: true })
+      .waitFor({ state: "visible", timeout: 15_000 })
+    assertPrivacyNetwork(corruptNet, origin, `${browserName}:corrupt-model`)
+    if (corruptPageErrors.length > 0) {
+      throw new Error(
+        `[${browserName}:corrupt-model] Unhandled pageerrors: ${corruptPageErrors.join("; ")}`,
+      )
+    }
+    await corruptContext.close()
+
+    return {
+      browser: browserName,
+      requests: networkLog.length,
+      rounds,
+      heapDeltaMb,
+    }
   } finally {
     await browser.close()
+  }
+}
+
+async function main() {
+  if (!existsSync(join(DIST_DIR, "index.html"))) {
+    throw new Error(
+      `Missing built demo at ${DIST_DIR}. Run pnpm --filter @maskera/demo build first.`,
+    )
+  }
+
+  const browsers = parseBrowsers(process.argv.slice(2))
+  const { server, origin } = await startStaticServer(DIST_DIR)
+  const tmpDir = mkdtempSync(join(tmpdir(), "maskera-demo-e2e-"))
+
+  try {
+    const fixtures = await createTestFiles(tmpDir)
+    const summaries = []
+    for (const browserName of browsers) {
+      const res = await runBrowserSuite(browserName, origin, tmpDir, fixtures)
+      summaries.push(res)
+    }
+    const detail = summaries
+      .map(
+        (s) =>
+          `${s.browser}(${s.requests} GETs, ${s.rounds}x redactions${s.heapDeltaMb !== null ? `, heap+${s.heapDeltaMb}MB` : ""})`,
+      )
+      .join(", ")
+    console.log(
+      `demo e2e-privacy: PASS [${detail}] (worker race, TXT+DOCX+PDF+corrupt file, corrupt-model fail-closed, 0 external reqs, 0 PII leaks)`,
+    )
+  } finally {
     await new Promise((r) => server.close(r))
     rmSync(tmpDir, { recursive: true, force: true })
   }

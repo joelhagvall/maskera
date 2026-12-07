@@ -10,6 +10,7 @@ import {
   checkNoEmDashes,
   checkNoStaleBenchmarkImports,
   checkPackageManagerLockfiles,
+  checkSecuritySurfaceFuzzCoverage,
   checkTransformersPatch,
 } from "./repo-invariants.mjs"
 
@@ -178,6 +179,21 @@ test("checkNoStaleBenchmarkImports flags obsolete benchmark-independent-v*.json 
   })
   assert.equal(stale.length, 1)
   assert.match(stale[0], /benchmark-independent-v24\.json/)
+})
+
+test("checkSecuritySurfaceFuzzCoverage flags untested parsers, workers, and MCP tools", () => {
+  const errs = checkSecuritySurfaceFuzzCoverage({
+    filesParserModules: ["xml.ts", "new_parser.ts"],
+    filesFuzzCorpus: "escapeXml()",
+    demoWorkerModules: ["apps/demo/src/new.worker.ts"],
+    demoFuzzCorpus: "nerWorker",
+    mcpTools: ["maskera_redact", "maskera_new_tool"],
+    mcpFuzzCorpus: "maskera_redact",
+  })
+  assert.equal(errs.length, 3)
+  assert.match(errs[0], /new_parser\.ts/)
+  assert.match(errs[1], /new\.worker\.ts/)
+  assert.match(errs[2], /maskera_new_tool/)
 })
 
 test("current repository passes all repo invariants", () => {

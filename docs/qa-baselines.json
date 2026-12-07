@@ -17,7 +17,26 @@
     "filesPdfRedactMaxMs": 1500,
     "mcpCliColdStartMaxMs": 2500,
     "mcpStreamingRestorer10kChunksMaxMs": 250,
-    "mcpSoakHeapGrowthMaxMb": 120
+    "mcpSoakHeapGrowthMaxMb": 120,
+    "mcpSoakOnnxHeapGrowthMaxMb": 120
+  },
+  "stress": {
+    "core5mbMaxMs": 1200,
+    "core5mbHeapGrowthMaxMb": 90,
+    "core10kUniquePiiMaxMs": 250,
+    "core10kUniquePiiHeapGrowthMaxMb": 50,
+    "filesLargeDocxMaxMs": 300,
+    "filesLargePdfMaxMs": 4000,
+    "filesLargeHeapGrowthMaxMb": 100,
+    "nerParallel16MaxMs": 3000,
+    "nerParallel16HeapGrowthMaxMb": 100,
+    "demo50RedactionsHeapGrowthMaxMb": 40
+  },
+  "lighthouse": {
+    "performance": 95,
+    "accessibility": 100,
+    "bestPractices": 100,
+    "seo": 100
   },
   "bundleBudgetsKb": {
     "packages/core/dist/index.js": 60,

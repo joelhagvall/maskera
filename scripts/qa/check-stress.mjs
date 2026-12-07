@@ -1,0 +1,465 @@
+#!/usr/bin/env node
+/**
+ * Deterministic memory, OOM, volume, and concurrency stress gate for Maskera.
+ *
+ * Exercises:
+ *   1. @maskera/core 5 MB Swedish PII text volume stress (p99 latency + heap delta)
+ *   2. @maskera/core 10,000 unique PII tokens stress (100% dedup + exact restore + p99 + heap)
+ *   3. @maskera/files large 500-paragraph DOCX redaction + verification (p99 + heap)
+ *   4. @maskera/files large 40-page mixed PDF burn + verification (p99 + heap)
+ *   5. @maskera/files zip-bomb (entry cap + high compression ratio) & zip-slip fail-closed check
+ *   6. maskera parallel redactWithNer (16 concurrent calls with real local ONNX model)
+ *
+ * Enforces hard ceilings from docs/qa-baselines.json under `stress`.
+ */
+import { existsSync, readFileSync } from "node:fs"
+import { createRequire } from "node:module"
+import { dirname, join, resolve } from "node:path"
+import { performance } from "node:perf_hooks"
+import { fileURLToPath, pathToFileURL } from "node:url"
+import { summarizeSamples } from "./check-performance.mjs"
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..")
+const BASELINES = JSON.parse(readFileSync(join(ROOT, "docs/qa-baselines.json"), "utf8"))
+
+function roundMb(bytes) {
+  return Number((bytes / (1024 * 1024)).toFixed(2))
+}
+
+function maybeGc() {
+  if (typeof globalThis.gc === "function") {
+    globalThis.gc()
+  }
+}
+
+function measureHeapMb() {
+  maybeGc()
+  return roundMb(process.memoryUsage().heapUsed)
+}
+
+/** Deterministic Luhn check digit for 9-digit Swedish PNR prefix (YYMMDDNNN). */
+export function luhnCheckDigit(nineDigits) {
+  let sum = 0
+  for (let i = 0; i < 9; i++) {
+    let d = Number(nineDigits[i])
+    if (i % 2 === 0) {
+      d *= 2
+      if (d > 9) d -= 9
+    }
+    sum += d
+  }
+  return String((10 - (sum % 10)) % 10)
+}
+
+/** Generate `count` distinct RFC-2606 / valid-Luhn synthetic PII tokens at runtime. */
+export function buildUniquePiiCorpus(count = 10_000) {
+  const lines = []
+  const expectedEmails = []
+  const expectedPnrs = []
+  const pnrCount = Math.min(2_000, Math.floor(count / 2))
+  const emailCount = count - pnrCount
+
+  // Valid-Luhn synthetic PNRs spanning synthetic dates 1980-01-01 .. 1989-12-28
+  for (let i = 0; i < pnrCount; i++) {
+    const year = 1980 + Math.floor(i / 200)
+    const month = 1 + (Math.floor(i / 20) % 12)
+    const day = 1 + (i % 20)
+    const seq = 100 + (i % 899)
+    const yy = String(year).slice(-2)
+    const mm = String(month).padStart(2, "0")
+    const dd = String(day).padStart(2, "0")
+    const sss = String(seq).padStart(3, "0")
+    const check = luhnCheckDigit(`${yy}${mm}${dd}${sss}`)
+    const pnr = `${year}${mm}${dd}-${sss}${check}`
+    expectedPnrs.push(pnr)
+    lines.push(`Post ${i}: pnr ${pnr}.`)
+  }
+
+  for (let i = 0; i < emailCount; i++) {
+    const mail = `stress.user.${String(i).padStart(5, "0")}@example.com`
+    expectedEmails.push(mail)
+    lines.push(`Kontakt ${i}: ${mail}.`)
+  }
+
+  return {
+    text: lines.join("\n"),
+    expectedPnrs,
+    expectedEmails,
+    totalUnique: expectedPnrs.length + expectedEmails.length,
+  }
+}
+
+export function buildFiveMbCorpus() {
+  const chunk =
+    "Journalanteckning: patient med personnummer 19900101-2385 kontaktas via 070-174 06 58 eller anna.testsson@example.com. Kontonummer SE4280000890119146168423 behandlas lokalt utan molnoverforing.\n"
+  const target = 5 * 1024 * 1024
+  return chunk.repeat(Math.ceil(target / chunk.length)).slice(0, target)
+}
+
+function resolveLocalNerModel() {
+  const metaPath = join(ROOT, "apps/demo/src/model-meta.json")
+  if (!existsSync(metaPath)) return null
+  const meta = JSON.parse(readFileSync(metaPath, "utf8"))
+  const dirName = typeof meta?.directory === "string" ? meta.directory.trim() : ""
+  if (!dirName) return null
+  const modelsRoot = join(ROOT, "apps/demo/public/models")
+  const modelDir = join(modelsRoot, dirName)
+  const onnxPath = join(modelDir, "onnx/model_q4.onnx")
+  if (!existsSync(onnxPath)) return null
+  return {
+    localModelPath: `${modelsRoot}/`,
+    model: dirName,
+    onnxPath,
+  }
+}
+
+async function main() {
+  const jsonMode = process.argv.includes("--json")
+  const ceilings = BASELINES.stress ?? {}
+
+  const { redact, restore } = await import("../../packages/core/dist/index.js")
+  const { createNerRecognizer, redactWithNer } = await import("../../packages/ner/dist/index.js")
+  const { redactFile } = await import("../../packages/files/dist/index.js")
+  const filesRequire = createRequire(join(ROOT, "packages/files/package.json"))
+  const { zipSync } = await import(pathToFileURL(filesRequire.resolve("fflate")).href)
+  const { PDFDocument, rgb, StandardFonts } = await import(
+    pathToFileURL(filesRequire.resolve("pdf-lib")).href
+  )
+
+  const checks = []
+  const failures = []
+  const unverified = []
+
+  const record = (name, actual, limit, unit, extra = undefined) => {
+    const hasLimit = typeof limit === "number" && Number.isFinite(limit)
+    const ok = hasLimit ? actual <= limit : true
+    const status = hasLimit ? (ok ? "pass" : "fail") : "pass"
+    checks.push({ name, actual, limit: hasLimit ? limit : null, unit, status, ...(extra ?? {}) })
+    if (hasLimit && !ok) failures.push(`${name}: ${actual} ${unit} > limit ${limit} ${unit}`)
+  }
+
+  // 1. 5 MB text volume + heap stress
+  {
+    const text5mb = buildFiveMbCorpus()
+    // Warmup
+    const warm = redact(text5mb.slice(0, 64_000))
+    if (warm.text.includes("19900101-2385")) {
+      failures.push("core.5mb: warmup leaked raw PNR")
+    }
+    const heapBefore = measureHeapMb()
+    const samples = []
+    let lastResult = null
+    for (let i = 0; i < 3; i++) {
+      const t0 = performance.now()
+      lastResult = redact(text5mb)
+      samples.push(performance.now() - t0)
+    }
+    const heapAfter = measureHeapMb()
+    const heapDelta = Math.max(0, Number((heapAfter - heapBefore).toFixed(2)))
+    if (
+      !lastResult ||
+      lastResult.text.includes("19900101-2385") ||
+      lastResult.text.includes("anna.testsson@example.com") ||
+      lastResult.text.includes("SE4280000890119146168423")
+    ) {
+      failures.push("core.5mb: raw PII leaked in 5 MB output")
+    }
+    const stats = summarizeSamples(samples)
+    record("stress.core5mb.p99", stats.p99, ceilings.core5mbMaxMs, "ms", {
+      median: stats.median,
+      max: stats.max,
+      bytes: text5mb.length,
+    })
+    record("stress.core5mb.heapDelta", heapDelta, ceilings.core5mbHeapGrowthMaxMb, "MB")
+  }
+
+  // 2. 10,000 unique PII tokens stress
+  {
+    const corpus = buildUniquePiiCorpus(10_000)
+    const heapBefore = measureHeapMb()
+    const samples = []
+    let result = null
+    for (let i = 0; i < 3; i++) {
+      const t0 = performance.now()
+      result = redact(corpus.text)
+      samples.push(performance.now() - t0)
+    }
+    const heapAfter = measureHeapMb()
+    const heapDelta = Math.max(0, Number((heapAfter - heapBefore).toFixed(2)))
+    const uniquePlaceholders = Object.keys(result.map).length
+    if (uniquePlaceholders < corpus.totalUnique) {
+      failures.push(
+        `core.10kUniquePii: expected >= ${corpus.totalUnique} unique placeholders, got ${uniquePlaceholders}`,
+      )
+    }
+    // Spot-check zero leak and full exact restore
+    if (
+      result.text.includes(corpus.expectedPnrs[0]) ||
+      result.text.includes(corpus.expectedPnrs[corpus.expectedPnrs.length - 1]) ||
+      result.text.includes(corpus.expectedEmails[0]) ||
+      result.text.includes(corpus.expectedEmails[corpus.expectedEmails.length - 1])
+    ) {
+      failures.push("core.10kUniquePii: raw PII leaked in masked output")
+    }
+    const restored = restore(result.text, result.map)
+    if (restored !== corpus.text) {
+      failures.push(
+        "core.10kUniquePii: restore() did not reproduce exact original 10k-token corpus",
+      )
+    }
+    const stats = summarizeSamples(samples)
+    record("stress.core10kUniquePii.p99", stats.p99, ceilings.core10kUniquePiiMaxMs, "ms", {
+      median: stats.median,
+      max: stats.max,
+      uniquePlaceholders,
+    })
+    record(
+      "stress.core10kUniquePii.heapDelta",
+      heapDelta,
+      ceilings.core10kUniquePiiHeapGrowthMaxMb,
+      "MB",
+    )
+  }
+
+  // 3. Large 500-paragraph DOCX + 40-page PDF + Zip-bomb stress
+  {
+    const enc = new TextEncoder()
+    const para =
+      "<w:p><w:r><w:t>Patient 19900101-</w:t></w:r><w:r><w:t>2385 epost anna.testsson@example.com tel 070-174 06 58</w:t></w:r></w:p>"
+    const largeDocx = zipSync({
+      "[Content_Types].xml": enc.encode(
+        '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"></Types>',
+      ),
+      "docProps/core.xml": enc.encode(
+        '<?xml version="1.0"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:creator>Anna Testsson</dc:creator></cp:coreProperties>',
+      ),
+      "word/document.xml": enc.encode(
+        `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${para.repeat(500)}</w:body></w:document>`,
+      ),
+    })
+
+    const heapBefore = measureHeapMb()
+    const docxSamples = []
+    let docxRes = null
+    for (let i = 0; i < 3; i++) {
+      const t0 = performance.now()
+      docxRes = await redactFile(largeDocx, (t) => redact(t), {
+        fileName: "stress-500.docx",
+        verify: true,
+      })
+      docxSamples.push(performance.now() - t0)
+    }
+    if (!docxRes?.verified || docxRes.verificationLeaks.length > 0) {
+      failures.push(
+        `files.largeDocx: verification failed (${docxRes?.verificationLeaks?.join(", ") ?? "unknown"})`,
+      )
+    }
+    const docxStats = summarizeSamples(docxSamples)
+    record("stress.filesLargeDocx.p99", docxStats.p99, ceilings.filesLargeDocxMaxMs, "ms", {
+      median: docxStats.median,
+      max: docxStats.max,
+    })
+
+    // 40-page mixed PDF (10 redacted pages + 30 clean vector pages)
+    const pdfDoc = await PDFDocument.create()
+    const font = await pdfDoc.embedFont(StandardFonts.Helvetica)
+    for (let p = 0; p < 40; p++) {
+      const page = pdfDoc.addPage([595, 842])
+      if (p % 4 === 0) {
+        page.drawText(`Sida ${p + 1}: 19900101-2385 anna.testsson@example.com`, {
+          x: 50,
+          y: 740,
+          size: 12,
+          font,
+          color: rgb(0, 0, 0),
+        })
+      } else {
+        page.drawText(`Sida ${p + 1}: Allman dokumenttext utan personuppgifter.`, {
+          x: 50,
+          y: 740,
+          size: 12,
+          font,
+          color: rgb(0, 0, 0),
+        })
+      }
+    }
+    const largePdf = new Uint8Array(await pdfDoc.save())
+    const pdfSamples = []
+    let pdfRes = null
+    for (let i = 0; i < 2; i++) {
+      const t0 = performance.now()
+      pdfRes = await redactFile(largePdf, (t) => redact(t), {
+        fileName: "stress-40p.pdf",
+        pdfStyle: { scale: 1.5 },
+        verify: true,
+      })
+      pdfSamples.push(performance.now() - t0)
+    }
+    if (!pdfRes?.verified || pdfRes.verificationLeaks.length > 0 || pdfRes.totalPages !== 40) {
+      failures.push(`files.largePdf: verification failed or page mismatch`)
+    }
+    const pdfStats = summarizeSamples(pdfSamples)
+    record("stress.filesLargePdf.p99", pdfStats.p99, ceilings.filesLargePdfMaxMs, "ms", {
+      median: pdfStats.median,
+      max: pdfStats.max,
+    })
+
+    // Zip-bomb ratio + entry cap + zip-slip fail-closed checks
+    const zeros = new Uint8Array(12 * 1024 * 1024)
+    const ratioBomb = zipSync({ "word/document.xml": zeros }, { level: 9 })
+    let ratioRejected = false
+    try {
+      await redactFile(ratioBomb, (t) => redact(t), { fileName: "bomb.docx" })
+    } catch (err) {
+      ratioRejected = /ratio|uncompressed/i.test(String(err))
+    }
+    if (!ratioRejected) {
+      failures.push("files.zipBombRatio: high-ratio zip bomb was NOT rejected")
+    }
+    checks.push({
+      name: "stress.filesZipBombRatioFailClosed",
+      actual: ratioRejected ? 1 : 0,
+      limit: 1,
+      unit: "bool",
+      status: ratioRejected ? "pass" : "fail",
+    })
+
+    const slipZip = zipSync({
+      "[Content_Types].xml": enc.encode("<Types/>"),
+      "word/document.xml": enc.encode("<w:document><w:body/></w:document>"),
+      "../evil.txt": enc.encode("bad"),
+    })
+    let slipRejected = false
+    try {
+      await redactFile(slipZip, (t) => redact(t), { fileName: "slip.docx" })
+    } catch (err) {
+      slipRejected = /unsafe entry path/i.test(String(err))
+    }
+    if (!slipRejected) {
+      failures.push("files.zipSlip: traversal entry was NOT rejected")
+    }
+    checks.push({
+      name: "stress.filesZipSlipFailClosed",
+      actual: slipRejected ? 1 : 0,
+      limit: 1,
+      unit: "bool",
+      status: slipRejected ? "pass" : "fail",
+    })
+
+    const heapAfter = measureHeapMb()
+    const heapDelta = Math.max(0, Number((heapAfter - heapBefore).toFixed(2)))
+    record("stress.filesLarge.heapDelta", heapDelta, ceilings.filesLargeHeapGrowthMaxMb, "MB")
+  }
+
+  // 4. Parallel redactWithNer calls (16 concurrent calls with real local ONNX model)
+  {
+    const localModel = resolveLocalNerModel()
+    if (!localModel) {
+      unverified.push(
+        "stress.nerParallel16: local ONNX model not present under apps/demo/public/models",
+      )
+      checks.push({
+        name: "stress.nerParallel16",
+        actual: null,
+        limit: ceilings.nerParallel16MaxMs ?? null,
+        unit: "ms",
+        status: "unverified",
+        detail: "local ONNX model not present",
+      })
+    } else {
+      const ner = createNerRecognizer({
+        model: localModel.model,
+        localModelPath: localModel.localModelPath,
+        allowLocalModels: true,
+        allowRemoteModels: false,
+        verifyModelIntegrity: false,
+        maxCacheEntries: 0, // disable cache so all 16 concurrent calls hit ONNX
+      })
+      await ner.ready
+      const inputs = Array.from({ length: 16 }, (_, idx) => {
+        const day = String(1 + (idx % 20)).padStart(2, "0")
+        const seq = String(200 + idx).padStart(3, "0")
+        const check = luhnCheckDigit(`9001${day}${seq}`)
+        const pnr = `199001${day}-${seq}${check}`
+        return {
+          pnr,
+          text: `Arende ${idx}: Patient Anna Testsson (${pnr}) bor pa Provgatan ${10 + idx} i Stockholm och kontaktas via anna.testsson@example.com.`,
+        }
+      })
+
+      // Warmup 1
+      await redactWithNer(inputs[0].text, { recognizer: ner })
+      const heapBefore = measureHeapMb()
+      const t0 = performance.now()
+      const results = await Promise.all(
+        inputs.map((item) => redactWithNer(item.text, { recognizer: ner })),
+      )
+      const elapsedMs = Number((performance.now() - t0).toFixed(2))
+      const heapAfter = measureHeapMb()
+      const heapDelta = Math.max(0, Number((heapAfter - heapBefore).toFixed(2)))
+
+      for (let i = 0; i < inputs.length; i++) {
+        const res = results[i]
+        const item = inputs[i]
+        if (
+          res.text.includes("Anna Testsson") ||
+          res.text.includes(item.pnr) ||
+          res.text.includes("anna.testsson@example.com")
+        ) {
+          failures.push(`stress.nerParallel16[${i}]: raw PII leaked under concurrent ONNX load`)
+          break
+        }
+        if (res.restore(res.text) !== item.text) {
+          failures.push(`stress.nerParallel16[${i}]: concurrent restore mismatch`)
+          break
+        }
+      }
+
+      record("stress.nerParallel16.elapsed", elapsedMs, ceilings.nerParallel16MaxMs, "ms", {
+        concurrency: 16,
+      })
+      record(
+        "stress.nerParallel16.heapDelta",
+        heapDelta,
+        ceilings.nerParallel16HeapGrowthMaxMb,
+        "MB",
+      )
+    }
+  }
+
+  const report = {
+    checkedAt: new Date().toISOString(),
+    ok: failures.length === 0,
+    checks,
+    failures,
+    unverified,
+  }
+
+  if (jsonMode) {
+    console.log(JSON.stringify(report, null, 2))
+  } else {
+    for (const c of checks) {
+      const detail =
+        typeof c.median === "number"
+          ? ` (median ${c.median} ${c.unit}, max ${c.max} ${c.unit})`
+          : ""
+      console.log(
+        `[${c.status.toUpperCase()}] ${c.name}: ${c.actual ?? "unverified"} ${c.unit}${detail} (limit ${c.limit ?? "none"} ${c.unit})`,
+      )
+    }
+    if (failures.length > 0) {
+      console.error(`\nstress gate: FAIL (${failures.length} violation(s))`)
+      for (const f of failures) console.error(`  - ${f}`)
+      process.exit(1)
+    }
+    console.log(`\nstress gate: PASS (${checks.length} checks, ${unverified.length} unverified)`)
+  }
+  if (!report.ok) process.exit(1)
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  main().catch((err) => {
+    console.error(err)
+    process.exit(1)
+  })
+}

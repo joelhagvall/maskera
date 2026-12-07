@@ -1,10 +1,17 @@
 import assert from "node:assert/strict"
-import { readFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import test from "node:test"
 import { fileURLToPath } from "node:url"
 import { buildAdversarial50kbCorpus, summarizeSamples } from "./check-performance.mjs"
 import { scanTextForSecrets } from "./check-secrets.mjs"
+import { runDeepFuzz } from "./deep-fuzz.mjs"
+import {
+  applyRatchetProposals,
+  computeRatchetProposals,
+  recordRunIntoHistory,
+} from "./ratchet-baselines.mjs"
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..")
 
@@ -44,6 +51,11 @@ test("package.json exposes every required standard QA release-gate command", () 
   for (const script of [
     "test:quick",
     "test:full",
+    "test:stress",
+    "test:stress:nightly",
+    "test:mutations",
+    "test:fuzz:nightly",
+    "qa:ratchet",
     "test:e2e",
     "test:security",
     "test:performance",
@@ -73,4 +85,82 @@ test("buildAdversarial50kbCorpus produces a deterministic 50 KB ReDoS & homoglyp
   assert.equal(corpus, buildAdversarial50kbCorpus())
   assert.ok(corpus.includes("\u0430"), "should include Cyrillic homoglyph sample")
   assert.ok(corpus.includes("(((((("), "should include nested punctuation sample")
+})
+
+test("ratchet-baselines tightens strictly downward after 3 consecutive green runs >10% below ceiling and refuses loosening", () => {
+  const baselines = {
+    performance: { core100kbDenseMaxMs: 400 },
+    stress: { core5mbMaxMs: 1200 },
+  }
+  const greenRun = {
+    ok: true,
+    checkedAt: "2026-12-07T08:00:00Z",
+    checks: [
+      { name: "core.100kbDense.p99", actual: 100, status: "pass" },
+      { name: "stress.core5mb.p99", actual: 220, status: "pass" },
+    ],
+  }
+
+  let history = { schemaVersion: 1, metrics: {} }
+  history = recordRunIntoHistory(history, greenRun)
+  history = recordRunIntoHistory(history, greenRun)
+  // Fewer than 3 consecutive runs -> zero proposals
+  assert.equal(computeRatchetProposals(baselines, history).length, 0)
+
+  // 3rd consecutive green run -> proposes tighter baselines only
+  history = recordRunIntoHistory(history, greenRun)
+  const proposals = computeRatchetProposals(baselines, history)
+  assert.equal(proposals.length, 2)
+  for (const p of proposals) {
+    assert.ok(p.proposed < p.current, `Expected tighter proposal ${p.proposed} < ${p.current}`)
+  }
+
+  const applied = applyRatchetProposals(baselines, proposals)
+  assert.ok(applied.performance.core100kbDenseMaxMs < 400)
+  assert.ok(applied.stress.core5mbMaxMs < 1200)
+
+  // Refuses loosening loudly
+  assert.throws(
+    () =>
+      applyRatchetProposals(baselines, [
+        { section: "performance", key: "core100kbDenseMaxMs", current: 400, proposed: 450 },
+      ]),
+    /Refusing to loosen/,
+  )
+
+  // Failed run resets streaks
+  const reset = recordRunIntoHistory(history, { ok: false, checks: [] })
+  assert.equal(computeRatchetProposals(baselines, reset).length, 0)
+})
+
+test("deep-fuzz automatically writes a reproducible regression fixture on finding", async () => {
+  const tmpDir = mkdtempSync(join(tmpdir(), "maskera-fuzz-repro-"))
+  try {
+    const report = await runDeepFuzz({
+      seed: 12345,
+      runs: 10,
+      outFixtures: tmpDir,
+      customSurfaces: [
+        {
+          name: "synthetic.fault",
+          runs: 10,
+          run(i) {
+            if (i === 3) throw new Error("planted synthetic leak")
+            return `ok-${i}`
+          },
+        },
+      ],
+    })
+    assert.equal(report.ok, false)
+    assert.equal(report.findings.length, 1)
+    const fixturePath = report.findings[0].fixturePath
+    assert.ok(existsSync(fixturePath), "Regression fixture file must be written on finding")
+    const saved = JSON.parse(readFileSync(fixturePath, "utf8"))
+    assert.equal(saved.surface, "synthetic.fault")
+    assert.equal(saved.iteration, 3)
+    assert.match(saved.error, /planted synthetic leak/)
+    assert.match(saved.reproCommand, /--surface=synthetic\.fault/)
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true })
+  }
 })

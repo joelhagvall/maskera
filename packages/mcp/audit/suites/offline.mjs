@@ -30,6 +30,7 @@ import {
 
 const EGRESS_BLOCKER_SOURCE = `
 import { appendFileSync } from "node:fs"
+import dns from "node:dns"
 import http from "node:http"
 import https from "node:https"
 import net from "node:net"
@@ -88,6 +89,24 @@ net.Socket.prototype.connect = function patchedConnect(...args) {
     recordAndThrow("tcp", host)
   }
   return origConnect.apply(this, args)
+}
+
+const origDnsLookup = dns.lookup
+dns.lookup = function patchedDnsLookup(hostname, ...rest) {
+  if (!isLoopback(hostname)) {
+    recordAndThrow("dns", String(hostname))
+  }
+  return origDnsLookup.call(this, hostname, ...rest)
+}
+
+if (dns.promises && typeof dns.promises.lookup === "function") {
+  const origDnsPromisesLookup = dns.promises.lookup.bind(dns.promises)
+  dns.promises.lookup = async function patchedDnsPromisesLookup(hostname, ...rest) {
+    if (!isLoopback(hostname)) {
+      recordAndThrow("dns", String(hostname))
+    }
+    return origDnsPromisesLookup(hostname, ...rest)
+  }
 }
 `
 

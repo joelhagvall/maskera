@@ -384,6 +384,124 @@ export async function runBenchmarkAudit() {
         return `10k SSE chunks=${metrics.streaming10kMs}ms, concurrent=${metrics.concurrentThroughputRps} req/s, soak 500 ops heapDelta=${metrics.soakHeapGrowthMb}MB, vault bounded (${vault.size}<=25)`
       },
     )
+
+    // 4. 220-op soak test with REAL local ONNX model (not just rules)
+    if (hasLocalNerModel) {
+      await suite.check(
+        "soak-onnx-220-ops",
+        "Runs 220 rolling hybrid ONNX proxy operations checking 0 raw PII leaks, 100% roundtrip, bounded vault, and bounded heap growth",
+        async () => {
+          const egress = await startEgressAuditor((req, res) => {
+            const parsed = JSON.parse(req.body || "{}")
+            const txt = parsed.messages?.[0]?.content ?? ""
+            res.writeHead(200, { "content-type": "application/json" })
+            res.end(
+              JSON.stringify({
+                id: "onnx-soak",
+                type: "message",
+                role: "assistant",
+                content: [{ type: "text", text: txt }],
+              }),
+            )
+          })
+          const vault = new SessionVault(25, 200)
+          const onnxEngine = createMaskeraEngine({
+            defaultMode: "auto",
+            nerOptions: { ...getLocalNerOptions(), maxCacheEntries: 32 },
+          })
+          const proxy = await startMaskeraProxy({
+            port: 0,
+            upstream: egress.url,
+            defaultMode: "auto",
+            engine: onnxEngine,
+            vault,
+          })
+
+          try {
+            // Warmup 2 calls so ONNX session init is excluded from soak heap delta
+            for (let w = 0; w < 2; w += 1) {
+              const wr = await fetch(`${proxy.url}/v1/messages`, {
+                method: "POST",
+                headers: { "content-type": "application/json", "x-maskera-session": "onnx-warm" },
+                body: JSON.stringify({
+                  messages: [
+                    {
+                      role: "user",
+                      content: "Warmup Anna Testsson 19900101-2385 anna.testsson@example.com",
+                    },
+                  ],
+                }),
+              })
+              assert.equal(wr.status, 200)
+              await wr.arrayBuffer()
+            }
+            egress.captured.length = 0
+
+            const heapBefore = process.memoryUsage().heapUsed
+            const ops = 220
+            for (let i = 0; i < ops; i += 1) {
+              const mail = `onnxsoak-${i}@example.com`
+              const content = `Ärende ${i}: Patient Anna Testsson bor på Provgatan ${10 + (i % 50)}, pnr 19900101-2385, mejl ${mail}.`
+              const r = await fetch(`${proxy.url}/v1/messages`, {
+                method: "POST",
+                headers: {
+                  "content-type": "application/json",
+                  "x-maskera-session": `onnx-soak-${i}`,
+                },
+                body: JSON.stringify({
+                  messages: [{ role: "user", content }],
+                }),
+              })
+              assert.equal(r.status, 200, `ONNX soak op ${i} failed with ${r.status}`)
+              const j = await r.json()
+              assert.equal(
+                j.content[0].text,
+                content,
+                `ONNX soak op ${i} failed roundtrip restoration`,
+              )
+            }
+            const heapAfter = process.memoryUsage().heapUsed
+            metrics.soakOnnxOps = ops
+            metrics.soakOnnxHeapGrowthMb = round(
+              Math.max(0, (heapAfter - heapBefore) / (1024 * 1024)),
+            )
+            assert.equal(
+              vault.size <= 25,
+              true,
+              `ONNX soak SessionVault exceeded cap: ${vault.size} > 25`,
+            )
+            for (const rec of egress.captured) {
+              assert.equal(
+                rec.body.includes("Anna Testsson"),
+                false,
+                "ONNX soak leaked NER name to upstream",
+              )
+              assert.equal(
+                rec.body.includes("19900101-2385"),
+                false,
+                "ONNX soak leaked PNR to upstream",
+              )
+              assert.equal(
+                rec.body.includes("@example.com"),
+                false,
+                "ONNX soak leaked email to upstream",
+              )
+            }
+          } finally {
+            await proxy.close()
+            await egress.close()
+          }
+          return `ONNX soak ${metrics.soakOnnxOps} ops: 0 leaks, 100% roundtrip, heapDelta=${metrics.soakOnnxHeapGrowthMb}MB, vault=${vault.size}<=25`
+        },
+      )
+    } else {
+      suite.record(
+        "soak-onnx-220-ops",
+        "220-op hybrid ONNX soak test",
+        "NOT_TESTED",
+        "Local ONNX model not present under apps/demo/public/models",
+      )
+    }
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

@@ -8,6 +8,8 @@
  *   --mode=e2e           Real-browser demo privacy E2E, MCP E2E/harnesses, extension Chrome/Edge/Firefox E2E
  *   --mode=security      Cross-repo secret scan, fixture PII, MCP privacy/security/offline + mutations, dependency audit
  *   --mode=compatibility Packed npm tarballs (ESM/CJS), MCP pack smoke, Chromium+WebKit demo model smoke, Chrome/Edge/Firefox/Safari extension targets
+ *   --mode=stress        Memory/OOM/volume stress, core+files mutations, MCP adversarial/chaos+ONNX soak, demo E2E (Chromium+WebKit)+Lighthouse, cloud Postgres load-race, extension fuzz
+ *   --mode=nightly       Full autonomous nightly sweep: stress + 10k/surface deep-fuzz + MCP privacy/security/offline + extension AI-canary & browser E2E + live prod audit
  *   --mode=release       Full pre-release verification gate + machine-readable JSON & Markdown report
  *
  * Explicitly distinguishes PASS, FAIL, and UNVERIFIED gates. Never hides failures.
@@ -25,19 +27,22 @@ const SIBLING_JARVIS = resolve(ROOT, "../jarvis-docs")
 const hasExt = existsSync(join(SIBLING_EXT, "package.json"))
 const hasCloud = existsSync(join(SIBLING_CLOUD, "package.json"))
 const hasJarvis = existsSync(join(SIBLING_JARVIS, "scripts/bin/test_maskera_monitor.py"))
+const hasDocker = spawnSync("docker", ["info"], { stdio: "ignore" }).status === 0
 
 function parseArgs(argv) {
   let mode = "release"
   let outJson = join(ROOT, "tmp/qa-report.json")
   let outMd = join(ROOT, "tmp/qa-report.md")
   let includeLive = false
+  let noLive = false
   for (const arg of argv) {
     if (arg.startsWith("--mode=")) mode = arg.slice("--mode=".length)
     else if (arg.startsWith("--out-json=")) outJson = resolve(arg.slice("--out-json=".length))
     else if (arg.startsWith("--out-md=")) outMd = resolve(arg.slice("--out-md=".length))
     else if (arg === "--live") includeLive = true
+    else if (arg === "--no-live") noLive = true
   }
-  return { mode, outJson, outMd, includeLive }
+  return { mode, outJson, outMd, includeLive, noLive }
 }
 
 function runGate(gate) {
@@ -74,7 +79,7 @@ function runGate(gate) {
   }
 }
 
-function buildGates(mode, includeLive) {
+function buildGates(mode, includeLive, noLive = false) {
   const g = []
   const add = (id, category, cmd, args, cwd = ROOT, skipReason = null) => {
     g.push({
@@ -216,6 +221,78 @@ function buildGates(mode, includeLive) {
     )
   }
 
+  if (mode === "stress" || mode === "nightly") {
+    add("maskera.stress-memory-volume", "stress", process.execPath, [
+      "--expose-gc",
+      join(ROOT, "scripts/qa/check-stress.mjs"),
+    ])
+    add("maskera.mutations-core-files", "mutation", process.execPath, [
+      join(ROOT, "scripts/qa/check-mutations.mjs"),
+    ])
+    add("all.performance-bundles", "performance", process.execPath, [
+      join(ROOT, "scripts/qa/check-performance.mjs"),
+    ])
+    add("mcp.audit-adversarial-chaos", "chaos", "pnpm", ["audit:adversarial"])
+    add("mcp.audit-benchmark-onnx-soak", "soak", "pnpm", ["audit:benchmark"])
+    add("demo.e2e-privacy-browsers", "e2e", "pnpm", ["--filter", "@maskera/demo", "test:e2e"])
+    add("demo.lighthouse-gate", "performance", "pnpm", [
+      "--filter",
+      "@maskera/demo",
+      "audit:lighthouse",
+    ])
+    add(
+      "cloud.postgres-load-race",
+      "stress",
+      "bun",
+      ["run", "test:load-race"],
+      SIBLING_CLOUD,
+      !hasCloud
+        ? "Sibling maskera-cloud checkout not present"
+        : !hasDocker
+          ? "Docker daemon not available for ephemeral Postgres load-race suite"
+          : null,
+    )
+    add(
+      "extension.unit-fuzz-guards",
+      "fuzz",
+      "bun",
+      ["run", "test"],
+      SIBLING_EXT,
+      hasExt ? null : "Sibling maskera-extension checkout not present",
+    )
+  }
+
+  if (mode === "nightly") {
+    add("maskera.deep-fuzz-10k", "fuzz", process.execPath, [
+      join(ROOT, "scripts/qa/deep-fuzz.mjs"),
+      "--runs=10000",
+    ])
+    add("mcp.audit-privacy", "privacy", "pnpm", ["audit:privacy"])
+    add("mcp.audit-security", "security", "pnpm", ["audit:security"])
+    add("mcp.audit-offline", "privacy", "pnpm", ["audit:offline"])
+    add(
+      "extension.canary-ai-sites",
+      "canary",
+      "bun",
+      ["run", "canary:ai"],
+      SIBLING_EXT,
+      hasExt ? null : "Sibling maskera-extension checkout not present",
+    )
+    add(
+      "extension.e2e-browsers",
+      "e2e",
+      "bun",
+      ["run", "test:e2e", "--require-browser"],
+      SIBLING_EXT,
+      hasExt ? null : "Sibling maskera-extension checkout not present",
+    )
+    if (!noLive) {
+      add("production.audit", "production", process.execPath, [
+        join(ROOT, "scripts/qa/audit-production.mjs"),
+      ])
+    }
+  }
+
   if ((mode === "release" && includeLive) || mode === "production") {
     add("production.audit", "production", process.execPath, [
       join(ROOT, "scripts/qa/audit-production.mjs"),
@@ -260,8 +337,8 @@ function renderMarkdown(report) {
 }
 
 function main() {
-  const { mode, outJson, outMd, includeLive } = parseArgs(process.argv.slice(2))
-  const gates = buildGates(mode, includeLive)
+  const { mode, outJson, outMd, includeLive, noLive } = parseArgs(process.argv.slice(2))
+  const gates = buildGates(mode, includeLive, noLive)
   const startedAll = Date.now()
   const results = []
 

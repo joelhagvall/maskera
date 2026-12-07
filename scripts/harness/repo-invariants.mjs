@@ -10,6 +10,8 @@
  *   7. No dormant Maskera hosted-Gateway copy in public docs/entry points.
  *   8. No em dashes (\u2014) in docs, agent instructions, or mcp/files/demo/harness code & tests.
  *   9. No obsolete benchmark-independent-v<old>.json imports in apps/demo.
+ *  10. Mandatory fuzz/state-machine test coverage for every @maskera/files parser,
+ *      apps/demo worker handler, and @maskera/mcp registered tool.
  */
 import { execFileSync } from "node:child_process"
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
@@ -199,6 +201,60 @@ export function checkNoStaleBenchmarkImports({ activeIndependentFile, files }) {
   return errors
 }
 
+/**
+ * Pure check: every parser in packages/files/src, every Worker handler in apps/demo,
+ * and every registered MCP tool in packages/mcp/src/server.ts must have associated
+ * fuzz, property, or state-machine test coverage.
+ */
+export function checkSecuritySurfaceFuzzCoverage({
+  filesParserModules,
+  filesFuzzCorpus,
+  demoWorkerModules,
+  demoFuzzCorpus,
+  mcpTools,
+  mcpFuzzCorpus,
+}) {
+  const errors = []
+  const parserCoverageHints = {
+    detect: /detectFileFormat|detect/,
+    office: /redactFile|docx|xlsx|office/i,
+    pdf: /pdf|PDFDocument/i,
+    verify: /verifyRedactedFile|verify/i,
+    xml: /escapeXml|unescapeXml|extractXmlTextContainers|applyXmlContainerReplacements|unzipSafely/,
+  }
+  for (const mod of filesParserModules) {
+    const stem = mod.replace(/\.ts$/, "")
+    const pattern = parserCoverageHints[stem] ?? new RegExp(`\\b${stem}\\b`)
+    if (!pattern.test(filesFuzzCorpus)) {
+      errors.push(
+        `packages/files/src/${mod} has no fuzz/property test coverage in packages/files/test/ (*fuzz*.test.ts or properties.test.ts)`,
+      )
+    }
+  }
+
+  for (const workerRel of demoWorkerModules) {
+    const stem = basename(workerRel, ".ts").replace(/\.worker$/i, "")
+    const escapedStem = stem.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+    const covered = workerRel.startsWith("apps/demo/worker/")
+      ? /worker/i.test(demoFuzzCorpus)
+      : new RegExp(`${escapedStem}[.\\s_-]?worker`, "i").test(demoFuzzCorpus)
+    if (!covered) {
+      errors.push(
+        `${workerRel} has no fuzz or state-machine test coverage in apps/demo/test/ (*fuzz*.test.ts* or *stateMachine*.test.ts*)`,
+      )
+    }
+  }
+
+  for (const toolName of mcpTools) {
+    if (!mcpFuzzCorpus.includes(toolName)) {
+      errors.push(
+        `MCP tool "${toolName}" in packages/mcp/src/server.ts has no fuzz/state-machine test coverage in packages/mcp/test/ (*fuzz*.test.ts, properties.test.ts, or state-machines.test.ts)`,
+      )
+    }
+  }
+  return errors
+}
+
 function collectFilesRecursive(dir, root, filterFn, out = []) {
   if (!existsSync(dir)) return out
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -352,6 +408,45 @@ export function auditRepoInvariants(root = ROOT, env = process.env) {
         ],
       })
 
+  const filesSrcDir = join(root, "packages", "files", "src")
+  const filesParserModules = existsSync(filesSrcDir)
+    ? readdirSync(filesSrcDir)
+        .filter((n) => n.endsWith(".ts") && n !== "index.ts" && n !== "types.ts")
+        .sort()
+    : []
+  const filesFuzzCorpus = collectFilesRecursive(
+    join(root, "packages", "files", "test"),
+    root,
+    (n) => /(?:fuzz|properties)\.test\.ts$/.test(n),
+  )
+    .map((f) => f.content)
+    .join("\n")
+
+  const demoWorkerModules = [
+    ...collectFilesRecursive(join(root, "apps", "demo", "src"), root, (n) =>
+      /worker.*\.ts$/i.test(n),
+    ).map((f) => f.path),
+    ...collectFilesRecursive(join(root, "apps", "demo", "worker"), root, (n) =>
+      n.endsWith(".ts"),
+    ).map((f) => f.path),
+  ].sort()
+  const demoFuzzCorpus = collectFilesRecursive(join(root, "apps", "demo", "test"), root, (n) =>
+    /(?:fuzz|stateMachine)/i.test(n),
+  )
+    .map((f) => f.content)
+    .join("\n")
+
+  const mcpServerPath = join(root, "packages", "mcp", "src", "server.ts")
+  const mcpServerSrc = existsSync(mcpServerPath) ? readFileSync(mcpServerPath, "utf8") : ""
+  const mcpTools = [
+    ...new Set([...mcpServerSrc.matchAll(/name:\s*"(maskera_[a-z0-9_]+)"/g)].map((m) => m[1])),
+  ].sort()
+  const mcpFuzzCorpus = collectFilesRecursive(join(root, "packages", "mcp", "test"), root, (n) =>
+    /(?:fuzz|properties|state-machines)\.test\.ts$/.test(n),
+  )
+    .map((f) => f.content)
+    .join("\n")
+
   return [
     ...checkBranchPolicy({
       ci: Boolean(env.CI || env.VERCEL),
@@ -380,6 +475,14 @@ export function auditRepoInvariants(root = ROOT, env = process.env) {
     ...checkNoDormantGatewayCopy(gatewayFiles),
     ...checkNoEmDashes(collectProseFilesForEmDashCheck(root)),
     ...staleBenchmarkErrors,
+    ...checkSecuritySurfaceFuzzCoverage({
+      filesParserModules,
+      filesFuzzCorpus,
+      demoWorkerModules,
+      demoFuzzCorpus,
+      mcpTools,
+      mcpFuzzCorpus,
+    }),
   ]
 }
 

@@ -48,9 +48,10 @@ if [ -n "$demo_changed" ]; then
   if [ -z "${PUPPETEER_EXECUTABLE_PATH:-}" ] && [ -x "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" ]; then
     export PUPPETEER_EXECUTABLE_PATH="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
   fi
-  echo "pre-push: apps/demo changed; building, then pa11y, privacy E2E and prova on every sitemap page..."
+  echo "pre-push: apps/demo changed; building, then pa11y, Lighthouse, privacy E2E and prova on every sitemap page..."
   pnpm --filter @maskera/demo build
   pnpm --filter @maskera/demo audit:a11y
+  pnpm --filter @maskera/demo audit:lighthouse
   pnpm --filter @maskera/demo test:e2e
   # The commit receipt may cover only the pages a session tried; the push checks
   # all of them (sv + en, light + dark, desktop + mobile, overflow + console errors).

@@ -13,7 +13,10 @@
  *   - Seeded property-based fuzzing (200 trials)
  */
 import assert from "node:assert/strict"
+import { spawn } from "node:child_process"
 import { cp, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { createServer } from "node:http"
+import { connect as netConnect } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
@@ -28,6 +31,7 @@ import {
 import { startEgressAuditor } from "../lib/canary.mjs"
 import {
   createSuiteCollector,
+  distCliPath,
   getLocalNerOptions,
   hasLocalNerModel,
   localModelId,
@@ -560,6 +564,323 @@ export async function runAdversarialAudit() {
         }
 
         return "200/200 property-based fuzzing trials passed"
+      },
+    )
+
+    // 9. Chaos: broken & fragmented JSON-RPC stdio frames + clean exit (0 leftover child procs)
+    await suite.check(
+      "chaos-fragmented-corrupt-stdio-jsonrpc",
+      "Handles fragmented multi-byte UTF-8 and malformed JSON-RPC stdio frames without crashing or leaking child processes",
+      async () => {
+        const child = spawn(process.execPath, [distCliPath, "--rules-only", "--root", dir], {
+          stdio: ["pipe", "pipe", "pipe"],
+        })
+        const pid = child.pid
+        assert.ok(typeof pid === "number" && pid > 0, "Failed to spawn maskera-mcp child")
+        const lines = []
+        let buf = ""
+        child.stdout.setEncoding("utf8")
+        child.stdout.on("data", (chunk) => {
+          buf += chunk
+          let nl = buf.indexOf("\n")
+          while (nl !== -1) {
+            const line = buf.slice(0, nl).trim()
+            if (line) lines.push(line)
+            buf = buf.slice(nl + 1)
+            nl = buf.indexOf("\n")
+          }
+        })
+
+        // Send malformed JSON line, blank line, and invalid JSON-RPC payload
+        child.stdin.write("{corrupt-json\n\n")
+        child.stdin.write('{"jsonrpc":"2.0","id":10,"method":"nonexistent/method"}\n')
+
+        // Send valid tools/call split across tiny raw byte chunks (including mid-UTF8 bytes for Å/Ä/Ö)
+        const validReq = `${JSON.stringify({
+          jsonrpc: "2.0",
+          id: 11,
+          method: "tools/call",
+          params: {
+            name: "maskera_redact",
+            arguments: {
+              text: "Åke Ängström 19900101-2385 anna.testsson@example.com",
+              session_id: "chaos",
+            },
+          },
+        })}\n`
+        const rawBytes = Buffer.from(validReq, "utf8")
+        for (let off = 0; off < rawBytes.length; off += 3) {
+          child.stdin.write(rawBytes.subarray(off, Math.min(rawBytes.length, off + 3)))
+          await new Promise((r) => setTimeout(r, 1))
+        }
+        // Trailing partial garbage frame followed by abrupt EOF
+        child.stdin.write('{"jsonrpc":"2.0","id":12,"method":"tools/list"')
+        child.stdin.end()
+
+        const exitCode = await new Promise((resolveExit, rejectExit) => {
+          const timer = setTimeout(() => {
+            child.kill("SIGKILL")
+            rejectExit(new Error("maskera-mcp child hung after stdio EOF"))
+          }, 10_000)
+          child.once("exit", (code) => {
+            clearTimeout(timer)
+            resolveExit(code)
+          })
+        })
+        assert.equal(exitCode, 0, `Expected clean exit 0 on stdio EOF, got ${exitCode}`)
+
+        // Verify 0 leftover child process
+        let stillAlive = false
+        try {
+          process.kill(pid, 0)
+          stillAlive = true
+        } catch (err) {
+          stillAlive = err?.code !== "ESRCH"
+        }
+        assert.equal(stillAlive, false, `Leftover maskera-mcp child process PID ${pid}`)
+
+        const parsed = lines.map((l) => JSON.parse(l))
+        const parseErr = parsed.find((m) => m.error?.code === -32700)
+        assert.ok(parseErr, "Expected JSON-RPC -32700 parse error for corrupt frame")
+        const okResp = parsed.find((m) => m.id === 11)
+        assert.ok(
+          okResp?.result?.structuredContent?.redacted,
+          "Fragmented UTF-8 frame failed to return redaction",
+        )
+        assert.equal(
+          okResp.result.structuredContent.redacted.includes("19900101-2385"),
+          false,
+          "Fragmented frame leaked raw PNR",
+        )
+        return `Fragmented UTF-8 + corrupt JSON-RPC handled cleanly; child PID ${pid} exited 0 (ESRCH verified)`
+      },
+    )
+
+    // 10. Chaos: upstream 502 and mid-SSE stream disconnect + timeout
+    await suite.check(
+      "chaos-upstream-502-and-mid-sse-disconnect",
+      "Handles upstream 502, mid-SSE placeholder socket drop, and slow upstream timeout fail-closed with 0 PII leaks",
+      async () => {
+        const seenBodies = []
+        const modeHeader = "502"
+        const chaosUpstream = createServer((req, res) => {
+          const chunks = []
+          req.on("data", (c) => chunks.push(c))
+          req.on("end", () => {
+            const body = Buffer.concat(chunks).toString("utf8")
+            seenBodies.push(body)
+            const scenario = req.headers["x-chaos"] || modeHeader
+            if (scenario === "502") {
+              res.writeHead(502, { "content-type": "application/json" })
+              res.end(JSON.stringify({ error: "bad_gateway" }))
+              return
+            }
+            if (scenario === "sse-drop") {
+              res.writeHead(200, {
+                "content-type": "text/event-stream",
+                "cache-control": "no-cache",
+              })
+              res.write(
+                'event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":"Hej [PERSON"}}\n\n',
+              )
+              setTimeout(() => {
+                // Abrupt TCP reset mid-SSE stream while placeholder is split
+                res.socket?.destroy()
+              }, 25)
+              return
+            }
+            if (scenario === "hang") {
+              // Never respond until client aborts
+              res.writeHead(200, { "content-type": "text/event-stream" })
+              res.write(": keepalive\n\n")
+              return
+            }
+            res.writeHead(200, { "content-type": "application/json" })
+            res.end(
+              JSON.stringify({
+                id: "ok",
+                type: "message",
+                role: "assistant",
+                content: [{ type: "text", text: "OK" }],
+              }),
+            )
+          })
+        })
+        await new Promise((r) => chaosUpstream.listen(0, "127.0.0.1", r))
+        const upstreamPort = chaosUpstream.address().port
+        const proxy = await startMaskeraProxy({
+          port: 0,
+          upstream: `http://127.0.0.1:${upstreamPort}`,
+          defaultMode: "rules",
+        })
+
+        try {
+          // A. Upstream 502
+          const r502 = await fetch(`${proxy.url}/v1/messages`, {
+            method: "POST",
+            headers: { "content-type": "application/json", "x-chaos": "502" },
+            body: JSON.stringify({ messages: [{ role: "user", content: "Pnr 19900101-2385" }] }),
+          })
+          assert.equal(r502.status, 502)
+          await r502.text()
+
+          // B. Mid-SSE abrupt upstream socket drop
+          try {
+            const rSse = await fetch(`${proxy.url}/v1/messages`, {
+              method: "POST",
+              headers: { "content-type": "application/json", "x-chaos": "sse-drop" },
+              body: JSON.stringify({
+                stream: true,
+                messages: [{ role: "user", content: "Pnr 19900101-2385" }],
+              }),
+            })
+            const sseText = await rSse.text()
+            assert.equal(
+              sseText.includes("19900101-2385"),
+              false,
+              "Incomplete SSE leaked unclosed PNR",
+            )
+          } catch {
+            // Stream reset error is acceptable fail-closed behavior
+          }
+
+          // C. Hanging upstream aborted by client timeout
+          const ac = new AbortController()
+          const t = setTimeout(() => ac.abort(), 120)
+          try {
+            const rHang = await fetch(`${proxy.url}/v1/messages`, {
+              method: "POST",
+              headers: { "content-type": "application/json", "x-chaos": "hang" },
+              body: JSON.stringify({
+                stream: true,
+                messages: [{ role: "user", content: "Pnr 19900101-2385" }],
+              }),
+              signal: ac.signal,
+            })
+            await rHang.text()
+          } catch (err) {
+            assert.equal(err?.name === "AbortError" || /abort/i.test(String(err)), true)
+          } finally {
+            clearTimeout(t)
+          }
+
+          // D. Liveness: proxy still serves healthy request after chaos
+          const rOk = await fetch(`${proxy.url}/v1/messages`, {
+            method: "POST",
+            headers: { "content-type": "application/json", "x-chaos": "ok" },
+            body: JSON.stringify({ messages: [{ role: "user", content: "Pnr 19900101-2385" }] }),
+          })
+          assert.equal(rOk.status, 200)
+          await rOk.text()
+
+          for (const body of seenBodies) {
+            assert.equal(body.includes("19900101-2385"), false, "Chaos upstream received raw PNR")
+          }
+        } finally {
+          await proxy.close()
+          await new Promise((r) => {
+            chaosUpstream.closeAllConnections?.()
+            chaosUpstream.close(r)
+          })
+        }
+        return "Upstream 502, mid-SSE TCP drop, and timeout abort all handled cleanly with 0 PII leaks and post-chaos liveness"
+      },
+    )
+
+    // 11. Chaos: abrupt client disconnects prove 0 leftover sockets & 0 leftover child processes
+    await suite.check(
+      "chaos-abrupt-client-disconnect-zero-leaks",
+      "Abrupt TCP client disconnects and abrupt stdio client kill leave 0 open proxy sockets and 0 child processes",
+      async () => {
+        const egress = await startEgressAuditor((_req, res) => {
+          res.writeHead(200, { "content-type": "text/event-stream" })
+          res.write('data: {"text":"chunk1"}\n\n')
+          setTimeout(() => {
+            if (!res.writableEnded) res.end('data: {"text":"chunk2"}\n\n')
+          }, 80)
+        })
+        const proxy = await startMaskeraProxy({
+          port: 0,
+          upstream: egress.url,
+          defaultMode: "rules",
+        })
+        const proxyUrl = new URL(proxy.url)
+
+        try {
+          // Open 10 raw TCP sockets, send partial HTTP POSTs, and destroy immediately
+          await Promise.all(
+            Array.from(
+              { length: 10 },
+              () =>
+                new Promise((resolveSock) => {
+                  const sock = netConnect(
+                    { host: "127.0.0.1", port: Number(proxyUrl.port) },
+                    () => {
+                      sock.write(
+                        `POST /v1/messages HTTP/1.1\r\nHost: 127.0.0.1:${proxyUrl.port}\r\nContent-Type: application/json\r\nContent-Length: 500\r\n\r\n{"messages":[{"role":"user","content":"19900101-2385`,
+                      )
+                      setTimeout(() => {
+                        sock.destroy()
+                        resolveSock()
+                      }, 15)
+                    },
+                  )
+                  sock.on("error", () => resolveSock())
+                }),
+            ),
+          )
+
+          // Wait briefly for server socket cleanup
+          await new Promise((r) => setTimeout(r, 150))
+          const activeSockets = await new Promise((resolveCount, rejectCount) => {
+            if (proxy.server && typeof proxy.server.getConnections === "function") {
+              proxy.server.getConnections((err, count) =>
+                err ? rejectCount(err) : resolveCount(count),
+              )
+            } else {
+              resolveCount(0)
+            }
+          })
+          assert.equal(
+            activeSockets,
+            0,
+            `Expected 0 leftover proxy sockets, found ${activeSockets}`,
+          )
+
+          // Spawn maskera-mcp and abruptly destroy stdio pipes; prove child exits cleanly (0 zombies)
+          const child = spawn(process.execPath, [distCliPath, "--rules-only", "--root", dir], {
+            stdio: ["pipe", "pipe", "pipe"],
+          })
+          const pid = child.pid
+          child.stdin.write(
+            '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}\n',
+          )
+          await new Promise((r) => setTimeout(r, 80))
+          child.stdin.destroy()
+          child.stdout.destroy()
+          await new Promise((resolveExit, rejectExit) => {
+            const timer = setTimeout(() => {
+              child.kill("SIGKILL")
+              rejectExit(new Error("Abruptly disconnected maskera-mcp child did not exit"))
+            }, 5_000)
+            child.once("exit", () => {
+              clearTimeout(timer)
+              resolveExit()
+            })
+          })
+          let alive = false
+          try {
+            process.kill(pid, 0)
+            alive = true
+          } catch (err) {
+            alive = err?.code !== "ESRCH"
+          }
+          assert.equal(alive, false, `Leftover child process PID ${pid} after abrupt disconnect`)
+        } finally {
+          await proxy.close()
+          await egress.close()
+        }
+        return "10 abrupt TCP disconnects + abrupt stdio kill verified: 0 leftover sockets, 0 leftover child processes"
       },
     )
   } finally {

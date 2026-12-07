@@ -331,6 +331,12 @@ describe("@maskera/files adversarial stress suite", () => {
     }
     const bombZip = zipSync(manyEntries, { level: 9 })
     expect(() => unzipSafely(bombZip)).toThrow(/max allowed entry count/i)
+
+    // Craft a high-ratio zip bomb (12 MiB zeros compressed to ~12 KiB, >200:1 ratio).
+    const zeros = new Uint8Array(12 * 1024 * 1024)
+    const ratioBombZip = zipSync({ "word/document.xml": zeros }, { level: 9 })
+    expect(ratioBombZip.byteLength).toBeLessThan(64 * 1024)
+    expect(() => unzipSafely(ratioBombZip)).toThrow(/max (?:compression|decompression) ratio/i)
   })
 
   it("handles a 24-page mixed PII/clean PDF quickly with zero leaks and clean vector pages preserved", async () => {

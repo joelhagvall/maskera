@@ -2,6 +2,8 @@ import { type Unzipped, unzipSync, zipSync } from "fflate"
 
 const MAX_ZIP_ENTRIES = 2_000
 const MAX_ZIP_UNCOMPRESSED_BYTES = 100 * 1024 * 1024 // 100 MiB zip-bomb ceiling
+const MAX_ZIP_COMPRESSION_RATIO = 200
+const MIN_RATIO_CHECK_BYTES = 1024 * 1024 // 1 MiB threshold before ratio check applies
 
 const UTF8_DECODER = new TextDecoder("utf-8", { fatal: false })
 const UTF8_ENCODER = new TextEncoder()
@@ -42,11 +44,19 @@ export function unzipSafely(bytes: Uint8Array): Unzipped {
           `Archive exceeds max allowed uncompressed size (${MAX_ZIP_UNCOMPRESSED_BYTES} bytes).`,
         )
       }
+      if (
+        file.originalSize > MIN_RATIO_CHECK_BYTES &&
+        file.originalSize > Math.max(file.size, 1) * MAX_ZIP_COMPRESSION_RATIO
+      ) {
+        throw new Error(
+          `Archive entry exceeds max compression ratio (${MAX_ZIP_COMPRESSION_RATIO}:1).`,
+        )
+      }
       return true
     },
   })
 
-  // Also verify actual inflated byte sizes in case header originalSize was spoofed.
+  // Also verify actual inflated byte sizes and expansion ratio in case header sizes were spoofed.
   let actualBytes = 0
   for (const data of Object.values(files)) {
     actualBytes += data.byteLength
@@ -55,6 +65,12 @@ export function unzipSafely(bytes: Uint8Array): Unzipped {
         `Archive exceeds max allowed uncompressed size (${MAX_ZIP_UNCOMPRESSED_BYTES} bytes).`,
       )
     }
+  }
+  if (
+    actualBytes > MIN_RATIO_CHECK_BYTES &&
+    actualBytes > Math.max(bytes.byteLength, 1) * MAX_ZIP_COMPRESSION_RATIO
+  ) {
+    throw new Error(`Archive exceeds max decompression ratio (${MAX_ZIP_COMPRESSION_RATIO}:1).`)
   }
 
   return files

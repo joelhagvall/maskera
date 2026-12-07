@@ -1,10 +1,14 @@
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+import { dirname, resolve } from "node:path"
 import test from "node:test"
+import { fileURLToPath } from "node:url"
 import {
   evaluateReleaseGates,
   REAL_CLI_CLIENTS,
   REAL_CLI_CLIENTS_CHECK_ID,
   RELEASE_GATE_SUITES,
+  RELEASE_GATE_THRESHOLDS,
 } from "./gates.mjs"
 
 const check = (id, status) => ({ id, status })
@@ -111,4 +115,56 @@ test("a release needs every real CLI agent, not just one of them", () => {
   const release = evaluateReleaseGates(onlyClaude, { release: true })
   assert.equal(release.passed, false)
   assert.match(gate(release, "real-client-e2e").detail, /missing codex, opencode/)
+})
+
+test("RELEASE_GATE_THRESHOLDS reads MCP ceilings directly from docs/qa-baselines.json", () => {
+  const baselinesPath = resolve(
+    dirname(fileURLToPath(import.meta.url)),
+    "../../../docs/qa-baselines.json",
+  )
+  const baselines = JSON.parse(readFileSync(baselinesPath, "utf8"))
+  assert.equal(
+    RELEASE_GATE_THRESHOLDS.maxCliColdStartMs,
+    baselines.performance.mcpCliColdStartMaxMs,
+  )
+  assert.equal(
+    RELEASE_GATE_THRESHOLDS.maxStreamingRestorer10kChunksMs,
+    baselines.performance.mcpStreamingRestorer10kChunksMaxMs,
+  )
+  assert.equal(
+    RELEASE_GATE_THRESHOLDS.maxSoakHeapGrowthMb,
+    baselines.performance.mcpSoakHeapGrowthMaxMb,
+  )
+  assert.equal(
+    RELEASE_GATE_THRESHOLDS.maxSoakOnnxHeapGrowthMb,
+    baselines.performance.mcpSoakOnnxHeapGrowthMaxMb,
+  )
+})
+
+test("performance-and-soak gate enforces streaming10kMs and soakOnnxHeapGrowthMb ceilings", () => {
+  const slowStream = fullLane(clientsWith("PASS")).map((s) =>
+    s.suite === "benchmark"
+      ? {
+          ...s,
+          metrics: {
+            ...s.metrics,
+            streaming10kMs: RELEASE_GATE_THRESHOLDS.maxStreamingRestorer10kChunksMs + 1,
+          },
+        }
+      : s,
+  )
+  assert.equal(gate(evaluateReleaseGates(slowStream), "performance-and-soak").status, "FAIL")
+
+  const leakyOnnx = fullLane(clientsWith("PASS")).map((s) =>
+    s.suite === "benchmark"
+      ? {
+          ...s,
+          metrics: {
+            ...s.metrics,
+            soakOnnxHeapGrowthMb: RELEASE_GATE_THRESHOLDS.maxSoakOnnxHeapGrowthMb + 1,
+          },
+        }
+      : s,
+  )
+  assert.equal(gate(evaluateReleaseGates(leakyOnnx), "performance-and-soak").status, "FAIL")
 })

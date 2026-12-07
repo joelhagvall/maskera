@@ -16,7 +16,7 @@
     "model:smoke": "node scripts/model-smoke.mjs",
     "bench:browser": "node scripts/bench-browser.mjs",
     "audit": "pnpm run audit:lighthouse && pnpm run audit:a11y",
-    "audit:lighthouse": "start-server-and-test preview http://127.0.0.1:4173 lighthouse:run",
+    "audit:lighthouse": "node scripts/check-lighthouse.mjs",
     "lighthouse:run": "mkdir -p reports && lighthouse http://127.0.0.1:4173 --only-categories=performance,accessibility,best-practices,seo --chrome-flags=\"--headless=new\" --output=html --output=json --output-path=./reports/lighthouse --quiet",
     "audit:a11y": "start-server-and-test preview http://127.0.0.1:4173 a11y:run",
     "audit:a11y:review": "start-server-and-test preview http://127.0.0.1:4173 a11y:review",
