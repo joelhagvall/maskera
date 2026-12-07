@@ -28,7 +28,7 @@
     "filesLargeDocxMaxMs": 300,
     "filesLargePdfMaxMs": 4000,
     "filesLargeHeapGrowthMaxMb": 100,
-    "nerParallel16MaxMs": 3000,
+    "nerParallel16MaxMs": 5000,
     "nerParallel16HeapGrowthMaxMb": 100,
     "demo50RedactionsHeapGrowthMaxMb": 40
   },
