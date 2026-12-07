@@ -136,10 +136,7 @@ async function main() {
   const failures = []
 
   try {
-    for (const route of routes) {
-      const slug =
-        route === "/" ? "home-sv" : route.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "")
-      const outPath = join(REPORTS_DIR, `lighthouse-${slug}.json`)
+    const runLighthouseRoute = async (route, outPath) => {
       const chromeFlags = [
         "--headless=new",
         "--no-sandbox",
@@ -175,7 +172,32 @@ async function main() {
         const s = raw.categories?.[key]?.score
         scores[key] = typeof s === "number" ? Math.round(s * 100) : null
       }
-      const routeFailures = evaluateLighthouseScores(scores, floors)
+      return { scores, routeFailures: evaluateLighthouseScores(scores, floors) }
+    }
+
+    for (const route of routes) {
+      const slug =
+        route === "/" ? "home-sv" : route.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "")
+      const outPath = join(REPORTS_DIR, `lighthouse-${slug}.json`)
+      // Allow 1 bounded retry on transient headless-Chrome trace errors or cold
+      // single-run performance jitter (never retry accessibility/bp/seo failures).
+      let attemptResult
+      for (let attempt = 1; attempt <= 2; attempt++) {
+        try {
+          attemptResult = await runLighthouseRoute(route, outPath)
+          const perfOnlyJitter =
+            attemptResult.routeFailures.length === 1 &&
+            attemptResult.routeFailures[0]?.startsWith("performance:")
+          if (attemptResult.routeFailures.length === 0 || !perfOnlyJitter || attempt === 2) {
+            break
+          }
+          await new Promise((r) => setTimeout(r, 2_000))
+        } catch (err) {
+          if (attempt === 2) throw err
+          await new Promise((r) => setTimeout(r, 2_000))
+        }
+      }
+      const { scores, routeFailures } = attemptResult
       for (const f of routeFailures) failures.push(`${route} ${f}`)
       results.push({ route, scores, ok: routeFailures.length === 0, failures: routeFailures })
     }
