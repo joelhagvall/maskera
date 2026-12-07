@@ -39,7 +39,7 @@
         "maskedPct": 97.1
       },
       "namesLowercase": {
-        "masked": 4520,
+        "masked": 4521,
         "total": 4829,
         "maskedPct": 93.6
       },
@@ -183,9 +183,9 @@
             "entities": 4375,
             "masked": 4358,
             "tp": 4219,
-            "fp": 326,
+            "fp": 330,
             "fn": 156,
-            "precisionPct": 92.8,
+            "precisionPct": 92.7,
             "recallPct": 96.4,
             "f1Pct": 94.6,
             "maskedRecallPct": 99.6
@@ -952,43 +952,43 @@
         "byType": {
           "LOC": {
             "entities": 1327,
-            "masked": 1159,
-            "tp": 1083,
-            "fp": 112,
-            "fn": 244,
+            "masked": 1160,
+            "tp": 1084,
+            "fp": 113,
+            "fn": 243,
             "precisionPct": 90.6,
-            "recallPct": 81.6,
+            "recallPct": 81.7,
             "f1Pct": 85.9,
-            "maskedRecallPct": 87.3
+            "maskedRecallPct": 87.4
           },
           "ORG": {
             "entities": 461,
             "masked": 324,
             "tp": 270,
-            "fp": 300,
+            "fp": 299,
             "fn": 191,
-            "precisionPct": 47.4,
+            "precisionPct": 47.5,
             "recallPct": 58.6,
             "f1Pct": 52.4,
             "maskedRecallPct": 70.3
           },
           "PER": {
             "entities": 2307,
-            "masked": 2072,
-            "tp": 2037,
-            "fp": 335,
-            "fn": 270,
+            "masked": 2073,
+            "tp": 2038,
+            "fp": 334,
+            "fn": 269,
             "precisionPct": 85.9,
             "recallPct": 88.3,
             "f1Pct": 87.1,
-            "maskedRecallPct": 89.8
+            "maskedRecallPct": 89.9
           }
         },
         "clean": {
           "sentences": 10161,
           "withDetection": 373,
           "withDetectionPct": 3.7,
-          "spans": 453
+          "spans": 452
         }
       },
       "openai-privacy-filter": {

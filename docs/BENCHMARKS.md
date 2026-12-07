@@ -18,7 +18,7 @@ locks the selected resolved dependency closure that executes the evaluation.
 Type-only peers and unrelated build, lint, browser-audit and test-tool updates
 are outside that closure and cannot masquerade as changed accuracy evidence.
 The frozen suite checksum is
-`6c5f943fbc6a9e6d3b46781f4c5c4f2aa9026c0e6ae5cd582a3e90fcad3057da` and the
+`c2cdcfd9855e217be73e32cfbd07e57fe9e63327cba69985a6aea6214bdfd296` and the
 frozen evaluation-environment checksum is
 `e4be5f95e4df40c7352a23f9b9bbedf89b81a4dfeb8e2f5a46152536b1066f51`.
 
@@ -55,7 +55,7 @@ product is judged on. Pooled cells count each independent sentence once.
 
 | System | Names | Lowercase names | Places | Street addresses + postcodes | Entity-free sentences with a hit (SUC + SIC2) |
 |---|---|---|---|---|---|
-| **Maskera v25 (q4)** | 97.1% (12,208/12,570) | 93.6% (4,520/4,829) | 97.6% (5,611/5,749) | 95.6% (5,240/5,482) | 4.3% (462/10,800) |
+| **Maskera v25 (q4)** | 97.1% (12,208/12,570) | 93.6% (4,521/4,829) | 97.6% (5,611/5,749) | 95.6% (5,240/5,482) | 4.3% (462/10,800) |
 | Microsoft Presidio 2.2.366 + sv_core_news_lg 3.8.0 | 72.3% (9,087/12,570) | 71.4% (3,450/4,829) | 97.1% (5,581/5,749) | 47.0% (2,579/5,482) | 2.5% (269/10,800) |
 | swedish-pii 1.2.0 | 55.3% (6,955/12,570) | 0.3% (16/4,829) | 82.7% (4,756/5,749) | 77.3% (4,239/5,482) | 7.0% (757/10,800) |
 | OpenAI Privacy Filter (q4 ONNX) | 52.2% (6,567/12,570) | 10.3% (498/4,829) | 33.5% (1,924/5,749) | 63.3% (3,469/5,482) | 3.5% (373/10,800) |
@@ -102,7 +102,7 @@ product is judged on. Pooled cells count each independent sentence once.
 
 | System | LOC hidden / F1 | ORG hidden / F1 | PER hidden / F1 |
 |---|---|---|---|
-| Maskera v25 (q4) | 87.3% / 85.9% | 70.3% / 52.4% | 89.8% / 87.1% |
+| Maskera v25 (q4) | 87.4% / 85.9% | 70.3% / 52.4% | 89.9% / 87.1% |
 | Microsoft Presidio 2.2.366 + sv_core_news_lg 3.8.0 | 72.4% / 80.8% | 30.8% / 35.5% | 74.4% / 83.0% |
 | swedish-pii 1.2.0 | 0.8% / 0.0% | 2.4% / 0.0% | 0.2% / 0.0% |
 | OpenAI Privacy Filter (q4 ONNX) | 2.3% / 0.5% | 0.4% / 0.0% | 7.2% / 12.3% |
@@ -239,7 +239,7 @@ exported chunks manually in the pinned LogosGuard surface, then run
 per-document outcomes, masked-text hashes and capture hashes are in
 [`benchmark-logosguard-2.4.4.json`](benchmark-logosguard-2.4.4.json).
 Product-comparison result checksum: `2b7f36d09ace063db765869119c7a50fc267fbe2085d565b01aaffdeb20ec393`.
-Product-comparison suite checksum: `e50612a18f877f443ddadcb50177467295dc574fc402b6324644ec29b36f7eb3`.
+Product-comparison suite checksum: `3534f2ae15d24aadfdabb94d32d26a6c3ad0e5d596824c3c713c914849edcfa6`.
 Selected runtime-environment checksum:
 `e4be5f95e4df40c7352a23f9b9bbedf89b81a4dfeb8e2f5a46152536b1066f51`;
 corpus checksum:

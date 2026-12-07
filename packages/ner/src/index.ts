@@ -660,7 +660,8 @@ export function createNerRecognizer(options: NerOptions = {}): NerRecognizer {
     }
 
     const raw = await pipe(chunk, { aggregation_strategy: "none" })
-    enrichWithOffsets(tokenizer?.decode, ids, chunk, raw, decodedTokenCache)
+    const boundDecode = tokenizer?.decode ? tokenizer.decode.bind(tokenizer) : undefined
+    enrichWithOffsets(boundDecode, ids, chunk, raw, decodedTokenCache)
     const reconstructed = reconstruct(chunk, raw, labelMap, minScore)
     if (cacheKey) {
       if (chunkCache.size >= cacheLimit) {
@@ -956,11 +957,25 @@ export function reconstruct(
     const base = baseType(tag)
     const group: RawToken[] = [tok]
     let j = i + 1
+    const surfaceOf = (t: RawToken): string =>
+      typeof t.start === "number" &&
+      typeof t.end === "number" &&
+      t.end > t.start &&
+      t.word.includes("\uFFFD")
+        ? text.slice(t.start, t.end).trim()
+        : pieceOf(t)
     while (j < tokens.length) {
       const next = tokens[j]
       const prev = tokens[j - 1]
       if (!next || !prev) break
-      const isSubword = next.word.startsWith("##")
+      const isBpeSubword =
+        typeof prev.end === "number" &&
+        typeof next.start === "number" &&
+        (next.start === prev.end || (prev.start === next.start && prev.end === next.end)) &&
+        !WHITESPACE.test(next.word[0] ?? "") &&
+        LETTER.test(surfaceOf(prev)) &&
+        LETTER.test(surfaceOf(next))
+      const isSubword = next.word.startsWith("##") || isBpeSubword
       const nextTag = next.entity ?? next.entity_group ?? ""
       const contiguous = (next.index ?? j) === (prev.index ?? j - 1) + 1
       const continuesEntity = nextTag.startsWith("I-") && baseType(nextTag) === base
@@ -970,7 +985,7 @@ export function reconstruct(
       // same-type B- tags only across a non-letter piece, so two full words
       // ("Sofia" + a false-positive "imorgon") are never glued together.
       const bridgesConnector =
-        nextTag.startsWith("B-") && baseType(nextTag) === base && !LETTER.test(pieceOf(prev))
+        nextTag.startsWith("B-") && baseType(nextTag) === base && !LETTER.test(surfaceOf(prev))
       if (contiguous && (isSubword || continuesEntity || bridgesConnector)) {
         group.push(next)
         j++
@@ -988,22 +1003,22 @@ export function reconstruct(
     // remain forbidden at the leading edge, so this does not revive the bare-
     // number false positives the precision guard was added to suppress.
     while (group.length > 0) {
-      const tail = pieceOf(group[group.length - 1] as RawToken)
+      const tail = surfaceOf(group[group.length - 1] as RawToken)
       const keepHouseNumber =
         base === "ADR" &&
         DIGIT.test(tail) &&
-        group.slice(0, -1).some((part) => LETTER.test(pieceOf(part)))
+        group.slice(0, -1).some((part) => LETTER.test(surfaceOf(part)))
       if (LETTER.test(tail) || keepHouseNumber) break
       group.pop()
     }
-    while (group.length > 0 && !LETTER.test(pieceOf(group[0] as RawToken))) group.shift()
+    while (group.length > 0 && !LETTER.test(surfaceOf(group[0] as RawToken))) group.shift()
     if (group.length === 0) {
       i = j
       continue
     }
 
     const avg = group.reduce((s, p) => s + p.score, 0) / group.length
-    const joined = group.map(pieceOf).join("")
+    const joined = group.map(surfaceOf).join("")
     let located = false
     if (joined && avg >= minScore && LETTER.test(joined)) {
       // Case-sensitive first. maskera-sv-ner's tokenizer is cased, so the
@@ -1027,6 +1042,16 @@ export function reconstruct(
       if (span) {
         located = true
         let start = span.start
+        let end = span.end
+        // Byte-BPE tokenizers (e.g. ModernBERT, RoBERTa) attach leading word-boundary
+        // spaces to tokens (" Al", " 14"). Trim edge whitespace so offsets land strictly
+        // on the entity text rather than swallowing the preceding space.
+        while (start < end && WHITESPACE.test(text[start] as string)) start++
+        while (end > start && WHITESPACE.test(text[end - 1] as string)) end--
+        if (start >= end) {
+          i = j
+          continue
+        }
         // The model can tag a trailing subword of a word it half-recognises
         // (e.g. "##r" in "dr Svensson"). Widen to the word boundary so the
         // whole word is redacted instead of leaked; lone fragments inside a
@@ -1039,7 +1064,6 @@ export function reconstruct(
           if (!LETTER.test(before)) break
           start -= before.length
         }
-        let end = span.end
         // Swedish genitive: the (vocab-trimmed) model can stop right before
         // the possessive s ("Anna Karlsson" inside "Anna Karlssons"), and the
         // whole-word guard would then reject the span and leak the full name.
@@ -1218,8 +1242,8 @@ const LABEL_WORD_TAIL = 25
 const STREET_ADDRESS_TAIL =
   /^(?:gata(?:n)?|väg(?:en)?|gränd(?:en)?|allé(?:n)?|torg(?:et)?|plan)\s+\p{N}/iu
 
-/** The surface text a token contributes, without the subword marker. */
-const pieceOf = (t: RawToken) => (t.word.startsWith("##") ? t.word.slice(2) : t.word)
+/** The surface text a token contributes, without the subword marker or BPE leading space. */
+const pieceOf = (t: RawToken) => (t.word.startsWith("##") ? t.word.slice(2) : t.word.trimStart())
 
 /**
  * Pin every token of a FULL decoded stream (special tokens as empty strings,
@@ -1247,21 +1271,48 @@ export function locateTokenStream(
   let lower: string | null = null
   const spans: Array<{ start: number; end: number } | null> = []
   let cursor = 0
+  const findAt = (candidate: string): number => {
+    if (!candidate) return -1
+    let pos = text.indexOf(candidate, cursor)
+    if (pos < 0) {
+      if (lower === null) lower = safeLower(text)
+      pos = lower.indexOf(safeLower(candidate), cursor)
+    }
+    if (pos < 0 || pos - cursor > MAX_PIECE_GAP) return -1
+    for (let k = cursor; k < pos; k++) {
+      if (!WHITESPACE.test(text[k] as string)) return -1
+    }
+    return pos
+  }
   for (const piece of pieces) {
     if (piece === "") {
       spans.push(null)
       continue
     }
-    let at = text.indexOf(piece, cursor)
-    if (at < 0) {
-      if (lower === null) lower = safeLower(text)
-      at = lower.indexOf(safeLower(piece), cursor)
+    // Byte-BPE tokenizers with add_prefix_space=true can emit a standalone " "
+    // token at position 0 (e.g. ["", " ", "i", ...] for "i malmö") when the
+    // text itself does not start with a space.
+    if (cursor === 0 && piece === " " && text[0] !== " ") {
+      spans.push(null)
+      continue
     }
-    if (at < 0 || at - cursor > MAX_PIECE_GAP) return null
-    for (let k = cursor; k < at; k++) {
-      if (!WHITESPACE.test(text[k] as string)) return null
+    let needle = piece
+    let at = findAt(needle)
+    if (at < 0 && needle.length > 1 && needle[0] === " ") {
+      // Byte-BPE with add_prefix_space=true prepends a single synthetic space
+      // at position 0 (e.g. " i" in "i göteborg och i malmö" or " \n" in
+      // "\n\ti göteborg") or before whitespace-separated words. Strip only
+      // that single space when the raw piece cannot match right at `cursor`.
+      needle = needle.slice(1)
+      at = findAt(needle)
     }
-    const end = at + piece.length
+    if (at < 0 && needle.startsWith("##") && needle.length > 2) {
+      // WordPiece single-id decode preserves the "##" continuation marker.
+      needle = needle.slice(2)
+      at = findAt(needle)
+    }
+    if (at < 0) return null
+    const end = at + needle.length
     spans.push({ start: at, end })
     cursor = end
   }
@@ -1278,9 +1329,14 @@ function enrichWithOffsets(
   decodedTokenCache?: Map<number, string>,
 ): void {
   if (!decode || !ids || ids.length === 0 || raw.length === 0) return
-  const pieces: string[] = new Array(ids.length)
+  // Group Byte-BPE tokens whose single-id decode contains U+FFFD (a multi-byte UTF-8
+  // character like å/ä/ö split across adjacent token ids) so locateTokenStream sees
+  // valid UTF-8 strings instead of replacement characters.
+  const clusterPieces: string[] = []
+  const tokenToCluster: number[] = new Array(ids.length)
   try {
-    for (let k = 0; k < ids.length; k++) {
+    let k = 0
+    while (k < ids.length) {
       const id = ids[k] as number
       let piece = decodedTokenCache?.get(id)
       if (piece === undefined) {
@@ -1289,17 +1345,35 @@ function enrichWithOffsets(
           decodedTokenCache.set(id, piece)
         }
       }
-      pieces[k] = piece
+      const cIdx = clusterPieces.length
+      if (piece.includes("\uFFFD") && k + 1 < ids.length) {
+        const groupIds = [id]
+        let combined = piece
+        let m = k + 1
+        while (m < ids.length && m - k < 6 && combined.includes("\uFFFD")) {
+          groupIds.push(ids[m] as number)
+          combined = decode(groupIds, { skip_special_tokens: true })
+          m++
+        }
+        clusterPieces.push(combined)
+        for (let t = k; t < m; t++) tokenToCluster[t] = cIdx
+        k = m
+      } else {
+        clusterPieces.push(piece)
+        tokenToCluster[k] = cIdx
+        k++
+      }
     }
   } catch {
     return // a tokenizer that cannot decode single ids gets no enrichment
   }
-  const spans = locateTokenStream(chunk, pieces)
-  if (!spans) return
+  const clusterSpans = locateTokenStream(chunk, clusterPieces)
+  if (!clusterSpans) return
   for (const tok of raw) {
     const index = tok.index
-    if (typeof index !== "number" || !Number.isInteger(index) || index < 0) continue
-    const span = spans[index]
+    if (typeof index !== "number" || !Number.isInteger(index) || index < 0 || index >= ids.length)
+      continue
+    const span = clusterSpans[tokenToCluster[index] as number]
     if (span && span.end > span.start) {
       tok.start = span.start
       tok.end = span.end

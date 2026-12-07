@@ -522,4 +522,81 @@ describe("locateTokenStream", () => {
     // A piece that does not exist at all likewise poisons the whole walk.
     expect(locateTokenStream("Åsa gick hem.", ["Åsa", "springe"])).toBeNull()
   })
+
+  it("handles Byte-BPE add_prefix_space=true even when the first token repeats later", () => {
+    const text = "en man i göteborg träffade en kvinna."
+    const spans = locateTokenStream(text, [
+      "",
+      " en",
+      " man",
+      " ",
+      "i",
+      " göteborg",
+      " träffade",
+      " en",
+      " kvinna",
+      ".",
+      "",
+    ])
+    expect(spans).not.toBeNull()
+    expect(spans?.[1]).toEqual({ start: 0, end: 2 })
+    expect(spans?.[5]).toEqual({ start: 8, end: 17 })
+    expect(spans?.[7]).toEqual({ start: 26, end: 29 })
+  })
+
+  it("handles standalone prefix space and leading newline tokens from Byte-BPE", () => {
+    const t1 = "i göteborg och i malmö"
+    const s1 = locateTokenStream(t1, [
+      "",
+      " ",
+      "i",
+      " göteborg",
+      " och",
+      " ",
+      "i",
+      " mal",
+      "mö",
+      "",
+    ])
+    expect(s1).not.toBeNull()
+    expect(s1?.[1]).toBeNull()
+    expect(s1?.[2]).toEqual({ start: 0, end: 1 })
+    expect(s1?.[3]).toEqual({ start: 1, end: 10 })
+
+    const t2 = "\n\ti göteborg"
+    const s2 = locateTokenStream(t2, ["", " \n", "\t", "i", " göteborg", ""])
+    expect(s2).not.toBeNull()
+    expect(s2?.[1]).toEqual({ start: 0, end: 1 })
+    expect(s2?.[4]).toEqual({ start: 3, end: 12 })
+  })
+
+  it("handles WordPiece ## continuation markers from single-id decode", () => {
+    const text = "i malmö"
+    const spans = locateTokenStream(text, ["", "i", "malm", "##ö", ""])
+    expect(spans).toEqual([
+      null,
+      { start: 0, end: 1 },
+      { start: 2, end: 6 },
+      { start: 6, end: 7 },
+      null,
+    ])
+  })
+
+  it("trims Byte-BPE leading spaces, keeps split UTF-8 clusters, and merges intra-word subwords", () => {
+    const text = "Åke bor i göteborg med Åkesson."
+    const raw: RawToken[] = [
+      { entity: "B-PER", score: 0.99, index: 1, word: " \uFFFD", start: 0, end: 3 },
+      { entity: "I-PER", score: 0.99, index: 2, word: "\uFFFDke", start: 0, end: 3 },
+      { entity: "B-LOC", score: 0.99, index: 5, word: " g\uFFFD", start: 9, end: 18 },
+      { entity: "I-LOC", score: 0.99, index: 6, word: "\uFFFDteborg", start: 9, end: 18 },
+      { entity: "B-PER", score: 0.99, index: 8, word: " Åk", start: 22, end: 25 },
+      { entity: "B-PER", score: 0.99, index: 9, word: "esson", start: 25, end: 30 },
+    ]
+    const out = reconstruct(text, raw, labelMap, 0.5)
+    expect(out).toEqual([
+      { start: 0, end: 3, value: "Åke", label: "PERSON" },
+      { start: 10, end: 18, value: "göteborg", label: "LOCATION" },
+      { start: 23, end: 30, value: "Åkesson", label: "PERSON" },
+    ])
+  })
 })

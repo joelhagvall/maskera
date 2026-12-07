@@ -275,4 +275,36 @@ describe("Transformers runtime integration", () => {
       vi.stubGlobal("process", { ...process, versions: origVersions })
     }
   })
+
+  it("binds tokenizer.decode before enrichWithOffsets so this-dependent tokenizers pin duplicate spans", async () => {
+    const pieces = ["", "Ring", "Anna", ".", "Anna", "är", "sjuk", ".", ""]
+    transformers.pipeline.mockImplementationOnce(async () => {
+      const pipe = vi.fn(async () => [
+        { entity: "B-PER", score: 0.99, index: 4, word: "Anna" },
+      ]) as ReturnType<typeof vi.fn> & {
+        tokenizer?: {
+          _bound: boolean
+          encode: (text: string) => number[]
+          decode: (ids: number[]) => string
+        }
+      }
+      pipe.tokenizer = {
+        _bound: true,
+        encode(this: { _bound?: boolean }) {
+          if (!this?._bound) throw new TypeError("unbound encode")
+          return pieces.map((_, idx) => idx)
+        },
+        decode(this: { _bound?: boolean }, ids: number[]) {
+          if (!this?._bound)
+            throw new TypeError("Cannot read properties of undefined (reading 'decode_single')")
+          return ids.map((id) => pieces[id] ?? "").join("")
+        },
+      }
+      return pipe
+    })
+
+    const recognizer = createNerRecognizer()
+    const hits = await recognizer.detect("Ring Anna. Anna är sjuk.")
+    expect(hits).toEqual([{ start: 11, end: 15, value: "Anna", label: "NAMN" }])
+  })
 })
