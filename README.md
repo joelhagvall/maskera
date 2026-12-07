@@ -67,7 +67,7 @@ Presidio's spaCy model is trained on SUC 3.0, one of the tests. Personnummer, ba
 
 Full report and internal release gates: **[docs/BENCHMARKS.md](docs/BENCHMARKS.md)**.
 
-The model trains on 100% synthetic Swedish data with a fail-closed SHA-256 attestation chain ([`docs/TRAINING_DATA_PROTECTION.md`](docs/TRAINING_DATA_PROTECTION.md)) and is verified against multi-tier locked holdouts plus a CI-enforced release contract (`docs/benchmark-release.json`). Notes on the hypothesis-driven evaluation loop and falsified experiments: [How I Train and Verify a 68 MB Swedish NER Model Without Cheating](https://joelhagvall.com/blog/autonomous-ner-eval-loop).
+The model trains on 100% synthetic Swedish data with a fail-closed SHA-256 attestation chain ([`docs/TRAINING_DATA_PROTECTION.md`](docs/TRAINING_DATA_PROTECTION.md)), verified against locked holdouts and a CI-enforced release contract ([`docs/benchmark-release.json`](docs/benchmark-release.json)). Write-up: [How I Train and Verify a 68 MB Swedish NER Model Without Cheating](https://joelhagvall.com/blog/autonomous-ner-eval-loop).
 
 ## Packages & docs
 
