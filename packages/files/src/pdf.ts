@@ -150,7 +150,7 @@ function computeItemBounds(item: PdfTextItemLike): {
       ? item.width
       : fontHeight * 0.55 * Math.max(1, item.str.length)
 
-  const isHorizontal = Math.abs(b) < 0.05 && Math.abs(c) < 0.05
+  const isHorizontal = Math.abs(b) < 0.05 && Math.abs(c) < 0.05 && a > 0 && d > 0
   if (isHorizontal) {
     // Include generous ascender (for Swedish Å/Ä/Ö) and descender room.
     return {
@@ -930,7 +930,15 @@ export async function redactPdf(
         // on the source page BEFORE copyPages() so pdf-lib never copies those
         // indirect streams/dicts into outDoc.context as orphaned leaking objects.
         const srcPage = srcDoc.getPage(i)
-        const stripKeys = ["Annots", "AA", "Metadata", "PieceInfo", "B", "StructParents"] as const
+        const stripKeys = [
+          "Annots",
+          "AA",
+          "Metadata",
+          "PieceInfo",
+          "B",
+          "StructParents",
+          "Thumb",
+        ] as const
         for (const key of stripKeys) {
           srcPage.node.delete(PDFName.of(key))
         }

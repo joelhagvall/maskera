@@ -732,6 +732,10 @@ function truncatePreservingPlaceholders(text: string, maxLength = 500): string {
   return `${text.slice(0, cut)}...`
 }
 
+function escapeRegex(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+}
+
 function enforceSessionSecretsRedacted(
   text: string,
   sessionMap: Readonly<Record<string, string>>,
@@ -742,10 +746,17 @@ function enforceSessionSecretsRedacted(
   let out = text
   let extraRedactions = 0
   for (const [token, rawValue] of entries) {
-    if (!out.includes(rawValue)) continue
-    const parts = out.split(rawValue)
-    extraRedactions += parts.length - 1
-    out = parts.join(token)
+    const pattern = new RegExp(`(\\[[A-ZÅÄÖ][A-ZÅÄÖ0-9_]*_\\d+\\])|${escapeRegex(rawValue)}`, "giu")
+    let matched = 0
+    const next = out.replace(pattern, (_full, existingPlaceholder: string | undefined) => {
+      if (existingPlaceholder) return existingPlaceholder
+      matched += 1
+      return token
+    })
+    if (matched > 0) {
+      extraRedactions += matched
+      out = next
+    }
   }
   return { text: out, extraRedactions }
 }
@@ -1613,7 +1624,17 @@ export function createMaskeraMcpServer(options: MaskeraMcpOptions = {}): Maskera
 
       return finish(toolError(`Unknown tool "${name}".`))
     } catch (err) {
-      return finish(toolError(err instanceof Error ? err.message : String(err)))
+      let message = err instanceof Error ? err.message : String(err)
+      // Never leak vault secrets back to the LLM through FileGuard/OS error
+      // messages when resolveInputPath expanded a placeholder in an argument.
+      const combinedOwnerMap: Record<string, string> = {}
+      for (const summary of vault.list(owner)) {
+        Object.assign(combinedOwnerMap, vault.getMap(summary.sessionId, owner))
+      }
+      if (Object.keys(combinedOwnerMap).length > 0) {
+        message = enforceSessionSecretsRedacted(message, combinedOwnerMap).text
+      }
+      return finish(toolError(message))
     }
   }
 

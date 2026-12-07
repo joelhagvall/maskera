@@ -237,4 +237,173 @@ describe("@maskera/mcp fail-closed & XSS regression tests", () => {
     expect(fakeResult?.isError).toBe(true)
     expect(existsSync(join(dir, "fake.masked.docx"))).toBe(false)
   })
+
+  it("never leaks vault secrets through FileGuard errors when resolveInputPath expands placeholders", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "maskera-mcp-oracle-"))
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
+    writeFileSync(join(dir, "secret.txt"), `Kund: Anna Lindqvist, pnr ${TEST_PNR}\n`, "utf8")
+
+    const server = createMaskeraMcpServer({
+      allowedRoots: [dir],
+      allowRawRestore: false,
+      readOnly: true,
+      engine: createMaskeraEngine({ defaultMode: "rules" }),
+    })
+    await server.handleMessage({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2024-11-05",
+        capabilities: {},
+        clientInfo: { name: "oracle-test", version: "1" },
+      },
+    })
+    await server.handleMessage({ jsonrpc: "2.0", method: "notifications/initialized" })
+
+    const readRes = await server.handleMessage({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "tools/call",
+      params: { name: "maskera_read_file", arguments: { path: "secret.txt" } },
+    })
+    const readText =
+      (readRes?.result as { content?: Array<{ text?: string }> })?.content?.[0]?.text ?? ""
+    const readJson = JSON.parse(readText) as { session_id: string }
+
+    // Attempt 1-call exfiltration oracle by passing [PERSONNUMMER_1] inside a nonexistent path.
+    const probeRes = await server.handleMessage({
+      jsonrpc: "2.0",
+      id: 3,
+      method: "tools/call",
+      params: {
+        name: "maskera_read_file",
+        arguments: { path: "[PERSONNUMMER_1]_does_not_exist.txt", session_id: readJson.session_id },
+      },
+    })
+    const probeResult = probeRes?.result as {
+      isError?: boolean
+      content?: Array<{ text?: string }>
+    }
+    const errText = probeResult?.content?.[0]?.text ?? ""
+    expect(probeResult?.isError).toBe(true)
+    expect(errText).not.toContain(TEST_PNR)
+    expect(errText).toContain("[PERSONNUMMER_1]")
+  })
+
+  it("redacts UTF-16LE and Windows-1252 base64 text attachments in proxy and flags binary NUL payloads", async () => {
+    const upstreamBodies: Array<Record<string, unknown>> = []
+    const upstream = createServer((req, res) => {
+      const chunks: Buffer[] = []
+      req.on("data", (c: Buffer) => chunks.push(c))
+      req.on("end", () => {
+        upstreamBodies.push(
+          JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>,
+        )
+        res.writeHead(200, { "content-type": "application/json" })
+        res.end(JSON.stringify({ id: "msg_ok", content: [{ type: "text", text: "ok" }] }))
+      })
+    })
+    await new Promise<void>((r) => upstream.listen(0, "127.0.0.1", r))
+    const upstreamPort = (upstream.address() as AddressInfo).port
+    cleanups.push(() => new Promise<void>((r) => upstream.close(() => r())))
+
+    const proxy = await startMaskeraProxy({
+      port: 0,
+      upstream: `http://127.0.0.1:${upstreamPort}`,
+      defaultMode: "rules",
+      blockBinary: true,
+    })
+    cleanups.push(() => proxy.close())
+
+    // 1. UTF-16LE with BOM CSV (Excel Unicode Text)
+    const utf16Csv = Buffer.concat([
+      Buffer.from([0xff, 0xfe]),
+      Buffer.from(`Namn;Pnr;Stad\nAnna;${TEST_PNR};Malmö`, "utf16le"),
+    ]).toString("base64")
+    const utf16Res = await fetch(`${proxy.url}/v1/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        model: "claude-sonnet-4-6",
+        messages: [
+          {
+            role: "user",
+            content: [
+              {
+                type: "document",
+                source: { type: "base64", media_type: "text/csv", data: utf16Csv },
+              },
+            ],
+          },
+        ],
+      }),
+    })
+    expect(utf16Res.status).toBe(200)
+    const utf16Msgs = upstreamBodies[0]?.messages as
+      | Array<{ content: Array<{ source: { data: string } }> }>
+      | undefined
+    const forwardedUtf16B64 = utf16Msgs?.[0]?.content[0]?.source.data
+    const forwardedUtf16Buf = Buffer.from(forwardedUtf16B64 ?? "", "base64")
+    const forwardedUtf16Text = new TextDecoder("utf-16le").decode(forwardedUtf16Buf.subarray(2))
+    expect(forwardedUtf16Text).not.toContain(TEST_PNR)
+    expect(forwardedUtf16Text).toContain("[PERSONNUMMER_1]")
+
+    // 2. Windows-1252 CSV with Swedish 0xF6 ('ö')
+    const win1252Buf = Buffer.from(`Anna;${TEST_PNR};Malm\u00f6`, "latin1")
+    const win1252Res = await fetch(`${proxy.url}/v1/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        model: "claude-sonnet-4-6",
+        messages: [
+          {
+            role: "user",
+            content: [
+              {
+                type: "document",
+                source: {
+                  type: "base64",
+                  media_type: "text/csv",
+                  data: win1252Buf.toString("base64"),
+                },
+              },
+            ],
+          },
+        ],
+      }),
+    })
+    expect(win1252Res.status).toBe(200)
+    const winMsgs = upstreamBodies[1]?.messages as
+      | Array<{ content: Array<{ source: { data: string } }> }>
+      | undefined
+    const forwardedWinB64 = winMsgs?.[0]?.content[0]?.source.data
+    const forwardedWinText = Buffer.from(forwardedWinB64 ?? "", "base64").toString("utf8")
+    expect(forwardedWinText).not.toContain(TEST_PNR)
+    expect(forwardedWinText).toContain("[PERSONNUMMER_1]")
+    expect(forwardedWinText).toContain("Malmö")
+
+    // 3. BOM-less binary NUL payload disguised as text/plain must be blocked when blockBinary=true
+    const binaryFakeText = Buffer.from([0x41, 0x00, 0x42, 0x00, 0x00, 0x01]).toString("base64")
+    const blockedRes = await fetch(`${proxy.url}/v1/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        model: "claude-sonnet-4-6",
+        messages: [
+          {
+            role: "user",
+            content: [
+              {
+                type: "document",
+                source: { type: "base64", media_type: "text/plain", data: binaryFakeText },
+              },
+            ],
+          },
+        ],
+      }),
+    })
+    expect(blockedRes.status).toBe(415)
+    expect(upstreamBodies.length).toBe(2)
+  })
 })

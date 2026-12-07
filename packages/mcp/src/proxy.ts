@@ -887,19 +887,64 @@ async function redactBase64Utf8(
   encoded: string,
   redactString: (text: string, kind: RedactFieldKind) => Promise<string>,
   kind: RedactFieldKind,
+  noteBinary: (kind: string) => void,
+  mediaType: string,
 ): Promise<string> {
-  let decoded: string
-  try {
-    const rawBuf = Buffer.from(encoded, "base64")
-    if (rawBuf.includes(0) || rawBuf.byteLength > MAX_BODY_BYTES) return encoded
-    decoded = new TextDecoder("utf-8", { fatal: true }).decode(rawBuf)
-  } catch {
-    // Non-UTF-8 binary payload (e.g. image/audio); leave bytes untouched here.
+  const rawBuf = Buffer.from(encoded, "base64")
+  if (rawBuf.byteLength > MAX_BODY_BYTES) {
+    noteBinary(`${mediaType} (oversized)`)
     return encoded
   }
-  // Never swallow redaction/NER errors on decoded UTF-8 text: fail closed.
+
+  let decoded: string
+  let encoding: "utf-8" | "utf-16le" | "utf-16be" = "utf-8"
+  if (rawBuf.byteLength >= 2 && rawBuf[0] === 0xff && rawBuf[1] === 0xfe) {
+    try {
+      decoded = new TextDecoder("utf-16le", { fatal: true }).decode(rawBuf.subarray(2))
+      encoding = "utf-16le"
+    } catch {
+      noteBinary(`${mediaType} (invalid-utf16le)`)
+      return encoded
+    }
+  } else if (rawBuf.byteLength >= 2 && rawBuf[0] === 0xfe && rawBuf[1] === 0xff) {
+    try {
+      decoded = new TextDecoder("utf-16be", { fatal: true }).decode(rawBuf.subarray(2))
+      encoding = "utf-16be"
+    } catch {
+      noteBinary(`${mediaType} (invalid-utf16be)`)
+      return encoded
+    }
+  } else if (rawBuf.includes(0)) {
+    // Binary payload or BOM-less UTF-16: fail closed via noteBinary so
+    // --block-binary blocks it instead of forwarding unredacted bytes.
+    noteBinary(`${mediaType} (binary)`)
+    return encoded
+  } else {
+    try {
+      decoded = new TextDecoder("utf-8", { fatal: true }).decode(rawBuf)
+    } catch {
+      // Common Swedish/European Excel CSV exports use Windows-1252 / ISO-8859-1.
+      try {
+        decoded = new TextDecoder("windows-1252").decode(rawBuf)
+      } catch {
+        noteBinary(`${mediaType} (non-utf8)`)
+        return encoded
+      }
+    }
+  }
+
+  // Never swallow redaction/NER errors on decoded text: fail closed.
   const redacted = await redactString(decoded, kind)
   if (redacted === decoded) return encoded
+  if (encoding === "utf-16le") {
+    const body = Buffer.from(redacted, "utf16le")
+    return Buffer.concat([Buffer.from([0xff, 0xfe]), body]).toString("base64")
+  }
+  if (encoding === "utf-16be") {
+    const body = Buffer.from(redacted, "utf16le")
+    body.swap16()
+    return Buffer.concat([Buffer.from([0xfe, 0xff]), body]).toString("base64")
+  }
   return Buffer.from(redacted, "utf8").toString("base64")
 }
 
@@ -980,7 +1025,7 @@ export async function redactLlmRequestBody(
         const fileName = typeof block.filename === "string" ? block.filename : undefined
         const match = DATA_URI_TEXT_BASE64_RE.exec(block.file_data)
         if (match?.[1] && match[2]) {
-          const nextB64 = await redactBase64Utf8(match[2], redactString, kind)
+          const nextB64 = await redactBase64Utf8(match[2], redactString, kind, noteBinary, match[1])
           block.file_data = `data:${match[1]};base64,${nextB64}`
         } else if (block.file_data.startsWith("data:")) {
           const anyMatch = DATA_URI_ANY_RE.exec(block.file_data)
@@ -1009,7 +1054,13 @@ export async function redactLlmRequestBody(
               noteBinary,
             )
           } else {
-            block.file_data = await redactBase64Utf8(block.file_data, redactString, kind)
+            block.file_data = await redactBase64Utf8(
+              block.file_data,
+              redactString,
+              kind,
+              noteBinary,
+              "text/plain",
+            )
           }
         }
       }
@@ -1022,7 +1073,13 @@ export async function redactLlmRequestBody(
           typeof block.source.media_type === "string" &&
           TEXT_BASE64_MEDIA_RE.test(block.source.media_type)
         ) {
-          block.source.data = await redactBase64Utf8(block.source.data, redactString, kind)
+          block.source.data = await redactBase64Utf8(
+            block.source.data,
+            redactString,
+            kind,
+            noteBinary,
+            block.source.media_type,
+          )
         } else if (block.source.type === "base64" && typeof block.source.data === "string") {
           const mediaType =
             typeof block.source.media_type === "string"

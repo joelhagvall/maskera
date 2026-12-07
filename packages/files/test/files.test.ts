@@ -1,5 +1,5 @@
 import { redact } from "@maskera/core"
-import { zipSync } from "fflate"
+import { unzipSync, zipSync } from "fflate"
 import { PDFDocument, rgb, StandardFonts } from "pdf-lib"
 import { describe, expect, it } from "vitest"
 import {
@@ -328,5 +328,70 @@ describe("@maskera/files", () => {
     expect(check.leaks).toContain(TEST_PNR)
     expect(check.leaks).toContain(TEST_EMAIL)
     expect(check.leaks).toContain(TEST_AUTHOR)
+  })
+
+  it("scrubs DOCX *PrChange authors, word/people.xml, percent-encoded .rels, and multi-value custom props", async () => {
+    const enc = new TextEncoder()
+    const docx = zipSync({
+      "[Content_Types].xml": enc.encode('<?xml version="1.0"?><Types/>'),
+      "word/document.xml": enc.encode(
+        `<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:rPr><w:rPrChange w:id="1" w:author="Hemlig Granskare"/></w:rPr><w:t>Kund</w:t><w:br></w:br><w:t>${TEST_PNR}</w:t></w:r></w:p></w:body></w:document>`,
+      ),
+      "word/people.xml": enc.encode(
+        '<?xml version="1.0"?><w15:people xmlns:w15="http://schemas.microsoft.com/office/word/2012/wordml"><w15:person w15:author="Hemlig Granskare"/></w15:people>',
+      ),
+      "word/_rels/document.xml.rels": enc.encode(
+        '<?xml version="1.0"?><Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="mailto:anna.testsson%40example.com" TargetMode="External"/></Relationships>',
+      ),
+      "docProps/custom.xml": enc.encode(
+        '<?xml version="1.0"?><Properties xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"><property name="A"><vt:lpwstr>Hemlig Prop Ett</vt:lpwstr></property><property name="B"><vt:lpwstr>Hemlig Prop Tva</vt:lpwstr></property></Properties>',
+      ),
+    })
+
+    const res = await redactFile(docx, (t) => redact(t), {
+      fileName: "hardened.docx",
+      verify: true,
+    })
+    expect(res.verified).toBe(true)
+    const out = unzipSync(res.bytes)
+    const dec = new TextDecoder()
+    expect(dec.decode(out["word/document.xml"])).not.toContain("Hemlig Granskare")
+    expect(dec.decode(out["word/document.xml"])).not.toContain(TEST_PNR)
+    expect(dec.decode(out["word/people.xml"])).not.toContain("Hemlig Granskare")
+    expect(dec.decode(out["word/_rels/document.xml.rels"])).not.toContain("anna.testsson")
+    expect(dec.decode(out["docProps/custom.xml"])).not.toContain("Hemlig Prop Ett")
+    expect(dec.decode(out["docProps/custom.xml"])).not.toContain("Hemlig Prop Tva")
+  })
+
+  it('handles XLSX self-closing t="str" cells, <f> formula PII, <oddHeader>, and app.xml TitlesOfParts', async () => {
+    const enc = new TextEncoder()
+    const xlsx = zipSync({
+      "[Content_Types].xml": enc.encode('<?xml version="1.0"?><Types/>'),
+      "xl/workbook.xml": enc.encode(
+        `<?xml version="1.0"?><workbook><sheets><sheet name="Kund ${TEST_PNR}" sheetId="1" r:id="rId1"/></sheets></workbook>`,
+      ),
+      "docProps/app.xml": enc.encode(
+        `<?xml version="1.0"?><Properties xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"><TitlesOfParts><vt:vector><vt:lpstr>Kund ${TEST_PNR}</vt:lpstr></vt:vector></TitlesOfParts></Properties>`,
+      ),
+      "xl/sharedStrings.xml": enc.encode(
+        `<?xml version="1.0"?><sst><si><t>Bevarad Cell</t></si></sst>`,
+      ),
+      "xl/worksheets/sheet1.xml": enc.encode(
+        `<?xml version="1.0"?><worksheet><sheetData><row r="1"><c r="A1" t="str"/><c r="A2" t="s"><v>0</v></c><c r="A3" t="str"><f>IF(B1="${TEST_PNR}","OK","NO")</f><v>OK</v></c></row></sheetData><headerFooter><oddHeader>Kontakt: ${TEST_EMAIL}</oddHeader></headerFooter></worksheet>`,
+      ),
+    })
+
+    const res = await redactFile(xlsx, (t) => redact(t), {
+      fileName: "formulas.xlsx",
+      verify: true,
+    })
+    expect(res.verified).toBe(true)
+    const out = unzipSync(res.bytes)
+    const dec = new TextDecoder()
+    const sheetXml = dec.decode(out["xl/worksheets/sheet1.xml"])
+    expect(sheetXml).toContain('<c r="A2" t="s"><v>0</v></c>')
+    expect(sheetXml).not.toContain(TEST_PNR)
+    expect(sheetXml).not.toContain(TEST_EMAIL)
+    expect(dec.decode(out["docProps/app.xml"])).not.toContain(TEST_PNR)
   })
 })

@@ -1,4 +1,4 @@
-import { readFile, writeFile } from "node:fs/promises"
+import { readFile, stat, writeFile } from "node:fs/promises"
 import { basename, delimiter, dirname, extname, join } from "node:path"
 import { createInterface } from "node:readline"
 import { format } from "node:util"
@@ -687,18 +687,28 @@ async function main(): Promise<void> {
     return
   }
 
+  async function readBoundedRegularFile(filePath: string, maxBytes: number): Promise<Buffer> {
+    const info = await stat(filePath)
+    if (!info.isFile()) {
+      throw new Error(`"${filePath}" is not a regular file.`)
+    }
+    if (info.size > maxBytes) {
+      throw new Error(`"${filePath}" is ${info.size} bytes (max ${maxBytes} bytes).`)
+    }
+    const buf = await readFile(filePath)
+    if (buf.byteLength > maxBytes) {
+      throw new Error(`"${filePath}" is ${buf.byteLength} bytes (max ${maxBytes} bytes).`)
+    }
+    return buf
+  }
+
   if (args.command === "redact") {
     if (!args.file) {
       throw new Error(
         "Missing input file. Usage: maskera-mcp redact <file> [-o <out>] [--overwrite]",
       )
     }
-    const buf = await readFile(args.file)
-    if (buf.byteLength > MAX_DEFAULT_FILE_BYTES) {
-      throw new Error(
-        `"${args.file}" is ${buf.byteLength} bytes (max ${MAX_DEFAULT_FILE_BYTES} bytes).`,
-      )
-    }
+    const buf = await readBoundedRegularFile(args.file, MAX_DEFAULT_FILE_BYTES)
     const bytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength)
     const engine = buildEngine(args)
     let modeUsed: "hybrid" | "rules" = args.defaultMode === "rules" ? "rules" : "hybrid"
@@ -783,7 +793,7 @@ async function main(): Promise<void> {
   if (args.command === "guard") {
     let raw: string
     if (args.file) {
-      const buf = await readFile(args.file)
+      const buf = await readBoundedRegularFile(args.file, MAX_DEFAULT_FILE_BYTES)
       const bytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength)
       const detected = detectFileFormat(bytes, args.file)
 
@@ -797,11 +807,6 @@ async function main(): Promise<void> {
       }
 
       if (args.redact && args.outFile) {
-        if (buf.byteLength > MAX_DEFAULT_FILE_BYTES) {
-          throw new Error(
-            `"${args.file}" is ${buf.byteLength} bytes (max ${MAX_DEFAULT_FILE_BYTES} bytes).`,
-          )
-        }
         const engine = buildEngine(args)
         const docRes = await redactFile(
           bytes,
@@ -822,6 +827,11 @@ async function main(): Promise<void> {
         if (!docRes.verified) {
           throw new Error(
             `Post-redaction verification detected ${docRes.verificationLeaks.length} residual item(s); refused to write output.`,
+          )
+        }
+        if (docRes.scannedPages.length > 0) {
+          throw new Error(
+            `Blocked: PDF page(s) ${docRes.scannedPages.join(", ")} have no text layer (scanned image or outlined graphics) and cannot be redacted without OCR; refused to write unredacted output.`,
           )
         }
         await writeFile(args.outFile, docRes.bytes, {

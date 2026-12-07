@@ -318,8 +318,18 @@ export function createFileGuard(roots: readonly string[] = [process.cwd()]): Fil
     if (bytes > options.maxBytes) {
       throw new Error(`Output exceeds max allowed size (${options.maxBytes} bytes).`)
     }
-    await mkdir(dirname(targetReal), { recursive: true })
-    const parentReal = await realpath(dirname(targetReal))
+    // Verify the deepest existing ancestor is inside allowedRoots BEFORE
+    // creating any parent directories so a symlinked parent can never create
+    // directories outside the workspace.
+    const parentTarget = dirname(targetReal)
+    const canonicalParent = await resolveCanonicalTarget(parentTarget)
+    if (!rootsList.some((root) => isWithinRoot(root, canonicalParent))) {
+      throw new Error(
+        `Access denied: "${filePath}" is outside allowed workspace roots (${rootsList.join(", ")}).`,
+      )
+    }
+    await mkdir(canonicalParent, { recursive: true })
+    const parentReal = await realpath(canonicalParent)
     if (!rootsList.some((root) => isWithinRoot(root, parentReal))) {
       throw new Error(
         `Access denied: "${filePath}" is outside allowed workspace roots (${rootsList.join(", ")}).`,

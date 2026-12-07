@@ -23,8 +23,8 @@ const CORE_META_TAGS = [
   "cp:keywords",
 ] as const
 
-const APP_META_TAGS = ["Company", "Manager"] as const
-const CUSTOM_META_TAGS = ["vt:lpwstr", "vt:bstr"] as const
+const APP_META_TAGS = ["Company", "Manager", "vt:lpstr"] as const
+const CUSTOM_META_TAGS = ["vt:lpwstr", "vt:lpstr", "vt:bstr"] as const
 
 const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 const XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -59,8 +59,8 @@ function countRedactionsByLabel(redactions: readonly Redaction[]): Record<string
 
 function scrubDocxReviewAuthors(xml: string): { xml: string; stripped: string[] } {
   const stripped: string[] = []
-  const next = xml.replace(
-    /(<w:(?:comment|ins|del|moveFrom|moveTo)\b[^>]*?\bw:author=)(?:"([^"]*)"|'([^']*)')/g,
+  let next = xml.replace(
+    /(<w:(?:comment|ins|del|moveFrom|moveTo|rPrChange|pPrChange|tblPrChange|sectPrChange|tcPrChange|trPrChange|numberingChange)\b[^>]*?\bw:author=)(?:"([^"]*)"|'([^']*)')/g,
     (_m, open: string, dq: string | undefined, sq: string | undefined) => {
       const quote = dq !== undefined ? '"' : "'"
       const val = dq ?? sq ?? ""
@@ -69,7 +69,36 @@ function scrubDocxReviewAuthors(xml: string): { xml: string; stripped: string[] 
       return `${open}${quote}${quote}`
     },
   )
+  next = next.replace(
+    /(<w:(?:comment|ins|del|moveFrom|moveTo)\b[^>]*?\bw:initials=)(?:"([^"]*)"|'([^']*)')/g,
+    (_m, open: string, dq: string | undefined) => {
+      const quote = dq !== undefined ? '"' : "'"
+      return `${open}${quote}${quote}`
+    },
+  )
   return { xml: next, stripped }
+}
+
+function scrubDocxPeoplePart(archive: Record<string, Uint8Array>): {
+  cleared: string[]
+  stripped: string[]
+} {
+  const key = Object.keys(archive).find((k) => k.toLowerCase() === "word/people.xml")
+  if (!key || !archive[key]) return { cleared: [], stripped: [] }
+  const stripped: string[] = []
+  const next = decodeUtf8(archive[key]).replace(
+    /(<w15:person\b[^>]*?\bw15:author=)(?:"([^"]*)"|'([^']*)')/g,
+    (_m, open: string, dq: string | undefined, sq: string | undefined) => {
+      const quote = dq !== undefined ? '"' : "'"
+      const val = dq ?? sq ?? ""
+      const cleaned = unescapeXml(val).trim()
+      if (cleaned) stripped.push(cleaned)
+      return `${open}${quote}${quote}`
+    },
+  )
+  if (stripped.length === 0) return { cleared: [], stripped: [] }
+  archive[key] = encodeUtf8(next)
+  return { cleared: [`${key}:w15:author`], stripped }
 }
 
 function scrubXlsxCommentAuthors(xml: string): { xml: string; stripped: string[] } {
@@ -115,7 +144,13 @@ async function redactRelsTargets(
           /\bTargetMode=(?:"External"|'External')/i.test(tag) ||
           /^(?:mailto:|tel:|https?:)/i.test(rawTarget)
         if (isExternal) {
-          const res = await redactFn(rawTarget)
+          let decodedTarget = rawTarget
+          try {
+            decodedTarget = decodeURIComponent(rawTarget)
+          } catch {
+            // Keep raw target if percent-encoding is malformed.
+          }
+          const res = await redactFn(decodedTarget)
           if (res.redactions.length > 0) {
             for (const r of res.redactions) originalValues.push(r.value)
             const replacementAttr = `Target=${quote}${escapeXml(res.text)}${quote}`
@@ -425,6 +460,11 @@ export async function redactDocx(
   const archive = unzipSafely(bytes)
   const { metadata, cleared: metadataCleared, updatedArchive } = extractOfficeMetadata(archive)
   const metadataValues = Object.values(metadata)
+  const peopleRes = scrubDocxPeoplePart(updatedArchive)
+  if (peopleRes.cleared.length > 0) {
+    metadataCleared.push(...peopleRes.cleared)
+    metadataValues.push(...peopleRes.stripped)
+  }
   const partPaths = listDocxTextParts(Object.keys(updatedArchive))
 
   const parts: PartRecord[] = []
@@ -548,11 +588,12 @@ function extractXlsxCachedFormulaStrings(
   xml: string,
 ): Array<{ contentStart: number; contentEnd: number; text: string }> {
   const out: Array<{ contentStart: number; contentEnd: number; text: string }> = []
-  const cellRe = /<c\b[^>]*\bt=(["'])str\1[^>]*>([\s\S]*?)<\/c>/g
+  // Exclude self-closing `<c .../>` cells so they never consume into the next cell.
+  const cellRe = /<c\b[^>/]*\bt=(["'])str\1[^>/]*>([\s\S]*?)<\/c>/g
   let m: RegExpExecArray | null = cellRe.exec(xml)
   while (m !== null) {
     const inner = m[2] ?? ""
-    const vMatch = /<v(?:\s[^>]*)?>([\s\S]*?)<\/v>/.exec(inner)
+    const vMatch = /<v(?:\s[^>/]*)?>([\s\S]*?)<\/v>/.exec(inner)
     if (vMatch) {
       const openEnd = m.index + m[0].indexOf(">") + 1
       const vOpenEnd = vMatch.index + vMatch[0].indexOf(">") + 1
@@ -563,6 +604,25 @@ function extractXlsxCachedFormulaStrings(
     }
     m = cellRe.exec(xml)
   }
+  // Also extract literal formula expressions `<f>...</f>` and worksheet headers/footers
+  // (`<oddHeader>`, `<oddFooter>`, `<evenHeader>`, `<evenFooter>`, `<firstHeader>`, `<firstFooter>`)
+  // so PII hardcoded in formulas (e.g. `=IF(A1="19900101-2385","OK","NO")`) or page headers is redacted.
+  const extraTagRe =
+    /<(f|oddHeader|oddFooter|evenHeader|evenFooter|firstHeader|firstFooter)(?:\s[^>/]*)?>([\s\S]*?)<\/\1>/g
+  let fm: RegExpExecArray | null = extraTagRe.exec(xml)
+  while (fm !== null) {
+    const openEnd = fm.index + fm[0].indexOf(">") + 1
+    const rawContent = fm[2] ?? ""
+    if (rawContent.trim().length > 0) {
+      out.push({
+        contentStart: openEnd,
+        contentEnd: openEnd + rawContent.length,
+        text: unescapeXml(rawContent),
+      })
+    }
+    fm = extraTagRe.exec(xml)
+  }
+  out.sort((a, b) => a.contentStart - b.contentStart)
   return out
 }
 

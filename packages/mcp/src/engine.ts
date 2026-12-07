@@ -131,7 +131,7 @@ const CYRILLIC_CONFUSABLES: Readonly<Record<string, string>> = {
 const HAS_CYRILLIC_RE = /[\u0400-\u04ff]/
 const LATIN_LETTER_RE = /[A-Za-z\u00c0-\u024f]/
 const WORD_TOKEN_RE = /\p{L}+/gu
-const SWEDISH_HYPHEN_COMPOUND_RE = /\b([A-ZÅÄÖÉ][a-zåäöé]{2,})-([a-zåäöé]{3,})\b/g
+const SWEDISH_HYPHEN_COMPOUND_RE = /(?<!\p{L})([A-ZÅÄÖÉ][a-zåäöé]{2,})-([a-zåäöé]{3,})(?!\p{L})/gu
 const COMPOUND_NER_LABELS = new Set<PiiLabel>(["NAMN", "ORG", "PLATS"])
 
 /**

@@ -170,21 +170,24 @@ export function extractXmlTextContainers(
   const escapedContainer = escapeRegexLiteral(containerTag)
   const sepTags = options?.separatorTags ?? {}
   const sepTagNames = Object.keys(sepTags)
+  const sepAlt = sepTagNames.map(escapeRegexLiteral).join("|")
   const allSelfClosing = [...textTags, ...sepTagNames].map(escapeRegexLiteral).join("|")
   const textAlt = textTags.map(escapeRegexLiteral).join("|")
 
   // Stack-based scan handles nested containers (e.g. DOCX <w:p> inside
   // <w:txbxContent> inside an outer <w:p>) without truncating outer runs or
   // double-counting inner runs.
-  const scanRe = new RegExp(
-    [
-      `<(${escapedContainer})(?:\\s[^>]*)?>`,
-      `<\\/(${escapedContainer})>`,
-      `<(${allSelfClosing})(?:\\s[^>]*)?\\/>`,
-      `<(${textAlt})(\\s[^>]*)?>([\\s\\S]*?)<\\/\\4>`,
-    ].join("|"),
-    "g",
-  )
+  const scanParts = [
+    `<(${escapedContainer})(?:\\s[^>]*)?>`,
+    `<\\/(${escapedContainer})>`,
+    `<(${allSelfClosing})(?:\\s[^>]*)?\\/>`,
+    `<(${textAlt})(\\s[^>]*)?>([\\s\\S]*?)<\\/\\4>`,
+  ]
+  if (sepAlt) {
+    // Also match explicit empty separator pairs like `<w:br></w:br>` / `<w:tab></w:tab>`.
+    scanParts.push(`<(${sepAlt})(?:\\s[^>]*)?><\\/\\7>`)
+  }
+  const scanRe = new RegExp(scanParts.join("|"), "g")
 
   interface Frame {
     nodes: XmlTextNodeSpan[]
@@ -204,9 +207,10 @@ export function extractXmlTextContainers(
       if (frame && frame.nodes.length > 0) {
         containers.push({ text: frame.combined, nodes: frame.nodes })
       }
-    } else if (tok[3] !== undefined) {
+    } else if (tok[3] !== undefined || tok[7] !== undefined) {
       const top = stack[stack.length - 1]
-      const sepChar = sepTags[tok[3]]
+      const sepTag = tok[3] ?? tok[7] ?? ""
+      const sepChar = sepTags[sepTag]
       if (top && sepChar) {
         top.combined += sepChar
       }
@@ -335,11 +339,14 @@ export function scrubXmlMetadata(
   for (const tag of tagNames) {
     const escaped = escapeRegexLiteral(tag)
     const re = new RegExp(`(<${escaped}(?:\\s[^>]*)?>)([\\s\\S]*?)(<\\/${escaped}>)`, "g")
+    let occurrence = 0
     nextXml = nextXml.replace(re, (_match, open: string, inner: string, close: string) => {
       const text = unescapeXml(inner).trim()
       if (text.length > 0) {
-        found[tag] = text
+        const key = occurrence === 0 ? tag : `${tag}#${occurrence + 1}`
+        found[key] = text
         cleared.push(tag)
+        occurrence += 1
       }
       return `${open}${close}`
     })
