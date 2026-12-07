@@ -17,6 +17,14 @@ import { createRequire } from "node:module"
 import { dirname, join, resolve } from "node:path"
 import { performance } from "node:perf_hooks"
 import { fileURLToPath, pathToFileURL } from "node:url"
+
+const filesRequire = createRequire(
+  join(dirname(fileURLToPath(import.meta.url)), "../../packages/files/package.json"),
+)
+const { unzipSync: stressUnzipSync } = await import(
+  pathToFileURL(filesRequire.resolve("fflate")).href
+)
+
 import { summarizeSamples } from "./check-performance.mjs"
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..")
@@ -260,6 +268,81 @@ async function main() {
       max: docxStats.max,
     })
 
+    // 300-row multi-sheet XLSX with sharedStrings, inlineStr, comments, .rels mailto & metadata
+    const sharedStrings = Array.from(
+      { length: 300 },
+      (_, idx) =>
+        `<si><t>Rad ${idx + 1}: 19900101-2385 anna.testsson@example.com 070-174 06 58</t></si>`,
+    ).join("")
+    const sheet1Rows = Array.from(
+      { length: 300 },
+      (_, idx) => `<row r="${idx + 1}"><c r="A${idx + 1}" t="s"><v>${idx}</v></c></row>`,
+    ).join("")
+    const largeXlsx = zipSync({
+      "[Content_Types].xml": enc.encode(
+        '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"></Types>',
+      ),
+      "docProps/core.xml": enc.encode(
+        '<?xml version="1.0"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:creator>Anna Testsson</dc:creator></cp:coreProperties>',
+      ),
+      "xl/workbook.xml": enc.encode(
+        '<?xml version="1.0"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheets><sheet name="Blad1" sheetId="1" r:id="rId1"/><sheet name="Blad2" sheetId="2" r:id="rId2"/></sheets></workbook>',
+      ),
+      "xl/sharedStrings.xml": enc.encode(
+        `<?xml version="1.0"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="300" uniqueCount="300">${sharedStrings}</sst>`,
+      ),
+      "xl/worksheets/sheet1.xml": enc.encode(
+        `<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${sheet1Rows}</sheetData></worksheet>`,
+      ),
+      "xl/worksheets/sheet2.xml": enc.encode(
+        '<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Sekundarflik 19900101-2385 SE4280000890119146168423</t></is></c></row></sheetData></worksheet>',
+      ),
+      "xl/comments1.xml": enc.encode(
+        '<?xml version="1.0"?><comments xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><authors><author>Anna Testsson</author></authors><commentList><comment ref="A1" authorId="0"><text><t>Kommentar anna.testsson@example.com</t></text></comment></commentList></comments>',
+      ),
+      "xl/worksheets/_rels/sheet1.xml.rels": enc.encode(
+        '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="mailto:anna.testsson@example.com" TargetMode="External"/></Relationships>',
+      ),
+    })
+    const xlsxSamples = []
+    let xlsxRes = null
+    for (let i = 0; i < 3; i++) {
+      const t0 = performance.now()
+      xlsxRes = await redactFile(largeXlsx, (t) => redact(t), {
+        fileName: "stress-300r.xlsx",
+        verify: true,
+      })
+      xlsxSamples.push(performance.now() - t0)
+    }
+    if (!xlsxRes?.verified || xlsxRes.verificationLeaks.length > 0) {
+      failures.push(
+        `files.largeXlsx: verification failed (${xlsxRes?.verificationLeaks?.join(", ") ?? "unknown"})`,
+      )
+    } else {
+      const dec = new TextDecoder()
+      const outParts = stressUnzipSync(xlsxRes.bytes)
+      const allXml = Object.entries(outParts)
+        .filter(([k]) => k.endsWith(".xml") || k.endsWith(".rels"))
+        .map(([, v]) => dec.decode(v))
+        .join("\n")
+      for (const secret of [
+        "19900101-2385",
+        "anna.testsson@example.com",
+        "070-174 06 58",
+        "SE4280000890119146168423",
+        "Anna Testsson",
+      ]) {
+        if (allXml.includes(secret)) {
+          failures.push(`files.largeXlsx: raw secret leaked in output ZIP XML: ${secret}`)
+        }
+      }
+    }
+    const xlsxStats = summarizeSamples(xlsxSamples)
+    record("stress.filesLargeXlsx.p99", xlsxStats.p99, ceilings.filesLargeDocxMaxMs, "ms", {
+      median: xlsxStats.median,
+      max: xlsxStats.max,
+    })
+
     // 40-page mixed PDF (10 redacted pages + 30 clean vector pages)
     const pdfDoc = await PDFDocument.create()
     const font = await pdfDoc.embedFont(StandardFonts.Helvetica)
@@ -344,6 +427,41 @@ async function main() {
       limit: 1,
       unit: "bool",
       status: slipRejected ? "pass" : "fail",
+    })
+
+    // Unsupported PPTX & truncated/corrupt Office ZIP must fail closed (never pass-through raw bytes)
+    const pptxZip = zipSync({
+      "[Content_Types].xml": enc.encode("<Types/>"),
+      "ppt/presentation.xml": enc.encode("<p:presentation/>"),
+      "ppt/slides/slide1.xml": enc.encode("<p:sld>19900101-2385</p:sld>"),
+    })
+    let pptxRejected = false
+    try {
+      await redactFile(pptxZip, (t) => redact(t), { fileName: "deck.pptx" })
+    } catch {
+      pptxRejected = true
+    }
+    if (!pptxRejected) {
+      failures.push("files.unsupportedPptx: unsupported PPTX was NOT rejected fail-closed")
+    }
+    const corruptOffice = new Uint8Array([
+      0x50, 0x4b, 0x03, 0x04, 0xff, 0x00, 0xde, 0xad, 0xbe, 0xef,
+    ])
+    let corruptOfficeRejected = false
+    try {
+      await redactFile(corruptOffice, (t) => redact(t), { fileName: "corrupt.docx" })
+    } catch {
+      corruptOfficeRejected = true
+    }
+    if (!corruptOfficeRejected) {
+      failures.push("files.corruptOffice: corrupt ZIP/DOCX was NOT rejected fail-closed")
+    }
+    checks.push({
+      name: "stress.filesCorruptAndUnsupportedFailClosed",
+      actual: pptxRejected && corruptOfficeRejected ? 1 : 0,
+      limit: 1,
+      unit: "bool",
+      status: pptxRejected && corruptOfficeRejected ? "pass" : "fail",
     })
 
     const heapAfter = measureHeapMb()

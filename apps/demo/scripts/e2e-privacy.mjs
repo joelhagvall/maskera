@@ -153,6 +153,27 @@ async function createTestFiles(tmpDir) {
   })
   writeFileSync(docxPath, docxBytes)
 
+  // 2b. XLSX with sharedStrings + inlineStr + metadata
+  const xlsxPath = join(tmpDir, "provfil.xlsx")
+  const xlsxBytes = zipSync({
+    "[Content_Types].xml": enc.encode(
+      '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"></Types>',
+    ),
+    "docProps/core.xml": enc.encode(
+      `<?xml version="1.0"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:creator>${SYNTHETIC_NAME}</dc:creator></cp:coreProperties>`,
+    ),
+    "xl/workbook.xml": enc.encode(
+      '<?xml version="1.0"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheets><sheet name="Blad1" sheetId="1" r:id="rId1"/></sheets></workbook>',
+    ),
+    "xl/sharedStrings.xml": enc.encode(
+      `<?xml version="1.0"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="1" uniqueCount="1"><si><t>${sampleText}</t></si></sst>`,
+    ),
+    "xl/worksheets/sheet1.xml": enc.encode(
+      '<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c></row></sheetData></worksheet>',
+    ),
+  })
+  writeFileSync(xlsxPath, xlsxBytes)
+
   // 3. Real PDF with PII + Author metadata
   const pdfPath = join(tmpDir, "provfil.pdf")
   const pdfDoc = await PDFDocument.create()
@@ -187,7 +208,16 @@ async function createTestFiles(tmpDir) {
   const corruptPdfPath = join(tmpDir, "korrupt.pdf")
   writeFileSync(corruptPdfPath, "%PDF-1.7\ncorrupted-stream-bytes-not-a-valid-pdf\n%%EOF\n", "utf8")
 
-  return { sampleText, txtPath, docxPath, pdfPath, corruptPdfPath, unzipSync, verifyRedactedFile }
+  return {
+    sampleText,
+    txtPath,
+    docxPath,
+    xlsxPath,
+    pdfPath,
+    corruptPdfPath,
+    unzipSync,
+    verifyRedactedFile,
+  }
 }
 
 function assertPrivacyNetwork(networkLog, origin, label) {
@@ -444,6 +474,21 @@ async function runBrowserSuite(browserName, origin, tmpDir, fixtures) {
       throw new Error(`[${browserName}] Downloaded DOCX missing [PERSONNUMMER_1]`)
     }
 
+    // 5b-2. XLSX
+    currentStep = "upload-xlsx"
+    const dlXlsx = await uploadAndDownload(fixtures.xlsxPath, ".masked.xlsx")
+    const xlsxParts = fixtures.unzipSync(new Uint8Array(readFileSync(dlXlsx)))
+    const xlsxStrings = dec.decode(xlsxParts["xl/sharedStrings.xml"])
+    const xlsxCore = dec.decode(xlsxParts["docProps/core.xml"])
+    for (const canary of [SYNTHETIC_NAME, SYNTHETIC_PNR, SYNTHETIC_PHONE, SYNTHETIC_EMAIL]) {
+      if (xlsxStrings.includes(canary) || xlsxCore.includes(canary)) {
+        throw new Error(`[${browserName}] Downloaded XLSX leaked raw PII/metadata: ${canary}`)
+      }
+    }
+    if (!xlsxStrings.includes("[PERSONNUMMER_1]")) {
+      throw new Error(`[${browserName}] Downloaded XLSX missing [PERSONNUMMER_1]`)
+    }
+
     // 5c. PDF
     currentStep = "upload-pdf"
     const dlPdf = await uploadAndDownload(fixtures.pdfPath, ".masked.pdf")
@@ -613,7 +658,7 @@ async function main() {
       )
       .join(", ")
     console.log(
-      `demo e2e-privacy: PASS [${detail}] (worker race, TXT+DOCX+PDF+corrupt file, corrupt-model fail-closed, 0 external reqs, 0 PII leaks)`,
+      `demo e2e-privacy: PASS [${detail}] (worker race, TXT+DOCX+XLSX+PDF+corrupt file, corrupt-model fail-closed, 0 external reqs, 0 PII leaks)`,
     )
   } finally {
     await new Promise((r) => server.close(r))
