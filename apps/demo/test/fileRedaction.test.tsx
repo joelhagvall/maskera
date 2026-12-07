@@ -216,21 +216,21 @@ describe("demo file & PDF support", () => {
     }
 
     const redactWithModel = vi.fn(async (input: string) => {
-      if (input.includes("Anna%20Lindqvist")) {
-        const start = input.indexOf("Anna%20Lindqvist")
+      if (input.startsWith("https://") && input.includes("Anna Lindqvist")) {
+        const start = input.indexOf("Anna Lindqvist")
         return {
-          text: input.replace("Anna%20Lindqvist", "[NAMN_1]"),
-          map: { "[NAMN_1]": "Anna%20Lindqvist" },
+          text: input.replace("Anna Lindqvist", "[NAMN_1]"),
+          map: { "[NAMN_1]": "Anna Lindqvist" },
           redactions: [
             {
               label: "NAMN" as const,
-              value: "Anna%20Lindqvist",
+              value: "Anna Lindqvist",
               placeholder: "[NAMN_1]",
               start,
-              end: start + "Anna%20Lindqvist".length,
+              end: start + "Anna Lindqvist".length,
             },
           ],
-          restore: (s: string) => s.replace("[NAMN_1]", "Anna%20Lindqvist"),
+          restore: (s: string) => s.replace("[NAMN_1]", "Anna Lindqvist"),
         }
       }
       return hybridBody
@@ -240,7 +240,7 @@ describe("demo file & PDF support", () => {
     const out = await buildRedactedBrowserFile(loaded, redactWithModel, hybridBody)
     expect(out.verified).toBe(true)
     expect(redactWithModel).toHaveBeenCalledTimes(1)
-    expect(redactWithModel).toHaveBeenCalledWith("https://example.com/users/Anna%20Lindqvist")
+    expect(redactWithModel).toHaveBeenCalledWith("https://example.com/users/Anna Lindqvist")
 
     // 2. Without precomputed body (e.g. user edited textarea): body ALSO goes through model redactor.
     redactWithModel.mockClear()
