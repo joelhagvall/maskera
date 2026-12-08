@@ -8,5 +8,5 @@ export default defineConfig({
   sourcemap: true,
   treeshake: true,
   target: "es2022",
-  external: ["@maskera/core", "fflate", "pdf-lib", "pdfjs-dist", "@napi-rs/canvas"],
+  external: ["@maskera/core", "fflate", "pdf-lib", "pdfjs-dist", "@napi-rs/canvas", "tesseract.js"],
 })
