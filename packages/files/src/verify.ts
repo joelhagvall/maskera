@@ -1,4 +1,4 @@
-import { extractImageMetadata } from "./image"
+import { extractImageMetadata, isPng } from "./image"
 import { extractPdf } from "./pdf"
 import type { FileFormat, FileVerificationResult } from "./types"
 import { decodeUtf8, unescapeXml, unzipSafely } from "./xml"
@@ -20,18 +20,14 @@ function collectNonTrivialSecrets(secrets: readonly string[]): string[] {
   return out
 }
 
-function hasValidPngSignature(bytes: Uint8Array): boolean {
-  return (
-    bytes.byteLength >= 24 &&
-    bytes[0] === 0x89 &&
-    bytes[1] === 0x50 &&
-    bytes[2] === 0x4e &&
-    bytes[3] === 0x47 &&
-    bytes[4] === 0x0d &&
-    bytes[5] === 0x0a &&
-    bytes[6] === 0x1a &&
-    bytes[7] === 0x0a
-  )
+function decodeRawLeakHaystack(bytes: Uint8Array): string {
+  const rawLatin = new TextDecoder("latin1").decode(bytes)
+  const utf16Decoder = new TextDecoder("utf-16be", { fatal: false })
+  const evenLen = bytes.byteLength - (bytes.byteLength % 2)
+  const rawUtf16Even = evenLen > 0 ? utf16Decoder.decode(bytes.subarray(0, evenLen)) : ""
+  const oddLen = bytes.byteLength > 1 ? bytes.byteLength - 1 - ((bytes.byteLength - 1) % 2) : 0
+  const rawUtf16Odd = oddLen > 0 ? utf16Decoder.decode(bytes.subarray(1, 1 + oddLen)) : ""
+  return `${rawLatin}\n${rawUtf16Even}\n${rawUtf16Odd}`
 }
 
 /**
@@ -46,7 +42,7 @@ export async function verifyRedactedFile(
   options?: { pdfWorkerSrc?: string },
 ): Promise<FileVerificationResult> {
   if (format === "image") {
-    if (!hasValidPngSignature(bytes)) {
+    if (!isPng(bytes)) {
       return { verified: false, leaks: ["invalid-png-output"] }
     }
     const meta = extractImageMetadata(bytes)
@@ -79,26 +75,11 @@ export async function verifyRedactedFile(
   } else if (format === "pdf") {
     const extracted = await extractPdf(bytes, { pdfWorkerSrc: options?.pdfWorkerSrc })
     const metaValues = Object.values(extracted.metadata).join("\n")
-    // Also check raw uncompressed PDF bytes in Latin-1 AND UTF-16BE (both byte
-    // alignments) so Swedish/Unicode UTF-16BE metadata or annotation strings
-    // cannot evade leak detection.
-    const rawLatin = new TextDecoder("latin1").decode(bytes)
-    const utf16Decoder = new TextDecoder("utf-16be", { fatal: false })
-    const evenLen = bytes.byteLength - (bytes.byteLength % 2)
-    const rawUtf16Even = evenLen > 0 ? utf16Decoder.decode(bytes.subarray(0, evenLen)) : ""
-    const oddLen = bytes.byteLength > 1 ? bytes.byteLength - 1 - ((bytes.byteLength - 1) % 2) : 0
-    const rawUtf16Odd = oddLen > 0 ? utf16Decoder.decode(bytes.subarray(1, 1 + oddLen)) : ""
     haystack = normalizeForLeakCheck(
-      `${extracted.text}\n${metaValues}\n${rawLatin}\n${rawUtf16Even}\n${rawUtf16Odd}`,
+      `${extracted.text}\n${metaValues}\n${decodeRawLeakHaystack(bytes)}`,
     )
   } else if (format === "image") {
-    const rawLatin = new TextDecoder("latin1").decode(bytes)
-    const utf16Decoder = new TextDecoder("utf-16be", { fatal: false })
-    const evenLen = bytes.byteLength - (bytes.byteLength % 2)
-    const rawUtf16Even = evenLen > 0 ? utf16Decoder.decode(bytes.subarray(0, evenLen)) : ""
-    const oddLen = bytes.byteLength > 1 ? bytes.byteLength - 1 - ((bytes.byteLength - 1) % 2) : 0
-    const rawUtf16Odd = oddLen > 0 ? utf16Decoder.decode(bytes.subarray(1, 1 + oddLen)) : ""
-    haystack = normalizeForLeakCheck(`${rawLatin}\n${rawUtf16Even}\n${rawUtf16Odd}`)
+    haystack = normalizeForLeakCheck(decodeRawLeakHaystack(bytes))
   }
 
   const leaks: string[] = []

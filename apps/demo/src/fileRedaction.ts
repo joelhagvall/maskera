@@ -1,5 +1,6 @@
 import type { Redaction, RedactResult } from "@maskera/core"
 import {
+  buildOcrNormalizedText,
   buildOcrTextAndWords,
   computePixelRedactionBoxes,
   configurePdfWorker,
@@ -74,10 +75,19 @@ export function computeImagePreviewBoxes(
   if (loaded.format !== "image" || !loaded.ocrWords || !loaded.imageWidth || !loaded.imageHeight) {
     return []
   }
-  const { tracked } = buildOcrTextAndWords(loaded.ocrWords)
+  const { text: rawText, tracked } = buildOcrTextAndWords(loaded.ocrWords)
+  const { normToOrig } = buildOcrNormalizedText(rawText)
+  const mappedRedactions =
+    normToOrig.length > 0
+      ? redactions.map((r) => ({
+          ...r,
+          start: normToOrig[r.start] ?? r.start,
+          end: normToOrig[r.end] ?? r.end,
+        }))
+      : redactions
   const boxes = computePixelRedactionBoxes(
     tracked,
-    redactions,
+    mappedRedactions,
     loaded.imageWidth,
     loaded.imageHeight,
   )

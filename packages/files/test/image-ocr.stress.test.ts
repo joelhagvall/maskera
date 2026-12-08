@@ -887,4 +887,146 @@ describe("image & scanned-PDF OCR adversarial stress suite", () => {
       expect(after.text).not.toContain("070-174 06 58")
     }
   }, 60_000)
+
+  it("handles tiled multi-strip scanned PDFs, hybrid vector+screenshot PDFs, scanned-PDF glitch offset remapping, and MIME-only disguised SVG", async () => {
+    const card = createCanvas(700, 260)
+    const cctx = card.getContext("2d")
+    cctx.fillStyle = "#ffffff"
+    cctx.fillRect(0, 0, 700, 260)
+    cctx.fillStyle = "#111111"
+    cctx.font = "22px Helvetica, Arial, sans-serif"
+    cctx.fillText("Personnummer: 19900101-2385", 32, 65)
+    cctx.fillText("E-post: anna.testsson@example.com", 32, 120)
+    cctx.fillText("Telefon: 070-174 06 58", 32, 175)
+    const cardPng = new Uint8Array(card.toBuffer("image/png"))
+
+    // 1. Tiled 6-strip scanned PDF (macOS Preview / HP scanner style) + small vector footer
+    const fullScan = createCanvas(800, 600)
+    const fsCtx = fullScan.getContext("2d")
+    fsCtx.fillStyle = "#ffffff"
+    fsCtx.fillRect(0, 0, 800, 600)
+    fsCtx.fillStyle = "#111111"
+    fsCtx.font = "22px Helvetica, Arial, sans-serif"
+    fsCtx.fillText("Personnummer: 19900101-2385", 32, 140)
+    fsCtx.fillText("E-post: anna.testsson@example.com", 32, 260)
+    fsCtx.fillText("Telefon: 070-174 06 58", 32, 380)
+    const tiledDoc = await PDFDocument.create()
+    const tiledPage = tiledDoc.addPage([595, 842])
+    const helv = await tiledDoc.embedFont(StandardFonts.Helvetica)
+    tiledPage.drawText("Sida 1 av 1 - Arkivkopia", { x: 40, y: 20, size: 10, font: helv })
+    for (let i = 0; i < 6; i++) {
+      const strip = createCanvas(800, 100)
+      strip.getContext("2d").drawImage(fullScan, 0, i * 100, 800, 100, 0, 0, 800, 100)
+      const emb = await tiledDoc.embedPng(strip.toBuffer("image/png"))
+      tiledPage.drawImage(emb, { x: 30, y: 720 - i * 110, width: 535, height: 110 })
+    }
+    const tiledRes = await redactFile(new Uint8Array(await tiledDoc.save()), (t) => redact(t), {
+      fileName: "tiled-scan.pdf",
+      ocrProvider: sharedOcr,
+      ocrScannedPdfPages: true,
+      verify: true,
+    })
+    expect(tiledRes.verified).toBe(true)
+    expect(tiledRes.ocrApplied).toBe(true)
+    expect(tiledRes.totalRedactions).toBe(3)
+
+    // 2. Hybrid PDF with >= 120 chars of vector text PLUS an embedded screenshot
+    const hybridDoc = await PDFDocument.create()
+    const hybridPage = hybridDoc.addPage([595, 842])
+    const helv2 = await hybridDoc.embedFont(StandardFonts.Helvetica)
+    hybridPage.drawText("Detta dokument innehaller en sammanfattning av arendet samt en bifogad", {
+      x: 40,
+      y: 800,
+      size: 11,
+      font: helv2,
+    })
+    hybridPage.drawText("skarmdump fran kundportalen som visar inkomna betalningsuppgifter 2026.", {
+      x: 40,
+      y: 782,
+      size: 11,
+      font: helv2,
+    })
+    hybridPage.drawText(
+      "Granska underlaget nedan och aterkom med synpunkter senast fredag kl 15.",
+      { x: 40, y: 764, size: 11, font: helv2 },
+    )
+    const embCard = await hybridDoc.embedPng(cardPng)
+    hybridPage.drawImage(embCard, { x: 40, y: 420, width: 515, height: 192 })
+    const hybridRes = await redactFile(new Uint8Array(await hybridDoc.save()), (t) => redact(t), {
+      fileName: "hybrid-embedded-screenshot.pdf",
+      ocrProvider: sharedOcr,
+      ocrScannedPdfPages: true,
+      verify: true,
+    })
+    expect(hybridRes.verified).toBe(true)
+    expect(hybridRes.ocrApplied).toBe(true)
+    expect(hybridRes.totalRedactions).toBe(3)
+
+    // 3. Scanned PDF space-dropping email glitch before PNR must preserve exact PNR box alignment
+    const glitchOcr: OcrProvider = {
+      async recognize() {
+        return {
+          text: "anna.testsson & example.com 19900101-2385",
+          words: [
+            { text: "anna.testsson", bbox: { x0: 40, y0: 100, x1: 200, y1: 130 }, lineIndex: 0 },
+            { text: "&", bbox: { x0: 205, y0: 100, x1: 225, y1: 130 }, lineIndex: 0 },
+            { text: "example.com", bbox: { x0: 230, y0: 100, x1: 380, y1: 130 }, lineIndex: 0 },
+            { text: "19900101-2385", bbox: { x0: 420, y0: 100, x1: 600, y1: 130 }, lineIndex: 0 },
+          ],
+        }
+      },
+    }
+    const extImg = await extractFileText(cardPng, {
+      fileName: "glitch.png",
+      ocrProvider: glitchOcr,
+    })
+    expect(extImg.text).toBe("anna.testsson@example.com 19900101-2385")
+
+    const glitchDoc = await PDFDocument.create()
+    const gp = glitchDoc.addPage([595, 842])
+    const gpImg = await glitchDoc.embedPng(cardPng)
+    gp.drawImage(gpImg, { x: 20, y: 400, width: 550, height: 220 })
+    const drawnBoxes: Array<{ x: number; w: number }> = []
+    const spyCanvasProvider = {
+      createCanvas(w: number, h: number) {
+        const cv = createCanvas(w, h)
+        const origGet = cv.getContext.bind(cv)
+        cv.getContext = ((type: string) => {
+          const ctx2 = origGet(type as "2d")
+          const origFill = ctx2.fillRect.bind(ctx2)
+          ctx2.fillRect = (x: number, y: number, rw: number, rh: number) => {
+            if (ctx2.fillStyle === "#111111" || ctx2.fillStyle === "rgb(17, 17, 17)") {
+              drawnBoxes.push({ x: Math.round(x), w: Math.round(rw) })
+            }
+            return origFill(x, y, rw, rh)
+          }
+          return ctx2
+        }) as typeof cv.getContext
+        return cv
+      },
+      toPngBytes(cv: unknown) {
+        return new Uint8Array((cv as ReturnType<typeof createCanvas>).toBuffer("image/png"))
+      },
+    }
+    await redactFile(new Uint8Array(await glitchDoc.save()), (t) => redact(t), {
+      fileName: "glitch.pdf",
+      ocrProvider: glitchOcr,
+      canvasProvider: spyCanvasProvider,
+      ocrScannedPdfPages: true,
+      verify: false,
+    })
+    // PNR word (x0=420..600 in prepared space -> scaled x~262..375) must not shift left onto example.com
+    const pnrBox = drawnBoxes.find((b) => b.x >= 255)
+    expect(pnrBox).toBeDefined()
+    expect((pnrBox?.x ?? 0) + (pnrBox?.w ?? 0)).toBeGreaterThanOrEqual(375)
+
+    // 4. Disguised SVG with NO filename and image/png MIME must stay binary (never text)
+    expect(
+      detectFileFormat(
+        new TextEncoder().encode("<svg><text>19900101-2385</text></svg>"),
+        undefined,
+        "image/png",
+      ).format,
+    ).toBe("binary")
+  }, 60_000)
 })

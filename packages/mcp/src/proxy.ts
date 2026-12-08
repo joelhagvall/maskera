@@ -813,7 +813,7 @@ const TEXT_BASE64_MEDIA_RE =
   /^(?:text\/|application\/(?:json|xml|csv|x-ndjson|javascript|yaml|x-yaml))/i
 const DATA_URI_TEXT_BASE64_RE =
   /^data:((?:text\/[a-z0-9.+-]+|application\/(?:json|xml|csv|x-ndjson|javascript))[^;,]*);base64,([A-Za-z0-9+/=\s]+)$/i
-const DATA_URI_ANY_RE = /^data:([^;,]+);base64,([A-Za-z0-9+/=\s]+)$/i
+const DATA_URI_ANY_RE = /^data:([^;,]+)(?:;[^;,=]+=[^;,]+)*;base64,([A-Za-z0-9+/=\s]+)$/i
 
 type ProxyDocumentRedactor = (
   bytes: Uint8Array,
@@ -999,7 +999,7 @@ async function tryRedactBase64Image(
   }
 }
 
-const IMAGE_DATA_URL_RE = /^data:(image\/[a-z0-9.+-]+);base64,([\s\S]+)$/i
+const IMAGE_DATA_URL_RE = /^data:(image\/[a-z0-9.+-]+)(?:;[^;,=]+=[^;,]+)*;base64,([\s\S]+)$/i
 
 async function tryRedactImageDataUrl(
   rawUrl: string,
@@ -1035,7 +1035,12 @@ export async function redactLlmRequestBody(
     for (const block of blocks) {
       if (!isPlainObject(block)) continue
       const blockType = typeof block.type === "string" ? block.type : ""
-      if (blockType === "image" || blockType === "input_image") {
+      if (
+        blockType === "image" ||
+        blockType === "input_image" ||
+        blockType === "image_url" ||
+        isPlainObject(block.image_url)
+      ) {
         if (
           isPlainObject(block.source) &&
           block.source.type === "base64" &&
@@ -1053,40 +1058,28 @@ export async function redactLlmRequestBody(
             block.source.data = redacted.data
             block.source.media_type = redacted.mediaType
           }
-        } else if (typeof block.image_url === "string") {
+        } else if (typeof block.image_url === "string" || isPlainObject(block.image_url)) {
+          const urlStr = isPlainObject(block.image_url)
+            ? typeof block.image_url.url === "string"
+              ? block.image_url.url
+              : ""
+            : block.image_url
           const nextUrl = await tryRedactImageDataUrl(
-            block.image_url,
-            "input_image",
+            urlStr,
+            blockType || "image_url",
             options.redactImage,
             noteBinary,
           )
-          if (nextUrl) block.image_url = nextUrl
+          if (nextUrl) {
+            if (isPlainObject(block.image_url)) block.image_url.url = nextUrl
+            else block.image_url = nextUrl
+          }
         } else {
           const mediaType =
             isPlainObject(block.source) && typeof block.source.media_type === "string"
               ? block.source.media_type
               : blockType
           noteBinary(mediaType)
-        }
-      } else if (blockType === "image_url" || isPlainObject(block.image_url)) {
-        const urlStr =
-          isPlainObject(block.image_url) && typeof block.image_url.url === "string"
-            ? block.image_url.url
-            : typeof block.image_url === "string"
-              ? block.image_url
-              : ""
-        const nextUrl = await tryRedactImageDataUrl(
-          urlStr,
-          "image_url",
-          options.redactImage,
-          noteBinary,
-        )
-        if (nextUrl) {
-          if (isPlainObject(block.image_url)) {
-            block.image_url.url = nextUrl
-          } else {
-            block.image_url = nextUrl
-          }
         }
       } else if (blockType === "input_audio" || isPlainObject(block.input_audio)) {
         noteBinary("input_audio")
@@ -1141,14 +1134,26 @@ export async function redactLlmRequestBody(
           const anyMime = anyMatch?.[1] ?? "application/octet-stream"
           const b64Payload = anyMatch?.[2]
           if (b64Payload) {
-            const nextB64 = await tryRedactBase64Document(
-              b64Payload,
-              anyMime,
-              fileName,
-              options.redactDocument,
-              noteBinary,
-            )
-            block.file_data = `data:${anyMime};base64,${nextB64}`
+            if (/^image\//i.test(anyMime)) {
+              const redactedImg = await tryRedactBase64Image(
+                b64Payload,
+                anyMime,
+                options.redactImage,
+                noteBinary,
+              )
+              if (redactedImg) {
+                block.file_data = `data:${redactedImg.mediaType};base64,${redactedImg.data}`
+              }
+            } else {
+              const nextB64 = await tryRedactBase64Document(
+                b64Payload,
+                anyMime,
+                fileName,
+                options.redactDocument,
+                noteBinary,
+              )
+              block.file_data = `data:${anyMime};base64,${nextB64}`
+            }
           } else {
             noteBinary(anyMime)
           }
@@ -1303,6 +1308,7 @@ export async function redactLlmRequestBody(
           mutate: true,
           onBinaryAttachment: options.onBinaryAttachment,
           redactDocument: options.redactDocument,
+          redactImage: options.redactImage,
         })
       }
     }

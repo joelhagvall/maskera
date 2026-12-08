@@ -36,6 +36,9 @@ interface Canvas2DContextLike {
   measureText?(text: string): { width: number }
   save(): void
   restore(): void
+  beginPath?(): void
+  rect?(x: number, y: number, w: number, h: number): void
+  clip?(): void
 }
 
 export interface PixelRedactionBox {
@@ -70,7 +73,7 @@ export interface TesseractOcrOptions {
   cacheMethod?: "write" | "readOnly" | "refresh" | "none"
 }
 
-function isPng(bytes: Uint8Array): boolean {
+export function isPng(bytes: Uint8Array): boolean {
   return (
     bytes.byteLength >= 24 &&
     bytes[0] === 0x89 &&
@@ -84,11 +87,11 @@ function isPng(bytes: Uint8Array): boolean {
   )
 }
 
-function isJpeg(bytes: Uint8Array): boolean {
+export function isJpeg(bytes: Uint8Array): boolean {
   return bytes.byteLength >= 16 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff
 }
 
-function isWebp(bytes: Uint8Array): boolean {
+export function isWebp(bytes: Uint8Array): boolean {
   return (
     bytes.byteLength >= 16 &&
     bytes[0] === 0x52 &&
@@ -102,7 +105,7 @@ function isWebp(bytes: Uint8Array): boolean {
   )
 }
 
-function isGif(bytes: Uint8Array): boolean {
+export function isGif(bytes: Uint8Array): boolean {
   return (
     bytes.byteLength >= 14 &&
     bytes[0] === 0x47 &&
@@ -114,7 +117,7 @@ function isGif(bytes: Uint8Array): boolean {
   )
 }
 
-function isBmp(bytes: Uint8Array): boolean {
+export function isBmp(bytes: Uint8Array): boolean {
   return bytes.byteLength >= 26 && bytes[0] === 0x42 && bytes[1] === 0x4d
 }
 
@@ -944,6 +947,15 @@ export function drawPixelRedactionBoxes(
 
     if (showLabels && box.replacement && h >= 10 && w >= 20) {
       const fontSize = Math.max(9, Math.min(20, Math.floor(h * 0.68)))
+      if (
+        typeof c.beginPath === "function" &&
+        typeof c.rect === "function" &&
+        typeof c.clip === "function"
+      ) {
+        c.beginPath()
+        c.rect(box.x0, box.y0, w, h)
+        c.clip()
+      }
       c.fillStyle = textColor
       c.font = `600 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif`
       c.textAlign = "center"
@@ -1022,7 +1034,8 @@ export async function extractImage(
   )
   try {
     const scaledWords = await recognizeDecodedImage(decoded, canvasProvider, options.ocrProvider)
-    const { text } = buildOcrTextAndWords(scaledWords)
+    const { text: rawText } = buildOcrTextAndWords(scaledWords)
+    const { normalized: text } = buildOcrNormalizedText(rawText)
     const warnings: string[] = []
     if (!text.trim()) {
       warnings.push("No readable text was detected by local OCR in this image.")
@@ -1106,15 +1119,16 @@ export function stripPngMetadataChunks(bytes: Uint8Array): Uint8Array {
 // These OCR-only normalizers repair both while preserving exact character-index mapping
 // back into the raw OCR word stream for pixel bounding-box placement.
 const OCR_AT_GLITCH_RE =
-  /(?<![A-Za-z0-9])([a-z0-9][a-z0-9._%+-]{0,63})( ?)(?:[@&Q\u00a9\u00ae])( ?)([a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.(?:se|com|nu|org|net|io|dev|eu|dk|no|fi|de|uk|info|ai|app|co|me|gov|edu))(?![A-Za-z0-9])/g
+  /(?<![A-Za-z0-9])([A-Za-z0-9][A-Za-z0-9._%+-]{0,63})( ?)([@&Q\u00a9\u00ae])( ?)([A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*\.(?:se|com|nu|org|net|io|dev|eu|dk|no|fi|de|uk|info|ai|app|co|me|gov|edu))(?![A-Za-z0-9])/gi
 const OCR_SPLIT_PNR_RE = /\b((?:19|20)\d{2,4}) (\d{2,4})([-+]\d{4})\b/g
 
-export function normalizeOcrEmailGlitches(text: string): string {
-  if (!text) return text
-  return text.replace(OCR_AT_GLITCH_RE, "$1@$4")
+function isValidOcrAtGlitch(glitched: string, domain: string): boolean {
+  if (glitched === "q") return false
+  if (glitched === "Q") return /^[a-z]/.test(domain)
+  return true
 }
 
-function buildOcrNormalizedText(text: string): { normalized: string; normToOrig: number[] } {
+export function buildOcrNormalizedText(text: string): { normalized: string; normToOrig: number[] } {
   const replaceAt = new Map<number, string>()
   const dropIndices = new Set<number>()
 
@@ -1123,11 +1137,15 @@ function buildOcrNormalizedText(text: string): { normalized: string; normToOrig:
   while (emailMatch !== null) {
     const local = emailMatch[1] ?? ""
     const sp1 = emailMatch[2] ?? ""
-    const sp2 = emailMatch[3] ?? ""
-    const atPos = emailMatch.index + local.length + sp1.length
-    if (sp1) dropIndices.add(emailMatch.index + local.length)
-    if (text[atPos] !== "@") replaceAt.set(atPos, "@")
-    if (sp2) dropIndices.add(atPos + 1)
+    const sep = emailMatch[3] ?? ""
+    const sp2 = emailMatch[4] ?? ""
+    const dom = emailMatch[5] ?? ""
+    if (isValidOcrAtGlitch(sep, dom)) {
+      const atPos = emailMatch.index + local.length + sp1.length
+      if (sp1) dropIndices.add(emailMatch.index + local.length)
+      if (text[atPos] !== "@") replaceAt.set(atPos, "@")
+      if (sp2) dropIndices.add(atPos + 1)
+    }
     emailMatch = OCR_AT_GLITCH_RE.exec(text)
   }
 

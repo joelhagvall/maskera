@@ -9,7 +9,7 @@ import { createCanvas } from "@napi-rs/canvas"
 import { afterEach, describe, expect, it } from "vitest"
 import { createMaskeraEngine } from "../src/engine.js"
 import { getSharedOcrProvider } from "../src/ocr.js"
-import { startMaskeraProxy } from "../src/proxy.js"
+import { redactLlmRequestBody, startMaskeraProxy } from "../src/proxy.js"
 import { createMaskeraMcpServer } from "../src/server.js"
 
 const cleanups: Array<() => Promise<void> | void> = []
@@ -402,4 +402,141 @@ describe("@maskera/mcp local image OCR redaction", () => {
     expect(svgRes.status).toBe(502)
     expect(receivedBodies).toHaveLength(4)
   }, 45_000)
+
+  it("redacts images in Anthropic batches, parameterized data URLs, input_image objects, input_file images, and advertises image in MCP outputSchema", async () => {
+    const pngBytes = makeScreenshotPng(["Personnummer: 19900101-2385"])
+    const b64 = Buffer.from(pngBytes).toString("base64")
+    const makeImageRedactor = () => {
+      let calls = 0
+      return {
+        get calls() {
+          return calls
+        },
+        fn: async (bytes: Uint8Array) => {
+          calls += 1
+          return {
+            bytes,
+            mimeType: "image/png",
+            format: "image" as const,
+            verified: true,
+            verificationLeaks: [],
+            scannedPages: [],
+            counts: { PERSONNUMMER: 1 },
+            totalRedactions: 1,
+            map: {},
+            extractedText: "",
+            redactedText: "",
+            redactions: [],
+            metadataCleared: [],
+            warnings: [],
+          }
+        },
+      }
+    }
+
+    const cases: Array<[string, Record<string, unknown>]> = [
+      [
+        "anthropic-batch",
+        {
+          requests: [
+            {
+              custom_id: "r1",
+              params: {
+                messages: [
+                  {
+                    role: "user",
+                    content: [
+                      {
+                        type: "image",
+                        source: { type: "base64", media_type: "image/png", data: b64 },
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+      [
+        "parameterized-data-url",
+        {
+          messages: [
+            {
+              role: "user",
+              content: [
+                {
+                  type: "image_url",
+                  image_url: { url: `data:image/png;charset=utf-8;base64,${b64}` },
+                },
+              ],
+            },
+          ],
+        },
+      ],
+      [
+        "input-image-object-url",
+        {
+          input: [
+            {
+              role: "user",
+              content: [
+                { type: "input_image", image_url: { url: `data:image/png;base64,${b64}` } },
+              ],
+            },
+          ],
+        },
+      ],
+      [
+        "input-file-image",
+        {
+          input: [
+            {
+              role: "user",
+              content: [
+                {
+                  type: "input_file",
+                  filename: "screen.png",
+                  file_data: `data:image/png;base64,${b64}`,
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    ]
+
+    for (const [label, body] of cases) {
+      const tracker = makeImageRedactor()
+      const binaries: string[] = []
+      await redactLlmRequestBody(body, async (s) => s, {
+        redactImage: tracker.fn,
+        onBinaryAttachment: (k) => binaries.push(k),
+      })
+      expect(tracker.calls, `${label} bypassed image redaction`).toBe(1)
+      expect(binaries, `${label} reported unredacted binary`).toEqual([])
+    }
+
+    // Verify MCP outputSchema advertises "image" in format.enum for both file tools
+    const server = createMaskeraMcpServer({
+      engine: createMaskeraEngine({ defaultMode: "rules" }),
+      roots: [tmpdir()],
+    })
+    const listRes = await server.handleMessage({ jsonrpc: "2.0", id: 1, method: "tools/list" })
+    const tools =
+      (
+        listRes?.result as
+          | {
+              tools?: Array<{
+                name: string
+                outputSchema?: { properties?: { format?: { enum?: string[] } } }
+              }>
+            }
+          | undefined
+      )?.tools ?? []
+    for (const toolName of ["maskera_read_file", "maskera_redact_file"]) {
+      const tool = tools.find((t) => t.name === toolName)
+      expect(tool?.outputSchema?.properties?.format?.enum).toContain("image")
+    }
+  })
 })

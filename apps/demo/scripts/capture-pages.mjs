@@ -217,7 +217,7 @@ async function main() {
   mkdirSync(OUT, { recursive: true })
 
   const metrics = []
-  const browser = await chromium.launch()
+  const browser = await chromium.launch().catch(() => chromium.launch({ channel: "chrome" }))
   try {
     for (const vp of VIEWPORTS) {
       const context = await browser.newContext({

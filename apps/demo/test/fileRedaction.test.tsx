@@ -114,6 +114,26 @@ describe("demo file & PDF support", () => {
     expect(boxes[0]?.x).toBeLessThan(1)
     expect(boxes[0]?.replacement).toBe("[PERSONNUMMER_1]")
 
+    // Normalized OCR email glitch (dropped spaces) must still align subsequent preview boxes
+    const glitchedLoaded: LoadedDemoFile = {
+      ...loaded,
+      text: "anna.testsson@example.com 19900101-2385",
+      imageWidth: 640,
+      imageHeight: 160,
+      ocrWords: [
+        { text: "anna.testsson", bbox: { x0: 20, y0: 40, x1: 180, y1: 65 }, lineIndex: 0 },
+        { text: "&", bbox: { x0: 185, y0: 40, x1: 200, y1: 65 }, lineIndex: 0 },
+        { text: "example.com", bbox: { x0: 205, y0: 40, x1: 340, y1: 65 }, lineIndex: 0 },
+        { text: "19900101-2385", bbox: { x0: 400, y0: 40, x1: 580, y1: 65 }, lineIndex: 0 },
+      ],
+    }
+    const glitchedRed = redact(glitchedLoaded.text)
+    const glitchedBoxes = computeImagePreviewBoxes(glitchedLoaded, glitchedRed.redactions)
+    const pnrPreview = glitchedBoxes.find((b) => b.label === "PERSONNUMMER")
+    expect(pnrPreview).toBeDefined()
+    expect((pnrPreview?.x ?? 0) * 640).toBeGreaterThanOrEqual(390)
+    expect(((pnrPreview?.x ?? 0) + (pnrPreview?.width ?? 0)) * 640).toBeGreaterThanOrEqual(580)
+
     const onUndo = vi.fn()
     const onClear = vi.fn()
     render(

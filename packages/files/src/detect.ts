@@ -1,4 +1,5 @@
 import { unzipSync } from "fflate"
+import { isBmp, isGif, isJpeg, isPng, isWebp } from "./image"
 import type { DetectedFile, FileFormat } from "./types"
 
 export const MAX_DEFAULT_FILE_BYTES = 25 * 1024 * 1024 // 25 MiB
@@ -10,6 +11,9 @@ const BINARY_CONTAINER_EXTENSIONS = new Set(
     " ",
   ),
 )
+
+const BINARY_CONTAINER_MIME_RE =
+  /^(?:image\/(?!svg)|application\/(?:pdf|zip|x-zip|gzip|octet-stream|vnd\.openxmlformats-))/i
 
 const TEXT_MIME_BY_EXT: Record<string, string> = {
   ".txt": "text/plain",
@@ -70,56 +74,11 @@ function hasZipHeader(bytes: Uint8Array): boolean {
 }
 
 function detectImageHeader(bytes: Uint8Array): { mimeType: string; extension: string } | null {
-  // PNG: 8-byte signature + at least an IHDR chunk header (24 bytes min)
-  if (
-    bytes.byteLength >= 24 &&
-    bytes[0] === 0x89 &&
-    bytes[1] === 0x50 &&
-    bytes[2] === 0x4e &&
-    bytes[3] === 0x47 &&
-    bytes[4] === 0x0d &&
-    bytes[5] === 0x0a &&
-    bytes[6] === 0x1a &&
-    bytes[7] === 0x0a
-  ) {
-    return { mimeType: "image/png", extension: ".png" }
-  }
-
-  // JPEG: SOI (FF D8) + marker prefix (FF) + at least 16 bytes
-  if (bytes.byteLength >= 16 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
-    return { mimeType: "image/jpeg", extension: ".jpg" }
-  }
-
-  // WebP: RIFF <size> WEBP (min 16 bytes)
-  if (
-    bytes.byteLength >= 16 &&
-    bytes[0] === 0x52 &&
-    bytes[1] === 0x49 &&
-    bytes[2] === 0x46 &&
-    bytes[3] === 0x46 &&
-    bytes[8] === 0x57 &&
-    bytes[9] === 0x45 &&
-    bytes[10] === 0x42 &&
-    bytes[11] === 0x50
-  ) {
-    return { mimeType: "image/webp", extension: ".webp" }
-  }
-
-  // GIF87a / GIF89a (min 14 bytes: header + logical screen descriptor)
-  if (
-    bytes.byteLength >= 14 &&
-    bytes[0] === 0x47 &&
-    bytes[1] === 0x49 &&
-    bytes[2] === 0x46 &&
-    bytes[3] === 0x38 &&
-    (bytes[4] === 0x37 || bytes[4] === 0x39) &&
-    bytes[5] === 0x61
-  ) {
-    return { mimeType: "image/gif", extension: ".gif" }
-  }
-
-  // BMP: "BM" + plausible file size & DIB header (>= 26 bytes)
-  if (bytes.byteLength >= 26 && bytes[0] === 0x42 && bytes[1] === 0x4d) {
+  if (isPng(bytes)) return { mimeType: "image/png", extension: ".png" }
+  if (isJpeg(bytes)) return { mimeType: "image/jpeg", extension: ".jpg" }
+  if (isWebp(bytes)) return { mimeType: "image/webp", extension: ".webp" }
+  if (isGif(bytes)) return { mimeType: "image/gif", extension: ".gif" }
+  if (isBmp(bytes)) {
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
     const declaredSize = view.getUint32(2, true)
     const pixelOffset = view.getUint32(10, true)
@@ -135,7 +94,6 @@ function detectImageHeader(bytes: Uint8Array): { mimeType: string; extension: st
       return { mimeType: "image/bmp", extension: ".bmp" }
     }
   }
-
   return null
 }
 
@@ -230,7 +188,9 @@ export function detectFileFormat(
   }
 
   // Never silently downgrade a corrupt or misnamed binary/container file into plain text.
-  if (BINARY_CONTAINER_EXTENSIONS.has(ext)) return bin()
+  if (BINARY_CONTAINER_EXTENSIONS.has(ext) || BINARY_CONTAINER_MIME_RE.test(normalizedMime)) {
+    return bin()
+  }
 
   for (let i = 0; i < bytes.byteLength; i++) {
     if (bytes[i] === 0) return bin()

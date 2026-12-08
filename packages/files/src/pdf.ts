@@ -1,16 +1,16 @@
 import type { Redaction } from "@maskera/core"
 import { PDFDocument, PDFName } from "pdf-lib"
 import {
+  buildOcrNormalizedText,
   buildOcrTextAndWords,
   computePixelRedactionBoxes,
   drawPixelRedactionBoxes,
-  normalizeOcrEmailGlitches,
   prepareCanvasForOcr,
+  resolveDefaultImageCanvasProvider,
   scaleOcrWords,
   type TrackedOcrWord,
 } from "./image"
 import type {
-  Canvas2DLike,
   ExtractedFile,
   ExtractedSection,
   OcrProvider,
@@ -68,6 +68,8 @@ interface ExtractedPdfPage {
     canvasHeight: number
     scale: number
     tracked: TrackedOcrWord[]
+    ocrTextLength: number
+    normToOrig: number[]
     vectorTextOffset?: number
   }
 }
@@ -492,57 +494,7 @@ function collectPdfMetadataStrings(meta: {
 }
 
 async function resolveDefaultCanvasProvider(): Promise<PdfCanvasProvider> {
-  if (typeof document !== "undefined" && typeof document.createElement === "function") {
-    return {
-      createCanvas(width: number, height: number): Canvas2DLike {
-        const canvas = document.createElement("canvas")
-        canvas.width = width
-        canvas.height = height
-        return canvas
-      },
-      async toPngBytes(canvas: Canvas2DLike): Promise<Uint8Array> {
-        const htmlCanvas = canvas as HTMLCanvasElement
-        const blob = await new Promise<Blob>((resolve, reject) => {
-          htmlCanvas.toBlob((b) => {
-            if (b) resolve(b)
-            else reject(new Error("Failed to encode PDF page canvas to PNG."))
-          }, "image/png")
-        })
-        return new Uint8Array(await blob.arrayBuffer())
-      },
-    }
-  }
-
-  if (typeof OffscreenCanvas !== "undefined") {
-    return {
-      createCanvas(width: number, height: number): Canvas2DLike {
-        return new OffscreenCanvas(width, height)
-      },
-      async toPngBytes(canvas: Canvas2DLike): Promise<Uint8Array> {
-        const off = canvas as OffscreenCanvas
-        const blob = await off.convertToBlob({ type: "image/png" })
-        return new Uint8Array(await blob.arrayBuffer())
-      },
-    }
-  }
-
-  // Node.js fallback: dynamic import via variable so browser bundlers skip it.
-  const canvasPkg = "@napi-rs/canvas"
-  const mod = (await import(/* @vite-ignore */ canvasPkg)) as {
-    createCanvas: (
-      w: number,
-      h: number,
-    ) => Canvas2DLike & { toBuffer(mime: "image/png"): Uint8Array }
-  }
-  return {
-    createCanvas(width: number, height: number): Canvas2DLike {
-      return mod.createCanvas(width, height)
-    },
-    toPngBytes(canvas: Canvas2DLike): Uint8Array {
-      const napiCanvas = canvas as Canvas2DLike & { toBuffer(mime: "image/png"): Uint8Array }
-      return new Uint8Array(napiCanvas.toBuffer("image/png"))
-    },
-  }
+  return resolveDefaultImageCanvasProvider()
 }
 
 function mergeLineBoxes(boxes: readonly PdfRedactionBox[]): PdfRedactionBox[] {
@@ -745,12 +697,12 @@ function drawRedactionOverlay(
   }
 }
 
-function hasLargeRasterImage(
+function inspectRasterCoverage(
   opList: { fnArray: number[]; argsArray: unknown[] },
   ops: PdfjsModule["OPS"],
   pageArea: number,
-): boolean {
-  if (!(pageArea > 0)) return false
+): { maxSingleArea: number; totalArea: number } {
+  if (!(pageArea > 0)) return { maxSingleArea: 0, totalArea: 0 }
   const imageOps = new Set<number>([
     ops.paintImageXObject,
     ops.paintInlineImageXObject,
@@ -759,6 +711,9 @@ function hasLargeRasterImage(
   type Mat = [number, number, number, number, number, number]
   let ctm: Mat = [1, 0, 0, 1, 0, 0]
   const stack: Mat[] = []
+  let maxSingleArea = 0
+  let totalArea = 0
+  const minSignificantArea = pageArea * 0.01
   for (let i = 0; i < opList.fnArray.length; i++) {
     const fn = opList.fnArray[i]
     if (fn === ops.save) {
@@ -785,11 +740,12 @@ function hasLargeRasterImage(
         ]
       }
     } else if (fn !== undefined && imageOps.has(fn)) {
-      const area = Math.abs(ctm[0] * ctm[3] - ctm[1] * ctm[2])
-      if (area >= pageArea * 0.45) return true
+      const area = Math.min(pageArea, Math.abs(ctm[0] * ctm[3] - ctm[1] * ctm[2]))
+      if (area > maxSingleArea) maxSingleArea = area
+      if (area >= minSignificantArea) totalArea += area
     }
   }
-  return false
+  return { maxSingleArea, totalArea }
 }
 
 async function inspectPdfDocument(
@@ -858,25 +814,39 @@ async function inspectPdfDocument(
 
     let text = baseText
     let scanned = false
+    let needsRasterOcr = false
     let ocrPage: ExtractedPdfPage["ocrPage"]
     const trimmedLen = text.trim().length
-    if (trimmedLen < 120) {
+    if (trimmedLen < 120 || canOcrScanned) {
       const opList = await page.getOperatorList().catch(() => null)
       if (opList) {
         if (trimmedLen < 10) {
           if (opList.fnArray.some((fn: number) => visualContentOpSet.has(fn))) {
             scanned = true
+            needsRasterOcr = true
           }
         } else {
           const vp = page.getViewport({ scale: 1 })
-          if (hasLargeRasterImage(opList, ops, vp.width * vp.height)) {
+          const pageArea = vp.width * vp.height
+          const coverage = inspectRasterCoverage(opList, ops, pageArea)
+          if (
+            trimmedLen < 120 &&
+            (coverage.maxSingleArea >= pageArea * 0.45 || coverage.totalArea >= pageArea * 0.45)
+          ) {
             scanned = true
+            needsRasterOcr = true
+          } else if (
+            canOcrScanned &&
+            (coverage.maxSingleArea >= pageArea * 0.15 || coverage.totalArea >= pageArea * 0.35)
+          ) {
+            // Hybrid PDF page with normal vector text + embedded screenshot/scan strips.
+            needsRasterOcr = true
           }
         }
       }
     }
 
-    if (scanned && canOcrScanned && options?.ocrProvider) {
+    if (needsRasterOcr && canOcrScanned && options?.ocrProvider) {
       if (!resolvedCanvasProvider) {
         resolvedCanvasProvider = await resolveDefaultCanvasProvider()
       }
@@ -910,8 +880,8 @@ async function inspectPdfDocument(
       })
       const scaledWords = scaleOcrWords(ocrRaw.words, prepared.scale, canvasWidth, canvasHeight)
       const built = buildOcrTextAndWords(scaledWords)
-      const ocrText = normalizeOcrEmailGlitches(built.text)
-      // On hybrid pages (small vector header/footer + large raster scan), keep vector
+      const { normalized: ocrText, normToOrig } = buildOcrNormalizedText(built.text)
+      // On hybrid pages (vector text + embedded screenshot/scan), keep vector
       // text as a fallback whenever OCR missed any 4+ char token from the text layer.
       let vectorTextOffset: number | undefined
       if (items.length > 0 && baseText.trim().length > 0) {
@@ -934,6 +904,8 @@ async function inspectPdfDocument(
         canvasHeight,
         scale: ocrScale,
         tracked: built.tracked,
+        ocrTextLength: ocrText.length,
+        normToOrig,
         ...(vectorTextOffset !== undefined ? { vectorTextOffset } : {}),
       }
       scanned = false
@@ -1217,12 +1189,18 @@ export async function redactPdf(
             },
           },
         }))
-        const ocrBoxes = computePixelRedactionBoxes(
-          scaledTracked,
-          localTextRedactions,
-          renderW,
-          renderH,
-        )
+        const { normToOrig, ocrTextLength } = pageInfo.ocrPage
+        const ocrRedactions = localTextRedactions
+          .filter((r) => r.start < ocrTextLength)
+          .map((r) => {
+            const clampedEnd = Math.min(ocrTextLength, r.end)
+            return {
+              ...r,
+              start: normToOrig.length > 0 ? (normToOrig[r.start] ?? r.start) : r.start,
+              end: normToOrig.length > 0 ? (normToOrig[clampedEnd] ?? clampedEnd) : clampedEnd,
+            }
+          })
+        const ocrBoxes = computePixelRedactionBoxes(scaledTracked, ocrRedactions, renderW, renderH)
         drawPixelRedactionBoxes(ctx, ocrBoxes, style)
         const overlayBoxes: PdfRedactionBox[] = [...annotBoxes]
         if (pageInfo.ocrPage.vectorTextOffset !== undefined && pageInfo.items.length > 0) {

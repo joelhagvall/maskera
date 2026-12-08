@@ -227,7 +227,7 @@ const TOOLS: readonly ToolDefinition[] = [
       properties: {
         path: { type: "string" },
         bytes: { type: "integer" },
-        format: { type: "string", enum: ["text", "pdf", "docx", "xlsx"] },
+        format: { type: "string", enum: ["text", "pdf", "docx", "xlsx", "image"] },
         redacted: { type: "string" },
         session_id: { type: "string" },
         counts: COUNTS_SCHEMA,
@@ -305,7 +305,7 @@ const TOOLS: readonly ToolDefinition[] = [
       properties: {
         input_path: { type: "string" },
         output_path: { type: "string" },
-        format: { type: "string", enum: ["text", "pdf", "docx", "xlsx"] },
+        format: { type: "string", enum: ["text", "pdf", "docx", "xlsx", "image"] },
         bytes: { type: "integer" },
         session_id: { type: "string" },
         counts: COUNTS_SCHEMA,

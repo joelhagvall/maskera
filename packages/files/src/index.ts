@@ -6,6 +6,7 @@ import {
   mimeTypeForFormat,
 } from "./detect"
 import {
+  buildOcrNormalizedText,
   buildOcrTextAndWords,
   computePixelRedactionBoxes,
   createTesseractOcrProvider,
@@ -67,6 +68,7 @@ export type {
   TextRestorer,
 } from "./types"
 export {
+  buildOcrNormalizedText,
   buildOcrTextAndWords,
   computePixelRedactionBoxes,
   configurePdfWorker,
