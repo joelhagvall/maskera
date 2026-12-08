@@ -3,6 +3,8 @@ import { createCanvas } from "@napi-rs/canvas"
 import { PDFDocument, rgb, StandardFonts } from "pdf-lib"
 import { afterAll, describe, expect, it } from "vitest"
 import {
+  buildOcrTextAndWords,
+  computePixelRedactionBoxes,
   createTesseractOcrProvider,
   extractFileText,
   inspectImageHeaderDimensions,
@@ -540,4 +542,26 @@ describe("image & scanned-PDF OCR adversarial stress suite", () => {
     expect(after.text).not.toContain("anna.testsson@example.com")
     expect(after.text).not.toContain("202100-4748")
   }, 45_000)
+
+  it("merges horizontally overlapping boxes with different labels to avoid label collisions", () => {
+    const { tracked } = buildOcrTextAndWords([
+      { text: "anna", bbox: { x0: 40, y0: 100, x1: 90, y1: 120 }, lineIndex: 0 },
+      { text: "testsson@example.com", bbox: { x0: 91, y0: 100, x1: 280, y1: 120 }, lineIndex: 0 },
+      { text: "070-174", bbox: { x0: 360, y0: 100, x1: 430, y1: 120 }, lineIndex: 0 },
+    ])
+    const boxes = computePixelRedactionBoxes(
+      tracked,
+      [
+        { start: 0, end: 4, label: "NAMN", replacement: "[NAMN_1]" },
+        { start: 5, end: 25, label: "EPOST", replacement: "[EPOST_1]" },
+        { start: 26, end: 33, label: "TELEFON", replacement: "[TELEFON_1]" },
+      ],
+      600,
+      200,
+    )
+    // Overlapping [NAMN_1] + [EPOST_1] merge into one clean [EPOST_1] box; distant [TELEFON_1] stays separate
+    expect(boxes).toHaveLength(2)
+    expect(boxes[0]?.replacement).toBe("[EPOST_1]")
+    expect(boxes[1]?.replacement).toBe("[TELEFON_1]")
+  })
 })

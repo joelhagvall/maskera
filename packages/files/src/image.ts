@@ -793,13 +793,26 @@ function mergePixelBoxes(boxes: readonly PixelRedactionBox[]): PixelRedactionBox
   const merged: PixelRedactionBox[] = []
   for (const box of sorted) {
     const prev = merged[merged.length - 1]
-    if (prev && !prev.manual && !box.manual && prev.replacement === box.replacement) {
+    if (prev && !prev.manual && !box.manual) {
       const hPrev = prev.y1 - prev.y0
       const hCur = box.y1 - box.y0
       const yOverlap = Math.min(prev.y1, box.y1) - Math.max(prev.y0, box.y0)
       const minH = Math.min(hPrev, hCur)
       const xGap = box.x0 - prev.x1
-      if (minH > 0 && yOverlap > minH * 0.45 && xGap <= Math.max(hPrev, hCur) * 1.6) {
+      const sameReplacement = prev.replacement === box.replacement
+      if (
+        minH > 0 &&
+        yOverlap > minH * 0.45 &&
+        (sameReplacement ? xGap <= Math.max(hPrev, hCur) * 1.6 : xGap < 0)
+      ) {
+        if (!sameReplacement) {
+          const prevW = prev.x1 - prev.x0
+          const curW = box.x1 - box.x0
+          if (box.label === "EPOST" || (prev.label !== "EPOST" && curW > prevW)) {
+            prev.label = box.label
+            prev.replacement = box.replacement
+          }
+        }
         prev.x0 = Math.min(prev.x0, box.x0)
         prev.y0 = Math.min(prev.y0, box.y0)
         prev.x1 = Math.max(prev.x1, box.x1)
