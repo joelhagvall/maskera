@@ -19,98 +19,112 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..")
 const BASELINES_PATH = join(ROOT, "docs/qa-baselines.json")
 const DEFAULT_HISTORY_PATH = join(ROOT, "tmp/baseline-history.json")
 
+/**
+ * Headroom multipliers for monotonic ratcheting:
+ * - Timing & heap metrics run on Jarvis (4-core Pi 5) alongside background services,
+ *   so 2.0x absorbs V8 GC and CPU contention without false nightly self-heal alerts.
+ * - Bundle sizes are deterministic, so 1.10x leaves ~10% headroom for small edits.
+ */
+export const TIMING_HEAP_MARGIN = 2.0
+export const BUNDLE_MARGIN = 1.1
+
 /** Map check-performance / check-stress check names -> docs/qa-baselines.json pointer. */
 export const METRIC_MAP = {
   "core.100kbDense.p99": {
     section: "performance",
     key: "core100kbDenseMaxMs",
     minFloor: 20,
-    margin: 1.25,
+    margin: TIMING_HEAP_MARGIN,
   },
   "core.100kbClean.p99": {
     section: "performance",
     key: "core100kbCleanMaxMs",
-    minFloor: 10,
-    margin: 1.25,
+    minFloor: 20,
+    margin: TIMING_HEAP_MARGIN,
   },
   "core.adversarial50kb.p99": {
     section: "performance",
     key: "coreReDoS50kbMaxMs",
     minFloor: 20,
-    margin: 1.25,
+    margin: TIMING_HEAP_MARGIN,
   },
   "files.docx40Paragraphs.p99": {
     section: "performance",
     key: "filesDocxNestedRedactMaxMs",
-    minFloor: 20,
-    margin: 1.25,
+    minFloor: 35,
+    margin: TIMING_HEAP_MARGIN,
   },
   "files.pdfBurnVerify.p99": {
     section: "performance",
     key: "filesPdfRedactMaxMs",
     minFloor: 150,
-    margin: 1.25,
+    margin: TIMING_HEAP_MARGIN,
   },
-  "stress.core5mb.p99": { section: "stress", key: "core5mbMaxMs", minFloor: 150, margin: 1.25 },
+  "stress.core5mb.p99": {
+    section: "stress",
+    key: "core5mbMaxMs",
+    minFloor: 150,
+    margin: TIMING_HEAP_MARGIN,
+  },
   "stress.core5mb.heapDelta": {
     section: "stress",
     key: "core5mbHeapGrowthMaxMb",
     minFloor: 20,
-    margin: 1.25,
+    margin: TIMING_HEAP_MARGIN,
   },
   "stress.core10kUniquePii.p99": {
     section: "stress",
     key: "core10kUniquePiiMaxMs",
     minFloor: 20,
-    margin: 1.25,
+    margin: TIMING_HEAP_MARGIN,
   },
   "stress.core10kUniquePii.heapDelta": {
     section: "stress",
     key: "core10kUniquePiiHeapGrowthMaxMb",
-    minFloor: 10,
-    margin: 1.25,
+    minFloor: 15,
+    margin: TIMING_HEAP_MARGIN,
   },
   "stress.filesLargeDocx.p99": {
     section: "stress",
     key: "filesLargeDocxMaxMs",
     minFloor: 25,
-    margin: 1.25,
+    margin: TIMING_HEAP_MARGIN,
   },
   "stress.filesLargePdf.p99": {
     section: "stress",
     key: "filesLargePdfMaxMs",
     minFloor: 500,
-    margin: 1.25,
+    margin: TIMING_HEAP_MARGIN,
   },
   "stress.nerParallel16.elapsed": {
     section: "stress",
     key: "nerParallel16MaxMs",
     minFloor: 200,
-    margin: 1.25,
+    margin: TIMING_HEAP_MARGIN,
   },
   "bundle.packages/core/dist/index.js": {
     section: "bundleBudgetsKb",
     key: "packages/core/dist/index.js",
     minFloor: 15,
-    margin: 1.1,
+    margin: BUNDLE_MARGIN,
   },
   "bundle.packages/ner/dist/index.js": {
     section: "bundleBudgetsKb",
     key: "packages/ner/dist/index.js",
     minFloor: 30,
-    margin: 1.1,
+    margin: BUNDLE_MARGIN,
   },
   "bundle.packages/files/dist/index.js": {
     section: "bundleBudgetsKb",
     key: "packages/files/dist/index.js",
     minFloor: 30,
-    margin: 1.1,
+    margin: BUNDLE_MARGIN,
   },
   "bundle.packages/mcp/dist/cli.js": {
     section: "bundleBudgetsKb",
     key: "packages/mcp/dist/cli.js",
     minFloor: 150,
-    margin: 1.1,
+    margin: BUNDLE_MARGIN,
   },
 }
 

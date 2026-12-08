@@ -252,6 +252,7 @@ async function main() {
       )
     }
     if (failures.length > 0) {
+      for (const f of failures) console.error(`  - ${f}`)
       console.error(`\nperformance gate: FAIL (${failures.length} budget violation(s))`)
       process.exit(1)
     }

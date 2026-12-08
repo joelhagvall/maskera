@@ -9,8 +9,11 @@ import { scanTextForSecrets } from "./check-secrets.mjs"
 import { runDeepFuzz } from "./deep-fuzz.mjs"
 import {
   applyRatchetProposals,
+  BUNDLE_MARGIN,
   computeRatchetProposals,
+  METRIC_MAP,
   recordRunIntoHistory,
+  TIMING_HEAP_MARGIN,
 } from "./ratchet-baselines.mjs"
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..")
@@ -131,6 +134,37 @@ test("ratchet-baselines tightens strictly downward after 3 consecutive green run
   // Failed run resets streaks
   const reset = recordRunIntoHistory(history, { ok: false, checks: [] })
   assert.equal(computeRatchetProposals(baselines, reset).length, 0)
+})
+
+test("ratchet-baselines keeps 2x headroom on timing/heap metrics and skips already-tight ceilings", () => {
+  for (const [name, spec] of Object.entries(METRIC_MAP)) {
+    if (spec.section === "bundleBudgetsKb") {
+      assert.ok(spec.margin >= BUNDLE_MARGIN, `${name} bundle margin too tight`)
+    } else {
+      assert.ok(
+        spec.margin >= TIMING_HEAP_MARGIN,
+        `${name} timing/heap margin must stay >= ${TIMING_HEAP_MARGIN}x to avoid Pi 5 flake alerts`,
+      )
+    }
+  }
+
+  // Heavy PDF/ONNX metric already within 2x of its ceiling must NOT propose a flaky tightening
+  const tightBaselines = {
+    performance: { filesPdfRedactMaxMs: 1500 },
+    stress: { filesLargePdfMaxMs: 4000, nerParallel16MaxMs: 5000 },
+  }
+  const run = {
+    ok: true,
+    checkedAt: "2026-12-08T01:22:00Z",
+    checks: [
+      { name: "files.pdfBurnVerify.p99", actual: 800, status: "pass" },
+      { name: "stress.filesLargePdf.p99", actual: 2716.76, status: "pass" },
+      { name: "stress.nerParallel16.elapsed", actual: 3336.88, status: "pass" },
+    ],
+  }
+  let history = { schemaVersion: 1, metrics: {} }
+  for (let i = 0; i < 3; i += 1) history = recordRunIntoHistory(history, run)
+  assert.equal(computeRatchetProposals(tightBaselines, history).length, 0)
 })
 
 test("deep-fuzz automatically writes a reproducible regression fixture on finding", async () => {

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-04",
+  "updatedAt": "2026-12-08",
   "policy": "Baselines are ratcheted and versioned. Never loosen tolerances, test data, or assertions to hide regressions.",
   "modelQuality": {
     "contractPath": "docs/benchmark-release.json",
@@ -10,11 +10,11 @@
     "blindHoldoutRule": "Independent corpora and sealed holdouts under tmp/indep/sealed_corpora/ are strictly excluded from training and tuning."
   },
   "performance": {
-    "core100kbDenseMaxMs": 400,
-    "core100kbCleanMaxMs": 200,
-    "coreReDoS50kbMaxMs": 500,
-    "filesDocxNestedRedactMaxMs": 500,
-    "filesPdfRedactMaxMs": 1500,
+    "core100kbDenseMaxMs": 66,
+    "core100kbCleanMaxMs": 20,
+    "coreReDoS50kbMaxMs": 72,
+    "filesDocxNestedRedactMaxMs": 35,
+    "filesPdfRedactMaxMs": 1374,
     "mcpCliColdStartMaxMs": 2500,
     "mcpStreamingRestorer10kChunksMaxMs": 250,
     "mcpSoakHeapGrowthMaxMb": 120,
@@ -22,10 +22,10 @@
   },
   "stress": {
     "core5mbMaxMs": 1200,
-    "core5mbHeapGrowthMaxMb": 90,
-    "core10kUniquePiiMaxMs": 250,
-    "core10kUniquePiiHeapGrowthMaxMb": 50,
-    "filesLargeDocxMaxMs": 300,
+    "core5mbHeapGrowthMaxMb": 47,
+    "core10kUniquePiiMaxMs": 143,
+    "core10kUniquePiiHeapGrowthMaxMb": 15,
+    "filesLargeDocxMaxMs": 166,
     "filesLargePdfMaxMs": 4000,
     "filesLargeHeapGrowthMaxMb": 100,
     "nerParallel16MaxMs": 5000,
@@ -39,9 +39,9 @@
     "seo": 100
   },
   "bundleBudgetsKb": {
-    "packages/core/dist/index.js": 60,
-    "packages/ner/dist/index.js": 90,
-    "packages/files/dist/index.js": 100,
+    "packages/core/dist/index.js": 27,
+    "packages/ner/dist/index.js": 55,
+    "packages/files/dist/index.js": 80,
     "packages/mcp/dist/cli.js": 450,
     "apps/demo/dist/entryJs": 450,
     "apps/demo/dist/entryCss": 90,
