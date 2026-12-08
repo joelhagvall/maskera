@@ -33,5 +33,5 @@ export const MASKERA_SV_NER_SHA256: Readonly<Record<string, string>> = {
   "vocab.txt": "e585cff4464c18402245be5173cd48d6a15b80337be3fa4d10840527d45436f4",
   "onnx/model.onnx": "39f9fc2091dce793034de5ea9a6133fb9adb5c13ea504f96fe9c124bc1aa773d",
   "onnx/model_q4.onnx": "f9ffa54a0927f12e85de1c210ba906a18d7b7e46b3f118485fd225353c5b2837",
-  "onnx/model_quantized.onnx": "19ad6266120d334a4cf67b668233a169e1857bb19a57b1ab2f3220e1faa5b2ff",
+  "onnx/model_quantized.onnx": "19ad6266120d334a4cf67b668233a169e8157bb19a57b1ab2f3220e1faa5b2ff",
 }

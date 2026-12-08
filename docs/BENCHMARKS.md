@@ -239,7 +239,7 @@ exported chunks manually in the pinned LogosGuard surface, then run
 per-document outcomes, masked-text hashes and capture hashes are in
 [`benchmark-logosguard-2.4.4.json`](benchmark-logosguard-2.4.4.json).
 Product-comparison result checksum: `2b7f36d09ace063db765869119c7a50fc267fbe2085d565b01aaffdeb20ec393`.
-Product-comparison suite checksum: `3534f2ae15d24aadfdabb94d32d26a6c3ad0e5d596824c3c713c914849edcfa6`.
+Product-comparison suite checksum: `8e9dc9777e9256d7f9b6ab7a1cc4af0cdae251a60794f2fe6e9b5c892df2a63b`.
 Selected runtime-environment checksum:
 `e4be5f95e4df40c7352a23f9b9bbedf89b81a4dfeb8e2f5a46152536b1066f51`;
 corpus checksum:
