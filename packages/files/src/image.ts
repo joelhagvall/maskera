@@ -114,6 +114,116 @@ function isGif(bytes: Uint8Array): boolean {
   )
 }
 
+function isBmp(bytes: Uint8Array): boolean {
+  return bytes.byteLength >= 26 && bytes[0] === 0x42 && bytes[1] === 0x4d
+}
+
+/**
+ * Parses pixel dimensions directly from raw PNG/JPEG/WebP/GIF/BMP headers
+ * BEFORE calling a native/browser image decoder, preventing decompression bombs
+ * (e.g. a 100-byte PNG declaring 65535x65535 pixels) from allocating gigabytes.
+ */
+export function inspectImageHeaderDimensions(
+  bytes: Uint8Array,
+): { width: number; height: number } | null {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+
+  if (isPng(bytes) && bytes.byteLength >= 24) {
+    // IHDR chunk starts at byte 8: length(4) + "IHDR"(4) + width(4) + height(4)
+    if (bytes[12] === 0x49 && bytes[13] === 0x48 && bytes[14] === 0x44 && bytes[15] === 0x52) {
+      return {
+        width: view.getUint32(16, false),
+        height: view.getUint32(20, false),
+      }
+    }
+    return null
+  }
+
+  if (isGif(bytes) && bytes.byteLength >= 10) {
+    return {
+      width: view.getUint16(6, true),
+      height: view.getUint16(8, true),
+    }
+  }
+
+  if (isBmp(bytes)) {
+    const dibSize = view.getUint32(14, true)
+    if (dibSize >= 40 && bytes.byteLength >= 26) {
+      return {
+        width: Math.abs(view.getInt32(18, true)),
+        height: Math.abs(view.getInt32(22, true)),
+      }
+    }
+    if (dibSize === 12 && bytes.byteLength >= 22) {
+      return {
+        width: view.getUint16(18, true),
+        height: view.getUint16(20, true),
+      }
+    }
+    return null
+  }
+
+  if (isWebp(bytes) && bytes.byteLength >= 30) {
+    const fourcc = String.fromCharCode(
+      bytes[12] ?? 0,
+      bytes[13] ?? 0,
+      bytes[14] ?? 0,
+      bytes[15] ?? 0,
+    )
+    if (fourcc === "VP8X" && bytes.byteLength >= 30) {
+      const w = 1 + ((bytes[24] ?? 0) | ((bytes[25] ?? 0) << 8) | ((bytes[26] ?? 0) << 16))
+      const h = 1 + ((bytes[27] ?? 0) | ((bytes[28] ?? 0) << 8) | ((bytes[29] ?? 0) << 16))
+      return { width: w, height: h }
+    }
+    if (fourcc === "VP8 " && bytes.byteLength >= 30) {
+      return {
+        width: view.getUint16(26, true) & 0x3fff,
+        height: view.getUint16(28, true) & 0x3fff,
+      }
+    }
+    if (fourcc === "VP8L" && bytes.byteLength >= 25 && bytes[20] === 0x2f) {
+      const bits = view.getUint32(21, true)
+      return {
+        width: (bits & 0x3fff) + 1,
+        height: ((bits >>> 14) & 0x3fff) + 1,
+      }
+    }
+    return null
+  }
+
+  if (isJpeg(bytes)) {
+    let offset = 2
+    let segments = 0
+    while (offset + 4 <= bytes.byteLength && segments < MAX_METADATA_CHUNKS) {
+      segments += 1
+      if (bytes[offset] !== 0xff) break
+      while (offset < bytes.byteLength && bytes[offset] === 0xff) offset += 1
+      if (offset >= bytes.byteLength) break
+      const marker = bytes[offset] ?? 0
+      offset += 1
+      if (marker === 0xd9 || marker === 0xda) break
+      if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) continue
+      if (offset + 2 > bytes.byteLength) break
+      const segLen = ((bytes[offset] ?? 0) << 8) | (bytes[offset + 1] ?? 0)
+      if (segLen < 2 || offset + segLen > bytes.byteLength) break
+      const isSof =
+        (marker >= 0xc0 && marker <= 0xc3) ||
+        (marker >= 0xc5 && marker <= 0xc7) ||
+        (marker >= 0xc9 && marker <= 0xcb) ||
+        (marker >= 0xcd && marker <= 0xcf)
+      if (isSof && segLen >= 7) {
+        return {
+          height: ((bytes[offset + 3] ?? 0) << 8) | (bytes[offset + 4] ?? 0),
+          width: ((bytes[offset + 5] ?? 0) << 8) | (bytes[offset + 6] ?? 0),
+        }
+      }
+      offset += segLen
+    }
+  }
+
+  return null
+}
+
 function decodeLatin1(bytes: Uint8Array): string {
   return new TextDecoder("latin1").decode(bytes)
 }
@@ -330,6 +440,26 @@ function assertValidImageDimensions(width: number, height: number): void {
   }
 }
 
+async function decodeBlobWithImageBitmap(blob: Blob): Promise<DecodedImageLike> {
+  const bitmap = await createImageBitmap(blob)
+  return {
+    width: bitmap.width,
+    height: bitmap.height,
+    drawTo(ctx: unknown, dx: number, dy: number, dw: number, dh: number) {
+      ;(ctx as Canvas2DContextLike).drawImage(bitmap, dx, dy, dw, dh)
+    },
+    close() {
+      bitmap.close()
+    },
+  }
+}
+
+function bytesToBlob(bytes: Uint8Array, mimeType: string): Blob {
+  const copy = new Uint8Array(bytes.byteLength)
+  copy.set(bytes)
+  return new Blob([copy], { type: mimeType })
+}
+
 export async function resolveDefaultImageCanvasProvider(): Promise<ImageCanvasProvider> {
   if (typeof document !== "undefined" && typeof document.createElement === "function") {
     return {
@@ -350,21 +480,9 @@ export async function resolveDefaultImageCanvasProvider(): Promise<ImageCanvasPr
         return new Uint8Array(await blob.arrayBuffer())
       },
       async decodeImage(bytes: Uint8Array, mimeType: string): Promise<DecodedImageLike> {
-        const copy = new Uint8Array(bytes.byteLength)
-        copy.set(bytes)
-        const blob = new Blob([copy], { type: mimeType })
+        const blob = bytesToBlob(bytes, mimeType)
         if (typeof createImageBitmap === "function") {
-          const bitmap = await createImageBitmap(blob)
-          return {
-            width: bitmap.width,
-            height: bitmap.height,
-            drawTo(ctx: unknown, dx: number, dy: number, dw: number, dh: number) {
-              ;(ctx as Canvas2DContextLike).drawImage(bitmap, dx, dy, dw, dh)
-            },
-            close() {
-              bitmap.close()
-            },
-          }
+          return decodeBlobWithImageBitmap(blob)
         }
         const url = URL.createObjectURL(blob)
         try {
@@ -398,21 +516,8 @@ export async function resolveDefaultImageCanvasProvider(): Promise<ImageCanvasPr
         const blob = await off.convertToBlob({ type: "image/png" })
         return new Uint8Array(await blob.arrayBuffer())
       },
-      async decodeImage(bytes: Uint8Array, mimeType: string): Promise<DecodedImageLike> {
-        const copy = new Uint8Array(bytes.byteLength)
-        copy.set(bytes)
-        const blob = new Blob([copy], { type: mimeType })
-        const bitmap = await createImageBitmap(blob)
-        return {
-          width: bitmap.width,
-          height: bitmap.height,
-          drawTo(ctx: unknown, dx: number, dy: number, dw: number, dh: number) {
-            ;(ctx as Canvas2DContextLike).drawImage(bitmap, dx, dy, dw, dh)
-          },
-          close() {
-            bitmap.close()
-          },
-        }
+      decodeImage(bytes: Uint8Array, mimeType: string): Promise<DecodedImageLike> {
+        return decodeBlobWithImageBitmap(bytesToBlob(bytes, mimeType))
       },
     }
   }
@@ -448,8 +553,10 @@ export async function resolveDefaultImageCanvasProvider(): Promise<ImageCanvasPr
 
 /**
  * Prepares a temporary OCR canvas with automatic 2x upscaling for small 1x UI
- * screenshots and dark-mode RGB inversion so Tesseract reads dark-theme apps
- * accurately. Never mutates the original image.
+ * screenshots, alpha-aware compositing (so white text on transparent PNGs stays
+ * readable), dark-mode RGB inversion, and chromatic pastel-highlight flattening
+ * (turning colored UI badges like `#fef08a` / `#dbeafe` white without altering
+ * neutral anti-aliased glyph edges). Never mutates the original image.
  */
 export async function prepareCanvasForOcr(
   drawSource: (ctx: unknown, width: number, height: number) => void,
@@ -472,36 +579,90 @@ export async function prepareCanvasForOcr(
     throw new Error("Could not acquire 2D canvas context for OCR preprocessing.")
   }
 
-  // Paint white backdrop first so transparent PNG screenshots never turn black.
-  ctx.fillStyle = "#ffffff"
-  ctx.fillRect(0, 0, ocrWidth, ocrHeight)
   ctx.imageSmoothingEnabled = true
   drawSource(ctx, ocrWidth, ocrHeight)
 
-  // Sample luminance and invert dark-mode screenshots on the temporary OCR canvas.
   if (typeof ctx.getImageData === "function" && typeof ctx.putImageData === "function") {
     const imgData = ctx.getImageData(0, 0, ocrWidth, ocrHeight)
     const data = imgData.data
     const pixelCount = ocrWidth * ocrHeight
     const stride = Math.max(1, Math.floor(pixelCount / 4_000))
-    let lumaSum = 0
-    let samples = 0
+
+    let transparentSamples = 0
+    let opaqueSamples = 0
+    let opaqueLumaSum = 0
+    let totalSamples = 0
     for (let p = 0; p < pixelCount; p += stride) {
       const idx = p * 4
-      const r = data[idx] ?? 255
-      const g = data[idx + 1] ?? 255
-      const b = data[idx + 2] ?? 255
-      lumaSum += 0.299 * r + 0.587 * g + 0.114 * b
-      samples += 1
-    }
-    if (samples > 0 && lumaSum / samples < DARK_MODE_LUMA_THRESHOLD) {
-      for (let i = 0; i < data.length; i += 4) {
-        data[i] = 255 - (data[i] ?? 0)
-        data[i + 1] = 255 - (data[i + 1] ?? 0)
-        data[i + 2] = 255 - (data[i + 2] ?? 0)
+      const a = data[idx + 3] ?? 255
+      totalSamples += 1
+      if (a < 128) {
+        transparentSamples += 1
+      } else {
+        const r = data[idx] ?? 255
+        const g = data[idx + 1] ?? 255
+        const b = data[idx + 2] ?? 255
+        opaqueLumaSum += 0.299 * r + 0.587 * g + 0.114 * b
+        opaqueSamples += 1
       }
-      ctx.putImageData(imgData, 0, 0)
     }
+
+    // If the image is mostly transparent with light foreground (e.g. white text
+    // exported from Figma/macOS), composite onto a dark backdrop so dark-mode
+    // inversion produces crisp black-on-white glyphs; otherwise use white.
+    const useDarkBackdrop =
+      totalSamples > 0 &&
+      transparentSamples / totalSamples > 0.15 &&
+      opaqueSamples > 0 &&
+      opaqueLumaSum / opaqueSamples > 170
+    const bg = useDarkBackdrop ? 17 : 255
+
+    let compositedLumaSum = 0
+    for (let p = 0; p < pixelCount; p += stride) {
+      const idx = p * 4
+      const a = (data[idx + 3] ?? 255) / 255
+      const r = (data[idx] ?? 255) * a + bg * (1 - a)
+      const g = (data[idx + 1] ?? 255) * a + bg * (1 - a)
+      const b = (data[idx + 2] ?? 255) * a + bg * (1 - a)
+      compositedLumaSum += 0.299 * r + 0.587 * g + 0.114 * b
+    }
+    const invert = totalSamples > 0 && compositedLumaSum / totalSamples < DARK_MODE_LUMA_THRESHOLD
+
+    for (let i = 0; i < data.length; i += 4) {
+      const alphaByte = data[i + 3] ?? 255
+      let r = data[i] ?? 255
+      let g = data[i + 1] ?? 255
+      let b = data[i + 2] ?? 255
+      if (alphaByte < 255) {
+        const a = alphaByte / 255
+        const invA = 1 - a
+        r = Math.round(r * a + bg * invA)
+        g = Math.round(g * a + bg * invA)
+        b = Math.round(b * a + bg * invA)
+      }
+      if (invert) {
+        r = 255 - r
+        g = 255 - g
+        b = 255 - b
+      }
+      // Flatten light chromatic pastel backgrounds/badges (e.g. yellow #fef08a or
+      // blue #dbeafe) to white while leaving neutral anti-aliased glyph edges untouched.
+      const maxC = Math.max(r, g, b)
+      const minC = Math.min(r, g, b)
+      if (maxC - minC > 20) {
+        const luma = 0.299 * r + 0.587 * g + 0.114 * b
+        if (luma >= 200) {
+          r = 255
+          g = 255
+          b = 255
+        }
+      }
+      data[i] = r
+      data[i + 1] = g
+      data[i + 2] = b
+      data[i + 3] = 255
+    }
+    ctx.putImageData(imgData, 0, 0)
   }
 
   const pngBytes = await canvasProvider.toPngBytes(canvas)
@@ -776,6 +937,53 @@ export function drawPixelRedactionBoxes(
   }
 }
 
+async function openValidatedImage(
+  bytes: Uint8Array,
+  mimeType: string,
+  canvasProviderOpt?: ImageCanvasProvider,
+): Promise<{
+  canvasProvider: ImageCanvasProvider
+  metadata: Record<string, string>
+  decoded: DecodedImageLike
+}> {
+  const canvasProvider = canvasProviderOpt ?? (await resolveDefaultImageCanvasProvider())
+  if (!canvasProvider.decodeImage) {
+    throw new Error("Image canvas provider does not implement decodeImage().")
+  }
+  const headerDims = inspectImageHeaderDimensions(bytes)
+  if (headerDims) {
+    assertValidImageDimensions(headerDims.width, headerDims.height)
+  }
+  const metadata = extractImageMetadata(bytes)
+  const decoded = await canvasProvider.decodeImage(bytes, mimeType)
+  try {
+    assertValidImageDimensions(decoded.width, decoded.height)
+  } catch (err) {
+    decoded.close?.()
+    throw err
+  }
+  return { canvasProvider, metadata, decoded }
+}
+
+async function recognizeDecodedImage(
+  decoded: DecodedImageLike,
+  canvasProvider: ImageCanvasProvider,
+  ocrProvider: OcrProvider,
+): Promise<OcrWord[]> {
+  const prepared = await prepareCanvasForOcr(
+    (ctx, w, h) => decoded.drawTo(ctx, 0, 0, w, h),
+    decoded.width,
+    decoded.height,
+    canvasProvider,
+  )
+  const rawOcr = await ocrProvider.recognize(prepared.pngBytes, {
+    width: prepared.ocrWidth,
+    height: prepared.ocrHeight,
+    mimeType: "image/png",
+  })
+  return scaleOcrWords(rawOcr.words, prepared.scale, decoded.width, decoded.height)
+}
+
 export async function extractImage(
   bytes: Uint8Array,
   mimeType: string,
@@ -790,27 +998,13 @@ export async function extractImage(
     )
   }
 
-  const canvasProvider = options.canvasProvider ?? (await resolveDefaultImageCanvasProvider())
-  if (!canvasProvider.decodeImage) {
-    throw new Error("Image canvas provider does not implement decodeImage().")
-  }
-
-  const metadata = extractImageMetadata(bytes)
-  const decoded = await canvasProvider.decodeImage(bytes, mimeType)
+  const { canvasProvider, metadata, decoded } = await openValidatedImage(
+    bytes,
+    mimeType,
+    options.canvasProvider,
+  )
   try {
-    assertValidImageDimensions(decoded.width, decoded.height)
-    const prepared = await prepareCanvasForOcr(
-      (ctx, w, h) => decoded.drawTo(ctx, 0, 0, w, h),
-      decoded.width,
-      decoded.height,
-      canvasProvider,
-    )
-    const rawOcr = await options.ocrProvider.recognize(prepared.pngBytes, {
-      width: prepared.ocrWidth,
-      height: prepared.ocrHeight,
-      mimeType: "image/png",
-    })
-    const scaledWords = scaleOcrWords(rawOcr.words, prepared.scale, decoded.width, decoded.height)
+    const scaledWords = await recognizeDecodedImage(decoded, canvasProvider, options.ocrProvider)
     const { text } = buildOcrTextAndWords(scaledWords)
     const warnings: string[] = []
     if (!text.trim()) {
@@ -889,6 +1083,66 @@ export function stripPngMetadataChunks(bytes: Uint8Array): Uint8Array {
   return out
 }
 
+// Tesseract frequently misreads `@` in sans-serif UI screenshots as `Q`, `©`, or `®`
+// (e.g. `anna.testssonQexample.com`) and occasionally inserts a stray space inside a
+// skewed 8-digit Swedish birth date (`199001 01-2385` or `1990 0101-2385`).
+// These OCR-only normalizers repair both while preserving exact character-index mapping
+// back into the raw OCR word stream for pixel bounding-box placement.
+const OCR_AT_GLITCH_RE =
+  /(?<![A-Za-z0-9])([a-z0-9][a-z0-9._%+-]{0,63})([Q\u00a9\u00ae])([a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.(?:se|com|nu|org|net|io|dev|eu|dk|no|fi|de|uk|info|ai|app|co|me|gov|edu))(?![A-Za-z0-9])/g
+const OCR_SPLIT_PNR_RE = /\b((?:19|20)\d{2,4}) (\d{2,4})([-+]\d{4})\b/g
+
+export function normalizeOcrEmailGlitches(text: string): string {
+  if (!text) return text
+  return text.replace(OCR_AT_GLITCH_RE, "$1@$3")
+}
+
+function buildOcrNormalizedText(text: string): { normalized: string; normToOrig: number[] } {
+  const emailFixed = normalizeOcrEmailGlitches(text)
+  const dropIndices = new Set<number>()
+  OCR_SPLIT_PNR_RE.lastIndex = 0
+  let match: RegExpExecArray | null = OCR_SPLIT_PNR_RE.exec(emailFixed)
+  while (match !== null) {
+    const part1 = match[1] ?? ""
+    const part2 = match[2] ?? ""
+    if (part1.length + part2.length === 8) {
+      dropIndices.add(match.index + part1.length)
+    }
+    match = OCR_SPLIT_PNR_RE.exec(emailFixed)
+  }
+
+  if (dropIndices.size === 0) {
+    const identity = new Array<number>(emailFixed.length + 1)
+    for (let i = 0; i <= emailFixed.length; i++) identity[i] = i
+    return { normalized: emailFixed, normToOrig: identity }
+  }
+
+  let normalized = ""
+  const normToOrig: number[] = []
+  for (let i = 0; i < emailFixed.length; i++) {
+    if (dropIndices.has(i)) continue
+    normToOrig.push(i)
+    normalized += emailFixed[i]
+  }
+  normToOrig.push(emailFixed.length)
+  return { normalized, normToOrig }
+}
+
+function withOcrEmailNormalization(redactFn: TextRedactor): TextRedactor {
+  return async (text: string) => {
+    const { normalized, normToOrig } = buildOcrNormalizedText(text)
+    if (normalized === text) return redactFn(text)
+    const res = await redactFn(normalized)
+    if (res.redactions.length === 0) return { ...res, text }
+    const remapped = res.redactions.map((r) => ({
+      ...r,
+      start: normToOrig[r.start] ?? r.start,
+      end: normToOrig[r.end] ?? r.end,
+    }))
+    return { ...res, redactions: remapped }
+  }
+}
+
 export async function redactImage(
   bytes: Uint8Array,
   mimeType: string,
@@ -929,16 +1183,12 @@ export async function redactImage(
     )
   }
 
-  const canvasProvider = options.canvasProvider ?? (await resolveDefaultImageCanvasProvider())
-  if (!canvasProvider.decodeImage) {
-    throw new Error("Image canvas provider does not implement decodeImage().")
-  }
-
-  const metadata = extractImageMetadata(bytes)
-  const decoded = await canvasProvider.decodeImage(bytes, mimeType)
+  const { canvasProvider, metadata, decoded } = await openValidatedImage(
+    bytes,
+    mimeType,
+    options.canvasProvider,
+  )
   try {
-    assertValidImageDimensions(decoded.width, decoded.height)
-
     let scaledWords: OcrWord[]
     if (options.precomputedOcr) {
       const sx =
@@ -959,23 +1209,17 @@ export async function redactImage(
         },
       }))
     } else {
-      const prepared = await prepareCanvasForOcr(
-        (ctx, w, h) => decoded.drawTo(ctx, 0, 0, w, h),
-        decoded.width,
-        decoded.height,
+      scaledWords = await recognizeDecodedImage(
+        decoded,
         canvasProvider,
+        options.ocrProvider as OcrProvider,
       )
-      const rawOcr = await (options.ocrProvider as OcrProvider).recognize(prepared.pngBytes, {
-        width: prepared.ocrWidth,
-        height: prepared.ocrHeight,
-        mimeType: "image/png",
-      })
-      scaledWords = scaleOcrWords(rawOcr.words, prepared.scale, decoded.width, decoded.height)
     }
 
     const { text: extractedText, tracked } = buildOcrTextAndWords(scaledWords)
+    const effectiveRedact = withOcrEmailNormalization(redactFn)
     const redacted = extractedText
-      ? await redactFn(extractedText)
+      ? await effectiveRedact(extractedText)
       : { text: "", redactions: [], map: {}, restore: (v: string) => v }
 
     const ocrBoxes = computePixelRedactionBoxes(
@@ -1161,6 +1405,10 @@ export function createTesseractOcrProvider(options: TesseractOcrOptions = {}): O
         const langPath = options.langPath ?? (await resolveLocalNodeTesseractLangPath(lang))
         const workerOpts: Record<string, unknown> = {
           cacheMethod: options.cacheMethod ?? "none",
+          // Prevent tesseract.js v7 from re-throwing worker rejections as uncaught
+          // exceptions in Node/browser event handlers; rejections still propagate cleanly
+          // through the returned `recognize()` promise so callers can fail closed & auto-heal.
+          errorHandler: () => undefined,
           ...(langPath ? { langPath } : {}),
           ...(options.workerPath ? { workerPath: options.workerPath } : {}),
           ...(options.corePath ? { corePath: options.corePath } : {}),
@@ -1179,7 +1427,15 @@ export function createTesseractOcrProvider(options: TesseractOcrOptions = {}): O
     recognize(imagePngBytes: Uint8Array): Promise<OcrResult> {
       const run = async (): Promise<OcrResult> => {
         const worker = await getWorker()
-        const response = await worker.recognize(imagePngBytes, {}, { blocks: true })
+        let response: Awaited<ReturnType<TesseractWorkerLike["recognize"]>>
+        try {
+          response = await worker.recognize(imagePngBytes, {}, { blocks: true })
+        } catch (err) {
+          // Reset and terminate a crashed/wedged WASM worker so subsequent calls auto-heal.
+          workerPromise = null
+          void worker.terminate().catch(() => undefined)
+          throw err
+        }
         const data = response.data
         const words: OcrWord[] = []
         let lineIndex = 0

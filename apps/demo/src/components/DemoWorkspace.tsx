@@ -175,6 +175,7 @@ export function DemoWorkspace({
     const reqId = fileLoadSeqRef.current + 1
     fileLoadSeqRef.current = reqId
     setFileLoading(true)
+    setLoadedFile(null)
     setFileError(null)
     setDownloadError(null)
     setManualBoxes([])
@@ -233,7 +234,14 @@ export function DemoWorkspace({
   const fileDownloadBlocked = modelFailedForFile || scannedPagesForFile
 
   async function handleDownloadFile() {
-    if (!loadedFile || waitingForModel || fileDownloadBlocked || ner.status !== "ready") return
+    if (
+      !loadedFile ||
+      fileLoading ||
+      waitingForModel ||
+      fileDownloadBlocked ||
+      ner.status !== "ready"
+    )
+      return
     const reqId = fileLoadSeqRef.current
     setDownloadingFile(true)
     setDownloadError(null)

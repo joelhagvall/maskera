@@ -11,6 +11,7 @@ import {
   createTesseractOcrProvider,
   extractImage,
   extractImageMetadata,
+  inspectImageHeaderDimensions,
   normalizeManualBoxesToPixels,
   redactImage,
   stripPngMetadataChunks,
@@ -73,6 +74,7 @@ export {
   detectFileFormat,
   extensionForFormat,
   extractImageMetadata,
+  inspectImageHeaderDimensions,
   isSupportedFileFormat,
   MAX_DEFAULT_FILE_BYTES,
   mimeTypeForFormat,
@@ -81,10 +83,11 @@ export {
   verifyRedactedFile,
 }
 
-const UNICODE_DASH_TEST_RE = /[\u2010-\u2013\u2212]/
-const UNICODE_DASH_GLOBAL_RE = /[\u2010-\u2013\u2212]/g
+const UNICODE_DASH_TEST_RE = /[\u2010-\u2015\u2212]/
+const UNICODE_DASH_GLOBAL_RE = /[\u2010-\u2015\u2212]/g
 // Avoid folding en-dashes in Swedish year ranges ("2020–2024") that could look like 4-4 Bankgiro numbers.
 const YEAR_RANGE_EN_DASH_RE = /\b(?:19|20)\d{2}\u2013(?:19|20)\d{2}\b/g
+const ASCII_DIGIT_RE = /^\d$/
 
 function foldUnicodeDashes(text: string): string {
   return text.replace(UNICODE_DASH_GLOBAL_RE, (ch, offset: number, full: string) => {
@@ -92,6 +95,13 @@ function foldUnicodeDashes(text: string): string {
       YEAR_RANGE_EN_DASH_RE.lastIndex = Math.max(0, offset - 4)
       const m = YEAR_RANGE_EN_DASH_RE.exec(full)
       if (m && m.index + 4 === offset) return ch
+    }
+    if (ch === "\u2014" || ch === "\u2015") {
+      // Only fold em-dash / horizontal bar when flanked by digits (common OCR output
+      // for wide monospace hyphens in PNRs, phones, and Bankgiro/Plusgiro numbers).
+      const prev = offset > 0 ? (full[offset - 1] ?? "") : ""
+      const next = offset + 1 < full.length ? (full[offset + 1] ?? "") : ""
+      if (!ASCII_DIGIT_RE.test(prev) || !ASCII_DIGIT_RE.test(next)) return ch
     }
     return "-"
   })

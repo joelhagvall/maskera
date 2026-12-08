@@ -326,8 +326,9 @@ describe("demo file & PDF support", () => {
         }),
     )
 
+    let unmount: (() => void) | undefined
     try {
-      render(
+      ;({ unmount } = render(
         <DemoWorkspace
           go={vi.fn()}
           goSection={vi.fn()}
@@ -335,7 +336,7 @@ describe("demo file & PDF support", () => {
           requestedScenarioId={null}
           onRequestedScenarioConsumed={vi.fn()}
         />,
-      )
+      ))
 
       const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement
       const slowPdf = new File(["%PDF-1.4"], "slow.pdf", { type: "application/pdf" })
@@ -366,7 +367,158 @@ describe("demo file & PDF support", () => {
       expect(textarea.value).not.toContain("Gammal PDF-text")
       expect(screen.queryByText("slow.pdf")).toBeNull()
     } finally {
+      unmount?.()
       loadSpy.mockRestore()
+    }
+  })
+
+  it("ignores stale screenshot OCR results across 5 rapid swaps and keeps only the latest screenshot", async () => {
+    const resolvers: Array<(value: LoadedDemoFile) => void> = []
+    const loadSpy = vi.spyOn(fileRedaction, "loadBrowserFile").mockImplementation(
+      () =>
+        new Promise<LoadedDemoFile>((resolve) => {
+          resolvers.push(resolve)
+        }),
+    )
+
+    let unmount: (() => void) | undefined
+    try {
+      ;({ unmount } = render(
+        <DemoWorkspace
+          go={vi.fn()}
+          goSection={vi.fn()}
+          onCoverage={vi.fn()}
+          requestedScenarioId={null}
+          onRequestedScenarioConsumed={vi.fn()}
+        />,
+      ))
+
+      const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement
+      for (let i = 1; i <= 5; i++) {
+        const f = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], `shot-${i}.png`, {
+          type: "image/png",
+        })
+        fireEvent.change(fileInput, { target: { files: [f] } })
+      }
+      await act(async () => {
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+      expect(resolvers).toHaveLength(5)
+
+      // Resolve #5 first, then #1..#4 out of order: #5 must win and never be overwritten.
+      await act(async () => {
+        resolvers[4]?.({
+          name: "shot-5.png",
+          bytes: new Uint8Array([0x89, 0x50, 0x4e, 0x47]),
+          format: "image",
+          mimeType: "image/png",
+          text: "Senaste bilden 19900101-2385",
+          scannedPages: [],
+          warnings: [],
+          ocrApplied: true,
+          imageWidth: 400,
+          imageHeight: 200,
+          ocrWords: [],
+        })
+        await Promise.resolve()
+      })
+
+      for (let i = 0; i < 4; i++) {
+        await act(async () => {
+          resolvers[i]?.({
+            name: `shot-${i + 1}.png`,
+            bytes: new Uint8Array([0x89, 0x50, 0x4e, 0x47]),
+            format: "image",
+            mimeType: "image/png",
+            text: `Gammal bild ${i + 1}`,
+            scannedPages: [],
+            warnings: [],
+            ocrApplied: true,
+            imageWidth: 400,
+            imageHeight: 200,
+            ocrWords: [],
+          })
+          await Promise.resolve()
+        })
+      }
+
+      const textarea = document.querySelector('textarea[name="source-text"]') as HTMLTextAreaElement
+      expect(textarea.value).toBe("Senaste bilden 19900101-2385")
+      expect(screen.getByText("shot-5.png")).toBeTruthy()
+      expect(screen.queryByText("shot-1.png")).toBeNull()
+    } finally {
+      unmount?.()
+      loadSpy.mockRestore()
+    }
+  })
+
+  it("handles 20 manual paint-over drags including reverse drags and ignores tiny clicks", () => {
+    const added: Array<{ x: number; y: number; width: number; height: number }> = []
+    render(
+      <OutputCard
+        result={redact("19900101-2385")}
+        analyzing={false}
+        invalidPnrs={[]}
+        showMap={false}
+        onToggleMap={() => {}}
+        onCoverage={() => {}}
+        canDownloadFile={true}
+        onDownloadFile={() => {}}
+        imagePreview={{
+          bytes: new Uint8Array([0x89, 0x50, 0x4e, 0x47]),
+          mimeType: "image/png",
+          autoBoxes: [],
+          manualBoxes: [],
+          onAddManualBox: (b) => added.push(b),
+          onUndoManualBox: vi.fn(),
+          onClearManualBoxes: vi.fn(),
+        }}
+      />,
+    )
+
+    const canvas = screen.getByLabelText(
+      /Förhandsvisning av maskerad bild|Preview of masked image/i,
+    ) as HTMLCanvasElement
+    vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      right: 400,
+      bottom: 200,
+      width: 400,
+      height: 200,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    })
+
+    // 10 forward drags + 10 reverse drags = 20 valid boxes
+    for (let i = 0; i < 20; i++) {
+      const reverse = i % 2 === 1
+      const xStart = reverse ? 200 : 40
+      const xEnd = reverse ? 40 : 200
+      const yStart = reverse ? 120 : 20
+      const yEnd = reverse ? 20 : 120
+      fireEvent.pointerDown(canvas, {
+        button: 0,
+        clientX: xStart,
+        clientY: yStart,
+        pointerId: i + 1,
+      })
+      fireEvent.pointerMove(canvas, { clientX: xEnd, clientY: yEnd, pointerId: i + 1 })
+      fireEvent.pointerUp(canvas, { clientX: xEnd, clientY: yEnd, pointerId: i + 1 })
+    }
+
+    // Tiny zero-area click must be ignored
+    fireEvent.pointerDown(canvas, { button: 0, clientX: 50, clientY: 50, pointerId: 99 })
+    fireEvent.pointerUp(canvas, { clientX: 51, clientY: 51, pointerId: 99 })
+
+    expect(added).toHaveLength(20)
+    for (const box of added) {
+      expect(box.x).toBeCloseTo(0.1, 3)
+      expect(box.y).toBeCloseTo(0.1, 3)
+      expect(box.width).toBeCloseTo(0.4, 3)
+      expect(box.height).toBeCloseTo(0.5, 3)
     }
   })
 })

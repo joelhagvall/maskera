@@ -616,6 +616,10 @@ export function useSwedishNer(
     let raf2 = 0
     const raf1 = requestAnimationFrame(() => {
       raf2 = requestAnimationFrame(() => {
+        if (typeof Worker === "undefined") {
+          dispatch({ type: "WORKER_ERROR" })
+          return
+        }
         const worker = new Worker(new URL("./ner.worker.ts", import.meta.url), { type: "module" })
         workerRef.current = worker
         // A worker whose script fails to fetch or evaluate (e.g. deploy skew:

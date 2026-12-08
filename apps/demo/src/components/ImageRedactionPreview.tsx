@@ -157,7 +157,11 @@ export function ImageRedactionPreview({
 
   function handlePointerDown(event: PointerEvent<HTMLCanvasElement>) {
     if (event.button !== 0) return
-    event.currentTarget.setPointerCapture(event.pointerId)
+    try {
+      event.currentTarget.setPointerCapture?.(event.pointerId)
+    } catch {
+      // Synthetic pointer events without an active pointer ID may throw.
+    }
     const pt = pointerToNormalized(event)
     setDraft({ startX: pt.x, startY: pt.y, curX: pt.x, curY: pt.y })
   }
@@ -170,8 +174,12 @@ export function ImageRedactionPreview({
 
   function handlePointerUp(event: PointerEvent<HTMLCanvasElement>) {
     if (!draft) return
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId)
+    try {
+      if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+        event.currentTarget.releasePointerCapture?.(event.pointerId)
+      }
+    } catch {
+      // Ignore synthetic pointer capture cleanup errors.
     }
     const box = draftToManualBox(draft)
     setDraft(null)

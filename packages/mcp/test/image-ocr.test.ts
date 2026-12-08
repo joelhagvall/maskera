@@ -1,7 +1,9 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { spawnSync } from "node:child_process"
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { createServer } from "node:http"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
 import { extractFileText, extractImageMetadata } from "@maskera/files"
 import { createCanvas } from "@napi-rs/canvas"
 import { afterEach, describe, expect, it } from "vitest"
@@ -172,4 +174,207 @@ describe("@maskera/mcp local image OCR redaction", () => {
     expect(reExtracted.text).not.toContain("19900101-2385")
     expect(reExtracted.text).not.toContain("070-174 06 58")
   }, 30_000)
+
+  it("exits cleanly without hanging after CLI redact and guard on PNG screenshots", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "maskera-mcp-cli-ocr-"))
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
+
+    const cliDist = join(dirname(fileURLToPath(import.meta.url)), "..", "dist", "cli.js")
+    expect(existsSync(cliDist)).toBe(true)
+
+    const shotPath = join(dir, "shot.png")
+    const outPath = join(dir, "shot.masked.png")
+    writeFileSync(shotPath, makeScreenshotPng(["Personnummer: 19900101-2385"]))
+
+    const redactRun = spawnSync(
+      process.execPath,
+      [cliDist, "redact", shotPath, "--rules-only", "--out", outPath],
+      { encoding: "utf8", timeout: 10_000 },
+    )
+    expect(redactRun.signal).toBeNull()
+    expect(redactRun.status).toBe(0)
+    expect(redactRun.stdout).toContain("verified=true")
+    expect(existsSync(outPath)).toBe(true)
+
+    const guardRun = spawnSync(
+      process.execPath,
+      [cliDist, "guard", "--file", shotPath, "--rules-only", "--no-proxy"],
+      { encoding: "utf8", timeout: 10_000 },
+    )
+    expect(guardRun.signal).toBeNull()
+    expect(guardRun.status).toBe(2)
+    expect(guardRun.stderr).toContain("Blocked: detected")
+  }, 30_000)
+
+  it("handles concurrent multimodal proxy --ocr requests and fails closed on corrupt/bomb images", async () => {
+    const receivedBodies: Array<Record<string, unknown>> = []
+    const upstream = createServer((req, res) => {
+      const chunks: Buffer[] = []
+      req.on("data", (c) => chunks.push(c as Buffer))
+      req.on("end", () => {
+        const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>
+        receivedBodies.push(body)
+        res.writeHead(200, { "content-type": "application/json" })
+        res.end(
+          JSON.stringify({
+            id: "msg_stress",
+            type: "message",
+            role: "assistant",
+            content: [{ type: "text", text: "Mottaget [PERSONNUMMER_1] och [TELEFON_1]." }],
+          }),
+        )
+      })
+    })
+    await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", () => resolve()))
+    cleanups.push(() => new Promise<void>((resolve) => upstream.close(() => resolve())))
+    const upAddr = upstream.address()
+    const upPort = typeof upAddr === "object" && upAddr ? upAddr.port : 0
+
+    const proxy = await startMaskeraProxy({
+      host: "127.0.0.1",
+      port: 0,
+      upstream: `http://127.0.0.1:${upPort}`,
+      engine: createMaskeraEngine({ defaultMode: "rules" }),
+      ocr: true,
+      restoreResponses: true,
+    })
+    cleanups.push(() => proxy.close())
+
+    const png1 = makeScreenshotPng(["Personnummer: 19900101-2385"])
+    const png2 = makeScreenshotPng(["Telefon: 070-174 06 58"])
+    const wrappedB64 = Buffer.from(png2)
+      .toString("base64")
+      .replace(/.{1,76}/g, "$&\n")
+
+    // Fire 4 concurrent valid multimodal requests across Anthropic, OpenAI image_url (uppercase + wrapped), and input_image
+    const reqs = [
+      fetch(`${proxy.url}/v1/messages`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-maskera-session": "stress-a" },
+        body: JSON.stringify({
+          model: "claude-sonnet-4-6",
+          messages: [
+            {
+              role: "user",
+              content: [
+                { type: "text", text: "Kolla 19900101-2385 och 070-174 06 58" },
+                {
+                  type: "image",
+                  source: {
+                    type: "base64",
+                    media_type: "image/png",
+                    data: Buffer.from(png1).toString("base64"),
+                  },
+                },
+              ],
+            },
+          ],
+        }),
+      }),
+      fetch(`${proxy.url}/v1/chat/completions`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-maskera-session": "stress-b" },
+        body: JSON.stringify({
+          model: "gpt-4o",
+          messages: [
+            {
+              role: "user",
+              content: [
+                {
+                  type: "image_url",
+                  image_url: { url: `  DATA:IMAGE/PNG;BASE64,${wrappedB64}  ` },
+                },
+              ],
+            },
+          ],
+        }),
+      }),
+      fetch(`${proxy.url}/v1/responses`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-maskera-session": "stress-c" },
+        body: JSON.stringify({
+          model: "gpt-4o",
+          input: [
+            {
+              role: "user",
+              content: [
+                {
+                  type: "input_image",
+                  image_url: `data:image/png;base64,${Buffer.from(png1).toString("base64")}`,
+                },
+              ],
+            },
+          ],
+        }),
+      }),
+      fetch(`${proxy.url}/v1/messages`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-maskera-session": "stress-d" },
+        body: JSON.stringify({
+          model: "claude-sonnet-4-6",
+          messages: [
+            {
+              role: "user",
+              content: [
+                {
+                  type: "image",
+                  source: {
+                    type: "base64",
+                    media_type: "image/png",
+                    data: Buffer.from(png2).toString("base64"),
+                  },
+                },
+              ],
+            },
+          ],
+        }),
+      }),
+    ]
+
+    const responses = await Promise.all(reqs)
+    for (const r of responses) {
+      expect(r.status).toBe(200)
+    }
+    const firstRes = responses[0]
+    expect(firstRes).toBeDefined()
+    const firstJson = (await firstRes?.json()) as { content: Array<{ text: string }> }
+    // Response placeholders restored from shared vault across text + image!
+    expect(firstJson.content[0]?.text).toContain("19900101-2385")
+    expect(firstJson.content[0]?.text).toContain("070-174 06 58")
+    expect(receivedBodies).toHaveLength(4)
+
+    // Decompression bomb PNG (IHDR 65535x65535) must fail closed with HTTP 502 and NEVER reach upstream
+    const bombPng = new Uint8Array(33)
+    bombPng.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0)
+    const view = new DataView(bombPng.buffer)
+    view.setUint32(8, 13, false)
+    bombPng.set([0x49, 0x48, 0x44, 0x52], 12)
+    view.setUint32(16, 65_535, false)
+    view.setUint32(20, 65_535, false)
+
+    const bombRes = await fetch(`${proxy.url}/v1/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-maskera-session": "stress-bomb" },
+      body: JSON.stringify({
+        model: "claude-sonnet-4-6",
+        messages: [
+          {
+            role: "user",
+            content: [
+              {
+                type: "image",
+                source: {
+                  type: "base64",
+                  media_type: "image/png",
+                  data: Buffer.from(bombPng).toString("base64"),
+                },
+              },
+            ],
+          },
+        ],
+      }),
+    })
+    expect(bombRes.status).toBe(502)
+    expect(receivedBodies).toHaveLength(4)
+  }, 45_000)
 })

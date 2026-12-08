@@ -4,6 +4,7 @@ import {
   buildOcrTextAndWords,
   computePixelRedactionBoxes,
   drawPixelRedactionBoxes,
+  normalizeOcrEmailGlitches,
   prepareCanvasForOcr,
   scaleOcrWords,
   type TrackedOcrWord,
@@ -67,6 +68,7 @@ interface ExtractedPdfPage {
     canvasHeight: number
     scale: number
     tracked: TrackedOcrWord[]
+    vectorTextOffset?: number
   }
 }
 
@@ -908,12 +910,31 @@ async function inspectPdfDocument(
       })
       const scaledWords = scaleOcrWords(ocrRaw.words, prepared.scale, canvasWidth, canvasHeight)
       const built = buildOcrTextAndWords(scaledWords)
-      text = built.text
+      const ocrText = normalizeOcrEmailGlitches(built.text)
+      // On hybrid pages (small vector header/footer + large raster scan), keep vector
+      // text as a fallback whenever OCR missed any 4+ char token from the text layer.
+      let vectorTextOffset: number | undefined
+      if (items.length > 0 && baseText.trim().length > 0) {
+        const ocrLower = ocrText.toLowerCase()
+        const vectorTokens = baseText.match(/[\p{L}\p{N}@._-]{4,}/gu) ?? []
+        const hasMissedVectorToken = vectorTokens.some(
+          (tok) => !ocrLower.includes(tok.toLowerCase()),
+        )
+        if (hasMissedVectorToken) {
+          vectorTextOffset = ocrText.length > 0 ? ocrText.length + 1 : 0
+          text = ocrText.length > 0 ? `${ocrText}\n${baseText}` : baseText
+        } else {
+          text = ocrText
+        }
+      } else {
+        text = ocrText
+      }
       ocrPage = {
         canvasWidth,
         canvasHeight,
         scale: ocrScale,
         tracked: built.tracked,
+        ...(vectorTextOffset !== undefined ? { vectorTextOffset } : {}),
       }
       scanned = false
       ocrApplied = true
@@ -1203,8 +1224,22 @@ export async function redactPdf(
           renderH,
         )
         drawPixelRedactionBoxes(ctx, ocrBoxes, style)
-        if (annotBoxes.length > 0) {
-          drawRedactionOverlay(ctx, renderViewport, annotBoxes, style)
+        const overlayBoxes: PdfRedactionBox[] = [...annotBoxes]
+        if (pageInfo.ocrPage.vectorTextOffset !== undefined && pageInfo.items.length > 0) {
+          const vecOffset = pageInfo.ocrPage.vectorTextOffset
+          const vectorRedactions = localTextRedactions
+            .filter((r) => r.end > vecOffset)
+            .map((r) => ({
+              start: Math.max(0, r.start - vecOffset),
+              end: r.end - vecOffset,
+              replacement: r.replacement,
+            }))
+          if (vectorRedactions.length > 0) {
+            overlayBoxes.push(...computePageRedactionBoxes(pageInfo.items, vectorRedactions, ctx))
+          }
+        }
+        if (overlayBoxes.length > 0) {
+          drawRedactionOverlay(ctx, renderViewport, overlayBoxes, style)
         }
       } else {
         const textBoxes = computePageRedactionBoxes(pageInfo.items, localTextRedactions, ctx)

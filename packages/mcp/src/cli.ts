@@ -22,7 +22,7 @@ import {
   runInstall,
   SUPPORTED_CLIENTS,
 } from "./install"
-import { getSharedOcrProvider } from "./ocr.js"
+import { getSharedOcrProvider, terminateSharedOcrProvider } from "./ocr.js"
 import { startMaskeraProxy } from "./proxy"
 import { createMaskeraMcpServer, SERVER_NAME, SERVER_VERSION } from "./server"
 import { runService, type ServiceAction } from "./service"
@@ -198,6 +198,11 @@ function parseArgs(argv: readonly string[]): ParsedCli {
 
     const eq = arg.indexOf("=")
     const flag = eq >= 0 ? arg.slice(0, eq) : arg
+    const nextVal = (allowDash = false): string => {
+      const res = takeValue(flag, arg, i, allowDash)
+      i = res.nextIndex
+      return res.value
+    }
 
     if (flag === "--help" || flag === "-h") {
       help = true
@@ -210,9 +215,7 @@ function parseArgs(argv: readonly string[]): ParsedCli {
     } else if (flag === "--read-only") {
       readOnly = true
     } else if (flag === "--approval-mode" || flag === "--elicitation-mode") {
-      const { value, nextIndex } = takeValue(flag, arg, i)
-      i = nextIndex
-      approvalMode = parseApprovalMode(value)
+      approvalMode = parseApprovalMode(nextVal())
     } else if (flag === "--no-restore") {
       restoreResponses = false
     } else if (flag === "--block-binary") {
@@ -238,16 +241,12 @@ function parseArgs(argv: readonly string[]): ParsedCli {
     } else if (flag === "--json") {
       json = true
     } else if (flag === "--root") {
-      const { value, nextIndex } = takeValue(flag, arg, i)
-      i = nextIndex
-      if (value.trim()) roots.push(value.trim())
+      const value = nextVal().trim()
+      if (value) roots.push(value)
     } else if (flag === "--host") {
-      const { value, nextIndex } = takeValue(flag, arg, i)
-      i = nextIndex
-      host = value.trim()
+      host = nextVal().trim()
     } else if (flag === "--port") {
-      const { value, nextIndex } = takeValue(flag, arg, i)
-      i = nextIndex
+      const value = nextVal()
       const parsedPort = Number(value.trim())
       if (!Number.isInteger(parsedPort) || parsedPort < 0 || parsedPort > 65535) {
         throw new Error(`Invalid --port "${value}": expected integer 0..65535.`)
@@ -255,67 +254,43 @@ function parseArgs(argv: readonly string[]): ParsedCli {
       port = parsedPort
       portExplicit = true
     } else if (flag === "--upstream") {
-      const { value, nextIndex } = takeValue(flag, arg, i)
-      i = nextIndex
-      upstream = value.trim()
+      upstream = nextVal().trim()
     } else if (flag === "--anthropic-upstream") {
-      const { value, nextIndex } = takeValue(flag, arg, i)
-      i = nextIndex
-      anthropicUpstream = value.trim()
+      anthropicUpstream = nextVal().trim()
     } else if (flag === "--openai-upstream") {
-      const { value, nextIndex } = takeValue(flag, arg, i)
-      i = nextIndex
-      openaiUpstream = value.trim()
+      openaiUpstream = nextVal().trim()
     } else if (flag === "--profile") {
-      const { value, nextIndex } = takeValue(flag, arg, i)
-      i = nextIndex
+      const value = nextVal()
       if (value !== "general" && value !== "clinical") {
         throw new Error(`Invalid --profile "${value}": expected "general" or "clinical".`)
       }
       profile = value
     } else if (flag === "--custom-term") {
-      const { value, nextIndex } = takeValue(flag, arg, i, true)
-      i = nextIndex
-      customTerms.push(value)
+      customTerms.push(nextVal(true))
     } else if (flag === "--audit-log") {
-      const { value, nextIndex } = takeValue(flag, arg, i)
-      i = nextIndex
-      auditLogPath = value.trim() || undefined
+      auditLogPath = nextVal().trim() || undefined
     } else if (flag === "--file") {
-      const { value, nextIndex } = takeValue(flag, arg, i, true)
-      i = nextIndex
-      file = value
+      file = nextVal(true)
     } else if (flag === "--out" || flag === "-o") {
-      const { value, nextIndex } = takeValue(flag, arg, i, true)
-      i = nextIndex
-      outFile = value
+      outFile = nextVal(true)
     } else if (flag === "--overwrite") {
       overwrite = true
     } else if (flag === "--no-labels") {
       showLabels = false
     } else if (flag === "--transport") {
-      const { value, nextIndex } = takeValue(flag, arg, i)
-      i = nextIndex
+      const value = nextVal()
       if (value !== "stdio" && value !== "http") {
         throw new Error(`Invalid --transport "${value}": expected "stdio" or "http".`)
       }
       transport = value
     } else if (flag === "--url") {
-      const { value, nextIndex } = takeValue(flag, arg, i)
-      i = nextIndex
-      mcpUrl = value.trim()
+      mcpUrl = nextVal().trim()
     } else if (flag === "--config") {
-      const { value, nextIndex } = takeValue(flag, arg, i, true)
-      i = nextIndex
-      configPath = value
+      configPath = nextVal(true)
     } else if (flag === "--proxy-url") {
-      const { value, nextIndex } = takeValue(flag, arg, i)
-      i = nextIndex
-      proxyUrl = value.trim()
+      proxyUrl = nextVal().trim()
     } else if (flag === "--receipt") {
-      const { value, nextIndex } = takeValue(flag, arg, i, true)
-      i = nextIndex
-      receiptPath = value
+      receiptPath = nextVal(true)
     } else if (command === "install" && !arg.startsWith("-") && !client) {
       if (arg === "all") {
         client = "all"
@@ -708,16 +683,7 @@ async function main(): Promise<void> {
     return buf
   }
 
-  if (args.command === "redact") {
-    if (!args.file) {
-      throw new Error(
-        "Missing input file. Usage: maskera-mcp redact <file> [-o <out>] [--overwrite]",
-      )
-    }
-    const buf = await readBoundedRegularFile(args.file, MAX_DEFAULT_FILE_BYTES)
-    const bytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength)
-    const detectedInput = detectFileFormat(bytes, args.file)
-    const useOcr = detectedInput.format === "image" || args.ocr
+  async function redactCliFile(bytes: Uint8Array, filePath: string, useOcr: boolean) {
     const engine = buildEngine(args)
     let modeUsed: "hybrid" | "rules" = args.defaultMode === "rules" ? "rules" : "hybrid"
     const res = await redactFile(
@@ -732,15 +698,10 @@ async function main(): Promise<void> {
         return eng.result
       },
       {
-        fileName: args.file,
+        fileName: filePath,
         pdfStyle: { showLabels: args.showLabels },
         imageStyle: { showLabels: args.showLabels },
-        ...(useOcr
-          ? {
-              ocrProvider: getSharedOcrProvider(),
-              ocrScannedPdfPages: args.ocr,
-            }
-          : {}),
+        ...(useOcr ? { ocrProvider: getSharedOcrProvider(), ocrScannedPdfPages: args.ocr } : {}),
         verify: true,
       },
     )
@@ -754,185 +715,184 @@ async function main(): Promise<void> {
         `Blocked: PDF page(s) ${res.scannedPages.join(", ")} have no text layer (scanned image or outlined graphics) and cannot be redacted without OCR; pass --ocr to run local OCR.`,
       )
     }
-    const ext = extname(args.file)
-    const stem = ext ? basename(args.file, ext) : basename(args.file)
-    const outExt = res.format === "image" ? ".png" : ext
-    const targetPath = args.outFile ?? join(dirname(args.file), `${stem}.masked${outExt}`)
-    await writeFile(targetPath, res.bytes, {
-      flag: args.overwrite ? "w" : "wx",
-      mode: 0o600,
-    }).catch((err: NodeJS.ErrnoException) => {
-      if (err.code === "EEXIST") {
-        throw new Error(
-          `Output file already exists: "${targetPath}". Pass --overwrite to replace it.`,
-        )
-      }
-      throw err
-    })
+    return { res, modeUsed }
+  }
 
-    const summary = {
-      input: args.file,
-      output: targetPath,
-      format: res.format,
-      bytes: res.bytes.byteLength,
-      mode: modeUsed,
-      totalRedactions: res.totalRedactions,
-      counts: res.counts,
-      verified: res.verified,
-      metadataCleared: res.metadataCleared,
-      ...(res.redactedPages ? { redactedPages: res.redactedPages } : {}),
-      ...(res.totalPages !== undefined ? { totalPages: res.totalPages } : {}),
-      ...(res.scannedPages.length > 0 ? { scannedPages: res.scannedPages } : {}),
-      ...(res.warnings.length > 0 ? { warnings: res.warnings } : {}),
-    }
-
-    if (args.json) {
-      process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`)
-    } else {
-      const countList =
-        Object.entries(res.counts)
-          .map(([k, v]) => `${k}=${v}`)
-          .join(", ") || "none"
-      process.stdout.write(
-        `Redacted ${args.file} -> ${targetPath} (${res.format}, ${res.totalRedactions} redaction(s): ${countList}, verified=true)\n`,
+  if (args.command === "redact") {
+    if (!args.file) {
+      throw new Error(
+        "Missing input file. Usage: maskera-mcp redact <file> [-o <out>] [--overwrite]",
       )
-      if (res.metadataCleared.length > 0) {
-        process.stdout.write(`Metadata cleared: ${res.metadataCleared.join(", ")}\n`)
+    }
+    try {
+      const buf = await readBoundedRegularFile(args.file, MAX_DEFAULT_FILE_BYTES)
+      const bytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength)
+      const detectedInput = detectFileFormat(bytes, args.file)
+      const { res, modeUsed } = await redactCliFile(
+        bytes,
+        args.file,
+        detectedInput.format === "image" || args.ocr,
+      )
+      const ext = extname(args.file)
+      const stem = ext ? basename(args.file, ext) : basename(args.file)
+      const outExt = res.format === "image" ? ".png" : ext
+      const targetPath = args.outFile ?? join(dirname(args.file), `${stem}.masked${outExt}`)
+      await writeFile(targetPath, res.bytes, {
+        flag: args.overwrite ? "w" : "wx",
+        mode: 0o600,
+      }).catch((err: NodeJS.ErrnoException) => {
+        if (err.code === "EEXIST") {
+          throw new Error(
+            `Output file already exists: "${targetPath}". Pass --overwrite to replace it.`,
+          )
+        }
+        throw err
+      })
+
+      const summary = {
+        input: args.file,
+        output: targetPath,
+        format: res.format,
+        bytes: res.bytes.byteLength,
+        mode: modeUsed,
+        totalRedactions: res.totalRedactions,
+        counts: res.counts,
+        verified: res.verified,
+        metadataCleared: res.metadataCleared,
+        ...(res.redactedPages ? { redactedPages: res.redactedPages } : {}),
+        ...(res.totalPages !== undefined ? { totalPages: res.totalPages } : {}),
+        ...(res.scannedPages.length > 0 ? { scannedPages: res.scannedPages } : {}),
+        ...(res.warnings.length > 0 ? { warnings: res.warnings } : {}),
       }
-      for (const warning of res.warnings) {
-        process.stderr.write(`[maskera] Warning: ${warning}\n`)
+
+      if (args.json) {
+        process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`)
+      } else {
+        const countList =
+          Object.entries(res.counts)
+            .map(([k, v]) => `${k}=${v}`)
+            .join(", ") || "none"
+        process.stdout.write(
+          `Redacted ${args.file} -> ${targetPath} (${res.format}, ${res.totalRedactions} redaction(s): ${countList}, verified=true)\n`,
+        )
+        if (res.metadataCleared.length > 0) {
+          process.stdout.write(`Metadata cleared: ${res.metadataCleared.join(", ")}\n`)
+        }
+        for (const warning of res.warnings) {
+          process.stderr.write(`[maskera] Warning: ${warning}\n`)
+        }
       }
+    } finally {
+      await terminateSharedOcrProvider()
     }
     return
   }
 
   if (args.command === "guard") {
-    let raw: string
-    if (args.file) {
-      const buf = await readBoundedRegularFile(args.file, MAX_DEFAULT_FILE_BYTES)
-      const bytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength)
-      const detected = detectFileFormat(bytes, args.file)
+    let blockedExit = false
+    try {
+      let raw: string
+      if (args.file) {
+        const buf = await readBoundedRegularFile(args.file, MAX_DEFAULT_FILE_BYTES)
+        const bytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength)
+        const detected = detectFileFormat(bytes, args.file)
 
-      if (detected.format === "binary") {
-        if (!buf.includes(0)) {
-          throw new Error(`"${args.file}" is not valid UTF-8 text; convert it to UTF-8 first.`)
+        if (detected.format === "binary") {
+          if (!buf.includes(0)) {
+            throw new Error(`"${args.file}" is not valid UTF-8 text; convert it to UTF-8 first.`)
+          }
+          throw new Error(
+            `"${args.file}" appears to be an unsupported binary file (${detected.mimeType}); supported formats are UTF-8 text, PDF, DOCX, XLSX, and PNG/JPEG/WebP/GIF/BMP images.`,
+          )
         }
-        throw new Error(
-          `"${args.file}" appears to be an unsupported binary file (${detected.mimeType}); supported formats are UTF-8 text, PDF, DOCX, XLSX, and PNG/JPEG/WebP/GIF/BMP images.`,
-        )
-      }
 
-      if (args.redact && args.outFile) {
-        const engine = buildEngine(args)
-        const useOcr = detected.format === "image" || args.ocr
-        const docRes = await redactFile(
-          bytes,
-          async (text) => {
-            const eng = await engine.redact(text, {
-              mode: args.defaultMode,
-              profile: args.profile,
-              customTerms: args.customTerms.length > 0 ? args.customTerms : undefined,
-            })
-            return eng.result
-          },
-          {
+        if (args.redact && args.outFile) {
+          const { res: docRes } = await redactCliFile(
+            bytes,
+            args.file,
+            detected.format === "image" || args.ocr,
+          )
+          await writeFile(args.outFile, docRes.bytes, {
+            flag: args.overwrite ? "w" : "wx",
+            mode: 0o600,
+          })
+          for (const warning of docRes.warnings) {
+            process.stderr.write(`[maskera-guard] Warning: ${warning}\n`)
+          }
+          return
+        }
+
+        if (detected.format === "text") {
+          if (buf.byteLength > MAX_GUARD_INPUT_BYTES) {
+            throw new Error(
+              `"${args.file}" is ${buf.byteLength} bytes (max ${MAX_GUARD_INPUT_BYTES} bytes for guard).`,
+            )
+          }
+          raw = new TextDecoder("utf-8", { fatal: true }).decode(buf)
+        } else {
+          const useOcr = detected.format === "image" || args.ocr
+          const extracted = await extractFileText(bytes, {
             fileName: args.file,
-            pdfStyle: { showLabels: args.showLabels },
-            imageStyle: { showLabels: args.showLabels },
+            maxBytes: MAX_DEFAULT_FILE_BYTES,
             ...(useOcr
               ? {
                   ocrProvider: getSharedOcrProvider(),
                   ocrScannedPdfPages: args.ocr,
                 }
               : {}),
-            verify: true,
-          },
-        )
-        if (!docRes.verified) {
-          throw new Error(
-            `Post-redaction verification detected ${docRes.verificationLeaks.length} residual item(s); refused to write output.`,
-          )
+          })
+          for (const warning of extracted.warnings) {
+            process.stderr.write(`[maskera-guard] Warning: ${warning}\n`)
+          }
+          raw = extracted.text
         }
-        if (docRes.scannedPages.length > 0) {
-          throw new Error(
-            `Blocked: PDF page(s) ${docRes.scannedPages.join(", ")} have no text layer (scanned image or outlined graphics) and cannot be redacted without OCR; refused to write unredacted output.`,
-          )
-        }
-        await writeFile(args.outFile, docRes.bytes, {
-          flag: args.overwrite ? "w" : "wx",
-          mode: 0o600,
-        })
-        for (const warning of docRes.warnings) {
-          process.stderr.write(`[maskera-guard] Warning: ${warning}\n`)
-        }
-        return
-      }
-
-      if (detected.format === "text") {
-        if (buf.byteLength > MAX_GUARD_INPUT_BYTES) {
-          throw new Error(
-            `"${args.file}" is ${buf.byteLength} bytes (max ${MAX_GUARD_INPUT_BYTES} bytes for guard).`,
-          )
-        }
-        raw = new TextDecoder("utf-8", { fatal: true }).decode(buf)
       } else {
-        const useOcr = detected.format === "image" || args.ocr
-        const extracted = await extractFileText(bytes, {
-          fileName: args.file,
-          maxBytes: MAX_DEFAULT_FILE_BYTES,
-          ...(useOcr
-            ? {
-                ocrProvider: getSharedOcrProvider(),
-                ocrScannedPdfPages: args.ocr,
-              }
-            : {}),
-        })
-        for (const warning of extracted.warnings) {
-          process.stderr.write(`[maskera-guard] Warning: ${warning}\n`)
-        }
-        raw = extracted.text
+        raw = await readStdinAll()
       }
-    } else {
-      raw = await readStdinAll()
-    }
 
-    // Reuse a warm local proxy's already-loaded ONNX model when running in hybrid
-    // mode (or when --proxy-url was explicitly passed) so hooks finish in ~10ms
-    // instead of cold-loading 43 MB per invocation. Falls back locally if offline.
-    const shouldTryWarmProxy =
-      !args.noProxy && (args.defaultMode !== "rules" || Boolean(args.proxyUrl))
-    const warmProxyUrl = args.proxyUrl ?? process.env.MASKERA_PROXY_URL ?? "http://127.0.0.1:8787"
+      // Reuse a warm local proxy's already-loaded ONNX model when running in hybrid
+      // mode (or when --proxy-url was explicitly passed) so hooks finish in ~10ms
+      // instead of cold-loading 43 MB per invocation. Falls back locally if offline.
+      const shouldTryWarmProxy =
+        !args.noProxy && (args.defaultMode !== "rules" || Boolean(args.proxyUrl))
+      const warmProxyUrl = args.proxyUrl ?? process.env.MASKERA_PROXY_URL ?? "http://127.0.0.1:8787"
 
-    const warmResult = shouldTryWarmProxy
-      ? await runGuardViaWarmProxy(raw, {
-          proxyUrl: warmProxyUrl,
+      const warmResult = shouldTryWarmProxy
+        ? await runGuardViaWarmProxy(raw, {
+            proxyUrl: warmProxyUrl,
+            mode: args.defaultMode,
+            profile: args.profile,
+            customTerms: args.customTerms.length > 0 ? args.customTerms : undefined,
+            preserveJsonStructure: args.redact,
+            includeRedacted: args.redact,
+          })
+        : null
+
+      const result =
+        warmResult ??
+        (await runGuard(raw, buildEngine(args), {
           mode: args.defaultMode,
           profile: args.profile,
           customTerms: args.customTerms.length > 0 ? args.customTerms : undefined,
           preserveJsonStructure: args.redact,
-          includeRedacted: args.redact,
-        })
-      : null
-
-    const result =
-      warmResult ??
-      (await runGuard(raw, buildEngine(args), {
-        mode: args.defaultMode,
-        profile: args.profile,
-        customTerms: args.customTerms.length > 0 ? args.customTerms : undefined,
-        preserveJsonStructure: args.redact,
-      }))
-    if (args.redact) {
-      process.stdout.write(result.redacted)
-      return
+        }))
+      if (args.redact) {
+        process.stdout.write(result.redacted)
+        return
+      }
+      if (result.blocked) {
+        const summary = Object.entries(result.counts)
+          .map(([label, n]) => `${label}=${n}`)
+          .join(", ")
+        process.stderr.write(
+          `[maskera-guard] Blocked: detected ${result.totalRedactions} PII item(s) (${summary}). Redact with maskera before sending.\n`,
+        )
+        blockedExit = true
+      }
+    } finally {
+      await terminateSharedOcrProvider()
     }
-    if (result.blocked) {
-      const summary = Object.entries(result.counts)
-        .map(([label, n]) => `${label}=${n}`)
-        .join(", ")
-      process.stderr.write(
-        `[maskera-guard] Blocked: detected ${result.totalRedactions} PII item(s) (${summary}). Redact with maskera before sending.\n`,
-      )
+    if (blockedExit) {
       process.exit(2)
     }
     return
@@ -1073,6 +1033,7 @@ async function main(): Promise<void> {
 
   rl.on("close", () => {
     transport.close()
+    void terminateSharedOcrProvider()
   })
 }
 

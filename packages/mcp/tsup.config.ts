@@ -9,6 +9,7 @@ const EXTERNAL = [
   "pdfjs-dist",
   "pdfjs-dist/legacy/build/pdf.mjs",
   "@napi-rs/canvas",
+  "tesseract.js",
 ]
 
 export default defineConfig([
