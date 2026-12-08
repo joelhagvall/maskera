@@ -833,6 +833,29 @@ function isDeclaredRedactableDocument(fileName: string | undefined, mediaType: s
   return lowerName.endsWith(".pdf") || lowerName.endsWith(".docx") || lowerName.endsWith(".xlsx")
 }
 
+function decodeBoundedBase64(
+  encoded: string,
+  mediaType: string,
+  failClosed: boolean,
+  noteBinary: (kind: string) => void,
+): Uint8Array | null {
+  try {
+    const rawBuf = Buffer.from(encoded.replace(/\s+/g, ""), "base64")
+    if (rawBuf.byteLength === 0 || rawBuf.byteLength > MAX_BODY_BYTES) {
+      if (failClosed) {
+        throw new Error(`Attachment ${mediaType} is empty or exceeds max size.`)
+      }
+      noteBinary(mediaType)
+      return null
+    }
+    return new Uint8Array(rawBuf.buffer, rawBuf.byteOffset, rawBuf.byteLength)
+  } catch (err) {
+    if (failClosed) throw err
+    noteBinary(mediaType)
+    return null
+  }
+}
+
 async function tryRedactBase64Document(
   encoded: string,
   mediaType: string,
@@ -845,24 +868,9 @@ async function tryRedactBase64Document(
     return encoded
   }
   const declaredDoc = isDeclaredRedactableDocument(fileName, mediaType)
-  let bytes: Uint8Array
-  let detected: ReturnType<typeof detectFileFormat>
-  try {
-    const rawBuf = Buffer.from(encoded, "base64")
-    if (rawBuf.byteLength === 0 || rawBuf.byteLength > MAX_BODY_BYTES) {
-      if (declaredDoc) {
-        throw new Error(`Document attachment ${mediaType} is empty or exceeds max size.`)
-      }
-      noteBinary(mediaType)
-      return encoded
-    }
-    bytes = new Uint8Array(rawBuf.buffer, rawBuf.byteOffset, rawBuf.byteLength)
-    detected = detectFileFormat(bytes, fileName, mediaType)
-  } catch (err) {
-    if (declaredDoc) throw err
-    noteBinary(mediaType)
-    return encoded
-  }
+  const bytes = decodeBoundedBase64(encoded, mediaType, declaredDoc, noteBinary)
+  if (!bytes) return encoded
+  const detected = detectFileFormat(bytes, fileName, mediaType)
   if (detected.format !== "pdf" && detected.format !== "docx" && detected.format !== "xlsx") {
     if (declaredDoc) {
       throw new Error(
@@ -872,8 +880,6 @@ async function tryRedactBase64Document(
     noteBinary(mediaType)
     return encoded
   }
-  // Fail closed when redaction of a supported document format throws or leaves
-  // residual PII: never silently forward the raw unredacted document upstream.
   const res = await redactDocument(bytes, { fileName, mimeType: mediaType })
   if (!res.verified) {
     throw new Error(
@@ -956,6 +962,8 @@ async function redactBase64Utf8(
  * Chat Completions, or OpenAI Responses request body before it leaves the
  * local machine.
  */
+const DECLARED_RASTER_IMAGE_RE = /^image\/(?:png|jpe?g|webp|gif|bmp)$/i
+
 async function tryRedactBase64Image(
   encoded: string,
   mediaType: string,
@@ -966,22 +974,16 @@ async function tryRedactBase64Image(
     noteBinary(mediaType)
     return null
   }
-  let bytes: Uint8Array
-  let detected: ReturnType<typeof detectFileFormat>
-  try {
-    const cleaned = encoded.replace(/\s+/g, "")
-    const rawBuf = Buffer.from(cleaned, "base64")
-    if (rawBuf.byteLength === 0 || rawBuf.byteLength > MAX_BODY_BYTES) {
-      noteBinary(mediaType)
-      return null
-    }
-    bytes = new Uint8Array(rawBuf.buffer, rawBuf.byteOffset, rawBuf.byteLength)
-    detected = detectFileFormat(bytes, undefined, mediaType)
-  } catch {
-    noteBinary(mediaType)
-    return null
-  }
+  const declaredRaster = DECLARED_RASTER_IMAGE_RE.test(mediaType.split(";")[0]?.trim() ?? "")
+  const bytes = decodeBoundedBase64(encoded, mediaType, declaredRaster, noteBinary)
+  if (!bytes) return null
+  const detected = detectFileFormat(bytes, undefined, mediaType)
   if (detected.format !== "image") {
+    if (declaredRaster) {
+      throw new Error(
+        `Corrupt or disguised image attachment (${mediaType}); refusing to forward unredacted bytes.`,
+      )
+    }
     noteBinary(mediaType)
     return null
   }
@@ -1187,12 +1189,16 @@ export async function redactLlmRequestBody(
             noteBinary,
             block.source.media_type,
           )
-        } else if (block.source.type === "base64" && typeof block.source.data === "string") {
+        } else if (
+          block.source.type === "base64" &&
+          blockType !== "image" &&
+          blockType !== "input_image"
+        ) {
           const mediaType =
             typeof block.source.media_type === "string"
               ? block.source.media_type
               : "application/octet-stream"
-          if (blockType !== "image" && blockType !== "input_image") {
+          if (typeof block.source.data === "string") {
             const docTitle = typeof block.title === "string" ? block.title : undefined
             block.source.data = await tryRedactBase64Document(
               block.source.data,
@@ -1201,13 +1207,7 @@ export async function redactLlmRequestBody(
               options.redactDocument,
               noteBinary,
             )
-          }
-        } else if (block.source.type === "base64") {
-          const mediaType =
-            typeof block.source.media_type === "string"
-              ? block.source.media_type
-              : "application/octet-stream"
-          if (blockType !== "image" && blockType !== "input_image") {
+          } else {
             noteBinary(mediaType)
           }
         }

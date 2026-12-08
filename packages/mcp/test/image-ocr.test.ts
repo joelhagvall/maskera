@@ -376,5 +376,30 @@ describe("@maskera/mcp local image OCR redaction", () => {
     })
     expect(bombRes.status).toBe(502)
     expect(receivedBodies).toHaveLength(4)
+
+    // SVG disguised as image/png must ALSO fail closed with HTTP 502 under --ocr even without --block-binary
+    const svgDisguised = Buffer.from(
+      '<svg xmlns="http://www.w3.org/2000/svg"><text>19900101-2385</text></svg>',
+    ).toString("base64")
+    const svgRes = await fetch(`${proxy.url}/v1/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-maskera-session": "stress-svg" },
+      body: JSON.stringify({
+        model: "claude-sonnet-4-6",
+        messages: [
+          {
+            role: "user",
+            content: [
+              {
+                type: "image",
+                source: { type: "base64", media_type: "image/png", data: svgDisguised },
+              },
+            ],
+          },
+        ],
+      }),
+    })
+    expect(svgRes.status).toBe(502)
+    expect(receivedBodies).toHaveLength(4)
   }, 45_000)
 })

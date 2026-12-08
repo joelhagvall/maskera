@@ -17,7 +17,7 @@ import { countByLabel } from "./xml"
 export const MAX_IMAGE_DIMENSION = 12_000
 export const MAX_IMAGE_PIXELS = 40_000_000
 const MAX_METADATA_CHUNKS = 4_096
-const MAX_OCR_DIMENSION = 3_000
+const MAX_OCR_PIXELS = 9_000_000
 const OCR_UPSCALE_THRESHOLD = 1_500
 const DARK_MODE_LUMA_THRESHOLD = 110
 
@@ -565,11 +565,15 @@ export async function prepareCanvasForOcr(
   canvasProvider: ImageCanvasProvider,
 ): Promise<{ pngBytes: Uint8Array; ocrWidth: number; ocrHeight: number; scale: number }> {
   const maxSide = Math.max(origWidth, origHeight)
+  const minSide = Math.min(origWidth, origHeight)
+  const origPixels = Math.max(1, origWidth * origHeight)
+  const areaScaleCap = Math.sqrt(MAX_OCR_PIXELS / origPixels)
+  const sideScaleCap = MAX_IMAGE_DIMENSION / Math.max(1, maxSide)
   let scale = 1
-  if (maxSide < OCR_UPSCALE_THRESHOLD) {
-    scale = Math.min(2, MAX_OCR_DIMENSION / Math.max(1, maxSide))
-  } else if (maxSide > MAX_OCR_DIMENSION) {
-    scale = MAX_OCR_DIMENSION / maxSide
+  if (minSide < OCR_UPSCALE_THRESHOLD && origPixels < MAX_OCR_PIXELS) {
+    scale = Math.min(2, areaScaleCap, sideScaleCap)
+  } else if (origPixels > MAX_OCR_PIXELS) {
+    scale = Math.min(areaScaleCap, sideScaleCap)
   }
   const ocrWidth = Math.max(1, Math.round(origWidth * scale))
   const ocrHeight = Math.max(1, Math.round(origHeight * scale))
@@ -1096,48 +1100,60 @@ export function stripPngMetadataChunks(bytes: Uint8Array): Uint8Array {
   return out
 }
 
-// Tesseract frequently misreads `@` in sans-serif UI screenshots as `Q`, `©`, or `®`
-// (e.g. `anna.testssonQexample.com`) and occasionally inserts a stray space inside a
-// skewed 8-digit Swedish birth date (`199001 01-2385` or `1990 0101-2385`).
+// Tesseract frequently misreads `@` in sans-serif UI screenshots as `Q`, `&`, `©`, or `®`
+// (sometimes with stray spaces like `anna.testsson & example.com`) and occasionally inserts
+// a stray space inside a skewed 8-digit Swedish birth date (`199001 01-2385`).
 // These OCR-only normalizers repair both while preserving exact character-index mapping
 // back into the raw OCR word stream for pixel bounding-box placement.
 const OCR_AT_GLITCH_RE =
-  /(?<![A-Za-z0-9])([a-z0-9][a-z0-9._%+-]{0,63})([Q\u00a9\u00ae])([a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.(?:se|com|nu|org|net|io|dev|eu|dk|no|fi|de|uk|info|ai|app|co|me|gov|edu))(?![A-Za-z0-9])/g
+  /(?<![A-Za-z0-9])([a-z0-9][a-z0-9._%+-]{0,63})( ?)(?:[@&Q\u00a9\u00ae])( ?)([a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.(?:se|com|nu|org|net|io|dev|eu|dk|no|fi|de|uk|info|ai|app|co|me|gov|edu))(?![A-Za-z0-9])/g
 const OCR_SPLIT_PNR_RE = /\b((?:19|20)\d{2,4}) (\d{2,4})([-+]\d{4})\b/g
 
 export function normalizeOcrEmailGlitches(text: string): string {
   if (!text) return text
-  return text.replace(OCR_AT_GLITCH_RE, "$1@$3")
+  return text.replace(OCR_AT_GLITCH_RE, "$1@$4")
 }
 
 function buildOcrNormalizedText(text: string): { normalized: string; normToOrig: number[] } {
-  const emailFixed = normalizeOcrEmailGlitches(text)
+  const replaceAt = new Map<number, string>()
   const dropIndices = new Set<number>()
-  OCR_SPLIT_PNR_RE.lastIndex = 0
-  let match: RegExpExecArray | null = OCR_SPLIT_PNR_RE.exec(emailFixed)
-  while (match !== null) {
-    const part1 = match[1] ?? ""
-    const part2 = match[2] ?? ""
-    if (part1.length + part2.length === 8) {
-      dropIndices.add(match.index + part1.length)
-    }
-    match = OCR_SPLIT_PNR_RE.exec(emailFixed)
+
+  OCR_AT_GLITCH_RE.lastIndex = 0
+  let emailMatch: RegExpExecArray | null = OCR_AT_GLITCH_RE.exec(text)
+  while (emailMatch !== null) {
+    const local = emailMatch[1] ?? ""
+    const sp1 = emailMatch[2] ?? ""
+    const sp2 = emailMatch[3] ?? ""
+    const atPos = emailMatch.index + local.length + sp1.length
+    if (sp1) dropIndices.add(emailMatch.index + local.length)
+    if (text[atPos] !== "@") replaceAt.set(atPos, "@")
+    if (sp2) dropIndices.add(atPos + 1)
+    emailMatch = OCR_AT_GLITCH_RE.exec(text)
   }
 
-  if (dropIndices.size === 0) {
-    const identity = new Array<number>(emailFixed.length + 1)
-    for (let i = 0; i <= emailFixed.length; i++) identity[i] = i
-    return { normalized: emailFixed, normToOrig: identity }
+  OCR_SPLIT_PNR_RE.lastIndex = 0
+  let pnrMatch: RegExpExecArray | null = OCR_SPLIT_PNR_RE.exec(text)
+  while (pnrMatch !== null) {
+    const part1 = pnrMatch[1] ?? ""
+    const part2 = pnrMatch[2] ?? ""
+    if (part1.length + part2.length === 8) {
+      dropIndices.add(pnrMatch.index + part1.length)
+    }
+    pnrMatch = OCR_SPLIT_PNR_RE.exec(text)
+  }
+
+  if (dropIndices.size === 0 && replaceAt.size === 0) {
+    return { normalized: text, normToOrig: [] }
   }
 
   let normalized = ""
   const normToOrig: number[] = []
-  for (let i = 0; i < emailFixed.length; i++) {
+  for (let i = 0; i < text.length; i++) {
     if (dropIndices.has(i)) continue
     normToOrig.push(i)
-    normalized += emailFixed[i]
+    normalized += replaceAt.get(i) ?? text[i]
   }
-  normToOrig.push(emailFixed.length)
+  normToOrig.push(text.length)
   return { normalized, normToOrig }
 }
 

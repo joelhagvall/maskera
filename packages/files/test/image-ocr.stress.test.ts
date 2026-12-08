@@ -1,12 +1,14 @@
 import { redact } from "@maskera/core"
 import { createCanvas } from "@napi-rs/canvas"
-import { PDFDocument, rgb, StandardFonts } from "pdf-lib"
+import { degrees, PDFDocument, rgb, StandardFonts } from "pdf-lib"
 import { afterAll, describe, expect, it } from "vitest"
 import {
   buildOcrTextAndWords,
   computePixelRedactionBoxes,
   createTesseractOcrProvider,
+  detectFileFormat,
   extractFileText,
+  extractImageMetadata,
   inspectImageHeaderDimensions,
   type OcrProvider,
   redactFile,
@@ -564,4 +566,325 @@ describe("image & scanned-PDF OCR adversarial stress suite", () => {
     expect(boxes[0]?.replacement).toBe("[EPOST_1]")
     expect(boxes[1]?.replacement).toBe("[TELEFON_1]")
   })
+
+  it("handles 10 additional real-world torture layouts (tight crops, dark pills, VS Code JSON, Excel gridlines, 4K, tall mobile scroll, finance)", async () => {
+    const extraCases: Array<{
+      name: string
+      bytes: Uint8Array
+      expected: string[]
+    }> = [
+      {
+        name: "tight-crop-0px-margin",
+        bytes: makeCanvasBytes(172, 24, (ctx, w, h) => {
+          ctx.fillStyle = "#ffffff"
+          ctx.fillRect(0, 0, w, h)
+          ctx.fillStyle = "#111111"
+          ctx.font = "18px Helvetica, Arial, sans-serif"
+          ctx.fillText("19900101-2385", 1, 19)
+        }),
+        expected: ["19900101-2385"],
+      },
+      {
+        name: "tight-crop-dark-1px",
+        bytes: makeCanvasBytes(230, 26, (ctx, w, h) => {
+          ctx.fillStyle = "#18181b"
+          ctx.fillRect(0, 0, w, h)
+          ctx.fillStyle = "#fafafa"
+          ctx.font = "16px Helvetica, Arial, sans-serif"
+          ctx.fillText("anna.testsson@example.com", 2, 19)
+        }),
+        expected: ["anna.testsson@example.com"],
+      },
+      {
+        name: "dark-blue-pill-on-white",
+        bytes: makeCanvasBytes(800, 220, (ctx, w, h) => {
+          ctx.fillStyle = "#ffffff"
+          ctx.fillRect(0, 0, w, h)
+          ctx.fillStyle = "#1d4ed8"
+          ctx.fillRect(24, 40, 400, 44)
+          ctx.fillStyle = "#ffffff"
+          ctx.font = "600 16px Helvetica, Arial, sans-serif"
+          ctx.fillText("E-post: anna.testsson@example.com", 36, 68)
+          ctx.fillStyle = "#991b1b"
+          ctx.fillRect(24, 110, 280, 44)
+          ctx.fillStyle = "#ffffff"
+          ctx.fillText("PNR: 19900101-2385", 36, 138)
+        }),
+        expected: ["anna.testsson@example.com", "19900101-2385"],
+      },
+      {
+        name: "vscode-dark-syntax-json",
+        bytes: makeCanvasBytes(920, 260, (ctx, w, h) => {
+          ctx.fillStyle = "#1e1e1e"
+          ctx.fillRect(0, 0, w, h)
+          ctx.font = "15px Menlo, monospace"
+          ctx.fillStyle = "#9cdcfe"
+          ctx.fillText('  "pnr":', 24, 56)
+          ctx.fillStyle = "#ce9178"
+          ctx.fillText('"19900101-2385",', 120, 56)
+          ctx.fillStyle = "#9cdcfe"
+          ctx.fillText('  "phone":', 24, 92)
+          ctx.fillStyle = "#ce9178"
+          ctx.fillText('"070-174 06 58",', 136, 92)
+          ctx.fillStyle = "#9cdcfe"
+          ctx.fillText('  "email":', 24, 128)
+          ctx.fillStyle = "#86efac"
+          ctx.fillText('"anna.testsson@example.com",', 136, 128)
+          ctx.fillStyle = "#9cdcfe"
+          ctx.fillText('  "orgnr":', 24, 164)
+          ctx.fillStyle = "#fdba74"
+          ctx.fillText('"202100-4748"', 136, 164)
+        }),
+        expected: ["19900101-2385", "070-174 06 58", "anna.testsson@example.com", "202100-4748"],
+      },
+      {
+        name: "excel-tight-gridlines",
+        bytes: makeCanvasBytes(960, 220, (ctx, w, h) => {
+          ctx.fillStyle = "#ffffff"
+          ctx.fillRect(0, 0, w, h)
+          ctx.strokeStyle = "#cbd5e1"
+          ctx.lineWidth = 1
+          for (let x = 20; x <= 900; x += 220) {
+            ctx.beginPath()
+            ctx.moveTo(x, 30)
+            ctx.lineTo(x, 150)
+            ctx.stroke()
+          }
+          for (let y = 30; y <= 150; y += 30) {
+            ctx.beginPath()
+            ctx.moveTo(20, y)
+            ctx.lineTo(900, y)
+            ctx.stroke()
+          }
+          ctx.fillStyle = "#0f172a"
+          ctx.font = "14px Helvetica, Arial, sans-serif"
+          ctx.fillText("Personnummer", 26, 50)
+          ctx.fillText("Telefon", 246, 50)
+          ctx.fillText("E-post", 466, 50)
+          ctx.fillText("Orgnr", 686, 50)
+          ctx.fillText("19900101-2385", 26, 80)
+          ctx.fillText("070-174 06 58", 246, 80)
+          ctx.fillText("anna.testsson@example.com", 466, 80)
+          ctx.fillText("202100-4748", 686, 80)
+        }),
+        expected: ["19900101-2385", "070-174 06 58", "anna.testsson@example.com", "202100-4748"],
+      },
+      {
+        name: "macos-window-dark-transparent-border",
+        bytes: makeCanvasBytes(900, 380, (ctx, w, h) => {
+          ctx.fillStyle = "#18181b"
+          ctx.fillRect(80, 60, w - 160, h - 120)
+          ctx.fillStyle = "#f4f4f5"
+          ctx.font = "18px Helvetica, Arial, sans-serif"
+          ctx.fillText("Personnummer: 19900101-2385", 110, 140)
+          ctx.fillText("Telefon: 070-174 06 58", 110, 190)
+          ctx.fillText("E-post: anna.testsson@example.com", 110, 240)
+        }),
+        expected: ["19900101-2385", "070-174 06 58", "anna.testsson@example.com"],
+      },
+      {
+        name: "4k-3840x2160-downscale",
+        bytes: makeCanvasBytes(3840, 2160, (ctx, w, h) => {
+          ctx.fillStyle = "#ffffff"
+          ctx.fillRect(0, 0, w, h)
+          ctx.fillStyle = "#111111"
+          ctx.font = "36px Helvetica, Arial, sans-serif"
+          ctx.fillText("Personnummer: 19900101-2385", 120, 300)
+          ctx.fillText("Telefon: 070-174 06 58", 120, 420)
+          ctx.fillText("E-post: anna.testsson@example.com", 2200, 1800)
+        }),
+        expected: ["19900101-2385", "070-174 06 58", "anna.testsson@example.com"],
+      },
+      {
+        name: "mobile-tall-390x4200",
+        bytes: makeCanvasBytes(390, 4200, (ctx, w, h) => {
+          ctx.fillStyle = "#ffffff"
+          ctx.fillRect(0, 0, w, h)
+          ctx.fillStyle = "#111111"
+          ctx.font = "16px Helvetica, Arial, sans-serif"
+          ctx.fillText("Topp PNR: 19900101-2385", 16, 80)
+          ctx.fillText("Mitt tel: 070-174 06 58", 16, 2100)
+          ctx.fillText("Botten: anna.testsson@example.com", 16, 4080)
+        }),
+        expected: ["19900101-2385", "070-174 06 58", "anna.testsson@example.com"],
+      },
+      {
+        name: "swedish-finance-and-italic",
+        bytes: makeCanvasBytes(960, 340, (ctx, w, h) => {
+          ctx.fillStyle = "#ffffff"
+          ctx.fillRect(0, 0, w, h)
+          ctx.fillStyle = "#111111"
+          ctx.font = "italic 18px Helvetica, Arial, sans-serif"
+          ctx.fillText("Samordningsnr: 19640372-2397", 24, 56)
+          ctx.font = "bold 18px Helvetica, Arial, sans-serif"
+          ctx.fillText("Bankgiro: 991-2346   Plusgiro: 920100-5", 24, 110)
+          ctx.font = "18px Helvetica, Arial, sans-serif"
+          ctx.fillText("IBAN: SE42 8000 0890 1191 4616 8423", 24, 166)
+          ctx.fillText("Kort: 4242 4242 4242 4242", 24, 222)
+        }),
+        expected: [
+          "19640372-2397",
+          "991-2346",
+          "920100-5",
+          "SE42 8000 0890 1191 4616 8423",
+          "4242 4242 4242 4242",
+        ],
+      },
+      {
+        name: "multi-pastel-badges",
+        bytes: makeCanvasBytes(920, 300, (ctx, w, h) => {
+          ctx.fillStyle = "#ffffff"
+          ctx.fillRect(0, 0, w, h)
+          ctx.font = "16px Helvetica, Arial, sans-serif"
+          ctx.fillStyle = "#dcfce7"
+          ctx.fillRect(20, 30, 440, 44)
+          ctx.fillStyle = "#14532d"
+          ctx.fillText("E-post: anna.testsson@example.com", 32, 58)
+          ctx.fillStyle = "#fce7f3"
+          ctx.fillRect(20, 96, 360, 44)
+          ctx.fillStyle = "#831843"
+          ctx.fillText("PNR: 19900101-2385", 32, 124)
+          ctx.fillStyle = "#ffedd5"
+          ctx.fillRect(20, 162, 340, 44)
+          ctx.fillStyle = "#7c2d12"
+          ctx.fillText("Tel: 070-174 06 58", 32, 190)
+        }),
+        expected: ["anna.testsson@example.com", "19900101-2385", "070-174 06 58"],
+      },
+    ]
+
+    for (const tc of extraCases) {
+      const res = await redactFile(tc.bytes, (t) => redact(t), {
+        fileName: `${tc.name}.png`,
+        ocrProvider: sharedOcr,
+        verify: true,
+      })
+      expect(res.verified, `${tc.name} failed verification`).toBe(true)
+      const post = await extractFileText(res.bytes, {
+        fileName: "out.png",
+        ocrProvider: sharedOcr,
+      })
+      for (const expected of tc.expected) {
+        const compactExpected = expected.replace(/\s+/g, "")
+        expect(
+          res.redactions.some((r) => r.value.replace(/\s+/g, "") === compactExpected),
+          `${tc.name} missed ${expected} (OCR: ${res.extractedText})`,
+        ).toBe(true)
+        expect(post.text.replace(/\s+/g, ""), `${tc.name} leaked ${expected}`).not.toContain(
+          compactExpected,
+        )
+      }
+    }
+  }, 90_000)
+
+  it("handles WebP, EXIF-rotated JPEG with 50KB XMP PII, polyglot rejection, animated GIF flattening, and rotated scanned PDFs", async () => {
+    const c = createCanvas(640, 140)
+    const ctx = c.getContext("2d")
+    ctx.fillStyle = "#ffffff"
+    ctx.fillRect(0, 0, 640, 140)
+    ctx.fillStyle = "#111111"
+    ctx.font = "22px Helvetica, Arial, sans-serif"
+    ctx.fillText("PNR: 19900101-2385", 24, 80)
+
+    // WebP
+    const webpRes = await redactFile(new Uint8Array(c.toBuffer("image/webp")), (t) => redact(t), {
+      fileName: "shot.webp",
+      ocrProvider: sharedOcr,
+      verify: true,
+    })
+    expect(webpRes.verified).toBe(true)
+    expect(webpRes.totalRedactions).toBe(1)
+    expect(webpRes.mimeType).toBe("image/png")
+
+    // JPEG Orientation=3 (180 deg) + 50KB XMP containing raw PII
+    const c180 = createCanvas(640, 140)
+    const ctx180 = c180.getContext("2d")
+    ctx180.fillStyle = "#ffffff"
+    ctx180.fillRect(0, 0, 640, 140)
+    ctx180.save()
+    ctx180.translate(640, 140)
+    ctx180.rotate(Math.PI)
+    ctx180.fillStyle = "#111111"
+    ctx180.font = "22px Helvetica, Arial, sans-serif"
+    ctx180.fillText("PNR: 19900101-2385", 24, 80)
+    ctx180.restore()
+    const rawJpeg180 = c180.toBuffer("image/jpeg", 85)
+    const exif3 = Buffer.from([
+      0xff, 0xe1, 0x00, 0x22, 0x45, 0x78, 0x69, 0x66, 0x00, 0x00, 0x4d, 0x4d, 0x00, 0x2a, 0x00,
+      0x00, 0x00, 0x08, 0x00, 0x01, 0x01, 0x12, 0x00, 0x03, 0x00, 0x00, 0x00, 0x01, 0x00, 0x03,
+      0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    ])
+    const xmpPayload = Buffer.from(
+      `http://ns.adobe.com/xap/1.0/\0<x:xmpmeta>Owner: 19900101-2385 ${"x".repeat(50_000)}</x:xmpmeta>`,
+    )
+    const xmpSeg = Buffer.alloc(4 + xmpPayload.length)
+    xmpSeg[0] = 0xff
+    xmpSeg[1] = 0xe1
+    xmpSeg.writeUInt16BE(2 + xmpPayload.length, 2)
+    xmpPayload.copy(xmpSeg, 4)
+    const jpeg180 = new Uint8Array(
+      Buffer.concat([rawJpeg180.subarray(0, 2), exif3, xmpSeg, rawJpeg180.subarray(2)]),
+    )
+    const j180Res = await redactFile(jpeg180, (t) => redact(t), {
+      fileName: "phone180.jpg",
+      ocrProvider: sharedOcr,
+      verify: true,
+    })
+    expect(j180Res.verified).toBe(true)
+    expect(j180Res.totalRedactions).toBe(1)
+    expect(j180Res.metadataCleared).toContain("JPEG:EXIF")
+    expect(j180Res.metadataCleared).toContain("JPEG:XMP")
+    expect(extractImageMetadata(j180Res.bytes)).toEqual({})
+
+    // Disguised SVG / HTML must fail closed as binary
+    const svgXss = new TextEncoder().encode(
+      '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script><text>19900101-2385</text></svg>',
+    )
+    expect(detectFileFormat(svgXss, "evil.png", "image/png").format).toBe("binary")
+
+    // Rotated scanned PDFs (/Rotate 90, 180, 270)
+    for (const rot of [90, 180, 270] as const) {
+      const doc = await PDFDocument.create()
+      const rc = createCanvas(800, 600)
+      const rctx = rc.getContext("2d")
+      rctx.fillStyle = "#ffffff"
+      rctx.fillRect(0, 0, 800, 600)
+      rctx.save()
+      if (rot === 90) {
+        rctx.translate(0, 600)
+        rctx.rotate(-Math.PI / 2)
+      } else if (rot === 180) {
+        rctx.translate(800, 600)
+        rctx.rotate(Math.PI)
+      } else {
+        rctx.translate(800, 0)
+        rctx.rotate(Math.PI / 2)
+      }
+      rctx.fillStyle = "#111111"
+      rctx.font = "28px Helvetica, Arial, sans-serif"
+      rctx.fillText("PNR: 19900101-2385", 40, 120)
+      rctx.fillText("Tel: 070-174 06 58", 40, 180)
+      rctx.restore()
+      const img = await doc.embedPng(rc.toBuffer("image/png"))
+      const page = doc.addPage([595, 446])
+      page.drawImage(img, { x: 0, y: 0, width: 595, height: 446 })
+      page.setRotation(degrees(rot))
+      const pdfBytes = new Uint8Array(await doc.save())
+      const res = await redactFile(pdfBytes, (t) => redact(t), {
+        fileName: `rot-${rot}.pdf`,
+        ocrProvider: sharedOcr,
+        ocrScannedPdfPages: true,
+        verify: true,
+      })
+      expect(res.verified, `/Rotate ${rot} failed verify`).toBe(true)
+      expect(res.totalRedactions, `/Rotate ${rot} missed PII`).toBe(2)
+      const after = await extractFileText(res.bytes, {
+        fileName: "out.pdf",
+        ocrProvider: sharedOcr,
+        ocrScannedPdfPages: true,
+      })
+      expect(after.text).not.toContain("19900101-2385")
+      expect(after.text).not.toContain("070-174 06 58")
+    }
+  }, 60_000)
 })
