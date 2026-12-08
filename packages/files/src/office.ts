@@ -1,15 +1,22 @@
 import type { Redaction } from "@maskera/core"
 import type { ExtractedFile, ExtractedSection, TextRedactor, TextRestorer } from "./types"
 import {
+  applyRawPatches,
   applyXmlContainerReplacements,
+  countByLabel,
   decodeUtf8,
   encodeUtf8,
   escapeXml,
   extractXmlTextContainers,
+  type RawPatch,
+  redactXmlAttributes,
+  redactXmlLeafElements,
+  scrubXmlElementAttrs,
   scrubXmlMetadata,
   type TextReplacementSpan,
   unescapeXml,
   unzipSafely,
+  type XmlAttributeRedactSpec,
   type XmlTextContainer,
   zipFiles,
 } from "./xml"
@@ -22,7 +29,6 @@ const CORE_META_TAGS = [
   "dc:description",
   "cp:keywords",
 ] as const
-
 const APP_META_TAGS = ["Company", "Manager", "vt:lpstr"] as const
 const CUSTOM_META_TAGS = ["vt:lpwstr", "vt:lpstr", "vt:bstr"] as const
 
@@ -30,9 +36,75 @@ const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingm
 const XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 const DOCX_TEXT_PART_RE =
-  /^word\/(?:document|header\d+|footer\d+|footnotes|endnotes|comments)\.xml$/i
+  /^word\/(?:document|header\d+|footer\d+|footnotes|endnotes|comments|commentsextensible|glossary\/document|diagrams\/data\d+|charts\/chart\d+)\.xml$/i
+const CUSTOM_XML_PART_RE = /^customxml\/item\d+\.xml$/i
 const XLSX_SHEET_PART_RE = /^xl\/worksheets\/sheet\d+\.xml$/i
 const XLSX_COMMENT_PART_RE = /^xl\/comments\d*\.xml$/i
+const XLSX_THREADED_COMMENT_RE = /^xl\/threadedcomments\/threadedcomment\d*\.xml$/i
+const XLSX_DRAWING_CHART_RE = /^xl\/(?:drawings\/drawing|charts\/chart)\d+\.xml$/i
+const XLSX_PIVOT_CACHE_RE = /^xl\/pivotcache\/pivotcache(?:definition|records)\d+\.xml$/i
+const XLSX_TABLE_RE = /^xl\/tables\/table\d+\.xml$/i
+const XLSX_PERSONS_RE = /^xl\/persons\/person\d*\.xml$/i
+
+const DOCX_P_OPTIONS = {
+  separatorTags: { "w:tab": "\t", "w:br": "\n", "w:cr": "\n" },
+  removableTags: { "w:noBreakHyphen": "-", "w:softHyphen": "" },
+} as const
+
+const DOCX_ATTR_SPECS: readonly XmlAttributeRedactSpec[] = [
+  { tag: "w:fldSimple", attr: "w:instr" },
+  { tag: "w:hyperlink", attr: "w:tooltip" },
+  {
+    tag: "w:bookmarkStart",
+    attr: "w:name",
+    sanitize: (v) =>
+      v
+        .replace(/[^A-Za-z0-9_]/g, "_")
+        .replace(/^(\d)/, "_$1")
+        .slice(0, 40) || "bm",
+  },
+  { tag: "w:alias", attr: "w:val" },
+  { tag: "w:tag", attr: "w:val" },
+]
+
+const RELS_ATTR_SPECS: readonly XmlAttributeRedactSpec[] = [
+  {
+    tag: "Relationship",
+    attr: "Target",
+    filter: (tag, val) =>
+      /\bTargetMode=(?:"External"|'External')/i.test(tag) || /^(?:mailto:|tel:|https?:)/i.test(val),
+    decode: (val) => {
+      try {
+        return decodeURIComponent(val)
+      } catch {
+        return val
+      }
+    },
+  },
+]
+
+const XLSX_FILTER_ATTR_SPECS: readonly XmlAttributeRedactSpec[] = [
+  { tag: "filter", attr: "val", allowPrefix: true },
+  { tag: "customFilter", attr: "val", allowPrefix: true },
+]
+
+const XLSX_TABLE_ATTR_SPECS: readonly XmlAttributeRedactSpec[] = [
+  { tag: "tableColumn", attr: "name", allowPrefix: true },
+  { tag: "tableColumn", attr: "totalsRowLabel", allowPrefix: true },
+]
+
+const XLSX_PIVOT_ATTR_SPECS: readonly XmlAttributeRedactSpec[] = [
+  { tag: "s", attr: "v", allowPrefix: true },
+  {
+    tag: "n",
+    attr: "v",
+    allowPrefix: true,
+    filter: (_tag, val) => /^\d{10}$|^\d{12}$/.test(val.trim()),
+    renameTagTo: "s",
+  },
+]
+
+const PLACEHOLDER_RE = /\[[A-ZÅÄÖ][A-ZÅÄÖ0-9_]*_\d+\]/g
 
 interface PartRecord {
   partPath: string
@@ -41,193 +113,81 @@ interface PartRecord {
   containerOffsets: Array<{ start: number; end: number }>
 }
 
-interface PlaceholderMatch {
-  start: number
-  end: number
-  token: string
-}
-
-const PLACEHOLDER_RE = /\[[A-ZÅÄÖ][A-ZÅÄÖ0-9_]*_\d+\]/g
-
-function countRedactionsByLabel(redactions: readonly Redaction[]): Record<string, number> {
-  const counts: Record<string, number> = {}
-  for (const r of redactions) {
-    counts[r.label] = (counts[r.label] ?? 0) + 1
-  }
-  return counts
-}
-
 function scrubDocxReviewAuthors(xml: string): { xml: string; stripped: string[] } {
-  const stripped: string[] = []
-  let next = xml.replace(
-    /(<w:(?:comment|ins|del|moveFrom|moveTo|rPrChange|pPrChange|tblPrChange|sectPrChange|tcPrChange|trPrChange|numberingChange)\b[^>]*?\bw:author=)(?:"([^"]*)"|'([^']*)')/g,
-    (_m, open: string, dq: string | undefined, sq: string | undefined) => {
-      const quote = dq !== undefined ? '"' : "'"
-      const val = dq ?? sq ?? ""
-      const cleaned = unescapeXml(val).trim()
-      if (cleaned) stripped.push(cleaned)
-      return `${open}${quote}${quote}`
-    },
+  const r1 = scrubXmlElementAttrs(
+    xml,
+    "w:(?:comment|ins|del|moveFrom|moveTo|rPrChange|pPrChange|tblPrChange|sectPrChange|tcPrChange|trPrChange|numberingChange)",
+    ["w:author"],
   )
-  next = next.replace(
-    /(<w:(?:comment|ins|del|moveFrom|moveTo)\b[^>]*?\bw:initials=)(?:"([^"]*)"|'([^']*)')/g,
-    (_m, open: string, dq: string | undefined) => {
-      const quote = dq !== undefined ? '"' : "'"
-      return `${open}${quote}${quote}`
-    },
+  const r2 = scrubXmlElementAttrs(
+    r1.xml,
+    "w:(?:comment|ins|del|moveFrom|moveTo)",
+    ["w:initials"],
+    false,
   )
-  return { xml: next, stripped }
+  return { xml: r2.xml, stripped: r1.stripped }
 }
 
-function scrubDocxPeoplePart(archive: Record<string, Uint8Array>): {
-  cleared: string[]
-  stripped: string[]
-} {
-  const key = Object.keys(archive).find((k) => k.toLowerCase() === "word/people.xml")
-  if (!key || !archive[key]) return { cleared: [], stripped: [] }
-  const stripped: string[] = []
-  const next = decodeUtf8(archive[key]).replace(
-    /(<w15:person\b[^>]*?\bw15:author=)(?:"([^"]*)"|'([^']*)')/g,
-    (_m, open: string, dq: string | undefined, sq: string | undefined) => {
-      const quote = dq !== undefined ? '"' : "'"
-      const val = dq ?? sq ?? ""
-      const cleaned = unescapeXml(val).trim()
-      if (cleaned) stripped.push(cleaned)
-      return `${open}${quote}${quote}`
-    },
-  )
-  if (stripped.length === 0) return { cleared: [], stripped: [] }
-  archive[key] = encodeUtf8(next)
-  return { cleared: [`${key}:w15:author`], stripped }
+interface OfficeRedactResult {
+  bytes: Uint8Array
+  extractedText: string
+  redactedText: string
+  totalRedactions: number
+  counts: Record<string, number>
+  redactions: Redaction[]
+  map: Record<string, string>
+  metadataCleared: string[]
+  metadataValues: string[]
+  warnings: string[]
+  scannedPages?: number[]
+  redactedPages?: number[]
+  totalPages?: number
 }
 
-function scrubXlsxCommentAuthors(xml: string): { xml: string; stripped: string[] } {
-  const stripped: string[] = []
-  const next = xml.replace(
-    /(<author(?:\s[^>]*)?>)([\s\S]*?)(<\/author>)/g,
-    (_m, open: string, inner: string, close: string) => {
-      const cleaned = unescapeXml(inner).trim()
-      if (cleaned) stripped.push(cleaned)
-      return `${open}${close}`
-    },
-  )
-  return { xml: next, stripped }
-}
-
-/**
- * Redacts PII inside external hyperlink targets in OOXML `.rels` files
- * (e.g. `Target="mailto:anna.testsson@example.com"` created automatically by
- * Word and Excel whenever an email address or URL is typed).
- */
-async function redactRelsTargets(
+function scrubOfficeAttrsByPattern(
   archive: Record<string, Uint8Array>,
+  pattern: RegExp,
+  tagPattern: string,
+  attrs: readonly string[],
+  tagSuffix: string,
+): { cleared: string[]; stripped: string[] } {
+  const cleared: string[] = []
+  const stripped: string[] = []
+  for (const [entryName, raw] of Object.entries(archive)) {
+    if (!pattern.test(entryName)) continue
+    const res = scrubXmlElementAttrs(decodeUtf8(raw), tagPattern, attrs)
+    if (res.stripped.length > 0) {
+      archive[entryName] = encodeUtf8(res.xml)
+      cleared.push(`${entryName}:${tagSuffix}`)
+      stripped.push(...res.stripped)
+    }
+  }
+  return { cleared, stripped }
+}
+
+async function redactOfficePartsByPattern(
+  archive: Record<string, Uint8Array>,
+  pattern: RegExp,
   redactFn: TextRedactor,
+  mode: { attrs?: readonly XmlAttributeRedactSpec[]; leafTagRe?: RegExp; tagSuffix: string },
 ): Promise<{ cleared: string[]; originalValues: string[] }> {
   const cleared: string[] = []
   const originalValues: string[] = []
-
   for (const [entryName, raw] of Object.entries(archive)) {
-    if (!entryName.toLowerCase().endsWith(".rels")) continue
+    if (!pattern.test(entryName)) continue
     const xml = decodeUtf8(raw)
-    const relRe = /<Relationship\b[^>]*>/g
-    const patches: Array<{ start: number; end: number; replacement: string }> = []
-
-    let relMatch: RegExpExecArray | null = relRe.exec(xml)
-    while (relMatch !== null) {
-      const tag = relMatch[0]
-      const targetMatch = /\bTarget=(?:"([^"]*)"|'([^']*)')/.exec(tag)
-      const matchedVal = targetMatch?.[1] ?? targetMatch?.[2]
-      if (matchedVal) {
-        const quote = targetMatch?.[1] !== undefined ? '"' : "'"
-        const rawTarget = unescapeXml(matchedVal)
-        const isExternal =
-          /\bTargetMode=(?:"External"|'External')/i.test(tag) ||
-          /^(?:mailto:|tel:|https?:)/i.test(rawTarget)
-        if (isExternal) {
-          let decodedTarget = rawTarget
-          try {
-            decodedTarget = decodeURIComponent(rawTarget)
-          } catch {
-            // Keep raw target if percent-encoding is malformed.
-          }
-          const res = await redactFn(decodedTarget)
-          if (res.redactions.length > 0) {
-            for (const r of res.redactions) originalValues.push(r.value)
-            const replacementAttr = `Target=${quote}${escapeXml(res.text)}${quote}`
-            // Use callback replacement so `$&`/`$1` in URLs never re-inject raw PII.
-            const nextTag = tag.replace(/\bTarget=(?:"([^"]*)"|'([^']*)')/, () => replacementAttr)
-            patches.push({
-              start: relMatch.index,
-              end: relMatch.index + tag.length,
-              replacement: nextTag,
-            })
-          }
-        }
-      }
-      relMatch = relRe.exec(xml)
-    }
-
-    if (patches.length > 0) {
-      let nextXml = xml
-      for (let i = patches.length - 1; i >= 0; i--) {
-        const p = patches[i]
-        if (!p) continue
-        nextXml = nextXml.slice(0, p.start) + p.replacement + nextXml.slice(p.end)
-      }
-      archive[entryName] = encodeUtf8(nextXml)
-      cleared.push(`${entryName}:Target`)
+    const res = mode.attrs
+      ? await redactXmlAttributes(xml, mode.attrs, redactFn)
+      : await redactXmlLeafElements(xml, redactFn, mode.leafTagRe)
+    if (res.originalValues.length > 0) {
+      archive[entryName] = encodeUtf8(res.xml)
+      cleared.push(mode.tagSuffix ? `${entryName}:${mode.tagSuffix}` : entryName)
+      originalValues.push(...res.originalValues)
     }
   }
-
   return { cleared, originalValues }
 }
 
-/**
- * Redacts PII inside Word field instruction nodes (`<w:instrText>`), where
- * Word stores `HYPERLINK "mailto:..."` and similar field arguments.
- */
-async function redactDocxInstrText(
-  xml: string,
-  redactFn: TextRedactor,
-): Promise<{ xml: string; originalValues: string[] }> {
-  const originalValues: string[] = []
-  const instrRe = /(<w:instrText(?:\s[^>]*)?>)([\s\S]*?)(<\/w:instrText>)/g
-  const patches: Array<{ start: number; end: number; replacement: string }> = []
-
-  let m: RegExpExecArray | null = instrRe.exec(xml)
-  while (m !== null) {
-    const open = m[1] ?? ""
-    const rawInner = m[2] ?? ""
-    const close = m[3] ?? ""
-    const text = unescapeXml(rawInner)
-    if (text.trim().length > 0) {
-      const res = await redactFn(text)
-      if (res.redactions.length > 0) {
-        for (const r of res.redactions) originalValues.push(r.value)
-        patches.push({
-          start: m.index,
-          end: m.index + m[0].length,
-          replacement: `${open}${escapeXml(res.text)}${close}`,
-        })
-      }
-    }
-    m = instrRe.exec(xml)
-  }
-
-  if (patches.length === 0) return { xml, originalValues }
-  let out = xml
-  for (let i = patches.length - 1; i >= 0; i--) {
-    const p = patches[i]
-    if (!p) continue
-    out = out.slice(0, p.start) + p.replacement + out.slice(p.end)
-  }
-  return { xml: out, originalValues }
-}
-
-/**
- * Sanitizes a redacted Excel worksheet tab name to satisfy Excel's rules
- * (max 31 chars, none of `\ / ? * [ ] :`, unique within the workbook).
- */
 function sanitizeExcelSheetName(raw: string, usedNames: Set<string>): string {
   let cleaned = raw
     .replace(/[\\/?*[\]:]/g, "")
@@ -246,57 +206,104 @@ function sanitizeExcelSheetName(raw: string, usedNames: Set<string>): string {
   return candidate
 }
 
-/**
- * Redacts PII inside `<sheet name="..."/>` entries in `xl/workbook.xml`.
- */
-async function redactXlsxWorkbookSheetNames(
+async function redactXlsxWorkbook(
   archive: Record<string, Uint8Array>,
   redactFn: TextRedactor,
 ): Promise<{ cleared: string[]; originalValues: string[] }> {
   const wbKey = Object.keys(archive).find((k) => k.toLowerCase() === "xl/workbook.xml")
   if (!wbKey || !archive[wbKey]) return { cleared: [], originalValues: [] }
 
-  const xml = decodeUtf8(archive[wbKey])
-  const sheetRe = /<sheet\b[^>]*>/g
   const usedNames = new Set<string>()
-  const patches: Array<{ start: number; end: number; replacement: string }> = []
+  const cleared: string[] = []
   const originalValues: string[] = []
+  const xml = decodeUtf8(archive[wbKey])
+  // Seed non-redacted sheet names to avoid collisions when sanitizing redacted ones.
+  for (const m of xml.matchAll(
+    /<(?:[A-Za-z_][\w.-]*:)?sheet\b[^>]*\bname=(?:"([^"]*)"|'([^']*)')/g,
+  )) {
+    const n = unescapeXml(m[1] ?? m[2] ?? "")
+    if (n) usedNames.add(n.toLowerCase())
+  }
 
-  let m: RegExpExecArray | null = sheetRe.exec(xml)
+  const sheetRes = await redactXmlAttributes(
+    xml,
+    [
+      {
+        tag: "sheet",
+        attr: "name",
+        allowPrefix: true,
+        sanitize: (redacted, orig) => {
+          usedNames.delete(orig.toLowerCase())
+          return sanitizeExcelSheetName(redacted, usedNames)
+        },
+      },
+    ],
+    redactFn,
+  )
+  let nextXml = sheetRes.xml
+  if (sheetRes.originalValues.length > 0) {
+    cleared.push(`${wbKey}:sheetName`)
+    originalValues.push(...sheetRes.originalValues)
+  }
+
+  const defRes = await redactXmlLeafElements(
+    nextXml,
+    redactFn,
+    /^(?:[A-Za-z_][\w.-]*:)?definedName$/i,
+  )
+  if (defRes.originalValues.length > 0) {
+    nextXml = defRes.xml
+    cleared.push(`${wbKey}:definedName`)
+    originalValues.push(...defRes.originalValues)
+  }
+
+  if (cleared.length > 0) archive[wbKey] = encodeUtf8(nextXml)
+  return { cleared, originalValues }
+}
+
+async function redactXlsxNumericPiiCells(
+  xml: string,
+  redactFn: TextRedactor,
+): Promise<{ xml: string; redactions: Redaction[] }> {
+  const redactions: Redaction[] = []
+  const cellRe = /<((?:[A-Za-z_][\w.-]*:)?)c\b([^>/]*)>([\s\S]*?)<\/\1c>/g
+  const patches: RawPatch[] = []
+
+  let m: RegExpExecArray | null = cellRe.exec(xml)
   while (m !== null) {
-    const tag = m[0]
-    const nameMatch = /\bname=(?:"([^"]*)"|'([^']*)')/.exec(tag)
-    const matchedName = nameMatch?.[1] ?? nameMatch?.[2]
-    if (matchedName) {
-      const quote = nameMatch?.[1] !== undefined ? '"' : "'"
-      const sheetName = unescapeXml(matchedName)
-      const res = await redactFn(sheetName)
-      if (res.redactions.length > 0) {
-        for (const r of res.redactions) originalValues.push(r.value)
-        const safeName = sanitizeExcelSheetName(res.text, usedNames)
-        const replacementAttr = `name=${quote}${escapeXml(safeName)}${quote}`
-        const nextTag = tag.replace(/\bname=(?:"([^"]*)"|'([^']*)')/, () => replacementAttr)
-        patches.push({
-          start: m.index,
-          end: m.index + tag.length,
-          replacement: nextTag,
-        })
-      } else {
-        usedNames.add(sheetName.toLowerCase())
+    const pfx = m[1] ?? ""
+    const attrs = m[2] ?? ""
+    const inner = m[3] ?? ""
+    const tm = /\bt=(?:"([^"]*)"|'([^']*)')/.exec(attrs)
+    const ct = (tm?.[1] ?? tm?.[2] ?? "").toLowerCase()
+    if ((ct === "" || ct === "n") && !new RegExp(`<${pfx}f\\b`).test(inner)) {
+      const vm = new RegExp(`<${pfx}v(?:\\s[^>/]*)?>\\s*(\\d{10}|\\d{12})\\s*<\\/${pfx}v>`).exec(
+        inner,
+      )
+      const digits = vm?.[1]
+      if (vm && digits) {
+        const res = await redactFn(digits)
+        if (res.redactions.length > 0) {
+          redactions.push(...res.redactions)
+          const nextAttrs = tm
+            ? attrs.replace(/\bt=(?:"[^"]*"|'[^']*')/, 't="inlineStr"')
+            : `${attrs} t="inlineStr"`
+          const nextInner =
+            inner.slice(0, vm.index) +
+            `<${pfx}is><${pfx}t>${escapeXml(res.text)}</${pfx}t></${pfx}is>` +
+            inner.slice(vm.index + vm[0].length)
+          patches.push({
+            start: m.index,
+            end: m.index + m[0].length,
+            replacement: `<${pfx}c${nextAttrs}>${nextInner}</${pfx}c>`,
+          })
+        }
       }
     }
-    m = sheetRe.exec(xml)
+    m = cellRe.exec(xml)
   }
 
-  if (patches.length === 0) return { cleared: [], originalValues: [] }
-  let nextXml = xml
-  for (let i = patches.length - 1; i >= 0; i--) {
-    const p = patches[i]
-    if (!p) continue
-    nextXml = nextXml.slice(0, p.start) + p.replacement + nextXml.slice(p.end)
-  }
-  archive[wbKey] = encodeUtf8(nextXml)
-  return { cleared: [`${wbKey}:sheetName`], originalValues }
+  return { xml: applyRawPatches(xml, patches), redactions }
 }
 
 function listDocxTextParts(entryNames: readonly string[]): string[] {
@@ -314,14 +321,15 @@ function listXlsxParts(entryNames: readonly string[]): {
   sheets: string[]
   comments: string[]
 } {
-  const sharedStrings = entryNames.find((n) => n.toLowerCase() === "xl/sharedstrings.xml")
-  const sheets = entryNames
-    .filter((n) => XLSX_SHEET_PART_RE.test(n))
-    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
-  const comments = entryNames
-    .filter((n) => XLSX_COMMENT_PART_RE.test(n))
-    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
-  return { sharedStrings, sheets, comments }
+  return {
+    sharedStrings: entryNames.find((n) => n.toLowerCase() === "xl/sharedstrings.xml"),
+    sheets: entryNames
+      .filter((n) => XLSX_SHEET_PART_RE.test(n))
+      .sort((a, b) => a.localeCompare(b, undefined, { numeric: true })),
+    comments: entryNames
+      .filter((n) => XLSX_COMMENT_PART_RE.test(n))
+      .sort((a, b) => a.localeCompare(b, undefined, { numeric: true })),
+  }
 }
 
 function extractOfficeMetadata(archive: Record<string, Uint8Array>): {
@@ -333,28 +341,19 @@ function extractOfficeMetadata(archive: Record<string, Uint8Array>): {
   const cleared: string[] = []
   const updatedArchive: Record<string, Uint8Array> = { ...archive }
 
-  const coreKey = Object.keys(archive).find((k) => k.toLowerCase() === "docprops/core.xml")
-  if (coreKey && archive[coreKey]) {
-    const res = scrubXmlMetadata(decodeUtf8(archive[coreKey]), CORE_META_TAGS)
-    Object.assign(metadata, res.found)
-    cleared.push(...res.cleared)
-    updatedArchive[coreKey] = encodeUtf8(res.xml)
-  }
-
-  const appKey = Object.keys(archive).find((k) => k.toLowerCase() === "docprops/app.xml")
-  if (appKey && archive[appKey]) {
-    const res = scrubXmlMetadata(decodeUtf8(archive[appKey]), APP_META_TAGS)
-    Object.assign(metadata, res.found)
-    cleared.push(...res.cleared)
-    updatedArchive[appKey] = encodeUtf8(res.xml)
-  }
-
-  const customKey = Object.keys(archive).find((k) => k.toLowerCase() === "docprops/custom.xml")
-  if (customKey && archive[customKey]) {
-    const res = scrubXmlMetadata(decodeUtf8(archive[customKey]), CUSTOM_META_TAGS)
-    Object.assign(metadata, res.found)
-    cleared.push(...res.cleared)
-    updatedArchive[customKey] = encodeUtf8(res.xml)
+  const targets: ReadonlyArray<[string, readonly string[]]> = [
+    ["docprops/core.xml", CORE_META_TAGS],
+    ["docprops/app.xml", APP_META_TAGS],
+    ["docprops/custom.xml", CUSTOM_META_TAGS],
+  ]
+  for (const [pathLower, tags] of targets) {
+    const key = Object.keys(archive).find((k) => k.toLowerCase() === pathLower)
+    if (key && archive[key]) {
+      const res = scrubXmlMetadata(decodeUtf8(archive[key]), tags)
+      Object.assign(metadata, res.found)
+      cleared.push(...res.cleared)
+      updatedArchive[key] = encodeUtf8(res.xml)
+    }
   }
 
   return { metadata, cleared, updatedArchive }
@@ -371,13 +370,10 @@ function mapRedactionsToPartContainers(
       let partMap = byPart.get(part.partPath)
       for (let i = 0; i < part.containerOffsets.length; i++) {
         const range = part.containerOffsets[i]
-        if (!range) continue
-        if (r.end <= range.start || r.start >= range.end) continue
-
+        if (!range || r.end <= range.start || r.start >= range.end) continue
         const localStart = Math.max(0, r.start - range.start)
         const localEnd = Math.min(range.end - range.start, r.end - range.start)
         if (localEnd <= localStart) continue
-
         if (!partMap) {
           partMap = new Map()
           byPart.set(part.partPath, partMap)
@@ -392,49 +388,72 @@ function mapRedactionsToPartContainers(
   return byPart
 }
 
-function collectPlaceholderMatches(text: string): PlaceholderMatch[] {
-  const matches: PlaceholderMatch[] = []
-  PLACEHOLDER_RE.lastIndex = 0
-  let m: RegExpExecArray | null = PLACEHOLDER_RE.exec(text)
-  while (m !== null) {
-    matches.push({ start: m.index, end: m.index + m[0].length, token: m[0] })
-    m = PLACEHOLDER_RE.exec(text)
+async function restoreContainers(
+  xml: string,
+  containers: readonly XmlTextContainer[],
+  restoreFn: TextRestorer,
+): Promise<{ xml: string; restoredCount: number }> {
+  const replacements = new Map<number, TextReplacementSpan[]>()
+  let restoredCount = 0
+  for (let i = 0; i < containers.length; i++) {
+    const container = containers[i]
+    if (!container) continue
+    PLACEHOLDER_RE.lastIndex = 0
+    const spans: TextReplacementSpan[] = []
+    let m: RegExpExecArray | null = PLACEHOLDER_RE.exec(container.text)
+    while (m !== null) {
+      const token = m[0]
+      const restored = await restoreFn(token)
+      if (restored !== token) {
+        restoredCount += 1
+        spans.push({ start: m.index, end: m.index + token.length, replacement: restored })
+      }
+      m = PLACEHOLDER_RE.exec(container.text)
+    }
+    if (spans.length > 0) replacements.set(i, spans)
   }
-  return matches
+  return {
+    xml: replacements.size > 0 ? applyXmlContainerReplacements(xml, containers, replacements) : xml,
+    restoredCount,
+  }
+}
+
+function extractDocxPartContainers(xml: string): XmlTextContainer[] {
+  const wContainers = extractXmlTextContainers(xml, "w:p", ["w:t", "w:delText"], DOCX_P_OPTIONS)
+  const aContainers = xml.includes("<a:t") ? extractXmlTextContainers(xml, "a:p", ["a:t"]) : []
+  return aContainers.length > 0 ? [...wContainers, ...aContainers] : wContainers
+}
+
+function pushSection(
+  sections: ExtractedSection[],
+  id: string,
+  label: string,
+  lines: readonly string[],
+): void {
+  const text = lines.filter((t) => t.length > 0).join("\n\n")
+  if (text) sections.push({ id, label, text })
 }
 
 export function extractDocx(bytes: Uint8Array): ExtractedFile {
   const archive = unzipSafely(bytes)
-  const parts = listDocxTextParts(Object.keys(archive))
   const sections: ExtractedSection[] = []
 
-  for (const partPath of parts) {
+  for (const partPath of listDocxTextParts(Object.keys(archive))) {
     const raw = archive[partPath]
     if (!raw) continue
-    const xml = decodeUtf8(raw)
-    const containers = extractXmlTextContainers(xml, "w:p", ["w:t", "w:delText"], {
-      separatorTags: { "w:tab": "\t", "w:br": "\n", "w:cr": "\n" },
-    })
-    const partText = containers
-      .map((c) => c.text)
-      .filter((t) => t.length > 0)
-      .join("\n\n")
-    if (partText.length > 0) {
-      sections.push({
-        id: partPath,
-        label: partPath.replace(/^word\//i, "").replace(/\.xml$/i, ""),
-        text: partText,
-      })
-    }
+    pushSection(
+      sections,
+      partPath,
+      partPath.replace(/^word\//i, "").replace(/\.xml$/i, ""),
+      extractDocxPartContainers(decodeUtf8(raw)).map((c) => c.text),
+    )
   }
 
   const { metadata } = extractOfficeMetadata(archive)
-  const fullText = sections.map((s) => s.text).join("\n\n")
-
   return {
     format: "docx",
     mimeType: DOCX_MIME,
-    text: fullText,
+    text: sections.map((s) => s.text).join("\n\n"),
     sections,
     metadata,
     warnings: [],
@@ -445,60 +464,47 @@ export function extractDocx(bytes: Uint8Array): ExtractedFile {
 export async function redactDocx(
   bytes: Uint8Array,
   redactFn: TextRedactor,
-): Promise<{
-  bytes: Uint8Array
-  extractedText: string
-  redactedText: string
-  totalRedactions: number
-  counts: Record<string, number>
-  redactions: Redaction[]
-  map: Record<string, string>
-  metadataCleared: string[]
-  metadataValues: string[]
-  warnings: string[]
-}> {
+): Promise<OfficeRedactResult> {
   const archive = unzipSafely(bytes)
   const { metadata, cleared: metadataCleared, updatedArchive } = extractOfficeMetadata(archive)
   const metadataValues = Object.values(metadata)
-  const peopleRes = scrubDocxPeoplePart(updatedArchive)
-  if (peopleRes.cleared.length > 0) {
-    metadataCleared.push(...peopleRes.cleared)
-    metadataValues.push(...peopleRes.stripped)
-  }
-  const partPaths = listDocxTextParts(Object.keys(updatedArchive))
+  const peopleRes = scrubOfficeAttrsByPattern(
+    updatedArchive,
+    /^word\/people\.xml$/i,
+    "w15:person",
+    ["w15:author"],
+    "w15:author",
+  )
+  metadataCleared.push(...peopleRes.cleared)
+  metadataValues.push(...peopleRes.stripped)
 
   const parts: PartRecord[] = []
   const textChunks: string[] = []
   let cursor = 0
 
-  for (const partPath of partPaths) {
+  const pushChunk = (value: string): { start: number; end: number } => {
+    if (textChunks.length > 0) {
+      textChunks.push("\n\n")
+      cursor += 2
+    }
+    const start = cursor
+    textChunks.push(value)
+    cursor += value.length
+    return { start, end: cursor }
+  }
+
+  for (const partPath of listDocxTextParts(Object.keys(updatedArchive))) {
     const raw = updatedArchive[partPath]
     if (!raw) continue
-    const rawXml = decodeUtf8(raw)
-    const { xml, stripped } = scrubDocxReviewAuthors(rawXml)
+    const { xml, stripped } = scrubDocxReviewAuthors(decodeUtf8(raw))
     if (stripped.length > 0) {
       metadataCleared.push(`${partPath}:w:author`)
       metadataValues.push(...stripped)
     }
-
-    const containers = extractXmlTextContainers(xml, "w:p", ["w:t", "w:delText"], {
-      separatorTags: { "w:tab": "\t", "w:br": "\n", "w:cr": "\n" },
-    })
-    const containerOffsets: Array<{ start: number; end: number }> = []
-    for (const container of containers) {
-      if (container.text.length === 0) {
-        containerOffsets.push({ start: cursor, end: cursor })
-        continue
-      }
-      if (textChunks.length > 0) {
-        textChunks.push("\n\n")
-        cursor += 2
-      }
-      const start = cursor
-      textChunks.push(container.text)
-      cursor += container.text.length
-      containerOffsets.push({ start, end: cursor })
-    }
+    const containers = extractDocxPartContainers(xml)
+    const containerOffsets = containers.map((c) =>
+      c.text.length === 0 ? { start: cursor, end: cursor } : pushChunk(c.text),
+    )
     parts.push({ partPath, xml, containers, containerOffsets })
   }
 
@@ -511,25 +517,48 @@ export async function redactDocx(
     let nextXml = partMap
       ? applyXmlContainerReplacements(part.xml, part.containers, partMap)
       : part.xml
-    const instr = await redactDocxInstrText(nextXml, redactFn)
+    const instr = await redactXmlLeafElements(nextXml, redactFn, /^w:instrText$/)
     if (instr.originalValues.length > 0) {
       nextXml = instr.xml
       metadataCleared.push(`${part.partPath}:w:instrText`)
       metadataValues.push(...instr.originalValues)
     }
+    const attrRes = await redactXmlAttributes(nextXml, DOCX_ATTR_SPECS, redactFn)
+    if (attrRes.originalValues.length > 0) {
+      nextXml = attrRes.xml
+      for (const tag of attrRes.matchedTags) metadataCleared.push(`${part.partPath}:${tag}`)
+      metadataValues.push(...attrRes.originalValues)
+    }
+    if (/^word\/charts\/chart\d+\.xml$/i.test(part.partPath)) {
+      const chartRes = await redactXmlLeafElements(nextXml, redactFn, /^(?:c:)?v$/i)
+      if (chartRes.originalValues.length > 0) {
+        nextXml = chartRes.xml
+        metadataCleared.push(`${part.partPath}:c:v`)
+        metadataValues.push(...chartRes.originalValues)
+      }
+    }
     updatedArchive[part.partPath] = encodeUtf8(nextXml)
   }
 
-  const relsRes = await redactRelsTargets(updatedArchive, redactFn)
-  metadataCleared.push(...relsRes.cleared)
-  metadataValues.push(...relsRes.originalValues)
+  for (const res of [
+    await redactOfficePartsByPattern(updatedArchive, CUSTOM_XML_PART_RE, redactFn, {
+      tagSuffix: "",
+    }),
+    await redactOfficePartsByPattern(updatedArchive, /\.rels$/i, redactFn, {
+      attrs: RELS_ATTR_SPECS,
+      tagSuffix: "Target",
+    }),
+  ]) {
+    metadataCleared.push(...res.cleared)
+    metadataValues.push(...res.originalValues)
+  }
 
   return {
     bytes: zipFiles(updatedArchive),
     extractedText: combinedText,
     redactedText: result.text,
     totalRedactions: result.redactions.length,
-    counts: countRedactionsByLabel(result.redactions),
+    counts: countByLabel(result.redactions),
     redactions: result.redactions,
     map: result.map,
     metadataCleared,
@@ -542,78 +571,51 @@ export async function restoreDocx(
   bytes: Uint8Array,
   restoreFn: TextRestorer,
 ): Promise<{ bytes: Uint8Array; restoredCount: number }> {
-  const archive = unzipSafely(bytes)
-  const updatedArchive: Record<string, Uint8Array> = { ...archive }
-  const partPaths = listDocxTextParts(Object.keys(updatedArchive))
+  const updatedArchive: Record<string, Uint8Array> = { ...unzipSafely(bytes) }
   let restoredCount = 0
 
-  for (const partPath of partPaths) {
+  for (const partPath of listDocxTextParts(Object.keys(updatedArchive))) {
     const raw = updatedArchive[partPath]
     if (!raw) continue
     const xml = decodeUtf8(raw)
-    const containers = extractXmlTextContainers(xml, "w:p", ["w:t", "w:delText"], {
-      separatorTags: { "w:tab": "\t", "w:br": "\n", "w:cr": "\n" },
-    })
-    const replacements = new Map<number, TextReplacementSpan[]>()
-    for (let i = 0; i < containers.length; i++) {
-      const container = containers[i]
-      if (!container) continue
-      const placeholders = collectPlaceholderMatches(container.text)
-      if (placeholders.length === 0) continue
-      const spans: TextReplacementSpan[] = []
-      for (const ph of placeholders) {
-        const restored = await restoreFn(ph.token)
-        if (restored !== ph.token) {
-          restoredCount += 1
-          spans.push({ start: ph.start, end: ph.end, replacement: restored })
-        }
-      }
-      if (spans.length > 0) replacements.set(i, spans)
-    }
-    if (replacements.size > 0) {
-      updatedArchive[partPath] = encodeUtf8(
-        applyXmlContainerReplacements(xml, containers, replacements),
-      )
+    const res = await restoreContainers(xml, extractDocxPartContainers(xml), restoreFn)
+    if (res.restoredCount > 0) {
+      updatedArchive[partPath] = encodeUtf8(res.xml)
+      restoredCount += res.restoredCount
     }
   }
 
   return { bytes: zipFiles(updatedArchive), restoredCount }
 }
 
-/**
- * Extracts cached string formula cells (`<c ... t="str">...<v>TEXT</v>...</c>`)
- * from an XLSX worksheet XML.
- */
 function extractXlsxCachedFormulaStrings(
   xml: string,
 ): Array<{ contentStart: number; contentEnd: number; text: string }> {
   const out: Array<{ contentStart: number; contentEnd: number; text: string }> = []
-  // Exclude self-closing `<c .../>` cells so they never consume into the next cell.
-  const cellRe = /<c\b[^>/]*\bt=(["'])str\1[^>/]*>([\s\S]*?)<\/c>/g
+  const cellRe = /<((?:[A-Za-z_][\w.-]*:)?)c\b[^>/]*\bt=(["'])str\2[^>/]*>([\s\S]*?)<\/\1c>/g
   let m: RegExpExecArray | null = cellRe.exec(xml)
   while (m !== null) {
-    const inner = m[2] ?? ""
-    const vMatch = /<v(?:\s[^>/]*)?>([\s\S]*?)<\/v>/.exec(inner)
+    const pfx = m[1] ?? ""
+    const vMatch = new RegExp(`<${pfx}v(?:\\s[^>/]*)?>([\\s\\S]*?)<\\/${pfx}v>`).exec(m[3] ?? "")
     if (vMatch) {
       const openEnd = m.index + m[0].indexOf(">") + 1
       const vOpenEnd = vMatch.index + vMatch[0].indexOf(">") + 1
       const rawContent = vMatch[1] ?? ""
-      const contentStart = openEnd + vOpenEnd
-      const contentEnd = contentStart + rawContent.length
-      out.push({ contentStart, contentEnd, text: unescapeXml(rawContent) })
+      out.push({
+        contentStart: openEnd + vOpenEnd,
+        contentEnd: openEnd + vOpenEnd + rawContent.length,
+        text: unescapeXml(rawContent),
+      })
     }
     m = cellRe.exec(xml)
   }
-  // Also extract literal formula expressions `<f>...</f>` and worksheet headers/footers
-  // (`<oddHeader>`, `<oddFooter>`, `<evenHeader>`, `<evenFooter>`, `<firstHeader>`, `<firstFooter>`)
-  // so PII hardcoded in formulas (e.g. `=IF(A1="19900101-2385","OK","NO")`) or page headers is redacted.
   const extraTagRe =
-    /<(f|oddHeader|oddFooter|evenHeader|evenFooter|firstHeader|firstFooter)(?:\s[^>/]*)?>([\s\S]*?)<\/\1>/g
+    /<((?:[A-Za-z_][\w.-]*:)?(?:f|oddHeader|oddFooter|evenHeader|evenFooter|firstHeader|firstFooter))(?:\s[^>/]*)?>([\s\S]*?)<\/\1>/g
   let fm: RegExpExecArray | null = extraTagRe.exec(xml)
   while (fm !== null) {
-    const openEnd = fm.index + fm[0].indexOf(">") + 1
     const rawContent = fm[2] ?? ""
     if (rawContent.trim().length > 0) {
+      const openEnd = fm.index + fm[0].indexOf(">") + 1
       out.push({
         contentStart: openEnd,
         contentEnd: openEnd + rawContent.length,
@@ -632,49 +634,42 @@ export function extractXlsx(bytes: Uint8Array): ExtractedFile {
   const sections: ExtractedSection[] = []
 
   if (sharedStrings && archive[sharedStrings]) {
-    const xml = decodeUtf8(archive[sharedStrings])
-    const containers = extractXmlTextContainers(xml, "si", ["t"])
-    const text = containers
-      .map((c) => c.text)
-      .filter((t) => t.length > 0)
-      .join("\n\n")
-    if (text) {
-      sections.push({ id: sharedStrings, label: "sharedStrings", text })
-    }
+    pushSection(
+      sections,
+      sharedStrings,
+      "sharedStrings",
+      extractXmlTextContainers(decodeUtf8(archive[sharedStrings]), "si", ["t"], {
+        allowPrefix: true,
+      }).map((c) => c.text),
+    )
   }
 
   for (const sheetPath of sheets) {
     const raw = archive[sheetPath]
     if (!raw) continue
     const xml = decodeUtf8(raw)
-    const inlineContainers = extractXmlTextContainers(xml, "is", ["t"])
-    const formulaStrings = extractXlsxCachedFormulaStrings(xml)
-    const lines = [
-      ...inlineContainers.map((c) => c.text),
-      ...formulaStrings.map((f) => f.text),
-    ].filter((t) => t.length > 0)
-    if (lines.length > 0) {
-      sections.push({
-        id: sheetPath,
-        label: sheetPath.replace(/^xl\/worksheets\//i, "").replace(/\.xml$/i, ""),
-        text: lines.join("\n\n"),
-      })
-    }
+    pushSection(
+      sections,
+      sheetPath,
+      sheetPath.replace(/^xl\/worksheets\//i, "").replace(/\.xml$/i, ""),
+      [
+        ...extractXmlTextContainers(xml, "is", ["t"], { allowPrefix: true }).map((c) => c.text),
+        ...extractXlsxCachedFormulaStrings(xml).map((f) => f.text),
+      ],
+    )
   }
 
   for (const commentPath of comments) {
     const raw = archive[commentPath]
     if (!raw) continue
-    const xml = decodeUtf8(raw)
-    const commentContainers = extractXmlTextContainers(xml, "text", ["t"])
-    const lines = commentContainers.map((c) => c.text).filter((t) => t.length > 0)
-    if (lines.length > 0) {
-      sections.push({
-        id: commentPath,
-        label: commentPath.replace(/^xl\//i, "").replace(/\.xml$/i, ""),
-        text: lines.join("\n\n"),
-      })
-    }
+    pushSection(
+      sections,
+      commentPath,
+      commentPath.replace(/^xl\//i, "").replace(/\.xml$/i, ""),
+      extractXmlTextContainers(decodeUtf8(raw), "text", ["t"], { allowPrefix: true }).map(
+        (c) => c.text,
+      ),
+    )
   }
 
   const { metadata } = extractOfficeMetadata(archive)
@@ -692,18 +687,7 @@ export function extractXlsx(bytes: Uint8Array): ExtractedFile {
 export async function redactXlsx(
   bytes: Uint8Array,
   redactFn: TextRedactor,
-): Promise<{
-  bytes: Uint8Array
-  extractedText: string
-  redactedText: string
-  totalRedactions: number
-  counts: Record<string, number>
-  redactions: Redaction[]
-  map: Record<string, string>
-  metadataCleared: string[]
-  metadataValues: string[]
-  warnings: string[]
-}> {
+): Promise<OfficeRedactResult> {
   const archive = unzipSafely(bytes)
   const { metadata, cleared: metadataCleared, updatedArchive } = extractOfficeMetadata(archive)
   const metadataValues = Object.values(metadata)
@@ -714,27 +698,31 @@ export async function redactXlsx(
     partPath: string
     entries: Array<{ contentStart: number; contentEnd: number; start: number; end: number }>
   }> = []
-
   const textChunks: string[] = []
   let cursor = 0
 
-  const addPart = (partPath: string, xml: string, containerTag: string) => {
-    const containers = extractXmlTextContainers(xml, containerTag, ["t"])
-    const containerOffsets: Array<{ start: number; end: number }> = []
-    for (const container of containers) {
-      if (container.text.length === 0) {
-        containerOffsets.push({ start: cursor, end: cursor })
-        continue
-      }
-      if (textChunks.length > 0) {
-        textChunks.push("\n\n")
-        cursor += 2
-      }
-      const start = cursor
-      textChunks.push(container.text)
-      cursor += container.text.length
-      containerOffsets.push({ start, end: cursor })
+  const pushChunk = (value: string): { start: number; end: number } => {
+    if (textChunks.length > 0) {
+      textChunks.push("\n\n")
+      cursor += 2
     }
+    const start = cursor
+    textChunks.push(value)
+    cursor += value.length
+    return { start, end: cursor }
+  }
+
+  const addPart = (
+    partPath: string,
+    xml: string,
+    containerTag: string,
+    textTags: readonly string[] = ["t"],
+    allowPrefix = true,
+  ) => {
+    const containers = extractXmlTextContainers(xml, containerTag, textTags, { allowPrefix })
+    const containerOffsets = containers.map((c) =>
+      c.text.length === 0 ? { start: cursor, end: cursor } : pushChunk(c.text),
+    )
     parts.push({ partPath, xml, containers, containerOffsets })
   }
 
@@ -747,58 +735,49 @@ export async function redactXlsx(
     if (!raw) continue
     const xml = decodeUtf8(raw)
     addPart(sheetPath, xml, "is")
-
     const formulas = extractXlsxCachedFormulaStrings(xml)
     if (formulas.length > 0) {
-      const entries: Array<{
-        contentStart: number
-        contentEnd: number
-        start: number
-        end: number
-      }> = []
-      for (const f of formulas) {
-        if (textChunks.length > 0) {
-          textChunks.push("\n\n")
-          cursor += 2
-        }
-        const start = cursor
-        textChunks.push(f.text)
-        cursor += f.text.length
-        entries.push({
+      formulaRecords.push({
+        partPath: sheetPath,
+        entries: formulas.map((f) => ({
           contentStart: f.contentStart,
           contentEnd: f.contentEnd,
-          start,
-          end: cursor,
-        })
-      }
-      formulaRecords.push({ partPath: sheetPath, entries })
+          ...pushChunk(f.text),
+        })),
+      })
     }
   }
 
   for (const commentPath of comments) {
     const raw = updatedArchive[commentPath]
     if (!raw) continue
-    const { xml, stripped } = scrubXlsxCommentAuthors(decodeUtf8(raw))
-    if (stripped.length > 0) {
+    const authorRes = scrubXmlMetadata(decodeUtf8(raw), ["author"])
+    if (authorRes.cleared.length > 0) {
       metadataCleared.push(`${commentPath}:author`)
-      metadataValues.push(...stripped)
+      metadataValues.push(...Object.values(authorRes.found))
     }
-    addPart(commentPath, xml, "text")
+    addPart(commentPath, authorRes.xml, "text")
+  }
+
+  for (const entryName of Object.keys(updatedArchive)) {
+    if (XLSX_DRAWING_CHART_RE.test(entryName) && updatedArchive[entryName]) {
+      addPart(entryName, decodeUtf8(updatedArchive[entryName]), "a:p", ["a:t"], false)
+    }
   }
 
   const combinedText = textChunks.join("")
   const result = await redactFn(combinedText)
+  const extraRedactions: Redaction[] = []
+  const extraMap: Record<string, string> = {}
   const replacementsByPart = mapRedactionsToPartContainers(parts, result.redactions)
-
   const formulaByPart = new Map(formulaRecords.map((f) => [f.partPath, f.entries]))
 
   for (const part of parts) {
     let nextXml = part.xml
-    // Apply formula cached-string patches first against the original XML offsets,
-    // or apply both sets together cleanly sorted by descending offset.
     const formulaEntries = formulaByPart.get(part.partPath)
+    let formulasPatched = false
     if (formulaEntries && formulaEntries.length > 0) {
-      const rawPatches: Array<{ start: number; end: number; replacement: string }> = []
+      const rawPatches: RawPatch[] = []
       for (const entry of formulaEntries) {
         const overlapping = result.redactions.filter(
           (r) => r.end > entry.start && r.start < entry.end,
@@ -808,9 +787,10 @@ export async function redactXlsx(
         for (let i = overlapping.length - 1; i >= 0; i--) {
           const r = overlapping[i]
           if (!r) continue
-          const localStart = Math.max(0, r.start - entry.start)
-          const localEnd = Math.min(text.length, r.end - entry.start)
-          text = text.slice(0, localStart) + r.replacement + text.slice(localEnd)
+          text =
+            text.slice(0, Math.max(0, r.start - entry.start)) +
+            r.replacement +
+            text.slice(Math.min(text.length, r.end - entry.start))
         }
         rawPatches.push({
           start: entry.contentStart,
@@ -819,44 +799,85 @@ export async function redactXlsx(
         })
       }
       if (rawPatches.length > 0) {
-        // Re-extract inline containers if we patched formulas so offsets never collide.
-        rawPatches.sort((a, b) => b.start - a.start)
-        for (const p of rawPatches) {
-          nextXml = nextXml.slice(0, p.start) + p.replacement + nextXml.slice(p.end)
-        }
-        const partMap = replacementsByPart.get(part.partPath)
-        if (partMap && partMap.size > 0) {
-          const freshContainers = extractXmlTextContainers(nextXml, "is", ["t"])
-          nextXml = applyXmlContainerReplacements(nextXml, freshContainers, partMap)
-        }
-        updatedArchive[part.partPath] = encodeUtf8(nextXml)
-        continue
+        nextXml = applyRawPatches(nextXml, rawPatches)
+        formulasPatched = true
       }
     }
 
     const partMap = replacementsByPart.get(part.partPath)
-    if (partMap) {
-      nextXml = applyXmlContainerReplacements(nextXml, part.containers, partMap)
+    if (partMap && partMap.size > 0) {
+      const containers = formulasPatched
+        ? extractXmlTextContainers(nextXml, "is", ["t"], { allowPrefix: true })
+        : part.containers
+      nextXml = applyXmlContainerReplacements(nextXml, containers, partMap)
+    }
+
+    if (XLSX_SHEET_PART_RE.test(part.partPath)) {
+      const numRes = await redactXlsxNumericPiiCells(nextXml, redactFn)
+      if (numRes.redactions.length > 0) {
+        nextXml = numRes.xml
+        extraRedactions.push(...numRes.redactions)
+        for (const r of numRes.redactions) extraMap[r.replacement] = r.value
+      }
+      const filterRes = await redactXmlAttributes(nextXml, XLSX_FILTER_ATTR_SPECS, redactFn)
+      if (filterRes.originalValues.length > 0) {
+        nextXml = filterRes.xml
+        for (const tag of filterRes.matchedTags) metadataCleared.push(`${part.partPath}:${tag}`)
+        metadataValues.push(...filterRes.originalValues)
+      }
+    } else if (/^xl\/charts\/chart\d+\.xml$/i.test(part.partPath)) {
+      const chartRes = await redactXmlLeafElements(nextXml, redactFn, /^(?:c:)?v$/i)
+      if (chartRes.originalValues.length > 0) {
+        nextXml = chartRes.xml
+        metadataCleared.push(`${part.partPath}:c:v`)
+        metadataValues.push(...chartRes.originalValues)
+      }
     }
     updatedArchive[part.partPath] = encodeUtf8(nextXml)
   }
 
-  const wbRes = await redactXlsxWorkbookSheetNames(updatedArchive, redactFn)
-  metadataCleared.push(...wbRes.cleared)
-  metadataValues.push(...wbRes.originalValues)
+  for (const res of [
+    await redactOfficePartsByPattern(updatedArchive, XLSX_THREADED_COMMENT_RE, redactFn, {
+      leafTagRe: /^(?:[A-Za-z_][\w.-]*:)?text$/i,
+      tagSuffix: "text",
+    }),
+    await redactOfficePartsByPattern(updatedArchive, XLSX_PIVOT_CACHE_RE, redactFn, {
+      attrs: XLSX_PIVOT_ATTR_SPECS,
+      tagSuffix: "pivotCache",
+    }),
+    await redactOfficePartsByPattern(updatedArchive, XLSX_TABLE_RE, redactFn, {
+      attrs: XLSX_TABLE_ATTR_SPECS,
+      tagSuffix: "tableColumn",
+    }),
+    scrubOfficeAttrsByPattern(
+      updatedArchive,
+      XLSX_PERSONS_RE,
+      "(?:[A-Za-z_][\\w.-]*:)?person",
+      ["displayName", "userId"],
+      "person",
+    ),
+    await redactOfficePartsByPattern(updatedArchive, CUSTOM_XML_PART_RE, redactFn, {
+      tagSuffix: "",
+    }),
+    await redactXlsxWorkbook(updatedArchive, redactFn),
+    await redactOfficePartsByPattern(updatedArchive, /\.rels$/i, redactFn, {
+      attrs: RELS_ATTR_SPECS,
+      tagSuffix: "Target",
+    }),
+  ]) {
+    metadataCleared.push(...res.cleared)
+    metadataValues.push(...("stripped" in res ? res.stripped : res.originalValues))
+  }
 
-  const relsRes = await redactRelsTargets(updatedArchive, redactFn)
-  metadataCleared.push(...relsRes.cleared)
-  metadataValues.push(...relsRes.originalValues)
-
+  const allRedactions = [...result.redactions, ...extraRedactions]
   return {
     bytes: zipFiles(updatedArchive),
     extractedText: combinedText,
     redactedText: result.text,
-    totalRedactions: result.redactions.length,
-    counts: countRedactionsByLabel(result.redactions),
-    redactions: result.redactions,
-    map: result.map,
+    totalRedactions: allRedactions.length,
+    counts: countByLabel(allRedactions),
+    redactions: allRedactions,
+    map: { ...result.map, ...extraMap },
     metadataCleared,
     metadataValues,
     warnings: [],
@@ -867,8 +888,7 @@ export async function restoreXlsx(
   bytes: Uint8Array,
   restoreFn: TextRestorer,
 ): Promise<{ bytes: Uint8Array; restoredCount: number }> {
-  const archive = unzipSafely(bytes)
-  const updatedArchive: Record<string, Uint8Array> = { ...archive }
+  const updatedArchive: Record<string, Uint8Array> = { ...unzipSafely(bytes) }
   const { sharedStrings, sheets, comments } = listXlsxParts(Object.keys(updatedArchive))
   let restoredCount = 0
 
@@ -876,27 +896,11 @@ export async function restoreXlsx(
     const raw = updatedArchive[partPath]
     if (!raw) return
     const xml = decodeUtf8(raw)
-    const containers = extractXmlTextContainers(xml, containerTag, ["t"])
-    const replacements = new Map<number, TextReplacementSpan[]>()
-    for (let i = 0; i < containers.length; i++) {
-      const container = containers[i]
-      if (!container) continue
-      const placeholders = collectPlaceholderMatches(container.text)
-      if (placeholders.length === 0) continue
-      const spans: TextReplacementSpan[] = []
-      for (const ph of placeholders) {
-        const restored = await restoreFn(ph.token)
-        if (restored !== ph.token) {
-          restoredCount += 1
-          spans.push({ start: ph.start, end: ph.end, replacement: restored })
-        }
-      }
-      if (spans.length > 0) replacements.set(i, spans)
-    }
-    if (replacements.size > 0) {
-      updatedArchive[partPath] = encodeUtf8(
-        applyXmlContainerReplacements(xml, containers, replacements),
-      )
+    const containers = extractXmlTextContainers(xml, containerTag, ["t"], { allowPrefix: true })
+    const res = await restoreContainers(xml, containers, restoreFn)
+    if (res.restoredCount > 0) {
+      updatedArchive[partPath] = encodeUtf8(res.xml)
+      restoredCount += res.restoredCount
     }
   }
 

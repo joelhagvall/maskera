@@ -8,7 +8,7 @@ import type {
   PdfRedactionStyle,
   TextRedactor,
 } from "./types"
-import { unescapeXml } from "./xml"
+import { countByLabel, unescapeXml } from "./xml"
 
 type PdfjsModule = typeof import("pdfjs-dist/legacy/build/pdf.mjs")
 
@@ -133,6 +133,37 @@ function isPdfTextItem(item: unknown): item is PdfTextItemLike {
   return typeof rec.str === "string" && Array.isArray(rec.transform) && rec.transform.length >= 6
 }
 
+function rotatedRectBounds(
+  transform: readonly number[],
+  d1: number,
+  d2: number,
+  desc: number,
+  asc: number,
+): { x1: number; y1: number; x2: number; y2: number } {
+  const [a = 12, b = 0, c = 0, d = 12, e = 0, f = 0] = transform
+  const lenX = Math.hypot(a, b) || 1
+  const lenY = Math.hypot(c, d) || 1
+  const ux = a / lenX
+  const uy = b / lenX
+  const vx = c / lenY
+  const vy = d / lenY
+  let x1 = Number.POSITIVE_INFINITY
+  let y1 = Number.POSITIVE_INFINITY
+  let x2 = Number.NEGATIVE_INFINITY
+  let y2 = Number.NEGATIVE_INFINITY
+  for (const dist of [d1, d2]) {
+    for (const off of [desc, asc]) {
+      const cx = e + ux * dist + vx * off
+      const cy = f + uy * dist + vy * off
+      if (cx < x1) x1 = cx
+      if (cy < y1) y1 = cy
+      if (cx > x2) x2 = cx
+      if (cy > y2) y2 = cy
+    }
+  }
+  return { x1, y1, x2, y2 }
+}
+
 function computeItemBounds(item: PdfTextItemLike): {
   x1: number
   y1: number
@@ -142,17 +173,13 @@ function computeItemBounds(item: PdfTextItemLike): {
   isHorizontal: boolean
 } {
   const [a = 12, b = 0, c = 0, d = 12, e = 0, f = 0] = item.transform
-  const scaleX = Math.hypot(a, b)
-  const scaleY = Math.hypot(c, d)
-  const fontHeight = Math.max(scaleY, scaleX, item.height || 0, 6)
+  const fontHeight = Math.max(Math.hypot(c, d), Math.hypot(a, b), item.height || 0, 6)
   const width =
     typeof item.width === "number" && item.width > 0
       ? item.width
       : fontHeight * 0.55 * Math.max(1, item.str.length)
 
-  const isHorizontal = Math.abs(b) < 0.05 && Math.abs(c) < 0.05 && a > 0 && d > 0
-  if (isHorizontal) {
-    // Include generous ascender (for Swedish Å/Ä/Ö) and descender room.
+  if (Math.abs(b) < 0.05 && Math.abs(c) < 0.05 && a > 0 && d > 0) {
     return {
       x1: e,
       y1: f - fontHeight * 0.3,
@@ -163,34 +190,28 @@ function computeItemBounds(item: PdfTextItemLike): {
     }
   }
 
-  const lenX = scaleX || 1
-  const ux = a / lenX
-  const uy = b / lenX
-  const lenY = scaleY || 1
-  const vx = c / lenY
-  const vy = d / lenY
-
-  const asc = fontHeight * 1.08
-  const desc = -fontHeight * 0.3
-  const corners = [
-    [e + vx * desc, f + vy * desc],
-    [e + ux * width + vx * desc, f + uy * width + vy * desc],
-    [e + vx * asc, f + vy * asc],
-    [e + ux * width + vx * asc, f + uy * width + vy * asc],
-  ] as const
-
-  let x1 = Number.POSITIVE_INFINITY
-  let y1 = Number.POSITIVE_INFINITY
-  let x2 = Number.NEGATIVE_INFINITY
-  let y2 = Number.NEGATIVE_INFINITY
-  for (const [cx, cy] of corners) {
-    if (cx < x1) x1 = cx
-    if (cy < y1) y1 = cy
-    if (cx > x2) x2 = cx
-    if (cy > y2) y2 = cy
+  return {
+    ...rotatedRectBounds(item.transform, 0, width, -fontHeight * 0.3, fontHeight * 1.08),
+    fontHeight,
+    isHorizontal: false,
   }
+}
 
-  return { x1, y1, x2, y2, fontHeight, isHorizontal: false }
+function isWrappedIdentifierContinuation(prevText: string, nextStr: string): "" | " " | null {
+  const trimmedNext = nextStr.trimStart()
+  if (/(?:\b\d{6}|\b\d{8})[-\u2010-\u2013\u2212]$/.test(prevText) && /^\d{4}\b/.test(trimmedNext)) {
+    return ""
+  }
+  if (/[A-Za-z0-9._%+-]+@$/.test(prevText) && /^[A-Za-z0-9.-]+\.[A-Za-z]{2,}/.test(trimmedNext)) {
+    return ""
+  }
+  if (
+    /\b0\d{1,3}[-\u2010-\u2013\u2212]\d{2,3}$/.test(prevText) &&
+    /^\d{2}\s?\d{2}\b/.test(trimmedNext)
+  ) {
+    return " "
+  }
+  return null
 }
 
 function buildPageTextAndMap(
@@ -202,8 +223,17 @@ function buildPageTextAndMap(
 } {
   const items: TrackedPdfItem[] = []
   let text = ""
-  let prevBaselineY: number | null = null
-  let prevRightX = 0
+  let prevOriginX = 0
+  let prevOriginY = 0
+  let prevEndX = 0
+  let prevEndY = 0
+  let prevUx = 1
+  let prevUy = 0
+  let prevVx = 0
+  let prevVy = 1
+  let prevLineStartX = 0
+  let prevLineStartY = 0
+  let hasPrev = false
   let prevHadEol = false
 
   for (const raw of rawItems) {
@@ -214,33 +244,64 @@ function buildPageTextAndMap(
     }
 
     const bounds = computeItemBounds(raw)
-    const baselineY = raw.transform[5] ?? 0
-    const leftX = raw.transform[4] ?? 0
+    const [a = 12, b = 0, c = 0, d = 12, e = 0, f = 0] = raw.transform
+    const scaleX = Math.hypot(a, b) || 1
+    const scaleY = Math.hypot(c, d) || 1
+    const ux = a / scaleX
+    const uy = b / scaleX
+    const vx = c / scaleY
+    const vy = d / scaleY
+    const itemWidth =
+      typeof raw.width === "number" && raw.width > 0
+        ? raw.width
+        : bounds.fontHeight * 0.55 * Math.max(1, raw.str.length)
+    const endX = e + ux * itemWidth
+    const endY = f + uy * itemWidth
     const style = raw.fontName ? styles?.[raw.fontName] : undefined
     const fontFamily = style?.fontFamily || "sans-serif"
 
-    if (text.length > 0) {
-      const lineChanged =
-        prevHadEol ||
-        (prevBaselineY !== null && Math.abs(baselineY - prevBaselineY) > bounds.fontHeight * 0.6)
+    let startedNewLine = !hasPrev
+    if (hasPrev && text.length > 0) {
+      const sameDir = ux * prevUx + uy * prevUy > 0.95
+      const perpDelta = sameDir
+        ? Math.abs((e - prevOriginX) * prevVx + (f - prevOriginY) * prevVy)
+        : Number.POSITIVE_INFINITY
+      const lineChanged = prevHadEol || !sameDir || perpDelta > bounds.fontHeight * 0.6
+
       if (lineChanged) {
-        if (!text.endsWith("\n")) text += "\n"
+        const wrapJoin =
+          sameDir &&
+          perpDelta <= bounds.fontHeight * 2.8 &&
+          Math.abs((e - prevLineStartX) * prevUx + (f - prevLineStartY) * prevUy) <=
+            bounds.fontHeight * 4
+            ? isWrappedIdentifierContinuation(text, raw.str)
+            : null
+        if (wrapJoin !== null) {
+          if (wrapJoin && !/\s$/.test(text) && !/^\s/.test(raw.str)) text += wrapJoin
+        } else {
+          if (!text.endsWith("\n")) text += "\n"
+          startedNewLine = true
+        }
       } else {
-        const gap = leftX - prevRightX
-        const needsSpace =
-          gap > bounds.fontHeight * 0.16 && !/\s$/.test(text) && !/^\s/.test(raw.str)
-        if (needsSpace) text += " "
+        const advanceGap = (e - prevEndX) * prevUx + (f - prevEndY) * prevUy
+        if (advanceGap < -bounds.fontHeight * 0.5) {
+          // Out-of-order fragment on the same baseline (e.g. right column emitted
+          // before left column): separate so unrelated columns never glue together.
+          if (!/\s$/.test(text) && !/^\s/.test(raw.str)) {
+            text += advanceGap < -bounds.fontHeight * 1.5 ? "\n" : " "
+          }
+          startedNewLine = true
+        } else {
+          const needsSpace =
+            advanceGap > bounds.fontHeight * 0.16 && !/\s$/.test(text) && !/^\s/.test(raw.str)
+          if (needsSpace) text += " "
+        }
       }
     }
 
     const start = text.length
     text += raw.str
     const end = text.length
-    const [a = 12, b = 0, c = 0, d = 12, e = 0, f = 0] = raw.transform
-    const itemWidth =
-      typeof raw.width === "number" && raw.width > 0
-        ? raw.width
-        : bounds.fontHeight * 0.55 * Math.max(1, raw.str.length)
 
     items.push({
       str: raw.str,
@@ -257,8 +318,19 @@ function buildPageTextAndMap(
       isHorizontal: bounds.isHorizontal,
     })
 
-    prevBaselineY = baselineY
-    prevRightX = bounds.x2
+    if (startedNewLine) {
+      prevLineStartX = e
+      prevLineStartY = f
+    }
+    prevOriginX = e
+    prevOriginY = f
+    prevEndX = endX
+    prevEndY = endY
+    prevUx = ux
+    prevUy = uy
+    prevVx = vx
+    prevVy = vy
+    hasPrev = true
     prevHadEol = raw.hasEOL === true
   }
 
@@ -271,33 +343,26 @@ function extractAnnotationTexts(annotations: readonly unknown[]): PdfAnnotationI
     if (!raw || typeof raw !== "object") continue
     const rec = raw as Record<string, unknown>
     const snippets: string[] = []
+    const pushStr = (v: unknown) => {
+      if (typeof v !== "string") return
+      const s = v.trim()
+      if (s && !snippets.includes(s)) snippets.push(s)
+    }
 
-    if (typeof rec.url === "string" && rec.url.trim()) {
-      snippets.push(rec.url.trim())
-    }
-    if (typeof rec.unsafeUrl === "string" && rec.unsafeUrl.trim()) {
-      const unsafe = rec.unsafeUrl.trim()
-      if (!snippets.includes(unsafe)) snippets.push(unsafe)
-    }
-    if (typeof rec.fieldValue === "string" && rec.fieldValue.trim()) {
-      snippets.push(rec.fieldValue.trim())
-    } else if (Array.isArray(rec.fieldValue)) {
-      for (const v of rec.fieldValue) {
-        if (typeof v === "string" && v.trim()) snippets.push(v.trim())
-      }
+    pushStr(rec.url)
+    pushStr(rec.unsafeUrl)
+    if (Array.isArray(rec.fieldValue)) {
+      for (const v of rec.fieldValue) pushStr(v)
+    } else {
+      pushStr(rec.fieldValue)
     }
     if (rec.contentsObj && typeof rec.contentsObj === "object") {
-      const str = (rec.contentsObj as Record<string, unknown>).str
-      if (typeof str === "string" && str.trim()) snippets.push(str.trim())
+      pushStr((rec.contentsObj as Record<string, unknown>).str)
     }
-    if (typeof rec.titleObj === "object" && rec.titleObj !== null) {
-      const str = (rec.titleObj as Record<string, unknown>).str
-      if (typeof str === "string" && str.trim()) snippets.push(str.trim())
+    if (rec.titleObj && typeof rec.titleObj === "object") {
+      pushStr((rec.titleObj as Record<string, unknown>).str)
     }
-    if (typeof rec.alternativeText === "string" && rec.alternativeText.trim()) {
-      snippets.push(rec.alternativeText.trim())
-    }
-
+    pushStr(rec.alternativeText)
     if (snippets.length === 0) continue
 
     let rect: [number, number, number, number] | undefined
@@ -308,7 +373,6 @@ function extractAnnotationTexts(annotations: readonly unknown[]): PdfAnnotationI
     ) {
       rect = [rec.rect[0], rec.rect[1], rec.rect[2], rec.rect[3]]
     }
-
     out.push({ text: snippets.join(" "), rect })
   }
   return out
@@ -334,6 +398,16 @@ function collectPdfMetadataStrings(meta: {
       const value = info[key]
       if (typeof value === "string" && value.trim()) {
         out[key] = value.trim()
+      }
+    }
+    const custom = info.Custom
+    if (custom instanceof Map) {
+      for (const [k, v] of custom.entries()) {
+        if (typeof k === "string" && typeof v === "string" && v.trim()) out[k] = v.trim()
+      }
+    } else if (custom && typeof custom === "object") {
+      for (const [k, v] of Object.entries(custom as Record<string, unknown>)) {
+        if (typeof v === "string" && v.trim()) out[k] = v.trim()
       }
     }
   }
@@ -567,48 +641,26 @@ function computePageRedactionBoxes(
 
       if (item.isHorizontal) {
         const spanWidth = item.x2 - item.x1
-        const subX1 = item.x1 + startFrac * spanWidth
-        const subX2 = item.x1 + endFrac * spanWidth
         rawForSpan.push({
-          x1: subX1 - padX,
+          x1: item.x1 + startFrac * spanWidth - padX,
           y1: item.y1 - padY,
-          x2: subX2 + padX,
+          x2: item.x1 + endFrac * spanWidth + padX,
           y2: item.y2 + padY,
           replacement: r.replacement,
         })
       } else {
-        const [a, b, c, d, e, f] = item.transform
-        const scaleX = Math.hypot(a, b) || 1
-        const scaleY = Math.hypot(c, d) || 1
-        const ux = a / scaleX
-        const uy = b / scaleX
-        const vx = c / scaleY
-        const vy = d / scaleY
-        const d1 = startFrac * item.width
-        const d2 = endFrac * item.width
-        const asc = item.fontHeight * 1.12
-        const desc = -item.fontHeight * 0.34
-        const corners = [
-          [e + ux * d1 + vx * desc, f + uy * d1 + vy * desc],
-          [e + ux * d2 + vx * desc, f + uy * d2 + vy * desc],
-          [e + ux * d1 + vx * asc, f + uy * d1 + vy * asc],
-          [e + ux * d2 + vx * asc, f + uy * d2 + vy * asc],
-        ] as const
-        let bx1 = Number.POSITIVE_INFINITY
-        let by1 = Number.POSITIVE_INFINITY
-        let bx2 = Number.NEGATIVE_INFINITY
-        let by2 = Number.NEGATIVE_INFINITY
-        for (const [cx, cy] of corners) {
-          if (cx < bx1) bx1 = cx
-          if (cy < by1) by1 = cy
-          if (cx > bx2) bx2 = cx
-          if (cy > by2) by2 = cy
-        }
+        const b = rotatedRectBounds(
+          item.transform,
+          startFrac * item.width,
+          endFrac * item.width,
+          -item.fontHeight * 0.34,
+          item.fontHeight * 1.12,
+        )
         rawForSpan.push({
-          x1: bx1 - padX,
-          y1: by1 - padY,
-          x2: bx2 + padX,
-          y2: by2 + padY,
+          x1: b.x1 - padX,
+          y1: b.y1 - padY,
+          x2: b.x2 + padX,
+          y2: b.y2 + padY,
           replacement: r.replacement,
         })
       }
@@ -675,6 +727,53 @@ function drawRedactionOverlay(
   }
 }
 
+function hasLargeRasterImage(
+  opList: { fnArray: number[]; argsArray: unknown[] },
+  ops: PdfjsModule["OPS"],
+  pageArea: number,
+): boolean {
+  if (!(pageArea > 0)) return false
+  const imageOps = new Set<number>([
+    ops.paintImageXObject,
+    ops.paintInlineImageXObject,
+    ops.paintImageMaskXObject,
+  ])
+  type Mat = [number, number, number, number, number, number]
+  let ctm: Mat = [1, 0, 0, 1, 0, 0]
+  const stack: Mat[] = []
+  for (let i = 0; i < opList.fnArray.length; i++) {
+    const fn = opList.fnArray[i]
+    if (fn === ops.save) {
+      stack.push([...ctm])
+    } else if (fn === ops.restore) {
+      ctm = stack.pop() ?? [1, 0, 0, 1, 0, 0]
+    } else if (fn === ops.transform) {
+      const args = opList.argsArray[i]
+      if (Array.isArray(args) && args.length >= 6) {
+        const a = Number(args[0] ?? 1)
+        const b = Number(args[1] ?? 0)
+        const c = Number(args[2] ?? 0)
+        const d = Number(args[3] ?? 1)
+        const e = Number(args[4] ?? 0)
+        const f = Number(args[5] ?? 0)
+        const [m0, m1, m2, m3, m4, m5] = ctm
+        ctm = [
+          m0 * a + m2 * b,
+          m1 * a + m3 * b,
+          m0 * c + m2 * d,
+          m1 * c + m3 * d,
+          m0 * e + m2 * f + m4,
+          m1 * e + m3 * f + m5,
+        ]
+      }
+    } else if (fn !== undefined && imageOps.has(fn)) {
+      const area = Math.abs(ctm[0] * ctm[3] - ctm[1] * ctm[2])
+      if (area >= pageArea * 0.45) return true
+    }
+  }
+  return false
+}
+
 async function inspectPdfDocument(
   bytes: Uint8Array,
   pdfWorkerSrc?: string,
@@ -729,11 +828,22 @@ async function inspectPdfDocument(
     const annotations = extractAnnotationTexts(rawAnnotations)
 
     let scanned = false
-    if (text.trim().length < 10) {
+    const trimmedLen = text.trim().length
+    if (trimmedLen < 120) {
       const opList = await page.getOperatorList().catch(() => null)
-      if (opList?.fnArray.some((fn: number) => visualContentOpSet.has(fn))) {
-        scanned = true
-        scannedPages.push(pageNumber)
+      if (opList) {
+        if (trimmedLen < 10) {
+          if (opList.fnArray.some((fn: number) => visualContentOpSet.has(fn))) {
+            scanned = true
+            scannedPages.push(pageNumber)
+          }
+        } else {
+          const vp = page.getViewport({ scale: 1 })
+          if (hasLargeRasterImage(opList, ops, vp.width * vp.height)) {
+            scanned = true
+            scannedPages.push(pageNumber)
+          }
+        }
       }
     }
 
@@ -783,14 +893,6 @@ export async function extractPdf(
   } finally {
     await inspected.loadingTask.destroy()
   }
-}
-
-function countByLabel(redactions: readonly Redaction[]): Record<string, number> {
-  const counts: Record<string, number> = {}
-  for (const r of redactions) {
-    counts[r.label] = (counts[r.label] ?? 0) + 1
-  }
-  return counts
 }
 
 export async function redactPdf(
@@ -921,6 +1023,7 @@ export async function redactPdf(
 
       const shouldBurn =
         options?.burnAllPdfPages === true ||
+        srcDoc.isEncrypted ||
         localTextRedactions.length > 0 ||
         annotBoxes.length > 0 ||
         hasAnnotPii

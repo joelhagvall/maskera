@@ -16,10 +16,31 @@ export function encodeUtf8(text: string): Uint8Array<ArrayBuffer> {
   return UTF8_ENCODER.encode(text) as Uint8Array<ArrayBuffer>
 }
 
-/**
- * Unzips an Office archive with zip-bomb limits on entry count and total
- * uncompressed byte size.
- */
+export function countByLabel(items: ReadonlyArray<{ label: string }>): Record<string, number> {
+  const counts: Record<string, number> = {}
+  for (const r of items) counts[r.label] = (counts[r.label] ?? 0) + 1
+  return counts
+}
+
+export interface RawPatch {
+  start: number
+  end: number
+  replacement: string
+}
+
+export function applyRawPatches(text: string, patches: readonly RawPatch[]): string {
+  if (patches.length === 0) return text
+  const sorted = [...patches].sort((a, b) => b.start - a.start)
+  let out = text
+  let lastStart = Number.POSITIVE_INFINITY
+  for (const p of sorted) {
+    if (p.end > lastStart) continue
+    out = out.slice(0, p.start) + p.replacement + out.slice(p.end)
+    lastStart = p.start
+  }
+  return out
+}
+
 export function unzipSafely(bytes: Uint8Array): Unzipped {
   let entryCount = 0
   let totalUncompressed = 0
@@ -56,7 +77,6 @@ export function unzipSafely(bytes: Uint8Array): Unzipped {
     },
   })
 
-  // Also verify actual inflated byte sizes and expansion ratio in case header sizes were spoofed.
   let actualBytes = 0
   for (const data of Object.values(files)) {
     actualBytes += data.byteLength
@@ -111,7 +131,6 @@ export function escapeXml(value: string): string {
   for (let i = 0; i < value.length; i++) {
     const ch = value[i] ?? ""
     const code = value.charCodeAt(i)
-    // Strip illegal XML 1.0 control chars (keep \t, \n, \r).
     if (code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d) continue
     if (ch === "&") out += "&amp;"
     else if (ch === "<") out += "&lt;"
@@ -124,25 +143,26 @@ export function escapeXml(value: string): string {
 }
 
 export interface XmlTextNodeSpan {
-  /** Start offset of the opening tag `<tag ...>` in the full XML string. */
   tagStart: number
-  /** End offset of the opening tag (right after `>`) in the full XML string. */
   contentStart: number
-  /** Start offset of the closing tag `</tag>` in the full XML string. */
   contentEnd: number
-  /** Opening tag text (`<w:t ...>`). */
   openTag: string
-  /** Unescaped text content of this node. */
   text: string
-  /** Character start in the container's combined text. */
   combinedStart: number
-  /** Character end in the container's combined text. */
+  combinedEnd: number
+}
+
+export interface XmlRemovableTagSpan {
+  start: number
+  end: number
+  combinedStart: number
   combinedEnd: number
 }
 
 export interface XmlTextContainer {
   text: string
   nodes: XmlTextNodeSpan[]
+  removableTags?: XmlRemovableTagSpan[]
 }
 
 export interface TextReplacementSpan {
@@ -155,42 +175,45 @@ function escapeRegexLiteral(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }
 
-/**
- * Extracts text containers (e.g. `<w:p>` paragraphs in DOCX or `<si>` shared
- * strings in XLSX) while tracking exact run boundaries so spans split across
- * multiple XML runs (`"An"` + `"na Lind"` + `"qvist"`) are matched whole and
- * rewritten back in place without breaking document formatting.
- */
 export function extractXmlTextContainers(
   xml: string,
   containerTag: string,
   textTags: readonly string[],
-  options?: { separatorTags?: Record<string, string> },
+  options?: {
+    separatorTags?: Record<string, string>
+    removableTags?: Record<string, string>
+    allowPrefix?: boolean
+  },
 ): XmlTextContainer[] {
-  const escapedContainer = escapeRegexLiteral(containerTag)
+  const pfx = options?.allowPrefix ? "(?:[A-Za-z_][\\w.-]*:)?" : ""
+  const escapedContainer = `${pfx}${escapeRegexLiteral(containerTag)}`
   const sepTags = options?.separatorTags ?? {}
-  const sepTagNames = Object.keys(sepTags)
-  const sepAlt = sepTagNames.map(escapeRegexLiteral).join("|")
-  const allSelfClosing = [...textTags, ...sepTagNames].map(escapeRegexLiteral).join("|")
-  const textAlt = textTags.map(escapeRegexLiteral).join("|")
+  const remTags = options?.removableTags ?? {}
+  const sepTagNames = [...Object.keys(sepTags), ...Object.keys(remTags)]
+  const sepAlt = sepTagNames.map((t) => `${pfx}${escapeRegexLiteral(t)}`).join("|")
+  const allSelfClosing = [...textTags, ...sepTagNames]
+    .map((t) => `${pfx}${escapeRegexLiteral(t)}`)
+    .join("|")
+  const textAlt = textTags.map((t) => `${pfx}${escapeRegexLiteral(t)}`).join("|")
 
-  // Stack-based scan handles nested containers (e.g. DOCX <w:p> inside
-  // <w:txbxContent> inside an outer <w:p>) without truncating outer runs or
-  // double-counting inner runs.
   const scanParts = [
     `<(${escapedContainer})(?:\\s[^>]*)?>`,
     `<\\/(${escapedContainer})>`,
     `<(${allSelfClosing})(?:\\s[^>]*)?\\/>`,
     `<(${textAlt})(\\s[^>]*)?>([\\s\\S]*?)<\\/\\4>`,
   ]
-  if (sepAlt) {
-    // Also match explicit empty separator pairs like `<w:br></w:br>` / `<w:tab></w:tab>`.
-    scanParts.push(`<(${sepAlt})(?:\\s[^>]*)?><\\/\\7>`)
-  }
+  if (sepAlt) scanParts.push(`<(${sepAlt})(?:\\s[^>]*)?><\\/\\7>`)
   const scanRe = new RegExp(scanParts.join("|"), "g")
+
+  const stripPrefix = (tag: string): string => {
+    if (!options?.allowPrefix) return tag
+    const idx = tag.indexOf(":")
+    return idx >= 0 ? tag.slice(idx + 1) : tag
+  }
 
   interface Frame {
     nodes: XmlTextNodeSpan[]
+    removableTags: XmlRemovableTagSpan[]
     combined: string
   }
 
@@ -199,37 +222,44 @@ export function extractXmlTextContainers(
   let tok: RegExpExecArray | null = scanRe.exec(xml)
   while (tok !== null) {
     if (tok[1] !== undefined) {
-      if (!tok[0].endsWith("/>")) {
-        stack.push({ nodes: [], combined: "" })
-      }
+      if (!tok[0].endsWith("/>")) stack.push({ nodes: [], removableTags: [], combined: "" })
     } else if (tok[2] !== undefined) {
       const frame = stack.pop()
       if (frame && frame.nodes.length > 0) {
-        containers.push({ text: frame.combined, nodes: frame.nodes })
+        containers.push({
+          text: frame.combined,
+          nodes: frame.nodes,
+          ...(frame.removableTags.length > 0 ? { removableTags: frame.removableTags } : {}),
+        })
       }
     } else if (tok[3] !== undefined || tok[7] !== undefined) {
       const top = stack[stack.length - 1]
-      const sepTag = tok[3] ?? tok[7] ?? ""
-      const sepChar = sepTags[sepTag]
-      if (top && sepChar) {
-        top.combined += sepChar
+      const sepTag = stripPrefix(tok[3] ?? tok[7] ?? "")
+      if (top) {
+        if (Object.hasOwn(remTags, sepTag)) {
+          const combinedStart = top.combined.length
+          top.combined += remTags[sepTag] ?? ""
+          top.removableTags.push({
+            start: tok.index,
+            end: tok.index + tok[0].length,
+            combinedStart,
+            combinedEnd: top.combined.length,
+          })
+        } else if (sepTags[sepTag]) {
+          top.combined += sepTags[sepTag]
+        }
       }
     } else if (tok[4] !== undefined) {
       const top = stack[stack.length - 1]
       if (top) {
-        const tagName = tok[4]
-        const attrs = tok[5] ?? ""
+        const openTag = `<${tok[4]}${tok[5] ?? ""}>`
         const rawContent = tok[6] ?? ""
-        const openTag = `<${tagName}${attrs}>`
         const unescaped = unescapeXml(rawContent)
-
         const tagStart = tok.index
         const contentStart = tagStart + openTag.length
         const contentEnd = contentStart + rawContent.length
         const combinedStart = top.combined.length
         top.combined += unescaped
-        const combinedEnd = top.combined.length
-
         top.nodes.push({
           tagStart,
           contentStart,
@@ -237,7 +267,7 @@ export function extractXmlTextContainers(
           openTag,
           text: unescaped,
           combinedStart,
-          combinedEnd,
+          combinedEnd: top.combined.length,
         })
       }
     }
@@ -248,27 +278,15 @@ export function extractXmlTextContainers(
 }
 
 function ensurePreserveSpace(openTag: string, nextText: string): string {
-  if (!nextText) return openTag
-  const needsPreserve = /^\s|\s$/.test(nextText)
-  if (!needsPreserve || openTag.includes("xml:space=")) return openTag
+  if (!nextText || !/^\s|\s$/.test(nextText) || openTag.includes("xml:space=")) return openTag
   return `${openTag.slice(0, -1)} xml:space="preserve">`
 }
 
-/**
- * Rewrites XML text nodes in place given character-offset replacements inside
- * each container's combined text. Preserves styling, attributes, and XML tags.
- */
 export function applyXmlContainerReplacements(
   xml: string,
   containers: readonly XmlTextContainer[],
   replacementsByContainer: ReadonlyMap<number, readonly TextReplacementSpan[]>,
 ): string {
-  interface RawPatch {
-    start: number
-    end: number
-    replacement: string
-  }
-
   const rawPatches: RawPatch[] = []
 
   for (const [containerIndex, spans] of replacementsByContainer.entries()) {
@@ -277,10 +295,8 @@ export function applyXmlContainerReplacements(
     if (!container) continue
 
     const sortedSpans = [...spans].sort((a, b) => a.start - b.start)
-    // Build next text for each XML text node in this container.
     const nextNodeTexts = container.nodes.map((node) => node.text)
 
-    // Process from right to left so offsets within each node stay valid.
     for (let s = sortedSpans.length - 1; s >= 0; s--) {
       const span = sortedSpans[s]
       if (!span || span.end <= span.start) continue
@@ -300,34 +316,33 @@ export function applyXmlContainerReplacements(
         placedReplacement = true
         nextNodeTexts[n] = current.slice(0, localStart) + insert + current.slice(localEnd)
       }
+
+      if (container.removableTags) {
+        for (const rt of container.removableTags) {
+          const overlaps =
+            rt.combinedEnd > rt.combinedStart
+              ? rt.combinedEnd > span.start && rt.combinedStart < span.end
+              : rt.combinedStart > span.start && rt.combinedStart < span.end
+          if (overlaps) rawPatches.push({ start: rt.start, end: rt.end, replacement: "" })
+        }
+      }
     }
 
     for (let n = 0; n < container.nodes.length; n++) {
       const node = container.nodes[n]
       const nextText = nextNodeTexts[n]
       if (!node || nextText === undefined || nextText === node.text) continue
-      const nextOpenTag = ensurePreserveSpace(node.openTag, nextText)
       rawPatches.push({
         start: node.tagStart,
         end: node.contentEnd,
-        replacement: `${nextOpenTag}${escapeXml(nextText)}`,
+        replacement: `${ensurePreserveSpace(node.openTag, nextText)}${escapeXml(nextText)}`,
       })
     }
   }
 
-  if (rawPatches.length === 0) return xml
-  rawPatches.sort((a, b) => b.start - a.start)
-  let out = xml
-  for (const patch of rawPatches) {
-    out = out.slice(0, patch.start) + patch.replacement + out.slice(patch.end)
-  }
-  return out
+  return applyRawPatches(xml, rawPatches)
 }
 
-/**
- * Extracts and clears sensitive metadata elements (e.g. `dc:creator`, `Company`)
- * from Office `docProps/core.xml` and `docProps/app.xml`.
- */
 export function scrubXmlMetadata(
   xml: string,
   tagNames: readonly string[],
@@ -343,8 +358,7 @@ export function scrubXmlMetadata(
     nextXml = nextXml.replace(re, (_match, open: string, inner: string, close: string) => {
       const text = unescapeXml(inner).trim()
       if (text.length > 0) {
-        const key = occurrence === 0 ? tag : `${tag}#${occurrence + 1}`
-        found[key] = text
+        found[occurrence === 0 ? tag : `${tag}#${occurrence + 1}`] = text
         cleared.push(tag)
         occurrence += 1
       }
@@ -353,4 +367,131 @@ export function scrubXmlMetadata(
   }
 
   return { xml: nextXml, found, cleared }
+}
+
+/** Clears specified attributes on every matching XML element (handling multiple attributes per tag). */
+export function scrubXmlElementAttrs(
+  xml: string,
+  tagPattern: string,
+  attrNames: readonly string[],
+  collectValues = true,
+): { xml: string; stripped: string[] } {
+  const stripped: string[] = []
+  const tagRe = new RegExp(`<${tagPattern}\\b[^>]*>`, "g")
+  const attrRe = new RegExp(
+    `(\\b(?:${attrNames.map(escapeRegexLiteral).join("|")})=)(?:"([^"]*)"|'([^']*)')`,
+    "g",
+  )
+  const next = xml.replace(tagRe, (tag) =>
+    tag.replace(attrRe, (_m, open: string, dq: string | undefined, sq: string | undefined) => {
+      const quote = dq !== undefined ? '"' : "'"
+      if (collectValues) {
+        const cleaned = unescapeXml(dq ?? sq ?? "").trim()
+        if (cleaned) stripped.push(cleaned)
+      }
+      return `${open}${quote}${quote}`
+    }),
+  )
+  return { xml: next, stripped }
+}
+
+type RedactLike = (
+  text: string,
+) =>
+  | Promise<{ text: string; redactions: ReadonlyArray<{ value: string }> }>
+  | { text: string; redactions: ReadonlyArray<{ value: string }> }
+
+export interface XmlAttributeRedactSpec {
+  tag: string
+  attr: string
+  allowPrefix?: boolean
+  filter?: (tag: string, value: string) => boolean
+  decode?: (value: string) => string
+  sanitize?: (redacted: string, original: string) => string
+  renameTagTo?: string
+}
+
+export async function redactXmlAttributes(
+  xml: string,
+  specs: readonly XmlAttributeRedactSpec[],
+  redactFn: RedactLike,
+): Promise<{ xml: string; originalValues: string[]; matchedTags: string[] }> {
+  const originalValues: string[] = []
+  const matchedTags = new Set<string>()
+  let nextXml = xml
+
+  for (const spec of specs) {
+    const tagPat = spec.allowPrefix
+      ? `(?:[A-Za-z_][\\w.-]*:)?${escapeRegexLiteral(spec.tag)}`
+      : escapeRegexLiteral(spec.tag)
+    const attrEsc = escapeRegexLiteral(spec.attr)
+    const tagRe = new RegExp(`<(${tagPat})\\b[^>]*>`, "g")
+    const attrRe = new RegExp(`\\b${attrEsc}=(?:"([^"]*)"|'([^']*)')`)
+    const patches: RawPatch[] = []
+
+    let m: RegExpExecArray | null = tagRe.exec(nextXml)
+    while (m !== null) {
+      const fullTag = m[0]
+      const matchedTagName = m[1] ?? spec.tag
+      const am = attrRe.exec(fullTag)
+      const rawVal = am?.[1] ?? am?.[2]
+      if (rawVal) {
+        const quote = am?.[1] !== undefined ? '"' : "'"
+        const unescaped = unescapeXml(rawVal)
+        if (unescaped.trim().length > 0 && (!spec.filter || spec.filter(fullTag, unescaped))) {
+          const input = spec.decode ? spec.decode(unescaped) : unescaped
+          const res = await redactFn(input)
+          if (res.redactions.length > 0) {
+            for (const r of res.redactions) originalValues.push(r.value)
+            matchedTags.add(`${spec.tag}@${spec.attr}`)
+            const finalVal = spec.sanitize ? spec.sanitize(res.text, unescaped) : res.text
+            const attrRepl = `${spec.attr}=${quote}${escapeXml(finalVal)}${quote}`
+            let updatedTag = fullTag.replace(attrRe, () => attrRepl)
+            if (spec.renameTagTo) {
+              const pfxIdx = matchedTagName.indexOf(":")
+              const pfx = pfxIdx >= 0 ? matchedTagName.slice(0, pfxIdx + 1) : ""
+              updatedTag = `<${pfx}${spec.renameTagTo}${updatedTag.slice(1 + matchedTagName.length)}`
+            }
+            patches.push({ start: m.index, end: m.index + fullTag.length, replacement: updatedTag })
+          }
+        }
+      }
+      m = tagRe.exec(nextXml)
+    }
+
+    nextXml = applyRawPatches(nextXml, patches)
+  }
+
+  return { xml: nextXml, originalValues, matchedTags: [...matchedTags] }
+}
+
+export async function redactXmlLeafElements(
+  xml: string,
+  redactFn: RedactLike,
+  tagFilterRe?: RegExp,
+): Promise<{ xml: string; originalValues: string[] }> {
+  const originalValues: string[] = []
+  const leafRe = /<([A-Za-z_][\w:.-]*)(?:\s[^>/]*)?>([^<]+)<\/\1>/g
+  const patches: RawPatch[] = []
+
+  let m: RegExpExecArray | null = leafRe.exec(xml)
+  while (m !== null) {
+    const tag = m[1] ?? ""
+    const rawInner = m[2] ?? ""
+    if ((!tagFilterRe || tagFilterRe.test(tag)) && rawInner.trim().length > 0) {
+      const res = await redactFn(unescapeXml(rawInner))
+      if (res.redactions.length > 0) {
+        for (const r of res.redactions) originalValues.push(r.value)
+        const openEnd = m.index + m[0].indexOf(">") + 1
+        patches.push({
+          start: openEnd,
+          end: openEnd + rawInner.length,
+          replacement: escapeXml(res.text),
+        })
+      }
+    }
+    m = leafRe.exec(xml)
+  }
+
+  return { xml: applyRawPatches(xml, patches), originalValues }
 }

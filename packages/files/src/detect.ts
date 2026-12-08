@@ -5,31 +5,11 @@ export const MAX_DEFAULT_FILE_BYTES = 25 * 1024 * 1024 // 25 MiB
 
 const UTF8_DECODER = new TextDecoder("utf-8", { fatal: true })
 
-const BINARY_CONTAINER_EXTENSIONS = new Set([
-  ".pdf",
-  ".docx",
-  ".xlsx",
-  ".pptx",
-  ".doc",
-  ".xls",
-  ".ppt",
-  ".odt",
-  ".ods",
-  ".zip",
-  ".gz",
-  ".tar",
-  ".7z",
-  ".rar",
-  ".png",
-  ".jpg",
-  ".jpeg",
-  ".gif",
-  ".webp",
-  ".heic",
-  ".tiff",
-  ".bmp",
-  ".ico",
-])
+const BINARY_CONTAINER_EXTENSIONS = new Set(
+  ".pdf .docx .xlsx .pptx .doc .xls .ppt .odt .ods .zip .gz .tar .7z .rar .png .jpg .jpeg .gif .webp .heic .tiff .bmp .ico".split(
+    " ",
+  ),
+)
 
 const TEXT_MIME_BY_EXT: Record<string, string> = {
   ".txt": "text/plain",
@@ -148,53 +128,29 @@ export function detectFileFormat(
   const ext = extractExtension(fileName)
   const normalizedMime = mimeType?.split(";")[0]?.trim().toLowerCase() ?? ""
 
+  const bin = (fallbackMime = "application/octet-stream", fallbackExt = ext): DetectedFile => ({
+    format: "binary",
+    mimeType: normalizedMime || fallbackMime,
+    extension: fallbackExt,
+  })
+
   if (hasPdfHeader(bytes)) {
     return { format: "pdf", mimeType: "application/pdf", extension: ".pdf" }
   }
 
   if (hasZipHeader(bytes)) {
     const office = detectOfficeZipFormat(bytes)
-    if (office === "docx") {
-      return {
-        format: "docx",
-        mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        extension: ".docx",
-      }
+    if (office) {
+      return { format: office, mimeType: mimeTypeForFormat(office), extension: `.${office}` }
     }
-    if (office === "xlsx") {
-      return {
-        format: "xlsx",
-        mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        extension: ".xlsx",
-      }
-    }
-    return {
-      format: "binary",
-      mimeType: normalizedMime || "application/zip",
-      extension: ext || ".zip",
-    }
+    return bin("application/zip", ext || ".zip")
   }
 
-  // Never silently downgrade a corrupt or misnamed binary/container file
-  // (e.g. an HTML error page saved as .pdf or plain text renamed to .docx)
-  // into plain text when its magic header failed to match above.
-  if (BINARY_CONTAINER_EXTENSIONS.has(ext)) {
-    return {
-      format: "binary",
-      mimeType: normalizedMime || "application/octet-stream",
-      extension: ext,
-    }
-  }
+  // Never silently downgrade a corrupt or misnamed binary/container file into plain text.
+  if (BINARY_CONTAINER_EXTENSIONS.has(ext)) return bin()
 
-  // Reject files containing NUL bytes as binary before attempting UTF-8 decode.
   for (let i = 0; i < bytes.byteLength; i++) {
-    if (bytes[i] === 0) {
-      return {
-        format: "binary",
-        mimeType: normalizedMime || "application/octet-stream",
-        extension: ext,
-      }
-    }
+    if (bytes[i] === 0) return bin()
   }
 
   try {
@@ -208,10 +164,6 @@ export function detectFileFormat(
       extension: ext || ".txt",
     }
   } catch {
-    return {
-      format: "binary",
-      mimeType: normalizedMime || "application/octet-stream",
-      extension: ext,
-    }
+    return bin()
   }
 }

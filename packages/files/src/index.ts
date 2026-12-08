@@ -25,7 +25,7 @@ import type {
   TextRestorer,
 } from "./types"
 import { verifyRedactedFile } from "./verify"
-import { decodeUtf8, encodeUtf8 } from "./xml"
+import { countByLabel, decodeUtf8, encodeUtf8 } from "./xml"
 
 export type {
   Canvas2DLike,
@@ -55,19 +55,61 @@ export {
   verifyRedactedFile,
 }
 
+const UNICODE_DASH_TEST_RE = /[\u2010-\u2013\u2212]/
+const UNICODE_DASH_GLOBAL_RE = /[\u2010-\u2013\u2212]/g
+// Avoid folding en-dashes in Swedish year ranges ("2020–2024") that could look like 4-4 Bankgiro numbers.
+const YEAR_RANGE_EN_DASH_RE = /\b(?:19|20)\d{2}\u2013(?:19|20)\d{2}\b/g
+
+function foldUnicodeDashes(text: string): string {
+  return text.replace(UNICODE_DASH_GLOBAL_RE, (ch, offset: number, full: string) => {
+    if (ch === "\u2013") {
+      YEAR_RANGE_EN_DASH_RE.lastIndex = Math.max(0, offset - 4)
+      const m = YEAR_RANGE_EN_DASH_RE.exec(full)
+      if (m && m.index + 4 === offset) return ch
+    }
+    return "-"
+  })
+}
+
+/**
+ * Wraps `redactFn` with 1-to-1 UTF-16 length-preserving Unicode dash folding
+ * (`‐`, `‑`, `‒`, `–`, `−` -> `-`) so Word AutoCorrect en-dashes and PDF
+ * non-breaking hyphens never bypass Swedish PNR/phone/account detectors, while
+ * year ranges (`2020–2024`), untouched dashes, and restored values stay exact.
+ */
+function withUnicodeDashNormalization(redactFn: TextRedactor): TextRedactor {
+  return async (text: string) => {
+    if (!UNICODE_DASH_TEST_RE.test(text)) return redactFn(text)
+    const folded = foldUnicodeDashes(text)
+    if (folded === text) return redactFn(text)
+    const res = await redactFn(folded)
+    if (res.redactions.length === 0) return { ...res, text }
+
+    const redactions = res.redactions.map((r) => ({
+      ...r,
+      value: text.slice(r.start, r.end),
+    }))
+    const sorted = [...redactions].sort((a, b) => a.start - b.start)
+    let out = ""
+    let cursor = 0
+    const map: Record<string, string> = { ...res.map }
+    for (const r of sorted) {
+      if (r.start >= cursor && r.end <= text.length) {
+        out += text.slice(cursor, r.start) + r.replacement
+        cursor = r.end
+        map[r.replacement] = r.value
+      }
+    }
+    out += text.slice(cursor)
+    return { ...res, text: out, redactions, map }
+  }
+}
+
 function assertSizeLimit(bytes: Uint8Array, maxBytes: number, fileName?: string): void {
   if (bytes.byteLength > maxBytes) {
     const label = fileName ? `"${fileName}"` : "File"
     throw new Error(`${label} is ${bytes.byteLength} bytes (max ${maxBytes} bytes).`)
   }
-}
-
-function countByLabel(redactions: ReadonlyArray<{ label: string }>): Record<string, number> {
-  const counts: Record<string, number> = {}
-  for (const r of redactions) {
-    counts[r.label] = (counts[r.label] ?? 0) + 1
-  }
-  return counts
 }
 
 /**
@@ -135,14 +177,18 @@ export async function redactFile(
   }
 
   const shouldVerify = options.verify !== false
+  const normalizedRedactFn = withUnicodeDashNormalization(redactFn)
 
   if (detected.format === "text") {
     const extractedText = decodeUtf8(bytes)
-    const result = await redactFn(extractedText)
+    const result = await normalizedRedactFn(extractedText)
     const outBytes = encodeUtf8(result.text)
-    const secrets = result.redactions.map((r) => r.value)
     const verification = shouldVerify
-      ? await verifyRedactedFile(outBytes, "text", secrets)
+      ? await verifyRedactedFile(
+          outBytes,
+          "text",
+          result.redactions.map((r) => r.value),
+        )
       : { verified: true, leaks: [] }
 
     return {
@@ -163,82 +209,42 @@ export async function redactFile(
     }
   }
 
-  if (detected.format === "docx") {
-    const doc = await redactDocx(bytes, redactFn)
-    const secrets = [...doc.redactions.map((r) => r.value), ...doc.metadataValues]
-    const verification = shouldVerify
-      ? await verifyRedactedFile(doc.bytes, "docx", secrets)
-      : { verified: true, leaks: [] }
-    return {
-      format: "docx",
-      mimeType: detected.mimeType,
-      bytes: doc.bytes,
-      extractedText: doc.extractedText,
-      redactedText: doc.redactedText,
-      totalRedactions: doc.totalRedactions,
-      counts: doc.counts,
-      redactions: doc.redactions,
-      map: doc.map,
-      metadataCleared: doc.metadataCleared,
-      warnings: doc.warnings,
-      scannedPages: [],
-      verified: verification.verified,
-      verificationLeaks: verification.leaks,
-    }
-  }
-
-  if (detected.format === "xlsx") {
-    const sheet = await redactXlsx(bytes, redactFn)
-    const secrets = [...sheet.redactions.map((r) => r.value), ...sheet.metadataValues]
-    const verification = shouldVerify
-      ? await verifyRedactedFile(sheet.bytes, "xlsx", secrets)
-      : { verified: true, leaks: [] }
-    return {
-      format: "xlsx",
-      mimeType: detected.mimeType,
-      bytes: sheet.bytes,
-      extractedText: sheet.extractedText,
-      redactedText: sheet.redactedText,
-      totalRedactions: sheet.totalRedactions,
-      counts: sheet.counts,
-      redactions: sheet.redactions,
-      map: sheet.map,
-      metadataCleared: sheet.metadataCleared,
-      warnings: sheet.warnings,
-      scannedPages: [],
-      verified: verification.verified,
-      verificationLeaks: verification.leaks,
-    }
-  }
-
-  const pdf = await redactPdf(bytes, redactFn, {
-    pdfStyle: options.pdfStyle,
-    canvasProvider: options.canvasProvider,
-    pdfWorkerSrc: options.pdfWorkerSrc,
-    burnAllPdfPages: options.burnAllPdfPages,
-  })
-  const secrets = [...pdf.redactions.map((r) => r.value), ...pdf.metadataValues]
+  const out =
+    detected.format === "docx"
+      ? await redactDocx(bytes, normalizedRedactFn)
+      : detected.format === "xlsx"
+        ? await redactXlsx(bytes, normalizedRedactFn)
+        : await redactPdf(bytes, normalizedRedactFn, {
+            pdfStyle: options.pdfStyle,
+            canvasProvider: options.canvasProvider,
+            pdfWorkerSrc: options.pdfWorkerSrc,
+            burnAllPdfPages: options.burnAllPdfPages,
+          })
+  const secrets = [...out.redactions.map((r) => r.value), ...out.metadataValues]
   const verification = shouldVerify
-    ? await verifyRedactedFile(pdf.bytes, "pdf", secrets, {
-        pdfWorkerSrc: options.pdfWorkerSrc,
-      })
+    ? await verifyRedactedFile(
+        out.bytes,
+        detected.format,
+        secrets,
+        detected.format === "pdf" ? { pdfWorkerSrc: options.pdfWorkerSrc } : undefined,
+      )
     : { verified: true, leaks: [] }
 
   return {
-    format: "pdf",
+    format: detected.format,
     mimeType: detected.mimeType,
-    bytes: pdf.bytes,
-    extractedText: pdf.extractedText,
-    redactedText: pdf.redactedText,
-    totalRedactions: pdf.totalRedactions,
-    counts: pdf.counts,
-    redactions: pdf.redactions,
-    map: pdf.map,
-    metadataCleared: pdf.metadataCleared,
-    warnings: pdf.warnings,
-    scannedPages: pdf.scannedPages,
-    redactedPages: pdf.redactedPages,
-    totalPages: pdf.totalPages,
+    bytes: out.bytes,
+    extractedText: out.extractedText,
+    redactedText: out.redactedText,
+    totalRedactions: out.totalRedactions,
+    counts: out.counts,
+    redactions: out.redactions,
+    map: out.map,
+    metadataCleared: out.metadataCleared,
+    warnings: out.warnings,
+    scannedPages: out.scannedPages ?? [],
+    ...(out.redactedPages !== undefined ? { redactedPages: out.redactedPages } : {}),
+    ...(out.totalPages !== undefined ? { totalPages: out.totalPages } : {}),
     verified: verification.verified,
     verificationLeaks: verification.leaks,
   }
