@@ -22,6 +22,7 @@ import {
   runInstall,
   SUPPORTED_CLIENTS,
 } from "./install"
+import { getSharedOcrProvider } from "./ocr.js"
 import { startMaskeraProxy } from "./proxy"
 import { createMaskeraMcpServer, SERVER_NAME, SERVER_VERSION } from "./server"
 import { runService, type ServiceAction } from "./service"
@@ -50,6 +51,7 @@ interface ParsedCli {
   openaiUpstream?: string
   restoreResponses: boolean
   blockBinary: boolean
+  ocr: boolean
   auditLogPath?: string
   openInspector: boolean
   // wrap child command
@@ -126,6 +128,7 @@ function parseArgs(argv: readonly string[]): ParsedCli {
   let openaiUpstream = process.env.MASKERA_OPENAI_UPSTREAM || undefined
   let restoreResponses = true
   let blockBinary = process.env.MASKERA_PROXY_BLOCK_BINARY === "1"
+  let ocr = process.env.MASKERA_OCR === "1"
   let auditLogPath = process.env.MASKERA_AUDIT_LOG || undefined
   let openInspector = false
   let wrapCommand: string | undefined
@@ -214,6 +217,8 @@ function parseArgs(argv: readonly string[]): ParsedCli {
       restoreResponses = false
     } else if (flag === "--block-binary") {
       blockBinary = true
+    } else if (flag === "--ocr") {
+      ocr = true
     } else if (flag === "--open") {
       openInspector = true
     } else if (flag === "--redact") {
@@ -357,6 +362,7 @@ function parseArgs(argv: readonly string[]): ParsedCli {
     openaiUpstream,
     restoreResponses,
     blockBinary,
+    ocr,
     auditLogPath,
     openInspector,
     wrapCommand,
@@ -710,6 +716,8 @@ async function main(): Promise<void> {
     }
     const buf = await readBoundedRegularFile(args.file, MAX_DEFAULT_FILE_BYTES)
     const bytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength)
+    const detectedInput = detectFileFormat(bytes, args.file)
+    const useOcr = detectedInput.format === "image" || args.ocr
     const engine = buildEngine(args)
     let modeUsed: "hybrid" | "rules" = args.defaultMode === "rules" ? "rules" : "hybrid"
     const res = await redactFile(
@@ -726,6 +734,13 @@ async function main(): Promise<void> {
       {
         fileName: args.file,
         pdfStyle: { showLabels: args.showLabels },
+        imageStyle: { showLabels: args.showLabels },
+        ...(useOcr
+          ? {
+              ocrProvider: getSharedOcrProvider(),
+              ocrScannedPdfPages: args.ocr,
+            }
+          : {}),
         verify: true,
       },
     )
@@ -736,12 +751,13 @@ async function main(): Promise<void> {
     }
     if (res.scannedPages.length > 0) {
       throw new Error(
-        `Blocked: PDF page(s) ${res.scannedPages.join(", ")} have no text layer (scanned image or outlined graphics) and cannot be redacted without OCR; refused to write unredacted output.`,
+        `Blocked: PDF page(s) ${res.scannedPages.join(", ")} have no text layer (scanned image or outlined graphics) and cannot be redacted without OCR; pass --ocr to run local OCR.`,
       )
     }
     const ext = extname(args.file)
     const stem = ext ? basename(args.file, ext) : basename(args.file)
-    const targetPath = args.outFile ?? join(dirname(args.file), `${stem}.masked${ext}`)
+    const outExt = res.format === "image" ? ".png" : ext
+    const targetPath = args.outFile ?? join(dirname(args.file), `${stem}.masked${outExt}`)
     await writeFile(targetPath, res.bytes, {
       flag: args.overwrite ? "w" : "wx",
       mode: 0o600,
@@ -802,12 +818,13 @@ async function main(): Promise<void> {
           throw new Error(`"${args.file}" is not valid UTF-8 text; convert it to UTF-8 first.`)
         }
         throw new Error(
-          `"${args.file}" appears to be an unsupported binary file (${detected.mimeType}); supported formats are UTF-8 text, PDF, DOCX, and XLSX.`,
+          `"${args.file}" appears to be an unsupported binary file (${detected.mimeType}); supported formats are UTF-8 text, PDF, DOCX, XLSX, and PNG/JPEG/WebP/GIF/BMP images.`,
         )
       }
 
       if (args.redact && args.outFile) {
         const engine = buildEngine(args)
+        const useOcr = detected.format === "image" || args.ocr
         const docRes = await redactFile(
           bytes,
           async (text) => {
@@ -821,6 +838,13 @@ async function main(): Promise<void> {
           {
             fileName: args.file,
             pdfStyle: { showLabels: args.showLabels },
+            imageStyle: { showLabels: args.showLabels },
+            ...(useOcr
+              ? {
+                  ocrProvider: getSharedOcrProvider(),
+                  ocrScannedPdfPages: args.ocr,
+                }
+              : {}),
             verify: true,
           },
         )
@@ -852,9 +876,16 @@ async function main(): Promise<void> {
         }
         raw = new TextDecoder("utf-8", { fatal: true }).decode(buf)
       } else {
+        const useOcr = detected.format === "image" || args.ocr
         const extracted = await extractFileText(bytes, {
           fileName: args.file,
           maxBytes: MAX_DEFAULT_FILE_BYTES,
+          ...(useOcr
+            ? {
+                ocrProvider: getSharedOcrProvider(),
+                ocrScannedPdfPages: args.ocr,
+              }
+            : {}),
         })
         for (const warning of extracted.warnings) {
           process.stderr.write(`[maskera-guard] Warning: ${warning}\n`)
@@ -932,6 +963,7 @@ async function main(): Promise<void> {
       customTerms: args.customTerms.length > 0 ? args.customTerms : undefined,
       restoreResponses: args.restoreResponses,
       blockBinary: args.blockBinary,
+      ocr: args.ocr,
       auditLogPath: args.auditLogPath,
       verify: args.verify,
       receiptPath: args.receiptPath,
@@ -981,6 +1013,7 @@ async function main(): Promise<void> {
       customTerms: args.customTerms.length > 0 ? args.customTerms : undefined,
       restoreResponses: args.restoreResponses,
       blockBinary: args.blockBinary,
+      ocr: args.ocr,
       auditLogPath: args.auditLogPath,
       onLog: (line) => process.stderr.write(`${line}\n`),
     })

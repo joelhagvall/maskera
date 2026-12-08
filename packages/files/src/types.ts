@@ -1,6 +1,6 @@
 import type { Redaction, RedactResult } from "@maskera/core"
 
-export type FileFormat = "text" | "pdf" | "docx" | "xlsx"
+export type FileFormat = "text" | "pdf" | "docx" | "xlsx" | "image"
 
 export type DetectedFileFormat = FileFormat | "binary"
 
@@ -21,6 +21,58 @@ export type TextRedactor = (text: string) => Promise<RedactResult> | RedactResul
  */
 export type TextRestorer = (text: string) => Promise<string> | string
 
+export interface OcrBbox {
+  x0: number
+  y0: number
+  x1: number
+  y1: number
+}
+
+export interface OcrWord {
+  text: string
+  bbox: OcrBbox
+  lineIndex?: number
+  confidence?: number
+}
+
+export interface OcrResult {
+  text: string
+  words: OcrWord[]
+}
+
+export interface OcrProvider {
+  recognize(
+    imagePngBytes: Uint8Array,
+    info: { width: number; height: number; mimeType: string },
+  ): Promise<OcrResult>
+  terminate?: () => Promise<void> | void
+}
+
+/**
+ * Normalized `[0, 1]` redaction rectangle drawn manually by a user on top of an
+ * image preview (coordinates are relative to image width and height).
+ */
+export interface ManualRedactionBox {
+  x: number
+  y: number
+  width: number
+  height: number
+  label?: string
+}
+
+/**
+ * Normalized `[0, 1]` redaction box recorded in a redacted image result.
+ */
+export interface ImageRedactionBoxInfo {
+  x: number
+  y: number
+  width: number
+  height: number
+  label: string
+  replacement: string
+  manual?: boolean
+}
+
 export interface ExtractedSection {
   id: string
   label: string
@@ -38,6 +90,10 @@ export interface ExtractedFile {
   warnings: string[]
   scannedPages: number[]
   totalPages?: number
+  ocrApplied?: boolean
+  imageWidth?: number
+  imageHeight?: number
+  ocrWords?: OcrWord[]
 }
 
 export interface PdfRedactionStyle {
@@ -51,6 +107,15 @@ export interface PdfRedactionStyle {
   scale?: number
 }
 
+export interface ImageRedactionStyle {
+  /** Solid fill color for burned redaction boxes. Default `"#111111"`. */
+  fillColor?: string
+  /** Label color inside burned redaction boxes. Default `"#ffffff"`. */
+  textColor?: string
+  /** Draw the Maskera placeholder (e.g. `[NAMN_1]`) inside the box. Default `true`. */
+  showLabels?: boolean
+}
+
 export interface Canvas2DLike {
   width: number
   height: number
@@ -62,18 +127,46 @@ export interface PdfCanvasProvider {
   toPngBytes(canvas: Canvas2DLike): Promise<Uint8Array> | Uint8Array
 }
 
+export interface DecodedImageLike {
+  width: number
+  height: number
+  drawTo(ctx: unknown, dx: number, dy: number, dw: number, dh: number): void
+  close?: () => void
+}
+
+export interface ImageCanvasProvider extends PdfCanvasProvider {
+  decodeImage?(bytes: Uint8Array, mimeType: string): Promise<DecodedImageLike>
+}
+
 export interface ExtractFileOptions {
   fileName?: string
   mimeType?: string
   maxBytes?: number
   pdfWorkerSrc?: string
+  /** Optional local OCR provider for images and scanned PDF pages. */
+  ocrProvider?: OcrProvider
+  /** Optional custom canvas provider for image decoding or scanned PDF rendering. */
+  canvasProvider?: ImageCanvasProvider
+  /**
+   * Run `ocrProvider` on scanned PDF pages that lack a text layer.
+   * Defaults to `true` when `ocrProvider` is supplied.
+   */
+  ocrScannedPdfPages?: boolean
 }
 
 export interface RedactFileOptions extends ExtractFileOptions {
   /** Styling and render scale for burned PDF redactions. */
   pdfStyle?: PdfRedactionStyle
-  /** Optional custom canvas provider for PDF rendering. */
-  canvasProvider?: PdfCanvasProvider
+  /** Styling for burned image redactions. */
+  imageStyle?: ImageRedactionStyle
+  /** Additional user-drawn redaction boxes (normalized `[0, 1]` coordinates) for images. */
+  manualRedactions?: readonly ManualRedactionBox[]
+  /** Precomputed OCR result from `extractFileText` to avoid running OCR twice on the same image. */
+  precomputedOcr?: {
+    words: readonly OcrWord[]
+    imageWidth: number
+    imageHeight: number
+  }
   /**
    * Re-parse the redacted output bytes and verify that no original PII values
    * remain in text, XML, or metadata. Default `true`.
@@ -107,6 +200,10 @@ export interface RedactedFileResult {
   scannedPages: number[]
   redactedPages?: number[]
   totalPages?: number
+  ocrApplied?: boolean
+  imageWidth?: number
+  imageHeight?: number
+  redactionBoxes?: ImageRedactionBoxInfo[]
   verified: boolean
   verificationLeaks: string[]
 }

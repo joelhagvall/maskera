@@ -163,7 +163,10 @@ describe("@maskera/files", () => {
     expect(detectFileFormat(docx, "disguised.bin").format).toBe("docx")
     expect(detectFileFormat(xlsx, "sheet.dat").format).toBe("xlsx")
     expect(detectFileFormat(enc.encode("Hej Sverige"), "note.md").format).toBe("text")
-    expect(detectFileFormat(TINY_PNG, "fake.txt").format).toBe("binary")
+    expect(detectFileFormat(TINY_PNG, "fake.txt").format).toBe("image")
+    expect(
+      detectFileFormat(new Uint8Array([0x7f, 0x45, 0x4c, 0x46, 0x00, 0x01]), "fake.txt").format,
+    ).toBe("binary")
     // Corrupt/misnamed container files whose bytes happen to be valid UTF-8 must fail closed
     expect(detectFileFormat(enc.encode("<html>login error</html>"), "avtal.pdf").format).toBe(
       "binary",

@@ -1,3 +1,4 @@
+import { extractImageMetadata } from "./image"
 import { extractPdf } from "./pdf"
 import type { FileFormat, FileVerificationResult } from "./types"
 import { decodeUtf8, unescapeXml, unzipSafely } from "./xml"
@@ -19,10 +20,24 @@ function collectNonTrivialSecrets(secrets: readonly string[]): string[] {
   return out
 }
 
+function hasValidPngSignature(bytes: Uint8Array): boolean {
+  return (
+    bytes.byteLength >= 24 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  )
+}
+
 /**
  * Re-parses redacted output bytes and verifies that none of the original
  * redacted PII values survive in extracted text, annotations, XML parts,
- * or document metadata.
+ * or document/image metadata.
  */
 export async function verifyRedactedFile(
   bytes: Uint8Array,
@@ -30,6 +45,17 @@ export async function verifyRedactedFile(
   originalSecrets: readonly string[],
   options?: { pdfWorkerSrc?: string },
 ): Promise<FileVerificationResult> {
+  if (format === "image") {
+    if (!hasValidPngSignature(bytes)) {
+      return { verified: false, leaks: ["invalid-png-output"] }
+    }
+    const meta = extractImageMetadata(bytes)
+    const metaKeys = Object.keys(meta)
+    if (metaKeys.length > 0) {
+      return { verified: false, leaks: metaKeys }
+    }
+  }
+
   const candidates = collectNonTrivialSecrets(originalSecrets)
   if (candidates.length === 0) {
     return { verified: true, leaks: [] }
@@ -65,6 +91,14 @@ export async function verifyRedactedFile(
     haystack = normalizeForLeakCheck(
       `${extracted.text}\n${metaValues}\n${rawLatin}\n${rawUtf16Even}\n${rawUtf16Odd}`,
     )
+  } else if (format === "image") {
+    const rawLatin = new TextDecoder("latin1").decode(bytes)
+    const utf16Decoder = new TextDecoder("utf-16be", { fatal: false })
+    const evenLen = bytes.byteLength - (bytes.byteLength % 2)
+    const rawUtf16Even = evenLen > 0 ? utf16Decoder.decode(bytes.subarray(0, evenLen)) : ""
+    const oddLen = bytes.byteLength > 1 ? bytes.byteLength - 1 - ((bytes.byteLength - 1) % 2) : 0
+    const rawUtf16Odd = oddLen > 0 ? utf16Decoder.decode(bytes.subarray(1, 1 + oddLen)) : ""
+    haystack = normalizeForLeakCheck(`${rawLatin}\n${rawUtf16Even}\n${rawUtf16Odd}`)
   }
 
   const leaks: string[] = []

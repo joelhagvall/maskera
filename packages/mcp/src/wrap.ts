@@ -23,6 +23,7 @@ export interface WrapOptions {
   customTerms?: readonly string[]
   restoreResponses?: boolean
   blockBinary?: boolean
+  ocr?: boolean
   auditLogPath?: string
   verify?: boolean
   receiptPath?: string
@@ -118,6 +119,7 @@ export async function runWrap(options: WrapOptions): Promise<WrapResult> {
     customTerms: options.customTerms,
     restoreResponses: options.restoreResponses,
     blockBinary: options.blockBinary,
+    ocr: options.ocr,
     auditLogPath: options.auditLogPath,
   })
 

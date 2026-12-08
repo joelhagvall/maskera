@@ -79,6 +79,7 @@ const MIME_BY_EXTENSION: Readonly<Record<string, string>> = {
   ".md": "text/markdown; charset=utf-8",
   ".xml": "application/xml; charset=utf-8",
   ".webmanifest": "application/manifest+json; charset=utf-8",
+  ".gz": "application/gzip",
 }
 
 export function isImmutablePath(pathname: string): boolean {
@@ -98,7 +99,7 @@ export function resourcePolicyForPath(pathname: string): "same-origin" | "cross-
 
 export function cacheControlForPath(pathname: string): string | null {
   if (isImmutablePath(pathname)) return IMMUTABLE_CACHE_CONTROL
-  if (pathname.startsWith("/ort/")) return ORT_CACHE_CONTROL
+  if (pathname.startsWith("/ort/") || pathname.startsWith("/ocr/")) return ORT_CACHE_CONTROL
   return null
 }
 

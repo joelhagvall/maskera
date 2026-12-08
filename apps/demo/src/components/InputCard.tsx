@@ -1,5 +1,5 @@
 import type { Redaction } from "@maskera/core"
-import { type DragEvent, useRef, useState } from "react"
+import { type ClipboardEvent, type DragEvent, useRef, useState } from "react"
 import copy, { fill } from "../i18n"
 import { HighlightedText } from "../segments"
 import { OverlayEditor } from "./OverlayEditor"
@@ -7,13 +7,14 @@ import { TryStep } from "./TryStep"
 
 export interface AttachedFileInfo {
   name: string
-  format: "text" | "pdf" | "docx" | "xlsx"
+  format: "text" | "pdf" | "docx" | "xlsx" | "image"
   totalPages?: number
   scannedPages: number[]
+  ocrApplied?: boolean
 }
 
 const ACCEPTED_FILE_TYPES =
-  ".pdf,.docx,.xlsx,.txt,.md,.csv,.json,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/plain,text/markdown,text/csv,application/json"
+  ".pdf,.docx,.xlsx,.txt,.md,.csv,.json,.png,.jpg,.jpeg,.webp,.gif,.bmp,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/plain,text/markdown,text/csv,application/json,image/png,image/jpeg,image/webp,image/gif,image/bmp"
 
 /** Step 1 of the home demo: the visitor's own text or local file, with hits highlighted. */
 export function InputCard({
@@ -58,6 +59,30 @@ export function InputCard({
 
   function handleDragLeave() {
     if (dragging) setDragging(false)
+  }
+
+  function handlePaste(event: ClipboardEvent<HTMLElement>) {
+    if (!onSelectFile) return
+    const files = event.clipboardData?.files
+    const direct = files && files.length > 0 ? files[0] : null
+    if (direct) {
+      event.preventDefault()
+      onSelectFile(direct)
+      return
+    }
+    const items = event.clipboardData?.items
+    if (!items) return
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i]
+      if (item && item.kind === "file") {
+        const pasted = item.getAsFile()
+        if (pasted) {
+          event.preventDefault()
+          onSelectFile(pasted)
+          return
+        }
+      }
+    }
   }
 
   const pageSummary =
@@ -111,13 +136,15 @@ export function InputCard({
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
+        onPaste={handlePaste}
       >
         {attachedFile ? (
           <div className="file-banner">
             <span className="file-banner-meta">
               <span className="file-banner-name">{attachedFile.name}</span>
               <span className="file-banner-detail">
-                {attachedFile.format.toUpperCase()}
+                {attachedFile.format === "image" ? "BILD (OCR)" : attachedFile.format.toUpperCase()}
+                {attachedFile.format === "pdf" && attachedFile.ocrApplied ? " · OCR" : ""}
                 {pageSummary ? ` · ${pageSummary}` : ""}
               </span>
             </span>

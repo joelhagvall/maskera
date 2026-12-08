@@ -1,3 +1,5 @@
+import type { Redaction } from "@maskera/core"
+import type { ImageRedactionBoxInfo, ManualRedactionBox } from "@maskera/files"
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react"
 import { DEMO_ANCHOR } from "../constants"
 import type { LoadedDemoFile } from "../fileRedaction"
@@ -68,12 +70,16 @@ export function DemoWorkspace({
   const [text, setText] = useState<string>(active.text)
   const [mapOpen, setMapOpen] = useState(false)
   const [loadedFile, setLoadedFile] = useState<LoadedDemoFile | null>(null)
+  const [manualBoxes, setManualBoxes] = useState<ManualRedactionBox[]>([])
   const [fileLoading, setFileLoading] = useState(false)
   const [fileError, setFileError] = useState<string | null>(null)
   const [downloadingFile, setDownloadingFile] = useState(false)
   const [downloadError, setDownloadError] = useState<string | null>(null)
   const lastDownloadUrlRef = useRef<string | null>(null)
   const fileLoadSeqRef = useRef(0)
+  const computeBoxesFnRef = useRef<
+    ((loaded: LoadedDemoFile, redactions: readonly Redaction[]) => ImageRedactionBoxInfo[]) | null
+  >(null)
 
   useEffect(() => {
     return () => {
@@ -131,6 +137,7 @@ export function DemoWorkspace({
       fileLoadSeqRef.current += 1
       setFileLoading(false)
       setLoadedFile(null)
+      setManualBoxes([])
       setFileError(null)
       setDownloadError(null)
       setActiveId(target.id)
@@ -145,6 +152,7 @@ export function DemoWorkspace({
     setActiveId(s.id)
     setText(s.text)
     setLoadedFile(null)
+    setManualBoxes([])
     setFileError(null)
     setDownloadError(null)
     activateModel()
@@ -156,6 +164,7 @@ export function DemoWorkspace({
       fileLoadSeqRef.current += 1
       setFileLoading(false)
       setLoadedFile(null)
+      setManualBoxes([])
       setFileError(null)
       setDownloadError(null)
     }
@@ -168,9 +177,11 @@ export function DemoWorkspace({
     setFileLoading(true)
     setFileError(null)
     setDownloadError(null)
+    setManualBoxes([])
     activateModel()
     try {
       const mod = await import("../fileRedaction")
+      computeBoxesFnRef.current = mod.computeImagePreviewBoxes
       const extracted = await mod.loadBrowserFile(file)
       if (fileLoadSeqRef.current !== reqId) return
       setLoadedFile(extracted)
@@ -190,10 +201,28 @@ export function DemoWorkspace({
     fileLoadSeqRef.current += 1
     setFileLoading(false)
     setLoadedFile(null)
+    setManualBoxes([])
     setFileError(null)
     setDownloadError(null)
     setText("")
   }
+
+  const autoPreviewBoxes = useMemo(() => {
+    if (loadedFile?.format !== "image" || !computeBoxesFnRef.current) return []
+    return computeBoxesFnRef.current(loadedFile, ner.result.redactions)
+  }, [loadedFile, ner.result.redactions])
+
+  const handleAddManualBox = useCallback((box: ManualRedactionBox) => {
+    setManualBoxes((prev) => [...prev, box])
+  }, [])
+
+  const handleUndoManualBox = useCallback(() => {
+    setManualBoxes((prev) => prev.slice(0, -1))
+  }, [])
+
+  const handleClearManualBoxes = useCallback(() => {
+    setManualBoxes([])
+  }, [])
 
   const waitingForModel =
     loadedFile !== null &&
@@ -211,7 +240,12 @@ export function DemoWorkspace({
     try {
       const mod = await import("../fileRedaction")
       const precomputed = text === loadedFile.text && !ner.pending ? ner.result : null
-      const output = await mod.buildRedactedBrowserFile(loadedFile, ner.redactText, precomputed)
+      const output = await mod.buildRedactedBrowserFile(
+        loadedFile,
+        ner.redactText,
+        precomputed,
+        manualBoxes,
+      )
       if (fileLoadSeqRef.current !== reqId) return
       if (lastDownloadUrlRef.current) {
         URL.revokeObjectURL(lastDownloadUrlRef.current)
@@ -275,6 +309,7 @@ export function DemoWorkspace({
                     format: loadedFile.format,
                     totalPages: loadedFile.totalPages,
                     scannedPages: loadedFile.scannedPages,
+                    ocrApplied: loadedFile.ocrApplied,
                   }
                 : null
             }
@@ -306,6 +341,19 @@ export function DemoWorkspace({
                   : null)
             }
             onDownloadFile={handleDownloadFile}
+            imagePreview={
+              loadedFile && loadedFile.format === "image"
+                ? {
+                    bytes: loadedFile.bytes,
+                    mimeType: loadedFile.mimeType,
+                    autoBoxes: autoPreviewBoxes,
+                    manualBoxes,
+                    onAddManualBox: handleAddManualBox,
+                    onUndoManualBox: handleUndoManualBox,
+                    onClearManualBoxes: handleClearManualBoxes,
+                  }
+                : null
+            }
           />
           {showRestore && (
             <RestoreDemo key={active.id} result={ner.result} scenarioId={active.id} />

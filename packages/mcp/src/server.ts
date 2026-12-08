@@ -1,10 +1,11 @@
 import { createRequire } from "node:module"
 import { extname, isAbsolute, join, relative, sep } from "node:path"
-import { redactFile } from "@maskera/files"
+import { detectFileFormat, redactFile } from "@maskera/files"
 import { type Detection, type PiiLabel, type RedactionProfile, redactFromDetections } from "maskera"
 import type { ApprovalBroker, ApprovalMode } from "./approvals"
 import { createMaskeraEngine, type MaskeraEngine, type MaskMode } from "./engine"
 import { createFileGuard, type FileGuard } from "./files"
+import { getSharedOcrProvider } from "./ocr.js"
 import {
   MASKERA_PROMPTS,
   MASKERA_SKILL_MARKDOWN,
@@ -178,9 +179,9 @@ const TOOLS: readonly ToolDefinition[] = [
   {
     name: "maskera_read_file",
     description:
-      "Read a local UTF-8 text, PDF, DOCX, or XLSX file and redact Swedish PII BEFORE returning its contents to the model. Keeps raw PII strictly in local memory under session_id so the cloud LLM never sees real names or personal IDs.",
+      "Read a local UTF-8 text, PDF, DOCX, XLSX, or screenshot/image file (PNG, JPEG, WebP, GIF, BMP) and redact Swedish PII BEFORE returning its contents to the model. Keeps raw PII strictly in local memory under session_id so the cloud LLM never sees real names or personal IDs.",
     annotations: {
-      title: "Read local file or document with PII redaction",
+      title: "Read local file, document, or image with PII redaction",
       readOnlyHint: true,
       destructiveHint: false,
       idempotentHint: false,
@@ -192,7 +193,12 @@ const TOOLS: readonly ToolDefinition[] = [
         path: {
           type: "string",
           description:
-            "Path to a UTF-8 text, PDF, DOCX, or XLSX file inside allowed workspace roots.",
+            "Path to a UTF-8 text, PDF, DOCX, XLSX, or image file inside allowed workspace roots.",
+        },
+        ocr: {
+          type: "boolean",
+          description:
+            "Enable local Tesseract OCR on scanned image-only PDF pages (images are always OCR'd locally). Default false.",
         },
         session_id: {
           type: "string",
@@ -238,9 +244,9 @@ const TOOLS: readonly ToolDefinition[] = [
   {
     name: "maskera_redact_file",
     description:
-      "Redact Swedish PII inside a local PDF, DOCX, XLSX, or UTF-8 text file and write a verified clean file directly to disk without exposing raw PII to the model. For PDFs, affected pages are rasterized and burned so zero raw text survives in the PDF stream; metadata is stripped.",
+      "Redact Swedish PII inside a local PDF, DOCX, XLSX, screenshot/image (PNG, JPEG, WebP, GIF, BMP), or UTF-8 text file and write a verified clean file directly to disk without exposing raw PII to the model. For PDFs and images, affected areas are permanently burned into pixels and metadata/EXIF is stripped.",
     annotations: {
-      title: "Redact local PDF/DOCX/XLSX/text file to disk",
+      title: "Redact local PDF/DOCX/XLSX/image/text file to disk",
       readOnlyHint: false,
       destructiveHint: false,
       idempotentHint: false,
@@ -251,11 +257,17 @@ const TOOLS: readonly ToolDefinition[] = [
       properties: {
         input_path: {
           type: "string",
-          description: "Source file path (PDF, DOCX, XLSX, or UTF-8 text) inside allowed roots.",
+          description:
+            "Source file path (PDF, DOCX, XLSX, PNG/JPEG/WebP/GIF/BMP image, or UTF-8 text) inside allowed roots.",
         },
         output_path: {
           type: "string",
           description: "Destination path for the redacted file inside allowed roots.",
+        },
+        ocr: {
+          type: "boolean",
+          description:
+            "Enable local Tesseract OCR on scanned image-only PDF pages (images are always OCR'd locally). Default false.",
         },
         session_id: {
           type: "string",
@@ -1294,7 +1306,7 @@ export function createMaskeraMcpServer(options: MaskeraMcpOptions = {}): Maskera
         }
         const requestedSession = typeof args.session_id === "string" ? args.session_id : undefined
         const resolvedInputPath = resolveInputPath(args.path, owner, requestedSession)
-        const file = await files.readDocument(resolvedInputPath)
+        const file = await files.readDocument(resolvedInputPath, { ocr: args.ocr === true })
         const profile = asProfile(args.profile) ?? defaultProfile
         const customTerms = mergeCustomTerms(asStringArray(args.custom_terms))
         const { result, modeUsed } = await engine.redact(file.content, {
@@ -1350,6 +1362,8 @@ export function createMaskeraMcpServer(options: MaskeraMcpOptions = {}): Maskera
         const resolvedInputPath = resolveInputPath(args.input_path, owner, requestedSession)
         const resolvedOutputPath = resolveInputPath(args.output_path, owner, requestedSession)
         const source = await files.readBytes(resolvedInputPath)
+        const detectedSource = detectFileFormat(source.bytes, source.resolvedPath)
+        const useOcr = detectedSource.format === "image" || args.ocr === true
         const profile = asProfile(args.profile) ?? defaultProfile
         const customTerms = mergeCustomTerms(asStringArray(args.custom_terms))
 
@@ -1378,6 +1392,13 @@ export function createMaskeraMcpServer(options: MaskeraMcpOptions = {}): Maskera
           {
             fileName: source.resolvedPath,
             pdfStyle: { showLabels: args.show_labels !== false },
+            imageStyle: { showLabels: args.show_labels !== false },
+            ...(useOcr
+              ? {
+                  ocrProvider: getSharedOcrProvider(),
+                  ocrScannedPdfPages: args.ocr === true,
+                }
+              : {}),
             verify: true,
           },
         )

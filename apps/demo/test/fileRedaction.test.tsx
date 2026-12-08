@@ -9,6 +9,7 @@ import * as fileRedaction from "../src/fileRedaction"
 import {
   buildMaskedFileName,
   buildRedactedBrowserFile,
+  computeImagePreviewBoxes,
   type LoadedDemoFile,
 } from "../src/fileRedaction"
 
@@ -85,6 +86,64 @@ describe("demo file & PDF support", () => {
     expect(buildMaskedFileName("journal.docx", "docx")).toBe("journal.masked.docx")
     expect(buildMaskedFileName("kunder.xlsx", "xlsx")).toBe("kunder.masked.xlsx")
     expect(buildMaskedFileName("anteckning", "text")).toBe("anteckning.masked.txt")
+    expect(buildMaskedFileName("skarmdump.jpg", "image")).toBe("skarmdump.masked.png")
+    expect(buildMaskedFileName("clip", "image")).toBe("clip.masked.png")
+  })
+
+  it("computes normalized image preview boxes and supports manual paint-over controls", () => {
+    const loaded: LoadedDemoFile = {
+      name: "crm.png",
+      bytes: new Uint8Array([137, 80, 78, 71]),
+      format: "image",
+      mimeType: "image/png",
+      text: "Pnr 19900101-2385",
+      scannedPages: [],
+      warnings: [],
+      ocrApplied: true,
+      imageWidth: 400,
+      imageHeight: 200,
+      ocrWords: [
+        { text: "Pnr", bbox: { x0: 10, y0: 20, x1: 40, y1: 40 }, lineIndex: 0 },
+        { text: "19900101-2385", bbox: { x0: 50, y0: 20, x1: 200, y1: 40 }, lineIndex: 0 },
+      ],
+    }
+    const red = redact("Pnr 19900101-2385")
+    const boxes = computeImagePreviewBoxes(loaded, red.redactions)
+    expect(boxes.length).toBe(1)
+    expect(boxes[0]?.x).toBeGreaterThanOrEqual(0)
+    expect(boxes[0]?.x).toBeLessThan(1)
+    expect(boxes[0]?.replacement).toBe("[PERSONNUMMER_1]")
+
+    const onUndo = vi.fn()
+    const onClear = vi.fn()
+    render(
+      <OutputCard
+        result={red}
+        analyzing={false}
+        invalidPnrs={[]}
+        showMap={false}
+        onToggleMap={() => {}}
+        onCoverage={() => {}}
+        canDownloadFile={true}
+        onDownloadFile={() => {}}
+        imagePreview={{
+          bytes: loaded.bytes,
+          mimeType: loaded.mimeType,
+          autoBoxes: boxes,
+          manualBoxes: [{ x: 0.1, y: 0.2, width: 0.2, height: 0.15, label: "MANUELL" }],
+          onAddManualBox: vi.fn(),
+          onUndoManualBox: onUndo,
+          onClearManualBoxes: onClear,
+        }}
+      />,
+    )
+    expect(
+      screen.getByLabelText(/Förhandsvisning av maskerad bild|Preview of masked image/i),
+    ).toBeTruthy()
+    fireEvent.click(screen.getByRole("button", { name: /Ångra ruta|Undo box/i }))
+    expect(onUndo).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole("button", { name: /Rensa manuella|Clear manual/i }))
+    expect(onClear).toHaveBeenCalledTimes(1)
   })
 
   it("renders file picker, attached file banner, scanned warning, and download trigger", () => {

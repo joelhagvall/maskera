@@ -61,17 +61,17 @@
   "inputCard": {
     "title": "You write",
     "clear": "Clear",
-    "placeholder": "Type or paste Swedish text here, or drop a PDF, Word, Excel or text file…",
+    "placeholder": "Type or paste Swedish text or a screenshot, or drop a PDF, Word, Excel, text or image file…",
     "examplePrefix": "Example:",
     "limitNote": "Text clipped at 100,000 characters.",
     "uploadFile": "Choose file",
-    "uploadFileAria": "Choose a PDF, Word, Excel or text file to mask locally",
+    "uploadFileAria": "Choose a PDF, Word, Excel, text or image file to mask locally",
     "fileLoading": "Reading file locally…",
     "filePagesSingular": "1 page",
     "filePagesPlural": "{count} pages",
     "removeFile": "Remove file",
-    "scannedWarning": "Page {pages} has no text layer (scanned image) and cannot be masked without OCR.",
-    "fileError": "Could not read the file. Supported formats are PDF, Word (.docx), Excel (.xlsx) and UTF-8 text."
+    "scannedWarning": "Page {pages} has no text layer (scanned image) and could not be read.",
+    "fileError": "Could not read the file. Supported formats are PDF, Word (.docx), Excel (.xlsx), images (PNG, JPG, WebP, GIF, BMP) and UTF-8 text."
   },
   "outputCard": {
     "invalidPersonnummerSingular": "looks like a Swedish personal identity number but does not contain a valid birth or coordination date. It is therefore not masked.",
@@ -90,7 +90,11 @@
     "waitingForModel": "Waiting for AI model…",
     "downloadError": "Could not build the masked file.",
     "downloadModelRequired": "The AI model failed to load. Retry the model to export the file safely.",
-    "fileVerifiedNote": "The file is built locally in your browser and verified against residual PII before download."
+    "fileVerifiedNote": "The file is built locally in your browser and verified against residual PII before download.",
+    "imagePaintHint": "Drag on the image to cover faces, logos or missed areas.",
+    "imageUndoBox": "Undo box",
+    "imageClearBoxes": "Clear manual",
+    "imagePreviewAria": "Preview of masked image. Drag to add manual redaction boxes."
   },
   "copyButton": {
     "copy": "Copy",

@@ -1,8 +1,10 @@
 import type { RedactResult } from "@maskera/core"
+import type { ImageRedactionBoxInfo, ManualRedactionBox } from "@maskera/files"
 import copy from "../i18n"
 import { navClick, viewPaths } from "../routing"
 import { RedactedText } from "../segments"
 import { CopyButton } from "./CopyButton"
+import { ImageRedactionPreview } from "./ImageRedactionPreview"
 import { TryStep } from "./TryStep"
 
 function RestoreMap({ map }: { map: Record<string, string> }) {
@@ -37,6 +39,7 @@ export function OutputCard({
   downloadBlocked,
   downloadError,
   onDownloadFile,
+  imagePreview,
 }: {
   result: RedactResult
   analyzing: boolean
@@ -52,9 +55,18 @@ export function OutputCard({
   downloadBlocked?: boolean
   downloadError?: string | null
   onDownloadFile?: () => void
+  imagePreview?: {
+    bytes: Uint8Array
+    mimeType: string
+    autoBoxes: readonly ImageRedactionBoxInfo[]
+    manualBoxes: readonly ManualRedactionBox[]
+    onAddManualBox: (box: ManualRedactionBox) => void
+    onUndoManualBox: () => void
+    onClearManualBoxes: () => void
+  } | null
 }) {
   const unique = Object.keys(result.map).length
-  const count = result.redactions.length
+  const count = result.redactions.length + (imagePreview?.manualBoxes.length ?? 0)
   const downloadLabel = downloadingFile
     ? copy.outputCard.downloadingFile
     : waitingForModel
@@ -89,6 +101,18 @@ export function OutputCard({
         ) : null
       }
     >
+      {imagePreview ? (
+        <ImageRedactionPreview
+          imageBytes={imagePreview.bytes}
+          mimeType={imagePreview.mimeType}
+          autoBoxes={imagePreview.autoBoxes}
+          manualBoxes={imagePreview.manualBoxes}
+          onAddManualBox={imagePreview.onAddManualBox}
+          onUndoManualBox={imagePreview.onUndoManualBox}
+          onClearManualBoxes={imagePreview.onClearManualBoxes}
+        />
+      ) : null}
+
       <div className={`output ${analyzing ? "analyzing" : ""}`} lang="sv" translate="no">
         <RedactedText text={result.text} />
       </div>

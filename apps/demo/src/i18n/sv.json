@@ -61,17 +61,17 @@
   "inputCard": {
     "title": "Du skriver",
     "clear": "Rensa",
-    "placeholder": "Skriv eller klistra in egen svensk text här, eller släpp en PDF-, Word-, Excel- eller textfil…",
+    "placeholder": "Skriv eller klistra in svensk text eller skärmdump, eller släpp en PDF-, Word-, Excel-, text- eller bildfil…",
     "examplePrefix": "Exempel:",
     "limitNote": "Texten klipptes vid 100 000 tecken.",
     "uploadFile": "Välj fil",
-    "uploadFileAria": "Välj en PDF-, Word-, Excel- eller textfil att maskera lokalt",
+    "uploadFileAria": "Välj en PDF-, Word-, Excel-, text- eller bildfil att maskera lokalt",
     "fileLoading": "Läser filen lokalt…",
     "filePagesSingular": "1 sida",
     "filePagesPlural": "{count} sidor",
     "removeFile": "Ta bort fil",
-    "scannedWarning": "Sida {pages} saknar textlager (skannad bild) och kan inte maskeras utan OCR.",
-    "fileError": "Filen kunde inte läsas. Stödda format är PDF, Word (.docx), Excel (.xlsx) och UTF-8-text."
+    "scannedWarning": "Sida {pages} saknar textlager (skannad bild) och kunde inte läsas.",
+    "fileError": "Filen kunde inte läsas. Stödda format är PDF, Word (.docx), Excel (.xlsx), bilder (PNG, JPG, WebP, GIF, BMP) och UTF-8-text."
   },
   "outputCard": {
     "invalidPersonnummerSingular": "har en personnummerlik form men inget giltigt födelse- eller samordningsdatum. Därför maskeras det inte.",
@@ -90,7 +90,11 @@
     "waitingForModel": "Väntar på AI-modellen…",
     "downloadError": "Kunde inte skapa den maskerade filen.",
     "downloadModelRequired": "AI-modellen kunde inte laddas. Ladda om modellen för att exportera filen säkert.",
-    "fileVerifiedNote": "Filen skapas lokalt i webbläsaren och verifieras mot kvarvarande personuppgifter före nedladdning."
+    "fileVerifiedNote": "Filen skapas lokalt i webbläsaren och verifieras mot kvarvarande personuppgifter före nedladdning.",
+    "imagePaintHint": "Dra på bilden för att täcka ansikten, logotyper eller annat extra.",
+    "imageUndoBox": "Ångra ruta",
+    "imageClearBoxes": "Rensa manuella",
+    "imagePreviewAria": "Förhandsvisning av maskerad bild. Dra för att lägga till manuella maskeringsrutor."
   },
   "copyButton": {
     "copy": "Kopiera",

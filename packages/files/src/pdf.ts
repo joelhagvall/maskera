@@ -1,9 +1,18 @@
 import type { Redaction } from "@maskera/core"
 import { PDFDocument, PDFName } from "pdf-lib"
+import {
+  buildOcrTextAndWords,
+  computePixelRedactionBoxes,
+  drawPixelRedactionBoxes,
+  prepareCanvasForOcr,
+  scaleOcrWords,
+  type TrackedOcrWord,
+} from "./image"
 import type {
   Canvas2DLike,
   ExtractedFile,
   ExtractedSection,
+  OcrProvider,
   PdfCanvasProvider,
   PdfRedactionStyle,
   TextRedactor,
@@ -53,6 +62,12 @@ interface ExtractedPdfPage {
   items: TrackedPdfItem[]
   annotations: PdfAnnotationInfo[]
   scanned: boolean
+  ocrPage?: {
+    canvasWidth: number
+    canvasHeight: number
+    scale: number
+    tracked: TrackedOcrWord[]
+  }
 }
 
 interface PdfRedactionBox {
@@ -70,6 +85,7 @@ interface Canvas2DContextLike {
   textBaseline: string
   fillRect(x: number, y: number, w: number, h: number): void
   fillText(text: string, x: number, y: number, maxWidth?: number): void
+  drawImage?(image: unknown, dx: number, dy: number, dw?: number, dh?: number): void
   measureText?(text: string): { width: number }
   save(): void
   restore(): void
@@ -776,7 +792,13 @@ function hasLargeRasterImage(
 
 async function inspectPdfDocument(
   bytes: Uint8Array,
-  pdfWorkerSrc?: string,
+  options?: {
+    pdfWorkerSrc?: string
+    ocrProvider?: OcrProvider
+    canvasProvider?: PdfCanvasProvider
+    ocrScannedPdfPages?: boolean
+    ocrScale?: number
+  },
 ): Promise<{
   pdfjs: PdfjsModule
   loadingTask: ReturnType<PdfjsModule["getDocument"]>
@@ -785,8 +807,9 @@ async function inspectPdfDocument(
   metadata: Record<string, string>
   scannedPages: number[]
   warnings: string[]
+  ocrApplied: boolean
 }> {
-  const pdfjs = await loadPdfjs(pdfWorkerSrc)
+  const pdfjs = await loadPdfjs(options?.pdfWorkerSrc)
   // Always slice bytes because pdf.js transfers/detaches the underlying ArrayBuffer.
   const loadingTask = pdfjs.getDocument({
     data: bytes.slice(),
@@ -800,6 +823,10 @@ async function inspectPdfDocument(
   const pages: ExtractedPdfPage[] = []
   const scannedPages: number[] = []
   const warnings: string[] = []
+  let ocrApplied = false
+  let resolvedCanvasProvider: PdfCanvasProvider | undefined = options?.canvasProvider
+  const canOcrScanned = Boolean(options?.ocrProvider) && options?.ocrScannedPdfPages !== false
+  const ocrScale = options?.ocrScale ?? 2.0
 
   const ops = pdfjs.OPS
   const visualContentOpSet = new Set<number>([
@@ -820,14 +847,16 @@ async function inspectPdfDocument(
   for (let pageNumber = 1; pageNumber <= doc.numPages; pageNumber++) {
     const page = await doc.getPage(pageNumber)
     const textContent = await page.getTextContent()
-    const { text, items } = buildPageTextAndMap(
+    const { text: baseText, items } = buildPageTextAndMap(
       textContent.items,
       textContent.styles as Record<string, PdfTextStyleLike> | undefined,
     )
     const rawAnnotations = await page.getAnnotations().catch(() => [])
     const annotations = extractAnnotationTexts(rawAnnotations)
 
+    let text = baseText
     let scanned = false
+    let ocrPage: ExtractedPdfPage["ocrPage"]
     const trimmedLen = text.trim().length
     if (trimmedLen < 120) {
       const opList = await page.getOperatorList().catch(() => null)
@@ -835,19 +864,66 @@ async function inspectPdfDocument(
         if (trimmedLen < 10) {
           if (opList.fnArray.some((fn: number) => visualContentOpSet.has(fn))) {
             scanned = true
-            scannedPages.push(pageNumber)
           }
         } else {
           const vp = page.getViewport({ scale: 1 })
           if (hasLargeRasterImage(opList, ops, vp.width * vp.height)) {
             scanned = true
-            scannedPages.push(pageNumber)
           }
         }
       }
     }
 
-    pages.push({ pageNumber, text, items, annotations, scanned })
+    if (scanned && canOcrScanned && options?.ocrProvider) {
+      if (!resolvedCanvasProvider) {
+        resolvedCanvasProvider = await resolveDefaultCanvasProvider()
+      }
+      const ocrViewport = page.getViewport({ scale: ocrScale })
+      const canvasWidth = Math.max(1, Math.ceil(ocrViewport.width))
+      const canvasHeight = Math.max(1, Math.ceil(ocrViewport.height))
+      const pageCanvas = resolvedCanvasProvider.createCanvas(canvasWidth, canvasHeight)
+      const pageCtx = pageCanvas.getContext("2d") as Canvas2DContextLike | null
+      if (!pageCtx) {
+        throw new Error("Could not acquire 2D canvas context for scanned PDF OCR.")
+      }
+      await page.render({
+        canvasContext: pageCtx as unknown as CanvasRenderingContext2D,
+        viewport: ocrViewport,
+        canvas: pageCanvas as unknown as HTMLCanvasElement,
+        intent: "print",
+      }).promise
+
+      const prepared = await prepareCanvasForOcr(
+        (ctx, w, h) => {
+          ;(ctx as Canvas2DContextLike).drawImage?.(pageCanvas, 0, 0, w, h)
+        },
+        canvasWidth,
+        canvasHeight,
+        resolvedCanvasProvider,
+      )
+      const ocrRaw = await options.ocrProvider.recognize(prepared.pngBytes, {
+        width: prepared.ocrWidth,
+        height: prepared.ocrHeight,
+        mimeType: "image/png",
+      })
+      const scaledWords = scaleOcrWords(ocrRaw.words, prepared.scale, canvasWidth, canvasHeight)
+      const built = buildOcrTextAndWords(scaledWords)
+      text = built.text
+      ocrPage = {
+        canvasWidth,
+        canvasHeight,
+        scale: ocrScale,
+        tracked: built.tracked,
+      }
+      scanned = false
+      ocrApplied = true
+    }
+
+    if (scanned) {
+      scannedPages.push(pageNumber)
+    }
+
+    pages.push({ pageNumber, text, items, annotations, scanned, ...(ocrPage ? { ocrPage } : {}) })
   }
 
   if (scannedPages.length > 0) {
@@ -856,14 +932,19 @@ async function inspectPdfDocument(
     )
   }
 
-  return { pdfjs, loadingTask, doc, pages, metadata, scannedPages, warnings }
+  return { pdfjs, loadingTask, doc, pages, metadata, scannedPages, warnings, ocrApplied }
 }
 
 export async function extractPdf(
   bytes: Uint8Array,
-  options?: { pdfWorkerSrc?: string },
+  options?: {
+    pdfWorkerSrc?: string
+    ocrProvider?: OcrProvider
+    canvasProvider?: PdfCanvasProvider
+    ocrScannedPdfPages?: boolean
+  },
 ): Promise<ExtractedFile> {
-  const inspected = await inspectPdfDocument(bytes, options?.pdfWorkerSrc)
+  const inspected = await inspectPdfDocument(bytes, options)
   try {
     const sections: ExtractedSection[] = inspected.pages.map((p) => {
       const annotText = p.annotations.map((a) => a.text).join("\n")
@@ -889,6 +970,7 @@ export async function extractPdf(
       warnings: inspected.warnings,
       scannedPages: inspected.scannedPages,
       totalPages: inspected.doc.numPages,
+      ...(inspected.ocrApplied ? { ocrApplied: true } : {}),
     }
   } finally {
     await inspected.loadingTask.destroy()
@@ -903,6 +985,8 @@ export async function redactPdf(
     canvasProvider?: PdfCanvasProvider
     pdfWorkerSrc?: string
     burnAllPdfPages?: boolean
+    ocrProvider?: OcrProvider
+    ocrScannedPdfPages?: boolean
   },
 ): Promise<{
   bytes: Uint8Array
@@ -918,8 +1002,14 @@ export async function redactPdf(
   scannedPages: number[]
   redactedPages: number[]
   totalPages: number
+  ocrApplied?: boolean
 }> {
-  const inspected = await inspectPdfDocument(bytes, options?.pdfWorkerSrc)
+  const inspected = await inspectPdfDocument(bytes, {
+    pdfWorkerSrc: options?.pdfWorkerSrc,
+    ocrProvider: options?.ocrProvider,
+    canvasProvider: options?.canvasProvider,
+    ocrScannedPdfPages: options?.ocrScannedPdfPages,
+  })
   try {
     // Combine all page texts (plus any annotation text) so Maskera assigns
     // consistent placeholders ([NAMN_1]) across pages.
@@ -993,7 +1083,12 @@ export async function redactPdf(
       const offsetInfo = pageOffsets[i]
       if (!pageInfo || !offsetInfo) continue
 
-      const localTextRedactions: Array<{ start: number; end: number; replacement: string }> = []
+      const localTextRedactions: Array<{
+        start: number
+        end: number
+        label: string
+        replacement: string
+      }> = []
       const annotBoxes: PdfRedactionBox[] = []
       let hasAnnotPii = false
 
@@ -1002,6 +1097,7 @@ export async function redactPdf(
           localTextRedactions.push({
             start: Math.max(0, r.start - offsetInfo.textStart),
             end: Math.min(offsetInfo.textEnd - offsetInfo.textStart, r.end - offsetInfo.textStart),
+            label: r.label,
             replacement: r.replacement,
           })
         }
@@ -1083,9 +1179,38 @@ export async function redactPdf(
         intent: "print",
       }).promise
 
-      const textBoxes = computePageRedactionBoxes(pageInfo.items, localTextRedactions, ctx)
-      const allBoxes = [...textBoxes, ...annotBoxes]
-      drawRedactionOverlay(ctx, renderViewport, allBoxes, style)
+      if (pageInfo.ocrPage) {
+        const renderW = Math.max(1, Math.ceil(renderViewport.width))
+        const renderH = Math.max(1, Math.ceil(renderViewport.height))
+        const sx = pageInfo.ocrPage.canvasWidth > 0 ? renderW / pageInfo.ocrPage.canvasWidth : 1
+        const sy = pageInfo.ocrPage.canvasHeight > 0 ? renderH / pageInfo.ocrPage.canvasHeight : 1
+        const scaledTracked: TrackedOcrWord[] = pageInfo.ocrPage.tracked.map((item) => ({
+          ...item,
+          word: {
+            ...item.word,
+            bbox: {
+              x0: item.word.bbox.x0 * sx,
+              y0: item.word.bbox.y0 * sy,
+              x1: item.word.bbox.x1 * sx,
+              y1: item.word.bbox.y1 * sy,
+            },
+          },
+        }))
+        const ocrBoxes = computePixelRedactionBoxes(
+          scaledTracked,
+          localTextRedactions,
+          renderW,
+          renderH,
+        )
+        drawPixelRedactionBoxes(ctx, ocrBoxes, style)
+        if (annotBoxes.length > 0) {
+          drawRedactionOverlay(ctx, renderViewport, annotBoxes, style)
+        }
+      } else {
+        const textBoxes = computePageRedactionBoxes(pageInfo.items, localTextRedactions, ctx)
+        const allBoxes = [...textBoxes, ...annotBoxes]
+        drawRedactionOverlay(ctx, renderViewport, allBoxes, style)
+      }
 
       const pngBytes = await canvasProvider.toPngBytes(canvas)
       const pngImage = await outDoc.embedPng(pngBytes)
@@ -1124,6 +1249,7 @@ export async function redactPdf(
       scannedPages: inspected.scannedPages,
       redactedPages,
       totalPages: inspected.doc.numPages,
+      ...(inspected.ocrApplied ? { ocrApplied: true } : {}),
     }
   } finally {
     await inspected.loadingTask.destroy()

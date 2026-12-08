@@ -60,6 +60,7 @@ const MIME_BY_EXT = {
   ".webmanifest": "application/manifest+json; charset=utf-8",
   ".woff2": "font/woff2",
   ".pdf": "application/pdf",
+  ".gz": "application/gzip",
 }
 
 const BROWSER_MAP = { chromium, webkit }
@@ -232,6 +233,20 @@ async function createTestFiles(tmpDir) {
     "utf8",
   )
 
+  // 8. Real Swedish PNG screenshot with PII for live browser OCR + canvas preview test
+  const screenshotPngPath = join(tmpDir, "skarmdump.png")
+  const { createCanvas } = filesRequire("@napi-rs/canvas")
+  const shotCanvas = createCanvas(760, 180)
+  const shotCtx = shotCanvas.getContext("2d")
+  shotCtx.fillStyle = "#ffffff"
+  shotCtx.fillRect(0, 0, 760, 180)
+  shotCtx.fillStyle = "#18181b"
+  shotCtx.font = "16px Helvetica, Arial, sans-serif"
+  shotCtx.fillText(`Personnummer: ${SYNTHETIC_PNR}`, 24, 48)
+  shotCtx.fillText(`Telefon: ${SYNTHETIC_PHONE}`, 24, 84)
+  shotCtx.fillText(`E-post: ${SYNTHETIC_EMAIL}`, 24, 120)
+  writeFileSync(screenshotPngPath, shotCanvas.toBuffer("image/png"))
+
   return {
     sampleText,
     txtPath,
@@ -242,6 +257,7 @@ async function createTestFiles(tmpDir) {
     scannedPdfPath,
     fakeDocxPath,
     bomCsvPath,
+    screenshotPngPath,
     unzipSync,
     verifyRedactedFile,
   }
@@ -558,19 +574,12 @@ async function runBrowserSuite(browserName, origin, tmpDir, fixtures) {
       throw new Error(`[${browserName}] Misnamed plain-text .docx left download button visible`)
     }
 
-    // 5f. Scanned image-only PDF blocks download and hides verified note
+    // 5f. Scanned image-only PDF runs local browser OCR cleanly and exports verified PDF
     currentStep = "upload-scanned-pdf"
-    await fileInput.setInputFiles(fixtures.scannedPdfPath)
-    await page
-      .getByText(sv.inputCard.scannedWarning.replace("{pages}", "1"), { exact: true })
-      .first()
-      .waitFor({ state: "visible", timeout: 15_000 })
-    await downloadBtn.waitFor({ state: "visible", timeout: 5_000 })
-    if (!(await downloadBtn.isDisabled())) {
-      throw new Error(`[${browserName}] Scanned PDF must disable the download button`)
-    }
-    if (await page.locator(".file-verified-note").isVisible()) {
-      throw new Error(`[${browserName}] Scanned PDF must NOT display fileVerifiedNote`)
+    const dlScanned = await uploadAndDownload(fixtures.scannedPdfPath, ".masked.pdf")
+    const scannedOutBytes = new Uint8Array(readFileSync(dlScanned))
+    if (scannedOutBytes.byteLength < 100) {
+      throw new Error(`[${browserName}] Scanned PDF OCR output was unexpectedly empty`)
     }
 
     // 5g. UTF-8 BOM Swedish semicolon CSV redacts cleanly
@@ -583,6 +592,25 @@ async function runBrowserSuite(browserName, origin, tmpDir, fixtures) {
       !csvContent.includes("[PERSONNUMMER_1]")
     ) {
       throw new Error(`[${browserName}] UTF-8 BOM CSV redaction failed: ${csvContent}`)
+    }
+
+    // 5h. Real Swedish PNG screenshot runs local browser OCR, renders preview canvas, and exports clean .masked.png
+    currentStep = "upload-screenshot-png"
+    const dlImg = await uploadAndDownload(fixtures.screenshotPngPath, ".masked.png")
+    await page.locator(".image-preview-canvas").waitFor({ state: "visible", timeout: 10_000 })
+    const imgOutText = (await page.locator(".output").first().innerText()) ?? ""
+    if (!imgOutText.includes("[PERSONNUMMER_1]") || imgOutText.includes(SYNTHETIC_PNR)) {
+      throw new Error(`[${browserName}] Screenshot OCR output unexpected: ${imgOutText}`)
+    }
+    const imgOutBytes = new Uint8Array(readFileSync(dlImg))
+    if (
+      imgOutBytes.byteLength < 100 ||
+      imgOutBytes[0] !== 0x89 ||
+      imgOutBytes[1] !== 0x50 ||
+      imgOutBytes[2] !== 0x4e ||
+      imgOutBytes[3] !== 0x47
+    ) {
+      throw new Error(`[${browserName}] Screenshot masked export is not a valid PNG`)
     }
 
     // 6. Core sv + en routes: 0 overflow, 0 broken images (isolated tab per route so

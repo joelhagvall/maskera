@@ -21,6 +21,7 @@ packages/ner/eval/corpus-domain.mjs
 packages/ner/eval/corpus-stage2.mjs
 apps/demo/reports/
 apps/demo/public/ort/
+apps/demo/public/ocr/
 # generated from src/meta.ts by vite.config.ts at config load
 apps/demo/developers/
 apps/demo/docs/

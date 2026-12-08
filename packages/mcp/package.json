@@ -68,10 +68,13 @@
   },
   "dependencies": {
     "@huggingface/transformers": "^4.2.0",
+    "@tesseract.js-data/eng": "^1.0.0",
+    "@tesseract.js-data/swe": "^1.0.0",
     "fflate": "^0.8.3",
     "maskera": "workspace:^",
     "pdf-lib": "^1.17.1",
-    "pdfjs-dist": "^6.5.438"
+    "pdfjs-dist": "^6.5.438",
+    "tesseract.js": "^7.0.0"
   },
   "optionalDependencies": {
     "@napi-rs/canvas": "^1.2.1"

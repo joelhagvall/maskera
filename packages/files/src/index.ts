@@ -6,6 +6,15 @@ import {
   mimeTypeForFormat,
 } from "./detect"
 import {
+  buildOcrTextAndWords,
+  computePixelRedactionBoxes,
+  createTesseractOcrProvider,
+  extractImage,
+  extractImageMetadata,
+  normalizeManualBoxesToPixels,
+  redactImage,
+} from "./image"
+import {
   extractDocx,
   extractXlsx,
   redactDocx,
@@ -27,8 +36,10 @@ import type {
 import { verifyRedactedFile } from "./verify"
 import { countByLabel, decodeUtf8, encodeUtf8 } from "./xml"
 
+export type { TesseractOcrOptions } from "./image"
 export type {
   Canvas2DLike,
+  DecodedImageLike,
   DetectedFile,
   DetectedFileFormat,
   ExtractedFile,
@@ -36,6 +47,14 @@ export type {
   ExtractFileOptions,
   FileFormat,
   FileVerificationResult,
+  ImageCanvasProvider,
+  ImageRedactionBoxInfo,
+  ImageRedactionStyle,
+  ManualRedactionBox,
+  OcrBbox,
+  OcrProvider,
+  OcrResult,
+  OcrWord,
   PdfCanvasProvider,
   PdfRedactionStyle,
   RedactedFileResult,
@@ -46,12 +65,17 @@ export type {
   TextRestorer,
 } from "./types"
 export {
+  buildOcrTextAndWords,
+  computePixelRedactionBoxes,
   configurePdfWorker,
+  createTesseractOcrProvider,
   detectFileFormat,
   extensionForFormat,
+  extractImageMetadata,
   isSupportedFileFormat,
   MAX_DEFAULT_FILE_BYTES,
   mimeTypeForFormat,
+  normalizeManualBoxesToPixels,
   verifyRedactedFile,
 }
 
@@ -114,7 +138,7 @@ function assertSizeLimit(bytes: Uint8Array, maxBytes: number, fileName?: string)
 
 /**
  * Extracts readable text, section structure, metadata, and scanned-page
- * warnings from UTF-8 text, PDF, DOCX, or XLSX files completely locally.
+ * warnings from UTF-8 text, PDF, DOCX, XLSX, or image files completely locally.
  */
 export async function extractFileText(
   bytes: Uint8Array,
@@ -127,7 +151,7 @@ export async function extractFileText(
   if (detected.format === "binary") {
     const label = options.fileName ? `"${options.fileName}"` : "File"
     throw new Error(
-      `${label} appears to be an unsupported binary file (${detected.mimeType}). Supported formats: UTF-8 text, PDF, DOCX, XLSX.`,
+      `${label} appears to be an unsupported binary file (${detected.mimeType}). Supported formats: UTF-8 text, PDF, DOCX, XLSX, PNG/JPEG/WebP/GIF/BMP images.`,
     )
   }
 
@@ -152,13 +176,25 @@ export async function extractFileText(
     return extractXlsx(bytes)
   }
 
-  return extractPdf(bytes, { pdfWorkerSrc: options.pdfWorkerSrc })
+  if (detected.format === "image") {
+    return extractImage(bytes, detected.mimeType, {
+      ocrProvider: options.ocrProvider,
+      canvasProvider: options.canvasProvider,
+    })
+  }
+
+  return extractPdf(bytes, {
+    pdfWorkerSrc: options.pdfWorkerSrc,
+    ocrProvider: options.ocrProvider,
+    canvasProvider: options.canvasProvider,
+    ocrScannedPdfPages: options.ocrScannedPdfPages,
+  })
 }
 
 /**
- * Redacts PII inside a UTF-8 text, PDF, DOCX, or XLSX file locally, producing
- * clean output bytes with metadata scrubbed and optional post-redaction leak
- * verification.
+ * Redacts PII inside a UTF-8 text, PDF, DOCX, XLSX, or image file locally,
+ * producing clean output bytes with metadata scrubbed and optional
+ * post-redaction leak verification.
  */
 export async function redactFile(
   bytes: Uint8Array,
@@ -172,7 +208,7 @@ export async function redactFile(
   if (detected.format === "binary") {
     const label = options.fileName ? `"${options.fileName}"` : "File"
     throw new Error(
-      `${label} appears to be an unsupported binary file (${detected.mimeType}). Supported formats: UTF-8 text, PDF, DOCX, XLSX.`,
+      `${label} appears to be an unsupported binary file (${detected.mimeType}). Supported formats: UTF-8 text, PDF, DOCX, XLSX, PNG/JPEG/WebP/GIF/BMP images.`,
     )
   }
 
@@ -209,6 +245,41 @@ export async function redactFile(
     }
   }
 
+  if (detected.format === "image") {
+    const imgOut = await redactImage(bytes, detected.mimeType, normalizedRedactFn, {
+      ocrProvider: options.ocrProvider,
+      canvasProvider: options.canvasProvider,
+      imageStyle: options.imageStyle,
+      manualRedactions: options.manualRedactions,
+      precomputedOcr: options.precomputedOcr,
+    })
+    const secrets = [...imgOut.redactions.map((r) => r.value), ...imgOut.metadataValues]
+    const verification = shouldVerify
+      ? await verifyRedactedFile(imgOut.bytes, "image", secrets)
+      : { verified: true, leaks: [] }
+
+    return {
+      format: "image",
+      mimeType: imgOut.mimeType,
+      bytes: imgOut.bytes,
+      extractedText: imgOut.extractedText,
+      redactedText: imgOut.redactedText,
+      totalRedactions: imgOut.totalRedactions,
+      counts: imgOut.counts,
+      redactions: imgOut.redactions,
+      map: imgOut.map,
+      metadataCleared: imgOut.metadataCleared,
+      warnings: imgOut.warnings,
+      scannedPages: [],
+      ocrApplied: imgOut.ocrApplied,
+      imageWidth: imgOut.imageWidth,
+      imageHeight: imgOut.imageHeight,
+      redactionBoxes: imgOut.redactionBoxes,
+      verified: verification.verified,
+      verificationLeaks: verification.leaks,
+    }
+  }
+
   const out =
     detected.format === "docx"
       ? await redactDocx(bytes, normalizedRedactFn)
@@ -219,6 +290,8 @@ export async function redactFile(
             canvasProvider: options.canvasProvider,
             pdfWorkerSrc: options.pdfWorkerSrc,
             burnAllPdfPages: options.burnAllPdfPages,
+            ocrProvider: options.ocrProvider,
+            ocrScannedPdfPages: options.ocrScannedPdfPages,
           })
   const secrets = [...out.redactions.map((r) => r.value), ...out.metadataValues]
   const verification = shouldVerify
@@ -245,6 +318,7 @@ export async function redactFile(
     scannedPages: out.scannedPages ?? [],
     ...(out.redactedPages !== undefined ? { redactedPages: out.redactedPages } : {}),
     ...(out.totalPages !== undefined ? { totalPages: out.totalPages } : {}),
+    ...("ocrApplied" in out && out.ocrApplied ? { ocrApplied: true } : {}),
     verified: verification.verified,
     verificationLeaks: verification.leaks,
   }
@@ -252,7 +326,8 @@ export async function redactFile(
 
 /**
  * Restores Maskera placeholders (`[NAMN_1]`, etc.) inside a UTF-8 text, DOCX,
- * or XLSX file. PDFs are irreversibly burned and cannot be restored in place.
+ * or XLSX file. PDFs and images are irreversibly burned and cannot be restored
+ * in place.
  */
 export async function restoreFile(
   bytes: Uint8Array,
@@ -266,6 +341,11 @@ export async function restoreFile(
   if (detected.format === "pdf") {
     throw new Error(
       "PDF redactions are irreversibly burned into page pixels and cannot be restored in place.",
+    )
+  }
+  if (detected.format === "image") {
+    throw new Error(
+      "Image redactions are irreversibly burned into pixels and cannot be restored in place.",
     )
   }
   if (detected.format === "binary") {

@@ -15,6 +15,7 @@ import {
   type FileFormat,
   MAX_DEFAULT_FILE_BYTES,
 } from "@maskera/files"
+import { getSharedOcrProvider } from "./ocr.js"
 
 const MAX_FILE_BYTES = 2 * 1024 * 1024 // 2 MiB plain-text ceiling
 const MAX_DOCUMENT_BYTES = MAX_DEFAULT_FILE_BYTES // 25 MiB PDF / DOCX / XLSX ceiling
@@ -51,12 +52,13 @@ export interface ReadDocumentResult {
   warnings: string[]
   scannedPages: number[]
   totalPages?: number
+  ocrApplied?: boolean
 }
 
 export interface FileGuard {
   readonly allowedRoots: readonly string[]
   readText(filePath: string): Promise<{ resolvedPath: string; content: string; bytes: number }>
-  readDocument(filePath: string): Promise<ReadDocumentResult>
+  readDocument(filePath: string, options?: { ocr?: boolean }): Promise<ReadDocumentResult>
   readBytes(
     filePath: string,
     options?: { maxBytes?: number },
@@ -371,7 +373,7 @@ export function createFileGuard(roots: readonly string[] = [process.cwd()]): Fil
       }
     },
 
-    async readDocument(filePath: string) {
+    async readDocument(filePath: string, readOpts?: { ocr?: boolean }) {
       const { resolvedPath, buffer } = await resolveReadableFile(filePath, MAX_DOCUMENT_BYTES)
       const bytes = new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength)
       const detected = detectFileFormat(bytes, resolvedPath)
@@ -387,12 +389,19 @@ export function createFileGuard(roots: readonly string[] = [process.cwd()]): Fil
           )
         }
         throw new Error(
-          `"${filePath}" appears to be an unsupported binary file (${detected.mimeType}); supported formats are UTF-8 text, PDF, DOCX, and XLSX.`,
+          `"${filePath}" appears to be an unsupported binary file (${detected.mimeType}); supported formats are UTF-8 text, PDF, DOCX, XLSX, and PNG/JPEG/WebP/GIF/BMP images.`,
         )
       }
+      const useOcr = detected.format === "image" || readOpts?.ocr === true
       const extracted = await extractFileText(bytes, {
         fileName: resolvedPath,
         maxBytes: MAX_DOCUMENT_BYTES,
+        ...(useOcr
+          ? {
+              ocrProvider: getSharedOcrProvider(),
+              ocrScannedPdfPages: readOpts?.ocr === true,
+            }
+          : {}),
       })
       return {
         resolvedPath,
@@ -404,6 +413,7 @@ export function createFileGuard(roots: readonly string[] = [process.cwd()]): Fil
         warnings: extracted.warnings,
         scannedPages: extracted.scannedPages,
         totalPages: extracted.totalPages,
+        ...(extracted.ocrApplied ? { ocrApplied: true } : {}),
       }
     },
 

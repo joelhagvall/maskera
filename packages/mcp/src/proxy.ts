@@ -10,6 +10,7 @@ import { runDoctor } from "./doctor"
 import { createMaskeraEngine, type MaskeraEngine, type MaskMode } from "./engine"
 import { runGuard } from "./guard"
 import { type InspectedRequest, ProxyInspector, renderInspectorHtml } from "./inspector"
+import { getSharedOcrProvider } from "./ocr.js"
 import { createMaskeraMcpServer, type MaskeraMcpPolicy } from "./server"
 import { SessionVault } from "./vault"
 
@@ -50,6 +51,8 @@ export interface ProxyOptions {
   restoreResponses?: boolean
   /** Reject uninspectable binary attachments (images, PDFs, audio) with HTTP 415. Default `false` (warns in audit log/inspector). */
   blockBinary?: boolean
+  /** Enable local Tesseract OCR for inline base64 images/screenshots and scanned PDFs. Default `false`. */
+  ocr?: boolean
   /** Optional local JSONL file for metadata-only audit logs (counts only, never raw PII). */
   auditLogPath?: string
   /** Optional safe metadata logger (never receives raw PII). */
@@ -953,6 +956,46 @@ async function redactBase64Utf8(
  * Chat Completions, or OpenAI Responses request body before it leaves the
  * local machine.
  */
+async function tryRedactBase64Image(
+  encoded: string,
+  mediaType: string,
+  redactImageFn: ProxyDocumentRedactor | undefined,
+  noteBinary: (kind: string) => void,
+): Promise<{ data: string; mediaType: string } | null> {
+  if (!redactImageFn) {
+    noteBinary(mediaType)
+    return null
+  }
+  let bytes: Uint8Array
+  let detected: ReturnType<typeof detectFileFormat>
+  try {
+    const rawBuf = Buffer.from(encoded, "base64")
+    if (rawBuf.byteLength === 0 || rawBuf.byteLength > MAX_BODY_BYTES) {
+      noteBinary(mediaType)
+      return null
+    }
+    bytes = new Uint8Array(rawBuf.buffer, rawBuf.byteOffset, rawBuf.byteLength)
+    detected = detectFileFormat(bytes, undefined, mediaType)
+  } catch {
+    noteBinary(mediaType)
+    return null
+  }
+  if (detected.format !== "image") {
+    noteBinary(mediaType)
+    return null
+  }
+  const res = await redactImageFn(bytes, { mimeType: detected.mimeType })
+  if (!res.verified) {
+    throw new Error(
+      `Image redaction verification failed for ${mediaType}; refusing to forward unredacted image.`,
+    )
+  }
+  return {
+    data: Buffer.from(res.bytes).toString("base64"),
+    mediaType: res.mimeType,
+  }
+}
+
 export async function redactLlmRequestBody(
   body: Record<string, unknown>,
   redactString: (text: string, kind: RedactFieldKind) => Promise<string>,
@@ -960,6 +1003,7 @@ export async function redactLlmRequestBody(
     mutate?: boolean
     onBinaryAttachment?: (kind: string) => void
     redactDocument?: ProxyDocumentRedactor
+    redactImage?: ProxyDocumentRedactor
   } = {},
 ): Promise<Record<string, unknown>> {
   const clone = options.mutate ? body : structuredClone(body)
@@ -972,13 +1016,71 @@ export async function redactLlmRequestBody(
       if (!isPlainObject(block)) continue
       const blockType = typeof block.type === "string" ? block.type : ""
       if (blockType === "image" || blockType === "input_image") {
-        const mediaType =
-          isPlainObject(block.source) && typeof block.source.media_type === "string"
-            ? block.source.media_type
-            : blockType
-        noteBinary(mediaType)
+        if (
+          isPlainObject(block.source) &&
+          block.source.type === "base64" &&
+          typeof block.source.data === "string"
+        ) {
+          const mediaType =
+            typeof block.source.media_type === "string" ? block.source.media_type : "image/png"
+          const redacted = await tryRedactBase64Image(
+            block.source.data,
+            mediaType,
+            options.redactImage,
+            noteBinary,
+          )
+          if (redacted) {
+            block.source.data = redacted.data
+            block.source.media_type = redacted.mediaType
+          }
+        } else if (typeof block.image_url === "string") {
+          const dataMatch = /^data:(image\/[a-z0-9.+-]+);base64,([\s\S]+)$/i.exec(block.image_url)
+          if (dataMatch?.[1] && dataMatch[2]) {
+            const redacted = await tryRedactBase64Image(
+              dataMatch[2],
+              dataMatch[1],
+              options.redactImage,
+              noteBinary,
+            )
+            if (redacted) {
+              block.image_url = `data:${redacted.mediaType};base64,${redacted.data}`
+            }
+          } else {
+            noteBinary("input_image")
+          }
+        } else {
+          const mediaType =
+            isPlainObject(block.source) && typeof block.source.media_type === "string"
+              ? block.source.media_type
+              : blockType
+          noteBinary(mediaType)
+        }
       } else if (blockType === "image_url" || isPlainObject(block.image_url)) {
-        noteBinary("image_url")
+        const urlStr =
+          isPlainObject(block.image_url) && typeof block.image_url.url === "string"
+            ? block.image_url.url
+            : typeof block.image_url === "string"
+              ? block.image_url
+              : ""
+        const dataMatch = /^data:(image\/[a-z0-9.+-]+);base64,([\s\S]+)$/i.exec(urlStr)
+        if (dataMatch?.[1] && dataMatch[2]) {
+          const redacted = await tryRedactBase64Image(
+            dataMatch[2],
+            dataMatch[1],
+            options.redactImage,
+            noteBinary,
+          )
+          if (redacted) {
+            const nextUrl = `data:${redacted.mediaType};base64,${redacted.data}`
+            if (isPlainObject(block.image_url)) {
+              block.image_url.url = nextUrl
+            } else {
+              block.image_url = nextUrl
+            }
+          }
+        } else {
+          noteBinary("image_url")
+        }
       } else if (blockType === "input_audio" || isPlainObject(block.input_audio)) {
         noteBinary("input_audio")
       }
@@ -3192,9 +3294,60 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
                 {
                   fileName: info.fileName,
                   mimeType: info.mimeType,
+                  ...(options.ocr === true
+                    ? { ocrProvider: getSharedOcrProvider(), ocrScannedPdfPages: true }
+                    : {}),
                   verify: true,
                 },
               ),
+            ...(options.ocr === true
+              ? {
+                  redactImage: async (
+                    bytes: Uint8Array,
+                    info: { fileName?: string; mimeType?: string },
+                  ) =>
+                    redactFile(
+                      bytes,
+                      async (text) => {
+                        const { result } = await engine.redact(text, {
+                          profile: options.profile,
+                          customTerms: options.customTerms,
+                        })
+                        const applied = vault.apply(text, result, sessionId, proxyVaultOwner)
+                        stats.redactions += applied.totalRedactions
+                        mergeCounts(stats.counts, applied.counts)
+                        if (applied.totalRedactions > 0) {
+                          if (!messageTokensForSession) {
+                            messageTokensForSession = new Set<string>()
+                            messageTokensBySession.set(sessionId, messageTokensForSession)
+                          }
+                          for (const tok of Object.keys(applied.map)) {
+                            messageTokensForSession.add(tok)
+                          }
+                        }
+                        if (messagePreviews.length < 6 && applied.redacted.trim()) {
+                          const snippet =
+                            applied.redacted.length > 1200
+                              ? `${applied.redacted.slice(0, 1200)}...`
+                              : applied.redacted
+                          messagePreviews.push(snippet)
+                        }
+                        return {
+                          text: applied.redacted,
+                          redactions: applied.redactions,
+                          map: applied.map,
+                          restore: (t: string) =>
+                            vault.restore(t, { sessionId, owner: proxyVaultOwner }).restored,
+                        }
+                      },
+                      {
+                        mimeType: info.mimeType,
+                        ocrProvider: getSharedOcrProvider(),
+                        verify: true,
+                      },
+                    ),
+                }
+              : {}),
           },
         )
         redactedPreview.push(...(messagePreviews.length > 0 ? messagePreviews : fallbackPreviews))
