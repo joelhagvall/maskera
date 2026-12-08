@@ -13,6 +13,7 @@ import {
   type OcrProvider,
   redactFile,
   restoreFile,
+  stripPngMetadataChunks,
   verifyRedactedFile,
 } from "../src/index"
 
@@ -216,6 +217,18 @@ describe("image format detection, metadata fuzzing, and box invariants", () => {
     const verifyRes = await verifyRedactedFile(tainted, "image", ["19900101-2385"])
     expect(verifyRes.verified).toBe(false)
     expect(verifyRes.leaks).toContain("PNG:Author")
+
+    // Also prove stripPngMetadataChunks strips WebKit-style eXIf + tEXt chunks cleanly
+    const iendOffset = tainted.byteLength - 12
+    const exifChunk = makePngChunk("eXIf", new TextEncoder().encode("MM\x00\x2aExifTest"))
+    const withExif = new Uint8Array(tainted.byteLength + exifChunk.byteLength)
+    withExif.set(tainted.subarray(0, iendOffset), 0)
+    withExif.set(exifChunk, iendOffset)
+    withExif.set(tainted.subarray(iendOffset), iendOffset + exifChunk.byteLength)
+    expect(Object.keys(extractImageMetadata(withExif))).toContain("PNG:eXIf")
+    const cleaned = stripPngMetadataChunks(withExif)
+    expect(extractImageMetadata(cleaned)).toEqual({})
+    expect((await verifyRedactedFile(cleaned, "image", ["19900101-2385"])).verified).toBe(true)
   })
 })
 

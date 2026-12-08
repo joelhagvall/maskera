@@ -841,6 +841,54 @@ export async function extractImage(
   }
 }
 
+const STRIPPED_PNG_CHUNK_TYPES = new Set(["tEXt", "iTXt", "zTXt", "eXIf", "tIME"])
+
+/**
+ * Removes ancillary metadata chunks (`tEXt`, `iTXt`, `zTXt`, `eXIf`, `tIME`)
+ * from an encoded PNG buffer. Needed because WebKit/CoreGraphics injects a
+ * synthetic `eXIf` chunk into `canvas.toBlob("image/png")`.
+ */
+export function stripPngMetadataChunks(bytes: Uint8Array): Uint8Array {
+  if (!isPng(bytes)) return bytes
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  const kept: Uint8Array[] = [bytes.subarray(0, 8)]
+  let offset = 8
+  let chunks = 0
+  let droppedAny = false
+
+  while (offset + 12 <= bytes.byteLength && chunks < MAX_METADATA_CHUNKS) {
+    chunks += 1
+    const length = view.getUint32(offset, false)
+    const total = 12 + length
+    if (offset + total > bytes.byteLength) {
+      return bytes
+    }
+    const type = String.fromCharCode(
+      bytes[offset + 4] ?? 0,
+      bytes[offset + 5] ?? 0,
+      bytes[offset + 6] ?? 0,
+      bytes[offset + 7] ?? 0,
+    )
+    if (STRIPPED_PNG_CHUNK_TYPES.has(type)) {
+      droppedAny = true
+    } else {
+      kept.push(bytes.subarray(offset, offset + total))
+    }
+    offset += total
+    if (type === "IEND") break
+  }
+
+  if (!droppedAny) return bytes
+  const outLen = kept.reduce((sum, part) => sum + part.byteLength, 0)
+  const out = new Uint8Array(outLen)
+  let cursor = 0
+  for (const part of kept) {
+    out.set(part, cursor)
+    cursor += part.byteLength
+  }
+  return out
+}
+
 export async function redactImage(
   bytes: Uint8Array,
   mimeType: string,
@@ -953,7 +1001,7 @@ export async function redactImage(
     decoded.drawTo(outCtx, 0, 0, decoded.width, decoded.height)
     drawPixelRedactionBoxes(outCtx, allBoxes, options.imageStyle)
 
-    const outBytes = await canvasProvider.toPngBytes(outCanvas)
+    const outBytes = stripPngMetadataChunks(await canvasProvider.toPngBytes(outCanvas))
     const normalizedBoxes: ImageRedactionBoxInfo[] = allBoxes.map((b) => ({
       x: b.x0 / decoded.width,
       y: b.y0 / decoded.height,

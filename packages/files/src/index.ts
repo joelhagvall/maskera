@@ -13,6 +13,7 @@ import {
   extractImageMetadata,
   normalizeManualBoxesToPixels,
   redactImage,
+  stripPngMetadataChunks,
 } from "./image"
 import {
   extractDocx,
@@ -76,6 +77,7 @@ export {
   MAX_DEFAULT_FILE_BYTES,
   mimeTypeForFormat,
   normalizeManualBoxesToPixels,
+  stripPngMetadataChunks,
   verifyRedactedFile,
 }
 
