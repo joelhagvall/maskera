@@ -73,7 +73,10 @@ export async function verifyRedactedFile(
     }
     haystack = normalizeForLeakCheck(parts.join("\n"))
   } else if (format === "pdf") {
-    const extracted = await extractPdf(bytes, { pdfWorkerSrc: options?.pdfWorkerSrc })
+    const extracted = await extractPdf(bytes, {
+      pdfWorkerSrc: options?.pdfWorkerSrc,
+      skipScannedDetection: true,
+    })
     const metaValues = Object.values(extracted.metadata).join("\n")
     haystack = normalizeForLeakCheck(
       `${extracted.text}\n${metaValues}\n${decodeRawLeakHaystack(bytes)}`,

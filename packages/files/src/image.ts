@@ -20,6 +20,13 @@ const MAX_METADATA_CHUNKS = 4_096
 const MAX_OCR_PIXELS = 9_000_000
 const OCR_UPSCALE_THRESHOLD = 1_500
 const DARK_MODE_LUMA_THRESHOLD = 110
+const TESSERACT_PGM_CAPABLE = Symbol("maskera.tesseractPgmCapable")
+
+export function supportsPgmOcr(provider: OcrProvider | undefined): boolean {
+  return Boolean(
+    provider && (provider as unknown as Record<symbol, unknown>)[TESSERACT_PGM_CAPABLE],
+  )
+}
 
 interface Canvas2DContextLike {
   fillStyle: string
@@ -71,55 +78,30 @@ export interface TesseractOcrOptions {
   workerBlobURL?: boolean
   /** Cache strategy passed to tesseract.js (`"none"` by default for strict determinism). */
   cacheMethod?: "write" | "readOnly" | "refresh" | "none"
+  /** Max concurrent Tesseract workers spawned lazily on parallel load (default: up to 4 in Node, 1 in browsers). */
+  maxWorkers?: number
 }
 
-export function isPng(bytes: Uint8Array): boolean {
-  return (
-    bytes.byteLength >= 24 &&
-    bytes[0] === 0x89 &&
-    bytes[1] === 0x50 &&
-    bytes[2] === 0x4e &&
-    bytes[3] === 0x47 &&
-    bytes[4] === 0x0d &&
-    bytes[5] === 0x0a &&
-    bytes[6] === 0x1a &&
-    bytes[7] === 0x0a
-  )
-}
+const matchBytes = (b: Uint8Array, off: number, seq: readonly number[]) =>
+  seq.every((v, i) => b[off + i] === v)
 
-export function isJpeg(bytes: Uint8Array): boolean {
-  return bytes.byteLength >= 16 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff
-}
+export const isPng = (b: Uint8Array) =>
+  b.byteLength >= 24 && matchBytes(b, 0, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 
-export function isWebp(bytes: Uint8Array): boolean {
-  return (
-    bytes.byteLength >= 16 &&
-    bytes[0] === 0x52 &&
-    bytes[1] === 0x49 &&
-    bytes[2] === 0x46 &&
-    bytes[3] === 0x46 &&
-    bytes[8] === 0x57 &&
-    bytes[9] === 0x45 &&
-    bytes[10] === 0x42 &&
-    bytes[11] === 0x50
-  )
-}
+export const isJpeg = (b: Uint8Array) => b.byteLength >= 16 && matchBytes(b, 0, [0xff, 0xd8, 0xff])
 
-export function isGif(bytes: Uint8Array): boolean {
-  return (
-    bytes.byteLength >= 14 &&
-    bytes[0] === 0x47 &&
-    bytes[1] === 0x49 &&
-    bytes[2] === 0x46 &&
-    bytes[3] === 0x38 &&
-    (bytes[4] === 0x37 || bytes[4] === 0x39) &&
-    bytes[5] === 0x61
-  )
-}
+export const isWebp = (b: Uint8Array) =>
+  b.byteLength >= 16 &&
+  matchBytes(b, 0, [0x52, 0x49, 0x46, 0x46]) &&
+  matchBytes(b, 8, [0x57, 0x45, 0x42, 0x50])
 
-export function isBmp(bytes: Uint8Array): boolean {
-  return bytes.byteLength >= 26 && bytes[0] === 0x42 && bytes[1] === 0x4d
-}
+export const isGif = (b: Uint8Array) =>
+  b.byteLength >= 14 &&
+  matchBytes(b, 0, [0x47, 0x49, 0x46, 0x38]) &&
+  (b[4] === 0x37 || b[4] === 0x39) &&
+  b[5] === 0x61
+
+export const isBmp = (b: Uint8Array) => b.byteLength >= 26 && b[0] === 0x42 && b[1] === 0x4d
 
 /**
  * Parses pixel dimensions directly from raw PNG/JPEG/WebP/GIF/BMP headers
@@ -167,12 +149,7 @@ export function inspectImageHeaderDimensions(
   }
 
   if (isWebp(bytes) && bytes.byteLength >= 30) {
-    const fourcc = String.fromCharCode(
-      bytes[12] ?? 0,
-      bytes[13] ?? 0,
-      bytes[14] ?? 0,
-      bytes[15] ?? 0,
-    )
+    const fourcc = fourccAt(bytes, 12)
     if (fourcc === "VP8X" && bytes.byteLength >= 30) {
       const w = 1 + ((bytes[24] ?? 0) | ((bytes[25] ?? 0) << 8) | ((bytes[26] ?? 0) << 16))
       const h = 1 + ((bytes[27] ?? 0) | ((bytes[28] ?? 0) << 8) | ((bytes[29] ?? 0) << 16))
@@ -263,6 +240,9 @@ function extractPrintableAsciiRuns(bytes: Uint8Array, maxChars = 4_000): string 
  * dependencies. Used both to report scrubbed metadata and to verify zero
  * residual metadata survives in redacted PNG outputs.
  */
+const fourccAt = (b: Uint8Array, o: number) =>
+  String.fromCharCode(b[o] ?? 0, b[o + 1] ?? 0, b[o + 2] ?? 0, b[o + 3] ?? 0)
+
 export function extractImageMetadata(bytes: Uint8Array): Record<string, string> {
   const meta: Record<string, string> = {}
 
@@ -273,12 +253,7 @@ export function extractImageMetadata(bytes: Uint8Array): Record<string, string> 
     while (offset + 12 <= bytes.byteLength && chunks < MAX_METADATA_CHUNKS) {
       chunks += 1
       const length = view.getUint32(offset, false)
-      const type = String.fromCharCode(
-        bytes[offset + 4] ?? 0,
-        bytes[offset + 5] ?? 0,
-        bytes[offset + 6] ?? 0,
-        bytes[offset + 7] ?? 0,
-      )
+      const type = fourccAt(bytes, offset + 4)
       const dataStart = offset + 8
       const dataEnd = dataStart + length
       if (dataEnd + 4 > bytes.byteLength) break
@@ -288,25 +263,17 @@ export function extractImageMetadata(bytes: Uint8Array): Record<string, string> 
         const nul = data.indexOf(0)
         if (nul > 0) {
           const key = decodeLatin1(data.subarray(0, nul)).trim()
-          const val = decodeLatin1(data.subarray(nul + 1)).trim()
-          if (key) meta[`PNG:${key}`] = val
+          if (key) meta[`PNG:${key}`] = decodeLatin1(data.subarray(nul + 1)).trim()
         }
       } else if (type === "iTXt") {
         const nul = data.indexOf(0)
         if (nul > 0) {
           const key = decodeLatin1(data.subarray(0, nul)).trim()
-          const compressedFlag = data[nul + 1] ?? 0
-          // keyword \0 compFlag compMethod langTag \0 transKey \0 text
-          let pos = nul + 3
-          const langNul = data.indexOf(0, pos)
-          if (langNul >= 0) {
-            pos = langNul + 1
-            const transNul = data.indexOf(0, pos)
-            if (transNul >= 0) {
-              pos = transNul + 1
-              const val = compressedFlag === 0 ? decodeUtf8Lossy(data.subarray(pos)).trim() : ""
-              if (key) meta[`PNG:${key}`] = val
-            }
+          const langNul = data.indexOf(0, nul + 3)
+          const transNul = langNul >= 0 ? data.indexOf(0, langNul + 1) : -1
+          if (key && transNul >= 0) {
+            meta[`PNG:${key}`] =
+              (data[nul + 1] ?? 0) === 0 ? decodeUtf8Lossy(data.subarray(transNul + 1)).trim() : ""
           }
         }
       } else if (type === "zTXt") {
@@ -334,11 +301,8 @@ export function extractImageMetadata(bytes: Uint8Array): Record<string, string> 
       if (bytes[offset] !== 0xff) break
       while (offset < bytes.byteLength && bytes[offset] === 0xff) offset += 1
       if (offset >= bytes.byteLength) break
-      const marker = bytes[offset] ?? 0
-      offset += 1
-      // EOI or SOS (image scan begins)
+      const marker = bytes[offset++] ?? 0
       if (marker === 0xd9 || marker === 0xda) break
-      // Standalone markers without length
       if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) continue
       if (offset + 2 > bytes.byteLength) break
       const segLen = ((bytes[offset] ?? 0) << 8) | (bytes[offset + 1] ?? 0)
@@ -372,45 +336,33 @@ export function extractImageMetadata(bytes: Uint8Array): Record<string, string> 
     let chunks = 0
     while (offset + 8 <= bytes.byteLength && chunks < MAX_METADATA_CHUNKS) {
       chunks += 1
-      const fourcc = String.fromCharCode(
-        bytes[offset] ?? 0,
-        bytes[offset + 1] ?? 0,
-        bytes[offset + 2] ?? 0,
-        bytes[offset + 3] ?? 0,
-      )
+      const fourcc = fourccAt(bytes, offset)
       const size = view.getUint32(offset + 4, true)
       const dataStart = offset + 8
       const dataEnd = dataStart + size
       if (dataEnd > bytes.byteLength) break
       const data = bytes.subarray(dataStart, dataEnd)
-      if (fourcc === "EXIF") {
-        meta["WEBP:EXIF"] = extractPrintableAsciiRuns(data)
-      } else if (fourcc === "XMP ") {
-        meta["WEBP:XMP"] = decodeUtf8Lossy(data).trim().slice(0, 4_000)
-      }
+      if (fourcc === "EXIF") meta["WEBP:EXIF"] = extractPrintableAsciiRuns(data)
+      else if (fourcc === "XMP ") meta["WEBP:XMP"] = decodeUtf8Lossy(data).trim().slice(0, 4_000)
       offset = dataEnd + (size % 2)
     }
     return meta
   }
 
   if (isGif(bytes)) {
-    // Scan for GIF comment extension blocks (0x21 0xFE)
     for (let i = 13; i + 2 < bytes.byteLength; i++) {
       if (bytes[i] === 0x21 && bytes[i + 1] === 0xfe) {
         const parts: Uint8Array[] = []
         let pos = i + 2
         let subBlocks = 0
-        while (pos < bytes.byteLength && subBlocks < 256) {
-          subBlocks += 1
-          const len = bytes[pos] ?? 0
-          pos += 1
+        while (pos < bytes.byteLength && subBlocks++ < 256) {
+          const len = bytes[pos++] ?? 0
           if (len === 0 || pos + len > bytes.byteLength) break
           parts.push(bytes.subarray(pos, pos + len))
           pos += len
         }
         if (parts.length > 0) {
-          const total = parts.reduce((sum, p) => sum + p.byteLength, 0)
-          const combined = new Uint8Array(total)
+          const combined = new Uint8Array(parts.reduce((s, p) => s + p.byteLength, 0))
           let cursor = 0
           for (const p of parts) {
             combined.set(p, cursor)
@@ -479,6 +431,7 @@ async function htmlCanvasBytes(
 }
 
 export async function resolveDefaultImageCanvasProvider(): Promise<ImageCanvasProvider> {
+  const fromBlob = async (blob: Blob) => new Uint8Array(await blob.arrayBuffer())
   if (typeof document !== "undefined" && typeof document.createElement === "function") {
     return {
       createCanvas(width: number, height: number): Canvas2DLike {
@@ -491,9 +444,7 @@ export async function resolveDefaultImageCanvasProvider(): Promise<ImageCanvasPr
       toJpegBytes: (canvas, q = 0.92) => htmlCanvasBytes(canvas, "image/jpeg", q),
       async decodeImage(bytes: Uint8Array, mimeType: string): Promise<DecodedImageLike> {
         const blob = bytesToBlob(bytes, mimeType)
-        if (typeof createImageBitmap === "function") {
-          return decodeBlobWithImageBitmap(blob)
-        }
+        if (typeof createImageBitmap === "function") return decodeBlobWithImageBitmap(blob)
         const url = URL.createObjectURL(blob)
         try {
           const img = await new Promise<HTMLImageElement>((resolve, reject) => {
@@ -505,9 +456,8 @@ export async function resolveDefaultImageCanvasProvider(): Promise<ImageCanvasPr
           return {
             width: img.naturalWidth || img.width,
             height: img.naturalHeight || img.height,
-            drawTo(ctx: unknown, dx: number, dy: number, dw: number, dh: number) {
-              ;(ctx as Canvas2DContextLike).drawImage(img, dx, dy, dw, dh)
-            },
+            drawTo: (ctx, dx, dy, dw, dh) =>
+              (ctx as Canvas2DContextLike).drawImage(img, dx, dy, dw, dh),
           }
         } finally {
           URL.revokeObjectURL(url)
@@ -518,22 +468,12 @@ export async function resolveDefaultImageCanvasProvider(): Promise<ImageCanvasPr
 
   if (typeof OffscreenCanvas !== "undefined" && typeof createImageBitmap === "function") {
     return {
-      createCanvas(width: number, height: number): Canvas2DLike {
-        return new OffscreenCanvas(width, height)
-      },
+      createCanvas: (w, h) => new OffscreenCanvas(w, h),
       toPngBytes: async (c) =>
-        new Uint8Array(
-          await (await (c as OffscreenCanvas).convertToBlob({ type: "image/png" })).arrayBuffer(),
-        ),
+        fromBlob(await (c as OffscreenCanvas).convertToBlob({ type: "image/png" })),
       toJpegBytes: async (c, quality = 0.92) =>
-        new Uint8Array(
-          await (
-            await (c as OffscreenCanvas).convertToBlob({ type: "image/jpeg", quality })
-          ).arrayBuffer(),
-        ),
-      decodeImage(bytes: Uint8Array, mimeType: string): Promise<DecodedImageLike> {
-        return decodeBlobWithImageBitmap(bytesToBlob(bytes, mimeType))
-      },
+        fromBlob(await (c as OffscreenCanvas).convertToBlob({ type: "image/jpeg", quality })),
+      decodeImage: (bytes, mimeType) => decodeBlobWithImageBitmap(bytesToBlob(bytes, mimeType)),
     }
   }
 
@@ -542,35 +482,24 @@ export async function resolveDefaultImageCanvasProvider(): Promise<ImageCanvasPr
     createCanvas: (
       w: number,
       h: number,
-    ) => Canvas2DLike & {
-      toBuffer(mime: "image/png"): Uint8Array
-      toBuffer(mime: "image/jpeg", quality?: number): Uint8Array
-    }
+    ) => Canvas2DLike & { toBuffer(mime: string, quality?: number): Uint8Array }
     loadImage: (src: Uint8Array) => Promise<{ width: number; height: number }>
   }
+  type NapiCanvas = Canvas2DLike & { toBuffer(m: string, q?: number): Uint8Array }
   return {
-    createCanvas(width: number, height: number): Canvas2DLike {
-      return mod.createCanvas(width, height)
-    },
-    toPngBytes: (c) =>
-      new Uint8Array(
-        (c as Canvas2DLike & { toBuffer(m: "image/png"): Uint8Array }).toBuffer("image/png"),
-      ),
+    createCanvas: (w, h) => mod.createCanvas(w, h),
+    toPngBytes: (c) => new Uint8Array((c as NapiCanvas).toBuffer("image/png")),
     toJpegBytes: (c, q = 0.92) =>
       new Uint8Array(
-        (c as Canvas2DLike & { toBuffer(m: "image/jpeg", q?: number): Uint8Array }).toBuffer(
-          "image/jpeg",
-          Math.max(1, Math.min(100, Math.round(q * 100))),
-        ),
+        (c as NapiCanvas).toBuffer("image/jpeg", Math.max(1, Math.min(100, Math.round(q * 100)))),
       ),
     async decodeImage(bytes: Uint8Array): Promise<DecodedImageLike> {
       const img = await mod.loadImage(bytes)
       return {
         width: img.width,
         height: img.height,
-        drawTo(ctx: unknown, dx: number, dy: number, dw: number, dh: number) {
-          ;(ctx as Canvas2DContextLike).drawImage(img, dx, dy, dw, dh)
-        },
+        drawTo: (ctx, dx, dy, dw, dh) =>
+          (ctx as Canvas2DContextLike).drawImage(img, dx, dy, dw, dh),
       }
     },
   }
@@ -588,28 +517,49 @@ export async function prepareCanvasForOcr(
   origWidth: number,
   origHeight: number,
   canvasProvider: ImageCanvasProvider,
-): Promise<{ pngBytes: Uint8Array; ocrWidth: number; ocrHeight: number; scale: number }> {
+  options?: {
+    allowUpscale?: boolean
+    preferPgm?: boolean
+    sourceCanvas?: Canvas2DLike
+  },
+): Promise<{
+  pngBytes: Uint8Array
+  mimeType: string
+  ocrWidth: number
+  ocrHeight: number
+  scale: number
+}> {
   const maxSide = Math.max(origWidth, origHeight)
   const minSide = Math.min(origWidth, origHeight)
   const origPixels = Math.max(1, origWidth * origHeight)
   const areaScaleCap = Math.sqrt(MAX_OCR_PIXELS / origPixels)
   const sideScaleCap = MAX_IMAGE_DIMENSION / Math.max(1, maxSide)
+  const allowUpscale = options?.allowUpscale !== false
   let scale = 1
-  if (minSide < OCR_UPSCALE_THRESHOLD && origPixels < MAX_OCR_PIXELS) {
+  if (allowUpscale && minSide < OCR_UPSCALE_THRESHOLD && origPixels < MAX_OCR_PIXELS) {
     scale = Math.min(2, areaScaleCap, sideScaleCap)
   } else if (origPixels > MAX_OCR_PIXELS) {
     scale = Math.min(areaScaleCap, sideScaleCap)
   }
   const ocrWidth = Math.max(1, Math.round(origWidth * scale))
   const ocrHeight = Math.max(1, Math.round(origHeight * scale))
-  const canvas = canvasProvider.createCanvas(ocrWidth, ocrHeight)
+  const reuseSource =
+    Boolean(options?.preferPgm) &&
+    Boolean(options?.sourceCanvas) &&
+    ocrWidth === origWidth &&
+    ocrHeight === origHeight
+  const canvas = reuseSource
+    ? (options?.sourceCanvas as Canvas2DLike)
+    : canvasProvider.createCanvas(ocrWidth, ocrHeight)
   const ctx = canvas.getContext("2d") as Canvas2DContextLike | null
   if (!ctx) {
     throw new Error("Could not acquire 2D canvas context for OCR preprocessing.")
   }
 
-  ctx.imageSmoothingEnabled = true
-  drawSource(ctx, ocrWidth, ocrHeight)
+  if (!reuseSource) {
+    ctx.imageSmoothingEnabled = true
+    drawSource(ctx, ocrWidth, ocrHeight)
+  }
 
   if (typeof ctx.getImageData === "function" && typeof ctx.putImageData === "function") {
     const imgData = ctx.getImageData(0, 0, ocrWidth, ocrHeight)
@@ -620,88 +570,105 @@ export async function prepareCanvasForOcr(
     let transparentSamples = 0
     let opaqueSamples = 0
     let opaqueLumaSum = 0
+    let lumaBgLight = 0
+    let lumaBgDark = 0
     let totalSamples = 0
     for (let p = 0; p < pixelCount; p += stride) {
       const idx = p * 4
-      const a = data[idx + 3] ?? 255
+      const aByte = data[idx + 3] ?? 255
+      const r = data[idx] ?? 255
+      const g = data[idx + 1] ?? 255
+      const b = data[idx + 2] ?? 255
+      const luma = 0.299 * r + 0.587 * g + 0.114 * b
+      const a = aByte / 255
+      const inv = 1 - a
       totalSamples += 1
-      if (a < 128) {
-        transparentSamples += 1
-      } else {
-        const r = data[idx] ?? 255
-        const g = data[idx + 1] ?? 255
-        const b = data[idx + 2] ?? 255
-        opaqueLumaSum += 0.299 * r + 0.587 * g + 0.114 * b
+      if (aByte < 128) transparentSamples += 1
+      else {
+        opaqueLumaSum += luma
         opaqueSamples += 1
       }
+      lumaBgLight += luma * a + 255 * inv
+      lumaBgDark += luma * a + 17 * inv
     }
 
-    // If the image is mostly transparent with light foreground (e.g. white text
-    // exported from Figma/macOS), composite onto a dark backdrop so dark-mode
-    // inversion produces crisp black-on-white glyphs; otherwise use white.
     const useDarkBackdrop =
       totalSamples > 0 &&
       transparentSamples / totalSamples > 0.15 &&
       opaqueSamples > 0 &&
       opaqueLumaSum / opaqueSamples > 170
     const bg = useDarkBackdrop ? 17 : 255
+    const invert =
+      totalSamples > 0 &&
+      (useDarkBackdrop ? lumaBgDark : lumaBgLight) / totalSamples < DARK_MODE_LUMA_THRESHOLD
 
-    let compositedLumaSum = 0
-    for (let p = 0; p < pixelCount; p += stride) {
-      const idx = p * 4
-      const a = (data[idx + 3] ?? 255) / 255
-      const r = (data[idx] ?? 255) * a + bg * (1 - a)
-      const g = (data[idx + 1] ?? 255) * a + bg * (1 - a)
-      const b = (data[idx + 2] ?? 255) * a + bg * (1 - a)
-      compositedLumaSum += 0.299 * r + 0.587 * g + 0.114 * b
-    }
-    const invert = totalSamples > 0 && compositedLumaSum / totalSamples < DARK_MODE_LUMA_THRESHOLD
+    const pnmKind = options?.preferPgm ? (pixelCount <= 4_000_000 ? 6 : 5) : 0
+    const pnmHead = pnmKind
+      ? new TextEncoder().encode(`P${pnmKind}\n${ocrWidth} ${ocrHeight}\n255\n`)
+      : null
+    const pnm = pnmHead
+      ? new Uint8Array(pnmHead.byteLength + pixelCount * (pnmKind === 6 ? 3 : 1))
+      : null
+    if (pnm && pnmHead) pnm.set(pnmHead, 0)
+    let outIdx = pnmHead ? pnmHead.byteLength : 0
 
     for (let i = 0; i < data.length; i += 4) {
-      const alphaByte = data[i + 3] ?? 255
+      const aByte = data[i + 3] ?? 255
       let r = data[i] ?? 255
       let g = data[i + 1] ?? 255
       let b = data[i + 2] ?? 255
-      if (alphaByte < 255) {
-        const a = alphaByte / 255
-        const invA = 1 - a
-        r = Math.round(r * a + bg * invA)
-        g = Math.round(g * a + bg * invA)
-        b = Math.round(b * a + bg * invA)
+      if (aByte < 255) {
+        const a = aByte / 255
+        const inv = 1 - a
+        r = (r * a + bg * inv + 0.5) | 0
+        g = (g * a + bg * inv + 0.5) | 0
+        b = (b * a + bg * inv + 0.5) | 0
       }
       if (invert) {
         r = 255 - r
         g = 255 - g
         b = 255 - b
       }
-      // Flatten light chromatic pastel backgrounds/badges (e.g. yellow #fef08a or
-      // blue #dbeafe) to white while leaving neutral anti-aliased glyph edges untouched.
       const maxC = Math.max(r, g, b)
       const minC = Math.min(r, g, b)
-      if (maxC - minC > 20) {
-        const luma = 0.299 * r + 0.587 * g + 0.114 * b
-        if (luma >= 200) {
-          r = 255
-          g = 255
-          b = 255
-        }
+      if (maxC - minC > 20 && (r * 77 + g * 150 + b * 29 + 128) >> 8 >= 200) {
+        r = g = b = 255
       }
-      data[i] = r
-      data[i + 1] = g
-      data[i + 2] = b
-      data[i + 3] = 255
+      if (pnmKind === 6 && pnm) {
+        pnm[outIdx++] = r
+        pnm[outIdx++] = g
+        pnm[outIdx++] = b
+      } else if (pnmKind === 5 && pnm) {
+        pnm[outIdx++] = (r * 77 + g * 150 + b * 29 + 128) >> 8
+      } else {
+        data[i] = r
+        data[i + 1] = g
+        data[i + 2] = b
+        data[i + 3] = 255
+      }
+    }
+    if (pnm) {
+      return {
+        pngBytes: pnm,
+        mimeType: pnmKind === 6 ? "image/x-portable-pixmap" : "image/x-portable-graymap",
+        ocrWidth,
+        ocrHeight,
+        scale,
+      }
     }
     ctx.putImageData(imgData, 0, 0)
   }
 
   const pngBytes = await canvasProvider.toPngBytes(canvas)
-  return { pngBytes, ocrWidth, ocrHeight, scale }
+  return { pngBytes, mimeType: "image/png", ocrWidth, ocrHeight, scale }
 }
 
 /**
  * Scales OCR word bounding boxes from OCR-canvas pixel space back into the
  * original image's pixel coordinate space, clamping safely inside bounds.
  */
+const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v))
+
 export function scaleOcrWords(
   words: readonly OcrWord[],
   scale: number,
@@ -713,10 +680,10 @@ export function scaleOcrWords(
   for (const w of words) {
     const text = w.text.trim()
     if (!text) continue
-    const x0 = Math.max(0, Math.min(origWidth, w.bbox.x0 * inv))
-    const y0 = Math.max(0, Math.min(origHeight, w.bbox.y0 * inv))
-    const x1 = Math.max(x0, Math.min(origWidth, w.bbox.x1 * inv))
-    const y1 = Math.max(y0, Math.min(origHeight, w.bbox.y1 * inv))
+    const x0 = clamp(w.bbox.x0 * inv, 0, origWidth)
+    const y0 = clamp(w.bbox.y0 * inv, 0, origHeight)
+    const x1 = clamp(w.bbox.x1 * inv, x0, origWidth)
+    const y1 = clamp(w.bbox.y1 * inv, y0, origHeight)
     if (x1 <= x0 || y1 <= y0) continue
     out.push({
       text,
@@ -909,39 +876,22 @@ export function normalizeManualBoxesToPixels(
   width: number,
   height: number,
 ): PixelRedactionBox[] {
-  if (!manualRedactions || manualRedactions.length === 0) return []
+  if (!manualRedactions?.length) return []
   const out: PixelRedactionBox[] = []
-  for (let i = 0; i < manualRedactions.length; i++) {
-    const box = manualRedactions[i]
-    if (!box) continue
-    if (
-      !Number.isFinite(box.x) ||
-      !Number.isFinite(box.y) ||
-      !Number.isFinite(box.width) ||
-      !Number.isFinite(box.height)
-    ) {
+  for (const box of manualRedactions) {
+    if (!box || ![box.x, box.y, box.width, box.height].every((v) => Number.isFinite(v))) {
       continue
     }
-    const nx0 = Math.max(0, Math.min(1, box.x))
-    const ny0 = Math.max(0, Math.min(1, box.y))
-    const nx1 = Math.max(nx0, Math.min(1, box.x + box.width))
-    const ny1 = Math.max(ny0, Math.min(1, box.y + box.height))
+    const nx0 = clamp(box.x, 0, 1)
+    const ny0 = clamp(box.y, 0, 1)
     const x0 = nx0 * width
     const y0 = ny0 * height
-    const x1 = nx1 * width
-    const y1 = ny1 * height
+    const x1 = clamp(box.x + box.width, nx0, 1) * width
+    const y1 = clamp(box.y + box.height, ny0, 1) * height
     if (x1 - x0 < 1 || y1 - y0 < 1) continue
     const label = box.label?.trim() || "MANUELL"
     const replacement = label.startsWith("[") && label.endsWith("]") ? label : `[${label}]`
-    out.push({
-      x0,
-      y0,
-      x1,
-      y1,
-      label,
-      replacement,
-      manual: true,
-    })
+    out.push({ x0, y0, x1, y1, label, replacement, manual: true })
   }
   return out
 }
@@ -1026,11 +976,12 @@ async function recognizeDecodedImage(
     decoded.width,
     decoded.height,
     canvasProvider,
+    { preferPgm: supportsPgmOcr(ocrProvider) },
   )
   const rawOcr = await ocrProvider.recognize(prepared.pngBytes, {
     width: prepared.ocrWidth,
     height: prepared.ocrHeight,
-    mimeType: "image/png",
+    mimeType: prepared.mimeType,
   })
   return scaleOcrWords(rawOcr.words, prepared.scale, decoded.width, decoded.height)
 }
@@ -1109,12 +1060,7 @@ export function stripPngMetadataChunks(bytes: Uint8Array): Uint8Array {
     if (offset + total > bytes.byteLength) {
       return bytes
     }
-    const type = String.fromCharCode(
-      bytes[offset + 4] ?? 0,
-      bytes[offset + 5] ?? 0,
-      bytes[offset + 6] ?? 0,
-      bytes[offset + 7] ?? 0,
-    )
+    const type = fourccAt(bytes, offset + 4)
     if (STRIPPED_PNG_CHUNK_TYPES.has(type)) {
       droppedAny = true
     } else {
@@ -1411,42 +1357,33 @@ async function resolveLocalNodeTesseractLangPath(lang: string): Promise<string |
 
   cachedNodeLangDirPromise = (async () => {
     try {
-      const modName = "node:module"
-      const fsName = "node:fs"
-      const osName = "node:os"
-      const pathName = "node:path"
-      const [{ createRequire }, fs, os, path] = await Promise.all([
-        import(/* @vite-ignore */ modName) as Promise<{
-          createRequire: (url: string) => NodeRequire
-        }>,
-        import(/* @vite-ignore */ fsName) as Promise<typeof import("node:fs")>,
-        import(/* @vite-ignore */ osName) as Promise<typeof import("node:os")>,
-        import(/* @vite-ignore */ pathName) as Promise<typeof import("node:path")>,
-      ])
+      const [{ createRequire }, fs, os, path] = (await Promise.all(
+        ["node:module", "node:fs", "node:os", "node:path"].map((m) => import(/* @vite-ignore */ m)),
+      )) as [
+        { createRequire: (url: string) => NodeRequire },
+        typeof import("node:fs"),
+        typeof import("node:os"),
+        typeof import("node:path"),
+      ]
       const req = createRequire(import.meta.url)
-      const langs = lang
+      const resolvedFiles: Array<{ code: string; src: string }> = []
+      for (const code of lang
         .split("+")
         .map((s) => s.trim())
-        .filter(Boolean)
-      const resolvedFiles: Array<{ code: string; src: string }> = []
-      for (const code of langs) {
+        .filter(Boolean)) {
         try {
-          const src = req.resolve(
-            `@tesseract.js-data/${code}/4.0.0_best_int/${code}.traineddata.gz`,
-          )
-          resolvedFiles.push({ code, src })
-        } catch {
-          // If any language package is missing locally, let tesseract.js fall back.
-        }
+          resolvedFiles.push({
+            code,
+            src: req.resolve(`@tesseract.js-data/${code}/4.0.0_best_int/${code}.traineddata.gz`),
+          })
+        } catch {}
       }
       if (resolvedFiles.length === 0) return undefined
       const dir = path.join(os.tmpdir(), "maskera-tesseract-lang-v1")
       fs.mkdirSync(dir, { recursive: true })
       for (const { code, src } of resolvedFiles) {
         const dest = path.join(dir, `${code}.traineddata.gz`)
-        if (!fs.existsSync(dest)) {
-          fs.copyFileSync(src, dest)
-        }
+        if (!fs.existsSync(dest)) fs.copyFileSync(src, dest)
       }
       return dir
     } catch {
@@ -1460,48 +1397,67 @@ async function resolveLocalNodeTesseractLangPath(lang: string): Promise<string |
 /**
  * Creates a lazy-loaded, 100% local Tesseract WASM OCR provider (`swe+eng` by
  * default) that works in both Node.js and browsers / MV3 offscreen documents.
- * Serializes concurrent calls on a single warmed worker to avoid memory spikes.
+ * Uses a single worker for single images and lazily expands up to `maxWorkers`
+ * (default 4 in Node, 1 in browsers) when concurrent OCR calls arrive.
  */
 export function createTesseractOcrProvider(options: TesseractOcrOptions = {}): OcrProvider {
   const lang = options.lang ?? "swe+eng"
-  let workerPromise: Promise<TesseractWorkerLike> | null = null
-  let queue: Promise<unknown> = Promise.resolve()
+  const isNode = typeof process !== "undefined" && Boolean(process.versions?.node)
+  const maxWorkers = Math.max(1, Math.min(8, options.maxWorkers ?? (isNode ? 4 : 1)))
 
-  async function getWorker(): Promise<TesseractWorkerLike> {
-    if (!workerPromise) {
-      workerPromise = (async () => {
+  interface Slot {
+    w: Promise<TesseractWorkerLike> | null
+    q: Promise<unknown>
+    n: number
+  }
+  const slots: Slot[] = []
+
+  const getWorker = (slot: Slot) => {
+    if (!slot.w) {
+      slot.w = (async () => {
         const mod = (await import("tesseract.js")) as unknown as TesseractModuleLike
         const langPath = options.langPath ?? (await resolveLocalNodeTesseractLangPath(lang))
-        const workerOpts: Record<string, unknown> = {
+        return mod.createWorker(lang, 1, {
           cacheMethod: options.cacheMethod ?? "none",
-          // Prevent tesseract.js v7 from re-throwing worker rejections as uncaught
-          // exceptions in Node/browser event handlers; rejections still propagate cleanly
-          // through the returned `recognize()` promise so callers can fail closed & auto-heal.
           errorHandler: () => undefined,
           ...(langPath ? { langPath } : {}),
           ...(options.workerPath ? { workerPath: options.workerPath } : {}),
           ...(options.corePath ? { corePath: options.corePath } : {}),
           ...(options.workerBlobURL !== undefined ? { workerBlobURL: options.workerBlobURL } : {}),
-        }
-        return mod.createWorker(lang, 1, workerOpts)
+        })
       })().catch((err) => {
-        workerPromise = null
+        slot.w = null
         throw err
       })
     }
-    return workerPromise
+    return slot.w
   }
 
-  return {
-    recognize(imagePngBytes: Uint8Array): Promise<OcrResult> {
+  const pickSlot = (): Slot => {
+    let best: Slot | undefined
+    for (const s of slots) {
+      if (s.n === 0) return s
+      if (!best || s.n < best.n) best = s
+    }
+    if (slots.length < maxWorkers) {
+      const s: Slot = { w: null, q: Promise.resolve(), n: 0 }
+      slots.push(s)
+      return s
+    }
+    return best as Slot
+  }
+
+  const provider: OcrProvider = {
+    recognize(imageBytes: Uint8Array): Promise<OcrResult> {
+      const slot = pickSlot()
+      slot.n += 1
       const run = async (): Promise<OcrResult> => {
-        const worker = await getWorker()
+        const worker = await getWorker(slot)
         let response: Awaited<ReturnType<TesseractWorkerLike["recognize"]>>
         try {
-          response = await worker.recognize(imagePngBytes, {}, { blocks: true })
+          response = await worker.recognize(imageBytes, {}, { blocks: true })
         } catch (err) {
-          // Reset and terminate a crashed/wedged WASM worker so subsequent calls auto-heal.
-          workerPromise = null
+          slot.w = null
           void worker.terminate().catch(() => undefined)
           throw err
         }
@@ -1511,55 +1467,52 @@ export function createTesseractOcrProvider(options: TesseractOcrOptions = {}): O
         for (const block of data?.blocks ?? []) {
           for (const para of block.paragraphs ?? []) {
             for (const line of para.lines ?? []) {
-              let hasLineWord = false
+              let has = false
               for (const w of line.words ?? []) {
                 const text = (w.text ?? "").trim()
-                const bbox = w.bbox
+                const b = w.bbox
                 if (
                   !text ||
-                  !bbox ||
-                  typeof bbox.x0 !== "number" ||
-                  typeof bbox.y0 !== "number" ||
-                  typeof bbox.x1 !== "number" ||
-                  typeof bbox.y1 !== "number"
+                  !b ||
+                  typeof b.x0 !== "number" ||
+                  typeof b.y0 !== "number" ||
+                  typeof b.x1 !== "number" ||
+                  typeof b.y1 !== "number"
                 ) {
                   continue
                 }
                 words.push({
                   text,
-                  bbox: { x0: bbox.x0, y0: bbox.y0, x1: bbox.x1, y1: bbox.y1 },
+                  bbox: { x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1 },
                   lineIndex,
                   ...(typeof w.confidence === "number" ? { confidence: w.confidence } : {}),
                 })
-                hasLineWord = true
+                has = true
               }
-              if (hasLineWord) lineIndex += 1
+              if (has) lineIndex += 1
             }
           }
         }
-        return {
-          text: data?.text ?? "",
-          words,
-        }
+        return { text: data?.text ?? "", words }
       }
 
-      const next = queue.then(run, run)
-      queue = next.then(
-        () => undefined,
-        () => undefined,
-      )
+      const next = slot.q.then(run, run)
+      const done = () => {
+        slot.n = Math.max(0, slot.n - 1)
+      }
+      slot.q = next.then(done, done)
       return next
     },
     async terminate(): Promise<void> {
-      const pending = workerPromise
-      workerPromise = null
-      if (!pending) return
-      try {
-        const worker = await pending
-        await worker.terminate()
-      } catch {
-        // Ignore termination failures during cleanup.
-      }
+      await Promise.all(
+        slots.splice(0).map(async (s) => {
+          const p = s.w
+          s.w = null
+          if (p) await p.then((w) => w.terminate()).catch(() => undefined)
+        }),
+      )
     },
   }
+  ;(provider as unknown as Record<symbol, boolean>)[TESSERACT_PGM_CAPABLE] = true
+  return provider
 }

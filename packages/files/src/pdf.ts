@@ -7,9 +7,11 @@ import {
   prepareCanvasForOcr,
   resolveDefaultImageCanvasProvider,
   scaleOcrWords,
+  supportsPgmOcr,
   type TrackedOcrWord,
 } from "./image"
 import type {
+  Canvas2DLike,
   ExtractedFile,
   ExtractedSection,
   OcrProvider,
@@ -71,6 +73,7 @@ interface ExtractedPdfPage {
     ocrTextLength: number
     normToOrig: number[]
     vectorTextOffset?: number
+    renderedCanvas?: Canvas2DLike
   }
 }
 
@@ -764,6 +767,9 @@ async function inspectPdfDocument(
     canvasProvider?: PdfCanvasProvider
     ocrScannedPdfPages?: boolean
     ocrScale?: number
+    skipScannedDetection?: boolean
+    retainRenderedCanvas?: boolean
+    fillWhiteForOcr?: boolean
   },
 ): Promise<{
   pdfjs: PdfjsModule
@@ -786,13 +792,10 @@ async function inspectPdfDocument(
 
   const meta = await doc.getMetadata().catch(() => ({ info: {}, metadata: null }))
   const metadata = collectPdfMetadataStrings(meta)
-  const pages: ExtractedPdfPage[] = []
-  const scannedPages: number[] = []
-  const warnings: string[] = []
-  let ocrApplied = false
-  let resolvedCanvasProvider: PdfCanvasProvider | undefined = options?.canvasProvider
   const canOcrScanned = Boolean(options?.ocrProvider) && options?.ocrScannedPdfPages !== false
   const ocrScale = options?.ocrScale ?? 2.0
+  const skipScannedDetection = options?.skipScannedDetection === true && !canOcrScanned
+  const preferPgm = supportsPgmOcr(options?.ocrProvider)
 
   const ops = pdfjs.OPS
   const visualContentOpSet = new Set<number>([
@@ -810,123 +813,139 @@ async function inspectPdfDocument(
     ops.closeEOFillStroke,
   ])
 
-  for (let pageNumber = 1; pageNumber <= doc.numPages; pageNumber++) {
-    const page = await doc.getPage(pageNumber)
-    const textContent = await page.getTextContent()
-    const { text: baseText, items } = buildPageTextAndMap(
-      textContent.items,
-      textContent.styles as Record<string, PdfTextStyleLike> | undefined,
-    )
-    const rawAnnotations = await page.getAnnotations().catch(() => [])
-    const annotations = extractAnnotationTexts(rawAnnotations)
+  let canvasProviderPromise: Promise<PdfCanvasProvider> | null = options?.canvasProvider
+    ? Promise.resolve(options.canvasProvider)
+    : null
+  const pages: ExtractedPdfPage[] = new Array(doc.numPages)
+  const ocrQueue: Array<{ idx: number; page: Awaited<ReturnType<typeof doc.getPage>> }> = []
 
-    let text = baseText
-    let scanned = false
-    let needsRasterOcr = false
-    let ocrPage: ExtractedPdfPage["ocrPage"]
-    const trimmedLen = text.trim().length
-    if (trimmedLen < 120 || canOcrScanned) {
-      const opList = await page.getOperatorList().catch(() => null)
-      if (opList) {
-        if (trimmedLen < 10) {
-          if (opList.fnArray.some((fn: number) => visualContentOpSet.has(fn))) {
-            scanned = true
-            needsRasterOcr = true
-          }
-        } else {
-          const vp = page.getViewport({ scale: 1 })
-          const pageArea = vp.width * vp.height
-          const coverage = inspectRasterCoverage(opList, ops, pageArea)
-          if (
-            trimmedLen < 120 &&
-            (coverage.maxSingleArea >= pageArea * 0.45 || coverage.totalArea >= pageArea * 0.45)
-          ) {
-            scanned = true
-            needsRasterOcr = true
-          } else if (
-            canOcrScanned &&
-            (coverage.maxSingleArea >= pageArea * 0.15 || coverage.totalArea >= pageArea * 0.35)
-          ) {
-            // Hybrid PDF page with normal vector text + embedded screenshot/scan strips.
-            needsRasterOcr = true
-          }
-        }
-      }
-    }
-
-    if (needsRasterOcr && canOcrScanned && options?.ocrProvider) {
-      if (!resolvedCanvasProvider) {
-        resolvedCanvasProvider = await resolveDefaultCanvasProvider()
-      }
-      const ocrViewport = page.getViewport({ scale: ocrScale })
-      const canvasWidth = Math.max(1, Math.ceil(ocrViewport.width))
-      const canvasHeight = Math.max(1, Math.ceil(ocrViewport.height))
-      const pageCanvas = resolvedCanvasProvider.createCanvas(canvasWidth, canvasHeight)
-      const pageCtx = pageCanvas.getContext("2d") as Canvas2DContextLike | null
-      if (!pageCtx) {
-        throw new Error("Could not acquire 2D canvas context for scanned PDF OCR.")
-      }
-      await page.render({
-        canvasContext: pageCtx as unknown as CanvasRenderingContext2D,
-        viewport: ocrViewport,
-        canvas: pageCanvas as unknown as HTMLCanvasElement,
-        intent: "print",
-      }).promise
-
-      const prepared = await prepareCanvasForOcr(
-        (ctx, w, h) => {
-          ;(ctx as Canvas2DContextLike).drawImage?.(pageCanvas, 0, 0, w, h)
-        },
-        canvasWidth,
-        canvasHeight,
-        resolvedCanvasProvider,
-      )
-      const ocrRaw = await options.ocrProvider.recognize(prepared.pngBytes, {
-        width: prepared.ocrWidth,
-        height: prepared.ocrHeight,
-        mimeType: "image/png",
-      })
-      const scaledWords = scaleOcrWords(ocrRaw.words, prepared.scale, canvasWidth, canvasHeight)
-      const built = buildOcrTextAndWords(scaledWords)
-      const { normalized: ocrText, normToOrig } = buildOcrNormalizedText(built.text)
-      // On hybrid pages (vector text + embedded screenshot/scan), keep vector
-      // text as a fallback whenever OCR missed any 4+ char token from the text layer.
-      let vectorTextOffset: number | undefined
-      if (items.length > 0 && baseText.trim().length > 0) {
-        const ocrLower = ocrText.toLowerCase()
-        const vectorTokens = baseText.match(/[\p{L}\p{N}@._-]{4,}/gu) ?? []
-        const hasMissedVectorToken = vectorTokens.some(
-          (tok) => !ocrLower.includes(tok.toLowerCase()),
+  // Pass 1: extract vector text, annotations & raster coverage in bounded parallel batches.
+  for (let start = 1; start <= doc.numPages; start += 8) {
+    const end = Math.min(doc.numPages, start + 7)
+    await Promise.all(
+      Array.from({ length: end - start + 1 }, async (_, offset) => {
+        const pageNumber = start + offset
+        const page = await doc.getPage(pageNumber)
+        const [textContent, rawAnnotations] = await Promise.all([
+          page.getTextContent(),
+          page.getAnnotations().catch(() => []),
+        ])
+        const { text, items } = buildPageTextAndMap(
+          textContent.items,
+          textContent.styles as Record<string, PdfTextStyleLike> | undefined,
         )
-        if (hasMissedVectorToken) {
-          vectorTextOffset = ocrText.length > 0 ? ocrText.length + 1 : 0
-          text = ocrText.length > 0 ? `${ocrText}\n${baseText}` : baseText
-        } else {
-          text = ocrText
+        const annotations = extractAnnotationTexts(rawAnnotations)
+        let scanned = false
+        let needsRasterOcr = false
+        const trimmedLen = text.trim().length
+        if (!skipScannedDetection && (trimmedLen < 120 || canOcrScanned)) {
+          const opList = await page.getOperatorList().catch(() => null)
+          if (opList) {
+            if (trimmedLen < 10) {
+              if (opList.fnArray.some((fn: number) => visualContentOpSet.has(fn))) {
+                scanned = needsRasterOcr = true
+              }
+            } else {
+              const vp = page.getViewport({ scale: 1 })
+              const area = vp.width * vp.height
+              const cov = inspectRasterCoverage(opList, ops, area)
+              if (
+                trimmedLen < 120 &&
+                (cov.maxSingleArea >= area * 0.45 || cov.totalArea >= area * 0.45)
+              ) {
+                scanned = needsRasterOcr = true
+              } else if (
+                canOcrScanned &&
+                (cov.maxSingleArea >= area * 0.15 || cov.totalArea >= area * 0.35)
+              ) {
+                needsRasterOcr = true
+              }
+            }
+          }
         }
-      } else {
-        text = ocrText
-      }
-      ocrPage = {
-        canvasWidth,
-        canvasHeight,
-        scale: ocrScale,
-        tracked: built.tracked,
-        ocrTextLength: ocrText.length,
-        normToOrig,
-        ...(vectorTextOffset !== undefined ? { vectorTextOffset } : {}),
-      }
-      scanned = false
-      ocrApplied = true
-    }
-
-    if (scanned) {
-      scannedPages.push(pageNumber)
-    }
-
-    pages.push({ pageNumber, text, items, annotations, scanned, ...(ocrPage ? { ocrPage } : {}) })
+        pages[pageNumber - 1] = { pageNumber, text, items, annotations, scanned }
+        if (needsRasterOcr && canOcrScanned) ocrQueue.push({ idx: pageNumber - 1, page })
+      }),
+    )
   }
 
+  // Pass 2: render + OCR scanned/hybrid pages across the Tesseract worker pool.
+  let ocrApplied = false
+  if (ocrQueue.length > 0 && options?.ocrProvider) {
+    ocrQueue.sort((a, b) => a.idx - b.idx)
+    if (!canvasProviderPromise) canvasProviderPromise = resolveDefaultCanvasProvider()
+    const canvasProvider = await canvasProviderPromise
+    const ocrProvider = options.ocrProvider
+    for (let start = 0; start < ocrQueue.length; start += 4) {
+      const preparedSlice = []
+      for (const entry of ocrQueue.slice(start, start + 4)) {
+        const vp = entry.page.getViewport({ scale: ocrScale })
+        const cw = Math.max(1, Math.ceil(vp.width))
+        const ch = Math.max(1, Math.ceil(vp.height))
+        const pageCanvas = canvasProvider.createCanvas(cw, ch)
+        const pageCtx = pageCanvas.getContext("2d") as Canvas2DContextLike | null
+        if (!pageCtx) throw new Error("Could not acquire 2D canvas context for scanned PDF OCR.")
+        if (options.fillWhiteForOcr) {
+          pageCtx.fillStyle = "#ffffff"
+          pageCtx.fillRect(0, 0, cw, ch)
+        }
+        await entry.page.render({
+          canvasContext: pageCtx as unknown as CanvasRenderingContext2D,
+          viewport: vp,
+          canvas: pageCanvas as unknown as HTMLCanvasElement,
+          intent: "print",
+        }).promise
+        const prepared = await prepareCanvasForOcr(
+          (ctx, w, h) => (ctx as Canvas2DContextLike).drawImage?.(pageCanvas, 0, 0, w, h),
+          cw,
+          ch,
+          canvasProvider,
+          { allowUpscale: ocrScale < 1.8, preferPgm, sourceCanvas: pageCanvas },
+        )
+        preparedSlice.push({ idx: entry.idx, cw, ch, pageCanvas, prepared })
+      }
+
+      await Promise.all(
+        preparedSlice.map(async ({ idx, cw, ch, pageCanvas, prepared }) => {
+          const entry = pages[idx]
+          if (!entry) return
+          const ocrRaw = await ocrProvider.recognize(prepared.pngBytes, {
+            width: prepared.ocrWidth,
+            height: prepared.ocrHeight,
+            mimeType: prepared.mimeType,
+          })
+          const built = buildOcrTextAndWords(scaleOcrWords(ocrRaw.words, prepared.scale, cw, ch))
+          const { normalized: ocrText, normToOrig } = buildOcrNormalizedText(built.text)
+          let vectorTextOffset: number | undefined
+          let text = ocrText
+          if (entry.items.length > 0 && entry.text.trim().length > 0) {
+            const ocrLower = ocrText.toLowerCase()
+            const tokens = entry.text.match(/[\p{L}\p{N}@._-]{4,}/gu) ?? []
+            if (tokens.some((tok) => !ocrLower.includes(tok.toLowerCase()))) {
+              vectorTextOffset = ocrText.length > 0 ? ocrText.length + 1 : 0
+              text = ocrText.length > 0 ? `${ocrText}\n${entry.text}` : entry.text
+            }
+          }
+          entry.text = text
+          entry.scanned = false
+          entry.ocrPage = {
+            canvasWidth: cw,
+            canvasHeight: ch,
+            scale: ocrScale,
+            tracked: built.tracked,
+            ocrTextLength: ocrText.length,
+            normToOrig,
+            ...(vectorTextOffset !== undefined ? { vectorTextOffset } : {}),
+            ...(options.retainRenderedCanvas ? { renderedCanvas: pageCanvas } : {}),
+          }
+          ocrApplied = true
+        }),
+      )
+    }
+  }
+
+  const scannedPages = pages.filter((p) => p?.scanned).map((p) => p.pageNumber)
+  const warnings: string[] = []
   if (scannedPages.length > 0) {
     warnings.push(
       `PDF page(s) ${scannedPages.join(", ")} appear to be scanned images without a text layer and cannot be inspected without OCR.`,
@@ -943,6 +962,7 @@ export async function extractPdf(
     ocrProvider?: OcrProvider
     canvasProvider?: PdfCanvasProvider
     ocrScannedPdfPages?: boolean
+    skipScannedDetection?: boolean
   },
 ): Promise<ExtractedFile> {
   const inspected = await inspectPdfDocument(bytes, options)
@@ -1005,11 +1025,18 @@ export async function redactPdf(
   totalPages: number
   ocrApplied?: boolean
 }> {
+  const style: PdfRedactionStyle = options?.pdfStyle ?? {}
+  const scale = style.scale ?? 2.5
+  const jpegQuality = style.jpegQuality ?? 0.92
+  const preferJpeg = style.imageFormat !== "png"
   const inspected = await inspectPdfDocument(bytes, {
     pdfWorkerSrc: options?.pdfWorkerSrc,
     ocrProvider: options?.ocrProvider,
     canvasProvider: options?.canvasProvider,
     ocrScannedPdfPages: options?.ocrScannedPdfPages,
+    ocrScale: scale,
+    retainRenderedCanvas: true,
+    fillWhiteForOcr: preferJpeg,
   })
   try {
     // Combine all page texts (plus any annotation text) so Maskera assigns
@@ -1074,9 +1101,6 @@ export async function redactPdf(
       updateMetadata: false,
     })
     const outDoc = await PDFDocument.create()
-    const style: PdfRedactionStyle = options?.pdfStyle ?? {}
-    const scale = style.scale ?? 2.5
-    const jpegQuality = style.jpegQuality ?? 0.92
 
     let canvasProvider: PdfCanvasProvider | undefined = options?.canvasProvider
     const redactedPages: number[] = []
@@ -1162,34 +1186,41 @@ export async function redactPdf(
       const pdfjsPage = await inspected.doc.getPage(pageInfo.pageNumber)
       const unscaledViewport = pdfjsPage.getViewport({ scale: 1 })
       const renderViewport = pdfjsPage.getViewport({ scale })
-      const canvas = canvasProvider.createCanvas(
-        Math.max(1, Math.ceil(renderViewport.width)),
-        Math.max(1, Math.ceil(renderViewport.height)),
-      )
+      const useJpeg = preferJpeg && typeof canvasProvider.toJpegBytes === "function"
+      const cachedCanvas =
+        pageInfo.ocrPage?.renderedCanvas && pageInfo.ocrPage.scale === scale
+          ? pageInfo.ocrPage.renderedCanvas
+          : undefined
+      const canvas =
+        cachedCanvas ??
+        canvasProvider.createCanvas(
+          Math.max(1, Math.ceil(renderViewport.width)),
+          Math.max(1, Math.ceil(renderViewport.height)),
+        )
       const ctx = canvas.getContext("2d") as Canvas2DContextLike | null
       if (!ctx) {
         throw new Error("Could not acquire 2D canvas context for PDF redaction.")
       }
 
-      const useJpeg =
-        style.imageFormat !== "png" && typeof canvasProvider.toJpegBytes === "function"
-      if (useJpeg) {
-        // Fill opaque paper white before rendering so transparent PDF canvas
-        // regions encode cleanly as white in JPEG (which has no alpha channel).
-        ctx.fillStyle = "#ffffff"
-        ctx.fillRect(0, 0, canvas.width, canvas.height)
-      }
+      if (!cachedCanvas) {
+        if (useJpeg) {
+          // Fill opaque paper white before rendering so transparent PDF canvas
+          // regions encode cleanly as white in JPEG (which has no alpha channel).
+          ctx.fillStyle = "#ffffff"
+          ctx.fillRect(0, 0, canvas.width, canvas.height)
+        }
 
-      // Render PDF page pixels (underlying text stream will NOT be copied).
-      // Use `intent: "print"` so pdf.js schedules render chunks via microtasks
-      // instead of `requestAnimationFrame`, which stalls in hidden browser
-      // contexts (MV3 offscreen documents, background pages, backgrounded tabs).
-      await pdfjsPage.render({
-        canvasContext: ctx as unknown as CanvasRenderingContext2D,
-        viewport: renderViewport,
-        canvas: canvas as unknown as HTMLCanvasElement,
-        intent: "print",
-      }).promise
+        // Render PDF page pixels (underlying text stream will NOT be copied).
+        // Use `intent: "print"` so pdf.js schedules render chunks via microtasks
+        // instead of `requestAnimationFrame`, which stalls in hidden browser
+        // contexts (MV3 offscreen documents, background pages, backgrounded tabs).
+        await pdfjsPage.render({
+          canvasContext: ctx as unknown as CanvasRenderingContext2D,
+          viewport: renderViewport,
+          canvas: canvas as unknown as HTMLCanvasElement,
+          intent: "print",
+        }).promise
+      }
 
       if (pageInfo.ocrPage) {
         const renderW = Math.max(1, Math.ceil(renderViewport.width))

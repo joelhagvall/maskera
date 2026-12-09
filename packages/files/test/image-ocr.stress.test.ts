@@ -1029,4 +1029,58 @@ describe("image & scanned-PDF OCR adversarial stress suite", () => {
       ).format,
     ).toBe("binary")
   }, 60_000)
+
+  it("reuses rendered scanned-PDF canvases once without double-upscaling or PNG re-encoding", async () => {
+    const scanDoc = await PDFDocument.create()
+    for (let p = 0; p < 2; p++) {
+      const scanPng = makeCanvasBytes(640, 260, (ctx, w, h) => {
+        ctx.fillStyle = "#ffffff"
+        ctx.fillRect(0, 0, w, h)
+        ctx.fillStyle = "#111111"
+        ctx.font = "24px sans-serif"
+        ctx.fillText(`Sida ${p + 1}: 19900101-2385`, 28, 120)
+      })
+      const img = await scanDoc.embedPng(scanPng)
+      const pg = scanDoc.addPage([460, 200])
+      pg.drawImage(img, { x: 0, y: 0, width: 460, height: 200 })
+    }
+    const pdfBytes = new Uint8Array(await scanDoc.save())
+
+    let canvasAllocations = 0
+    let pngEncodes = 0
+    let jpegEncodes = 0
+    const spyCanvasProvider = {
+      createCanvas(w: number, h: number) {
+        canvasAllocations += 1
+        return createCanvas(w, h)
+      },
+      toPngBytes(cv: unknown) {
+        pngEncodes += 1
+        return new Uint8Array((cv as ReturnType<typeof createCanvas>).toBuffer("image/png"))
+      },
+      toJpegBytes(cv: unknown, q = 0.92) {
+        jpegEncodes += 1
+        return new Uint8Array(
+          (cv as ReturnType<typeof createCanvas>).toBuffer("image/jpeg", Math.round(q * 100)),
+        )
+      },
+    }
+
+    const res = await redactFile(pdfBytes, (t) => redact(t), {
+      fileName: "reuse-2p.pdf",
+      ocrProvider: sharedOcr,
+      canvasProvider: spyCanvasProvider,
+      ocrScannedPdfPages: true,
+      verify: true,
+    })
+
+    expect(res.verified).toBe(true)
+    expect(res.totalPages).toBe(2)
+    expect(res.redactedPages).toEqual([1, 2])
+    expect(res.counts.PERSONNUMMER).toBeGreaterThanOrEqual(2)
+    // Exactly 1 canvas per scanned page (no second render canvas, no extra upscale canvas) and 0 PNG encodes
+    expect(canvasAllocations).toBe(2)
+    expect(pngEncodes).toBe(0)
+    expect(jpegEncodes).toBe(2)
+  }, 30_000)
 })
