@@ -1,5 +1,11 @@
 # @maskera/mcp
 
+## 0.5.7
+
+### Patch Changes
+
+- Accelerate local image OCR and PDF redaction via a zero-zlib PNM fast path, lazy Tesseract worker pool, single-render scanned PDF canvas reuse, and parallel PDF verification. Document local image OCR support across the MCP README and tests.
+
 ## 0.5.6
 
 ### Patch Changes
