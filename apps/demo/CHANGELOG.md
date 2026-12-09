@@ -1,5 +1,14 @@
 # @maskera/demo
 
+## 0.0.46
+
+### Patch Changes
+
+- Updated dependencies
+  - @maskera/core@0.9.4
+  - maskera@0.17.1
+  - @maskera/files@0.1.2
+
 ## 0.0.45
 
 ### Patch Changes

@@ -1,5 +1,13 @@
 # maskera
 
+## 0.17.1
+
+### Patch Changes
+
+- Speed up rule scanning, zero-network warm NER loads, PDF/DOCX redaction, and MCP CLI startup.
+- Updated dependencies
+  - @maskera/core@0.9.4
+
 ## 0.17.0
 
 ### Minor Changes
