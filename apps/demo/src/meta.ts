@@ -40,28 +40,9 @@ const APP_SAME_AS: readonly string[] = [
   ...LIVE_STORE_URLS,
 ]
 
-const ARTICLE_VIEWS: ReadonlySet<View> = new Set([
-  "accuracy",
-  "docs",
-  "docsMcp",
-  "docsClients",
-  "docsSdk",
-  "docsTroubleshooting",
-  "security",
-  "transparency",
-  "vsPresidio",
-  "vsAvidentifiera",
-  "guideChatgptGdpr",
-])
+const ARTICLE_VIEWS: ReadonlySet<View> = new Set(["accuracy", "docs", "security", "vsPresidio"])
 
 const INITIAL_PUBLICATION_DATE = "2026-07-01"
-
-const DOCS_SUB_VIEWS: ReadonlySet<View> = new Set([
-  "docsMcp",
-  "docsClients",
-  "docsSdk",
-  "docsTroubleshooting",
-])
 
 /** Search and AI-overview indexing directive emitted on every HTML page. */
 export const ROBOTS_DIRECTIVE =
@@ -75,9 +56,6 @@ export function getViewPaths(locale: Locale): Record<View, string> {
   return pathsByLocale[locale]
 }
 
-// Existing components read this record during render. The proxy follows the
-// active locale after an in-page language switch while keeping ordinary
-// property access and real hrefs throughout the component tree.
 export const viewPaths = new Proxy(pathsByLocale.sv, {
   get(_target, property: keyof Record<View, string>) {
     return pathsByLocale[activeLocale][property]
@@ -88,34 +66,20 @@ export function viewUrl(view: View, locale: Locale = activeLocale): string {
   return new URL(viewPath(view, locale), SITE_ORIGIN).href
 }
 
-/**
- * The link-preview card per page and locale, rendered by
- * scripts/render-social-images.mjs: the home page shows the hero title with a
- * masked sample, every other page its own title and description, so a shared
- * link shows the page and the language it points to.
- */
 export function ogImagePath(view: View, locale: Locale): string {
   if (view === "demo") return locale === "sv" ? "/og.png" : "/og-en.png"
   return `/og/${locale}/${view}.png`
 }
 
-/** The web app manifest per locale: same app, localized name and start page. */
 export function manifestPath(locale: Locale): string {
   return locale === "sv" ? "/manifest.webmanifest" : "/manifest-en.webmanifest"
 }
 
 export type ViewMeta = { title: string; description: string }
-
-/** A page's metadata as the head carries it: brand-suffixed title and its preview card. */
 export type PageHead = ViewMeta & { ogImage: string; ogImageAlt: string }
 
-/** The brand suffix every page title carries; the i18n files hold only the page part. */
 export const TITLE_SUFFIX = " · Maskera"
-
-/** Page titles stay short enough to read in a browser tab and in search results. */
 export const MAX_TITLE_LENGTH = 50
-
-/** Meta descriptions stay rich enough for SERP snippets without getting truncated. */
 export const MIN_DESCRIPTION_LENGTH = 90
 export const MAX_DESCRIPTION_LENGTH = 160
 
@@ -134,7 +98,6 @@ export function getViewMeta(locale: Locale): Record<View, PageHead> {
   return result
 }
 
-/** The page part of every title and description, before the brand suffix. */
 export function pageMeta(locale: Locale): Record<View, ViewMeta> {
   const strings = copies[locale]
   return {
@@ -142,41 +105,13 @@ export function pageMeta(locale: Locale): Record<View, ViewMeta> {
       title: strings.meta.demoTitle,
       description: strings.meta.demoDescription,
     },
-    docs: {
-      title: strings.docs.overview.metaTitle,
-      description: strings.docs.overview.metaDescription,
-    },
-    docsMcp: {
-      title: strings.docs.mcp.metaTitle,
-      description: strings.docs.mcp.metaDescription,
-    },
-    docsClients: {
-      title: strings.docs.clients.metaTitle,
-      description: strings.docs.clients.metaDescription,
-    },
-    docsSdk: {
-      title: strings.docs.sdk.metaTitle,
-      description: strings.docs.sdk.metaDescription,
-    },
-    docsTroubleshooting: {
-      title: strings.docs.troubleshooting.metaTitle,
-      description: strings.docs.troubleshooting.metaDescription,
-    },
-    transparency: {
-      title: strings.transparency.metaTitle,
-      description: strings.transparency.metaDescription,
-    },
-    testdata: {
-      title: strings.testData.metaTitle,
-      description: strings.testData.metaDescription,
-    },
-    privacy: {
-      title: strings.privacy.metaTitle,
-      description: strings.privacy.metaDescription,
-    },
     services: {
       title: strings.meta.servicesTitle,
       description: strings.meta.servicesDescription,
+    },
+    docs: {
+      title: strings.docs.overview.metaTitle,
+      description: strings.docs.overview.metaDescription,
     },
     accuracy: {
       title: strings.accuracy.metaTitle,
@@ -186,29 +121,13 @@ export function pageMeta(locale: Locale): Record<View, ViewMeta> {
       title: strings.security.metaTitle,
       description: strings.security.metaDescription,
     },
-    about: {
-      title: strings.about.metaTitle,
-      description: strings.about.metaDescription,
-    },
-    faq: {
-      title: strings.faq.metaTitle,
-      description: strings.faq.metaDescription,
-    },
-    industries: {
-      title: strings.industries.metaTitle,
-      description: strings.industries.metaDescription,
-    },
     vsPresidio: {
       title: strings.comparePresidio.metaTitle,
       description: strings.comparePresidio.metaDescription,
     },
-    vsAvidentifiera: {
-      title: strings.compareAvidentifiera.metaTitle,
-      description: strings.compareAvidentifiera.metaDescription,
-    },
-    guideChatgptGdpr: {
-      title: strings.gdprAiGuide.metaTitle,
-      description: strings.gdprAiGuide.metaDescription,
+    privacy: {
+      title: strings.privacy.metaTitle,
+      description: strings.privacy.metaDescription,
     },
   }
 }
@@ -220,23 +139,12 @@ export const viewMeta = new Proxy({} as Record<View, PageHead>, {
 })
 
 export const routeHtmlViews = [
-  "docs",
-  "docsMcp",
-  "docsClients",
-  "docsSdk",
-  "docsTroubleshooting",
-  "transparency",
-  "testdata",
-  "privacy",
   "services",
+  "docs",
   "accuracy",
   "security",
-  "about",
-  "faq",
-  "industries",
   "vsPresidio",
-  "vsAvidentifiera",
-  "guideChatgptGdpr",
+  "privacy",
 ] as const
 export type RouteHtmlView = (typeof routeHtmlViews)[number]
 
@@ -262,11 +170,6 @@ export const PERSON_JSON_LD = {
   ],
 } as const
 
-/**
- * The operator, as publisher and the about page's main entity. contactPoint
- * URLs match the page's locale so Swedish and English crawlers see consistent
- * internal links without cross-locale drift.
- */
 export function organizationJsonLd(locale: Locale) {
   return {
     "@type": "Organization",
@@ -304,7 +207,7 @@ export function organizationJsonLd(locale: Locale) {
         "@type": "ContactPoint",
         contactType: "customer support",
         email: "hej@maskera.dev",
-        url: `${viewUrl("about", locale)}#kontakt`,
+        url: `${viewUrl("security", locale)}#kontakt`,
         availableLanguage: ["sv", "en"],
       },
       {
@@ -340,107 +243,53 @@ function breadcrumbLabel(view: Exclude<View, "demo">, locale: Locale): string {
       return strings.navigation.services
     case "docs":
       return strings.navigation.docs
-    case "docsMcp":
-      return strings.docs.nav.mcp
-    case "docsClients":
-      return strings.docs.nav.clients
-    case "docsSdk":
-      return strings.docs.nav.sdk
-    case "docsTroubleshooting":
-      return strings.docs.nav.troubleshooting
     case "accuracy":
       return strings.navigation.accuracy
     case "security":
       return strings.navigation.security
-    case "transparency":
-      return strings.navigation.transparency
-    case "testdata":
-      return strings.navigation.testData
-    case "privacy":
-      return strings.navigation.privacyPolicy
-    case "about":
-      return strings.navigation.about
-    case "faq":
-      return strings.navigation.faq
-    case "industries":
-      return strings.navigation.industries
     case "vsPresidio":
       return strings.navigation.vsPresidio
-    case "vsAvidentifiera":
-      return strings.navigation.vsAvidentifiera
-    case "guideChatgptGdpr":
-      return strings.navigation.guideChatgptGdpr
+    case "privacy":
+      return strings.navigation.privacyPolicy
   }
 }
 
 function breadcrumbJsonLd(view: Exclude<View, "demo">, locale: Locale) {
-  const strings = copies[locale]
-  const items: { "@type": "ListItem"; position: number; name: string; item: string }[] = [
-    {
-      "@type": "ListItem",
-      position: 1,
-      name: "Maskera",
-      item: viewUrl("demo", locale),
-    },
-  ]
-  if (DOCS_SUB_VIEWS.has(view)) {
-    items.push({
-      "@type": "ListItem",
-      position: 2,
-      name: strings.navigation.docs,
-      item: viewUrl("docs", locale),
-    })
-  }
-  items.push({
-    "@type": "ListItem",
-    position: items.length + 1,
-    name: breadcrumbLabel(view, locale),
-    item: viewUrl(view, locale),
-  })
   return {
     "@type": "BreadcrumbList",
     "@id": `${viewUrl(view, locale)}#breadcrumb`,
-    itemListElement: items,
+    itemListElement: [
+      {
+        "@type": "ListItem",
+        position: 1,
+        name: "Maskera",
+        item: viewUrl("demo", locale),
+      },
+      {
+        "@type": "ListItem",
+        position: 2,
+        name: breadcrumbLabel(view, locale),
+        item: viewUrl(view, locale),
+      },
+    ],
   } as const
 }
 
 function schemaNameFor(view: View, locale: Locale): string {
   const strings = copies[locale]
   switch (view) {
-    case "transparency":
-      return strings.transparency.title
-    case "testdata":
-      return strings.testData.title
-    case "privacy":
-      return strings.privacy.title
     case "services":
       return strings.meta.servicesSchemaName
+    case "docs":
+      return strings.docs.overview.title
     case "accuracy":
       return strings.accuracy.title
     case "security":
       return strings.security.title
-    case "about":
-      return strings.about.title
-    case "faq":
-      return strings.faq.title
-    case "docs":
-      return strings.docs.overview.title
-    case "docsMcp":
-      return strings.docs.mcp.title
-    case "docsClients":
-      return strings.docs.clients.title
-    case "docsSdk":
-      return strings.docs.sdk.title
-    case "docsTroubleshooting":
-      return strings.docs.troubleshooting.title
-    case "industries":
-      return strings.industries.title
     case "vsPresidio":
       return strings.comparePresidio.title
-    case "vsAvidentifiera":
-      return strings.compareAvidentifiera.title
-    case "guideChatgptGdpr":
-      return strings.gdprAiGuide.title
+    case "privacy":
+      return strings.privacy.title
     default:
       return strings.meta.siteName
   }
@@ -463,19 +312,19 @@ export function jsonLdFor(view: View, locale: Locale): { "@context": string; "@g
         ? [
             "Lokal maskering av svenska namn, personnummer, adresser, telefonnummer och e-post",
             "Webbläsartillägg för AI-chattar (text samt PDF-, Word- och Excel-filer)",
-            "Lokal LLM-proxy, MCP-server och guard-hooks för AI-agenter (@maskera/mcp)",
+            "Lokal MCP-server, guard-hooks och filredigering för AI-agenter (@maskera/mcp)",
             "Öppen källkod (MIT) med npm-paket (maskera, @maskera/core) och svensk NER-modell",
           ]
         : [
             "On-device redaction of Swedish names, personnummer, addresses, phone numbers, and emails",
             "Browser extension for AI chats (text plus PDF, Word, and Excel attachments)",
-            "Local LLM proxy, MCP server, and guard hooks for AI agents (@maskera/mcp)",
+            "Local MCP server, guard hooks, and file redaction for AI agents (@maskera/mcp)",
             "Open-source MIT npm SDK (maskera, @maskera/core) and Swedish NER model",
           ]
     const keywords =
       locale === "sv"
         ? "maskera personuppgifter, svensk PII, GDPR AI, personnummer, anonymisera text AI, Microsoft Copilot GDPR, ChatGPT GDPR, lokal MCP-server, svensk NER-modell"
-        : "Swedish PII redaction, GDPR AI privacy, on-device NER, personnummer masking, local MCP server, LLM proxy, Microsoft Presidio alternative Swedish"
+        : "Swedish PII redaction, GDPR AI privacy, on-device NER, personnummer masking, local MCP server, Microsoft Presidio alternative Swedish"
     const appRef = { "@id": `${SITE_ORIGIN}/#app` }
     return {
       "@context": "https://schema.org",
@@ -590,29 +439,8 @@ export function jsonLdFor(view: View, locale: Locale): { "@context": string; "@g
     image: pageImage,
     speakable: {
       "@type": "SpeakableSpecification",
-      cssSelector: view === "transparency" ? ["h1", "#hur-fungerar"] : ["h1", ".prose-lede"],
+      cssSelector: ["h1", ".prose-lede"],
     },
-  }
-
-  if (view === "faq") {
-    return {
-      "@context": "https://schema.org",
-      "@graph": [
-        ...baseGraph,
-        breadcrumb,
-        {
-          ...pageShared,
-          "@type": "FAQPage",
-          mainEntity: strings.faq.groups.flatMap((group) =>
-            group.items.map((item) => ({
-              "@type": "Question",
-              name: item.q,
-              acceptedAnswer: { "@type": "Answer", text: item.a },
-            })),
-          ),
-        },
-      ],
-    }
   }
 
   if (view === "services") {
@@ -722,7 +550,7 @@ export function jsonLdFor(view: View, locale: Locale): { "@context": string; "@g
                     price: "0",
                     priceCurrency: "SEK",
                     availability: inStock,
-                    url: viewUrl("docsMcp", locale),
+                    url: `${viewUrl("docs", locale)}#mcp`,
                   },
                 },
               },
@@ -747,7 +575,7 @@ export function jsonLdFor(view: View, locale: Locale): { "@context": string; "@g
                     price: "0",
                     priceCurrency: "SEK",
                     availability: inStock,
-                    url: viewUrl("docsSdk", locale),
+                    url: `${viewUrl("docs", locale)}#sdk`,
                   },
                 },
               },
@@ -893,72 +721,7 @@ export function jsonLdFor(view: View, locale: Locale): { "@context": string; "@g
   }
 
   if (view === "docs") {
-    return {
-      "@context": "https://schema.org",
-      "@graph": [
-        ...baseGraph,
-        breadcrumb,
-        {
-          ...pageShared,
-          "@type": "CollectionPage",
-          hasPart: (["docsMcp", "docsClients", "docsSdk", "docsTroubleshooting"] as const).map(
-            (sub) => ({
-              "@type": "TechArticle",
-              headline: schemaNameFor(sub, locale),
-              name: schemaNameFor(sub, locale),
-              url: viewUrl(sub, locale),
-              description: getViewMeta(locale)[sub].description,
-            }),
-          ),
-        },
-      ],
-    }
-  }
-
-  if (view === "docsMcp") {
     const appId = `${url}#mcp-app`
-    return {
-      "@context": "https://schema.org",
-      "@graph": [
-        ...baseGraph,
-        breadcrumb,
-        {
-          ...pageShared,
-          "@type": "WebPage",
-          mainEntity: articleRef,
-        },
-        {
-          ...articleShared,
-          about: { "@id": appId },
-        },
-        {
-          "@type": "SoftwareApplication",
-          "@id": appId,
-          name: "@maskera/mcp",
-          description: meta.description,
-          applicationCategory: "DeveloperApplication",
-          operatingSystem: "macOS, Linux, Windows",
-          softwareVersion: productContract.packages.mcp,
-          isAccessibleForFree: true,
-          license: MIT_LICENSE_URL,
-          codeRepository: REPO_URL,
-          url,
-          sameAs: "https://www.npmjs.com/package/@maskera/mcp",
-          author: personRef,
-          publisher: orgRef,
-          offers: {
-            "@type": "Offer",
-            price: "0",
-            priceCurrency: "SEK",
-            availability: "https://schema.org/InStock",
-            url,
-          },
-        },
-      ],
-    }
-  }
-
-  if (view === "docsSdk") {
     const codeId = `${url}#sdk-code`
     return {
       "@context": "https://schema.org",
@@ -972,7 +735,30 @@ export function jsonLdFor(view: View, locale: Locale): { "@context": string; "@g
         },
         {
           ...articleShared,
-          about: { "@id": codeId },
+          about: [{ "@id": appId }, { "@id": codeId }],
+        },
+        {
+          "@type": "SoftwareApplication",
+          "@id": appId,
+          name: "@maskera/mcp",
+          description: meta.description,
+          applicationCategory: "DeveloperApplication",
+          operatingSystem: "macOS, Linux, Windows",
+          softwareVersion: productContract.packages.mcp,
+          isAccessibleForFree: true,
+          license: MIT_LICENSE_URL,
+          codeRepository: REPO_URL,
+          url: `${url}#mcp`,
+          sameAs: "https://www.npmjs.com/package/@maskera/mcp",
+          author: personRef,
+          publisher: orgRef,
+          offers: {
+            "@type": "Offer",
+            price: "0",
+            priceCurrency: "SEK",
+            availability: "https://schema.org/InStock",
+            url: `${url}#mcp`,
+          },
         },
         {
           "@type": "SoftwareSourceCode",
@@ -994,81 +780,7 @@ export function jsonLdFor(view: View, locale: Locale): { "@context": string; "@g
     }
   }
 
-  if (view === "docsClients") {
-    const steps =
-      locale === "sv"
-        ? [
-            {
-              "@type": "HowToStep",
-              position: 1,
-              name: "Installera eller starta lokal proxy",
-              text: "Kör npx -y @maskera/mcp wrap -- claude eller npx -y @maskera/mcp install claude-code --root . --no-raw-restore.",
-            },
-            {
-              "@type": "HowToStep",
-              position: 2,
-              name: "Verifiera noll läckor med påhittad svensk data",
-              text: "Kör npx -y @maskera/mcp doctor --root . för att få ett verifierat maskera-setup-receipt/v1 utan personuppgifter.",
-            },
-            {
-              "@type": "HowToStep",
-              position: 3,
-              name: "Läs och skriv känsliga filer via Maskera MCP",
-              text: "Använd maskera_read_file och maskera_write_file så att originaltexten stannar lokalt och återställs på disk.",
-            },
-          ]
-        : [
-            {
-              "@type": "HowToStep",
-              position: 1,
-              name: "Install or start the local proxy",
-              text: "Run npx -y @maskera/mcp wrap -- claude or npx -y @maskera/mcp install claude-code --root . --no-raw-restore.",
-            },
-            {
-              "@type": "HowToStep",
-              position: 2,
-              name: "Verify zero leaks with fictional Swedish data",
-              text: "Run npx -y @maskera/mcp doctor --root . to generate a zero-PII maskera-setup-receipt/v1.",
-            },
-            {
-              "@type": "HowToStep",
-              position: 3,
-              name: "Read and write sensitive files via Maskera MCP",
-              text: "Use maskera_read_file and maskera_write_file so raw text stays local and restores on disk.",
-            },
-          ]
-    const howToId = `${url}#howto`
-    return {
-      "@context": "https://schema.org",
-      "@graph": [
-        ...baseGraph,
-        breadcrumb,
-        {
-          ...pageShared,
-          "@type": "WebPage",
-          mainEntity: { "@id": howToId },
-        },
-        {
-          "@type": "HowTo",
-          "@id": howToId,
-          name,
-          description: meta.description,
-          inLanguage: locale,
-          image: pageImage,
-          step: steps,
-        },
-      ],
-    }
-  }
-
-  if (
-    view === "docsTroubleshooting" ||
-    view === "security" ||
-    view === "transparency" ||
-    view === "vsPresidio" ||
-    view === "vsAvidentifiera" ||
-    view === "guideChatgptGdpr"
-  ) {
+  if (view === "security" || view === "vsPresidio") {
     return {
       "@context": "https://schema.org",
       "@graph": [
@@ -1081,48 +793,7 @@ export function jsonLdFor(view: View, locale: Locale): { "@context": string; "@g
         },
         {
           ...articleShared,
-          ...(view === "security" || view === "transparency" || view === "vsPresidio"
-            ? { citation: `${SITE_ORIGIN}/whitepaper.pdf` }
-            : {}),
-        },
-      ],
-    }
-  }
-
-  if (view === "industries") {
-    return {
-      "@context": "https://schema.org",
-      "@graph": [
-        ...baseGraph,
-        breadcrumb,
-        {
-          ...pageShared,
-          "@type": "CollectionPage",
-          mainEntity: {
-            "@type": "ItemList",
-            itemListElement: strings.industries.sections.map((section, index) => ({
-              "@type": "ListItem",
-              position: index + 1,
-              name: section.title,
-              description: section.body,
-              url: `${url}#${section.id}`,
-            })),
-          },
-        },
-      ],
-    }
-  }
-
-  if (view === "about") {
-    return {
-      "@context": "https://schema.org",
-      "@graph": [
-        ...baseGraph,
-        breadcrumb,
-        {
-          ...pageShared,
-          "@type": ["AboutPage", "ContactPage"],
-          mainEntity: orgRef,
+          citation: `${SITE_ORIGIN}/whitepaper.pdf`,
         },
       ],
     }
@@ -1162,18 +833,11 @@ export function renderRouteHtml(view: View, locale: Locale = activeLocale): stri
   const structuredData = JSON.stringify(jsonLdFor(view, locale), null, 2)
     .replace(/</g, "\\u003c")
     .replace(/\n/g, "\n      ")
-  // Only the docs pages show mono text above the fold (home page placeholders
-  // use sans and the code tab is hidden until clicked).
-  const isDocsView =
-    view === "docs" ||
-    view === "docsMcp" ||
-    view === "docsClients" ||
-    view === "docsSdk" ||
-    view === "docsTroubleshooting"
-  const monoPreload = isDocsView
-    ? `
+  const monoPreload =
+    view === "docs"
+      ? `
     <link rel="preload" href="/fonts/geist-mono-latin.woff2" as="font" type="font/woff2" crossorigin />`
-    : ""
+      : ""
 
   const isArticleView = ARTICLE_VIEWS.has(view)
   const ogType = isArticleView ? "article" : "website"

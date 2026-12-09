@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { DocsSdk } from "../src/components/Docs"
+import { DocsOverview } from "../src/components/Docs"
 import { InstallTabs } from "../src/components/InstallTabs"
 import copy from "../src/i18n/sv.json"
 
@@ -30,10 +30,10 @@ describe("InstallTabs", () => {
   })
 })
 
-describe("DocsSdk", () => {
+describe("DocsOverview SDK section", () => {
   it("shows install, then mask, send and restore, under the package choice", () => {
-    const { container } = render(<DocsSdk go={vi.fn()} />)
-    const section = container.querySelector('section[aria-labelledby="paket"]')
+    const { container } = render(<DocsOverview go={vi.fn()} onCoverage={vi.fn()} />)
+    const section = container.querySelector('section[aria-labelledby="sdk"]')
     expect(section?.querySelector('[role="tablist"]')).toBeTruthy()
     const snippet = section?.textContent ?? ""
     expect(snippet).toContain("redactWithNer(")

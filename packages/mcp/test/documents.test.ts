@@ -1,6 +1,5 @@
 import { spawnSync } from "node:child_process"
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
-import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -9,7 +8,6 @@ import { zipSync } from "fflate"
 import { PDFDocument, rgb, StandardFonts } from "pdf-lib"
 import { afterEach, describe, expect, it } from "vitest"
 import { createMaskeraEngine } from "../src/engine"
-import { startMaskeraProxy } from "../src/proxy"
 import { createMaskeraMcpServer } from "../src/server"
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -19,14 +17,6 @@ const TEST_PNR = "19900101-2385"
 const TEST_PHONE = "070-174 06 58"
 const TEST_EMAIL = "anna.testsson@example.com"
 const TEST_AUTHOR = "Anna Testsson"
-
-const TINY_PNG = Uint8Array.from([
-  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
-  0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53,
-  0xde, 0x00, 0x00, 0x00, 0x0c, 0x49, 0x44, 0x41, 0x54, 0x08, 0xd7, 0x63, 0xf8, 0xcf, 0xc0, 0x00,
-  0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xdd, 0x8d, 0xb0, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e,
-  0x44, 0xae, 0x42, 0x60, 0x82,
-])
 
 async function makeTestPdf(): Promise<Uint8Array> {
   const doc = await PDFDocument.create()
@@ -43,14 +33,6 @@ async function makeTestPdf(): Promise<Uint8Array> {
   })
   page.drawText(`Telefon: ${TEST_PHONE}`, { x: 50, y: 715, size: 12, font, color: rgb(0, 0, 0) })
   page.drawText(`E-post: ${TEST_EMAIL}`, { x: 50, y: 690, size: 12, font, color: rgb(0, 0, 0) })
-  return new Uint8Array(await doc.save())
-}
-
-async function makeScannedPdf(): Promise<Uint8Array> {
-  const doc = await PDFDocument.create()
-  const png = await doc.embedPng(TINY_PNG)
-  const page = doc.addPage([595, 842])
-  page.drawImage(png, { x: 0, y: 0, width: 595, height: 842 })
   return new Uint8Array(await doc.save())
 }
 
@@ -292,98 +274,6 @@ describe("@maskera/mcp PDF & Office documents", () => {
     expect(outPdf.metadata.Author).toBeUndefined()
   }, 20_000)
 
-  it("redacts base64 PDF document attachments in proxy and still blocks scanned PDFs under blockBinary", async () => {
-    const receivedBodies: string[] = []
-    const upstreamServer = createServer((req, res) => {
-      const chunks: Buffer[] = []
-      req.on("data", (c) => chunks.push(c))
-      req.on("end", () => {
-        receivedBodies.push(Buffer.concat(chunks).toString("utf8"))
-        res.writeHead(200, { "content-type": "application/json" })
-        res.end(JSON.stringify({ id: "msg_pdf", content: [{ type: "text", text: "ok" }] }))
-      })
-    })
-    await new Promise<void>((r) => upstreamServer.listen(0, "127.0.0.1", r))
-    const addr = upstreamServer.address()
-    if (!addr || typeof addr === "string") throw new Error("Failed to bind mock upstream")
-    const upstreamUrl = `http://127.0.0.1:${addr.port}`
-    cleanups.push(() => new Promise<void>((r) => upstreamServer.close(() => r())))
-
-    const proxy = await startMaskeraProxy({
-      port: 0,
-      upstream: upstreamUrl,
-      defaultMode: "rules",
-      blockBinary: true,
-    })
-    cleanups.push(() => proxy.close())
-
-    // 1. Real text PDF attachment should be redacted in place and forwarded cleanly (HTTP 200)
-    const pdfBytes = await makeTestPdf()
-    const pdfRes = await fetch(`${proxy.url}/v1/messages`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        model: "claude-sonnet-4-6",
-        messages: [
-          {
-            role: "user",
-            content: [
-              { type: "text", text: "Sammanfatta bilagan" },
-              {
-                type: "document",
-                title: "journal.pdf",
-                source: {
-                  type: "base64",
-                  media_type: "application/pdf",
-                  data: Buffer.from(pdfBytes).toString("base64"),
-                },
-              },
-            ],
-          },
-        ],
-      }),
-    })
-    expect(pdfRes.status).toBe(200)
-    expect(receivedBodies).toHaveLength(1)
-    const forwarded = JSON.parse(receivedBodies[0] ?? "{}") as {
-      messages: Array<{ content: Array<{ source?: { data?: string } }> }>
-    }
-    const forwardedB64 = forwarded.messages[0]?.content[1]?.source?.data ?? ""
-    const forwardedPdf = new Uint8Array(Buffer.from(forwardedB64, "base64"))
-    const upstreamExtracted = await extractFileText(forwardedPdf)
-    expect(upstreamExtracted.text).not.toContain(TEST_PNR)
-    expect(upstreamExtracted.text).not.toContain(TEST_PHONE)
-    expect(upstreamExtracted.text).not.toContain(TEST_EMAIL)
-    expect(upstreamExtracted.metadata.Author).toBeUndefined()
-
-    // 2. Scanned image-only PDF must still fail closed with 415 under blockBinary
-    const scannedPdf = await makeScannedPdf()
-    const scannedRes = await fetch(`${proxy.url}/v1/messages`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        model: "claude-sonnet-4-6",
-        messages: [
-          {
-            role: "user",
-            content: [
-              {
-                type: "document",
-                source: {
-                  type: "base64",
-                  media_type: "application/pdf",
-                  data: Buffer.from(scannedPdf).toString("base64"),
-                },
-              },
-            ],
-          },
-        ],
-      }),
-    })
-    expect(scannedRes.status).toBe(415)
-    expect(receivedBodies).toHaveLength(1)
-  })
-
   it("supports CLI redact and guard --file on real PDF files", async () => {
     const dir = mkdtempSync(join(tmpdir(), "maskera-cli-pdf-"))
     cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
@@ -395,7 +285,7 @@ describe("@maskera/mcp PDF & Office documents", () => {
     // guard --file detects PII in PDF and exits 2 without leaking raw PII
     const guardCheck = spawnSync(
       process.execPath,
-      [distCli, "guard", "--rules-only", "--no-proxy", "--file", inPdf],
+      [distCli, "guard", "--rules-only", "--file", inPdf],
       { encoding: "utf8" },
     )
     expect(guardCheck.status).toBe(2)
@@ -421,7 +311,7 @@ describe("@maskera/mcp PDF & Office documents", () => {
     // Running guard --file on the redacted PDF must now pass with exit 0!
     const afterGuard = spawnSync(
       process.execPath,
-      [distCli, "guard", "--rules-only", "--no-proxy", "--file", outPdf],
+      [distCli, "guard", "--rules-only", "--file", outPdf],
       { encoding: "utf8" },
     )
     expect(afterGuard.status).toBe(0)

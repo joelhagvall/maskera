@@ -1,10 +1,10 @@
 # Maskera (maskera.dev)
 
-> Swedish-first, local PII redaction in front of any AI model. Names, personnummer, addresses, phone numbers, and other Swedish personal data are masked on-device (browser via WebGPU/WASM, Chrome/Edge/Firefox extension, local proxy/MCP server via `@maskera/mcp`, or Node.js) before text leaves your process. Text and restore maps never leave your device, the packages contain no telemetry, and maskera.dev is hosted on Cloudflare Workers with no analytics scripts or cookies. Model weights and the WASM runtime are static assets fetched once and cached (both can be self-hosted).
+> Swedish-first, local PII redaction in front of any AI model. Names, personnummer, addresses, phone numbers, and other Swedish personal data are masked on-device (browser via WebGPU/WASM, Chrome/Edge/Firefox extension, local stdio MCP server and guard CLI via `@maskera/mcp`, or Node.js) before text leaves your process. Text and restore maps never leave your device, the packages contain no telemetry, and maskera.dev is hosted on Cloudflare Workers with no analytics scripts or cookies. Model weights and the WASM runtime are static assets fetched once and cached (both can be self-hosted).
 
 Three open-source packages (MIT), two detection layers (rules first):
 
-- `@maskera/mcp` (npm, v0.5.7): local-first CLI for AI agents (`wrap`, `proxy`, stdio `mcp`, `guard`, `redact`, `install`, `doctor`, `service`).
+- `@maskera/mcp` (npm, v0.5.7): local-first CLI and stdio MCP server for AI agents (`mcp`, `guard`, `redact`, `install`, `doctor`).
 - `@maskera/core` (npm, v0.9.4): zero-dependency, synchronous deterministic detectors for structured Swedish PII (personnummer, samordningsnummer, organisationsnummer, phone, email, postnummer, bankgiro, plusgiro, IBAN, cards, IP, URL, plus opt-in `heuristicDetectors` and `contextualDetectors`). Custom patterns join via `regexDetector`.
 - `maskera` (npm, v0.17.2): everything in core plus `maskera-sv-ner` v28 (68 MB q4 ONNX) for free-text names, places, organisations, and street addresses, including all-lowercase chat text. Enables street address, lägenhetsnummer, and context-labeled account/journal detectors by default (`regnummer` is opt-in); pass `profile: "clinical"` to retain common measurements, doses, and care terms.
 
@@ -64,18 +64,7 @@ Not a fit: non-Swedish text, TIFF or other image formats beyond PNG/JPEG/WebP/GI
 
 ## How an agent should call it
 
-Choose **proxy** for text typed straight into chat and tool results (in clients that accept a custom API URL), or **MCP** for local files read via Maskera tools.
-
-1. **Local LLM proxy + warm Streamable HTTP MCP:**
-   - One-command wrapper: `npx -y @maskera/mcp wrap -- claude` (or `-- codex`).
-   - Persistent proxy on `127.0.0.1:8787`: `npx -y @maskera/mcp proxy --root /path/to/workspace` (or `service install` for `launchd`/`systemd --user`). Routes Anthropic (`/v1/messages`) and OpenAI (`/v1/chat/completions`, `/v1/responses`), exposes Streamable HTTP MCP at `http://127.0.0.1:8787/mcp` (`?no_raw_restore=1`, `?read_only=1`, `?approval_mode=browser`), serves the local live inspector at `http://127.0.0.1:8787/_maskera` (JSON counts: `/_maskera/status`), restores chunk-split SSE streams, and fails closed (`502`) on error.
-   - Client config:
-     - Claude Code / Anthropic SDK: `ANTHROPIC_BASE_URL=http://127.0.0.1:8787`
-     - Codex (API key) / Cursor / OpenAI SDK: `OPENAI_BASE_URL=http://127.0.0.1:8787/v1`
-     - Claude Desktop: Developer -> Configure Third-Party Inference, base URL `http://127.0.0.1:8787` (no `/v1`), Anthropic API key, auth scheme `x-api-key` (Anthropic rejects `Bearer`). Guide: https://github.com/joelhagvall/maskera/tree/main/packages/mcp#claude-desktop-through-the-proxy
-     - Codex signed in with a ChatGPT subscription cannot use a plain-HTTP proxy; use MCP stdio instead.
-
-2. **MCP stdio server (Claude Desktop, Cursor, Claude Code, Codex, OpenCode, T3 Code):**
+1. **MCP stdio server (Claude Desktop, Cursor, Claude Code, Codex, OpenCode, T3 Code):**
    - Auto-configure and verify: `npx -y @maskera/mcp install [client|all] --root /path/to/workspace --no-raw-restore` (or `doctor` to verify an existing setup).
    - Manual `mcpServers` config:
      ```json
@@ -88,30 +77,30 @@ Choose **proxy** for text typed straight into chat and tool results (in clients 
        }
      }
      ```
-   - Core tools: `maskera_list_files`, `maskera_search_files`, `maskera_read_file`, `maskera_redact_file`, `maskera_write_file`, `maskera_redact`, `maskera_restore`, `maskera_list_sessions`, `maskera_clear_session`, `maskera_status`, `maskera_resume`. Prompts: `maskera-workflow`, `maskera-redact-file`. Resources: `maskera://skills/maskera/SKILL.md`, `maskera://status`.
+   - Core tools (11): `maskera_list_files`, `maskera_search_files`, `maskera_read_file`, `maskera_redact_file`, `maskera_write_file`, `maskera_redact`, `maskera_restore`, `maskera_list_sessions`, `maskera_clear_session`, `maskera_status`, `maskera_resume`. Prompts: `maskera-workflow`, `maskera-redact-file`. Resources: `maskera://skills/maskera/SKILL.md`, `maskera://status`.
 
-3. **Hook / shell guard & file redaction:**
+2. **Hook / shell guard & file redaction:**
    - Block prompts, files, or hook JSON containing PII: `npx -y @maskera/mcp guard` (`exit 2` with counts only, `0` if clean; `--file <path>`, `--redact` for streams).
    - Redact PDF (burned pixels + stripped metadata), DOCX, XLSX, image (local OCR), or text on disk; add `--ocr` for scanned PDFs: `npx -y @maskera/mcp redact input.pdf -o output.masked.pdf`.
 
-4. **Agent skill:**
+3. **Agent skill:**
    - Install `skills/maskera/SKILL.md`: `npx skills add joelhagvall/maskera`.
 
-5. **Application SDK (browser or Node.js):**
+4. **Application SDK (browser or Node.js):**
    - `npm install maskera @huggingface/transformers` or `npm install @maskera/core`.
 
-6. **Web AI chats:**
+5. **Web AI chats:**
    - Install the local Chrome/Edge/Firefox browser extension via https://maskera.dev/en/services (Swedish: https://maskera.dev/tjanster).
 
-7. **On this site:**
-   - Send `Accept: text/markdown` to any page URL, or fetch the `.md` sibling directly (`https://maskera.dev/index.md`, `https://maskera.dev/en/docs.md`, `https://maskera.dev/en/about.md`).
+6. **On this site:**
+   - Send `Accept: text/markdown` to any page URL, or fetch the `.md` sibling directly (`https://maskera.dev/index.md`, `https://maskera.dev/en/docs.md`, `https://maskera.dev/en/security.md`).
    - Fetch the entire site in one file: `https://maskera.dev/llms-full.txt` (English) or `https://maskera.dev/llms-full-sv.txt` (Swedish).
    - Unknown paths return HTTP 404 in Markdown, JSON (`Accept: application/json` or `/api/*`), or HTML. `maskera.dev/api/*` is not an API.
 
 ## Docs
 
 - [README (English)](https://github.com/joelhagvall/maskera#readme): install, API, architecture
-- [@maskera/mcp README](https://github.com/joelhagvall/maskera/tree/main/packages/mcp#readme): proxy, MCP server, guard, and CLI options
+- [@maskera/mcp README](https://github.com/joelhagvall/maskera/tree/main/packages/mcp#readme): stdio MCP server, guard, redact, and CLI options
 - [MCP audit report](https://github.com/joelhagvall/maskera/blob/main/packages/mcp/AUDIT.md): security audit, findings, and gates ([threat model](https://github.com/joelhagvall/maskera/blob/main/packages/mcp/THREAT_MODEL.md), [release gates](https://github.com/joelhagvall/maskera/blob/main/packages/mcp/RELEASE_GATES.md), [JSON evidence](https://github.com/joelhagvall/maskera/blob/main/packages/mcp/audit-results.json))
 - [Benchmarks](https://github.com/joelhagvall/maskera/blob/main/docs/BENCHMARKS.md): full report and internal release gates
 - [Production notes](https://github.com/joelhagvall/maskera/blob/main/docs/PRODUCTION.md): self-hosting, thresholds, and fallback
@@ -132,21 +121,18 @@ Choose **proxy** for text typed straight into chat and tool results (in clients 
 - [Full English corpus (llms-full.txt)](https://maskera.dev/llms-full.txt): single-file Markdown concatenation of every English page on maskera.dev
 - [Full Swedish corpus (llms-full-sv.txt)](https://maskera.dev/llms-full-sv.txt): single-file Markdown concatenation of every Swedish page on maskera.dev
 - [Markdown renderings](https://maskera.dev/index.md): `.md` sibling of every page (`Accept: text/markdown`)
-- [Sitemap](https://maskera.dev/sitemap.xml): all pages in Swedish and English with reciprocal hreflang
+- [Sitemap](https://maskera.dev/sitemap.xml): all 14 canonical pages in Swedish and English with reciprocal hreflang
 - [Security disclosure (security.txt)](https://maskera.dev/.well-known/security.txt): RFC 9116 vulnerability disclosure contacts and policy
 - [Agent skills discovery index](https://maskera.dev/.well-known/agent-skills/index.json): RFC v0.2.0 discovery index with SHA-256 digest for `SKILL.md`
-- [MCP server discovery card](https://maskera.dev/.well-known/mcp/server-card.json): machine-readable `@maskera/mcp` transports, 11 tools, prompts, resources, and local-only invariants
+- [MCP server discovery card](https://maskera.dev/.well-known/mcp/server-card.json): machine-readable `@maskera/mcp` stdio transport, 11 tools, prompts, resources, and local-only invariants
 - [Benchmark contract](https://maskera.dev/benchmark-release.json): release measurements ([schema](https://maskera.dev/benchmark-release.schema.json))
 - [Whitepaper (PDF)](https://maskera.dev/whitepaper.pdf): architecture, privacy model, and measurements
-- [Security and MCP audit](https://maskera.dev/en/security): security posture, disclosure, and `@maskera/mcp` audit (Swedish: https://maskera.dev/sakerhet)
-- [About and contact](https://maskera.dev/en/about): Hägvall Labs AB (org.nr 559598-0110, Stockholm), hej@maskera.dev (Swedish: https://maskera.dev/om)
+- [Security, coverage, DPO brief, and contact](https://maskera.dev/en/security): security posture, masked categories, MCP audit, and Hägvall Labs AB contact (Swedish: https://maskera.dev/sakerhet)
 - [Agent setup prompt](https://maskera.dev/setup-prompt.md): copy-paste prompt to configure and verify `@maskera/mcp`
-- [Documentation](https://maskera.dev/en/docs): quickstart, `/en/docs/mcp`, `/en/docs/clients`, `/en/docs/sdk`, `/en/docs/troubleshooting` (Swedish: https://maskera.dev/docs)
-- [FAQ](https://maskera.dev/en/faq): data protection, agreements, browsers, offline use, pricing, and MDM (Swedish: https://maskera.dev/fragor)
-- [Industries](https://maskera.dev/en/industries): HR, healthcare, legal, public sector, and support (Swedish: https://maskera.dev/branscher)
+- [Documentation](https://maskera.dev/en/docs): quickstart, MCP tools, client setup, SDK, and troubleshooting (Swedish: https://maskera.dev/docs)
+- [Accuracy benchmark](https://maskera.dev/en/accuracy): independent Swedish benchmark and limitations (Swedish: https://maskera.dev/traffsakerhet)
 - [Maskera vs Microsoft Presidio](https://maskera.dev/en/vs-presidio): benchmark and architecture comparison for Swedish PII (Swedish: https://maskera.dev/jamfor/presidio)
-- [Maskera vs Avidentifiera.se](https://maskera.dev/en/vs-avidentifiera): on-device masking vs hosted cloud OCR/API comparison (Swedish: https://maskera.dev/jamfor/avidentifiera)
-- [GDPR guide for AI chats](https://maskera.dev/en/guides/chatgpt-gdpr): masking Swedish personal data before ChatGPT and Copilot without a DPA (Swedish: https://maskera.dev/guider/chatgpt-gdpr)
+- [Privacy policy](https://maskera.dev/en/privacy-policy): maskera.dev privacy policy (Swedish: https://maskera.dev/integritetspolicy)
 
 ## Optional
 

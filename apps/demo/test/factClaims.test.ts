@@ -49,7 +49,7 @@ describe("training data size", () => {
   })
 
   it.each(copies)("matches the model card in %s", (_locale, copy) => {
-    const shown = copy.transparency.training.syntheticBody.match(/(\d{1,3}(?:[ , ]\d{3})+)/)?.[1]
+    const shown = copy.security.training.syntheticBody.match(/(\d{1,3}(?:[ , ]\d{3})+)/)?.[1]
     expect(Number(shown?.replace(/[ , ]/g, ""))).toBe(rows)
   })
 })
@@ -103,18 +103,11 @@ describe("browsers the extension runs in", () => {
   })
 
   it.each(copies)(
-    "are all named where the services overview and FAQ say where it runs, in %s",
+    "are all named where the services overview says where it runs, in %s",
     (_l, copy) => {
-      // The other direction: when a store listing goes live (storeUrl set), the
-      // overview, the FAQ, llms.txt and structured data must all start naming it.
       const runsIn = copy.services.overview.rows[1].values[0]
-      const browserFaq = copy.faq.groups
-        .flatMap((group) => group.items)
-        .find((item) => item.id === "webblasare")?.a
-      expect(browserFaq).toBeTruthy()
       for (const name of SUPPORTED_EXTENSION_BROWSERS.split(", ")) {
         expect(runsIn).toContain(name)
-        expect(browserFaq).toContain(name)
       }
     },
   )

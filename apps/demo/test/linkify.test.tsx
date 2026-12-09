@@ -1,20 +1,9 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { About } from "../src/components/About"
-import {
-  DocsClients,
-  DocsMcp,
-  DocsOverview,
-  DocsSdk,
-  DocsTroubleshooting,
-  keepFlagsWhole,
-} from "../src/components/Docs"
-import { Faq } from "../src/components/Faq"
+import { DocsOverview, keepFlagsWhole } from "../src/components/Docs"
 import { PrivacyPolicy } from "../src/components/PrivacyPolicy"
 import { Security } from "../src/components/Security"
-import { TestData } from "../src/components/TestData"
-import { Transparency } from "../src/components/Transparency"
 import { linkify } from "../src/linkify"
 import { markdownPathFor, PAGE_PATHS, WELL_KNOWN_FILES } from "../src/paths"
 
@@ -103,16 +92,8 @@ describe("linkify", () => {
     const noop = vi.fn()
     const pages: Array<[string, () => ReturnType<typeof render>]> = [
       ["docs", () => render(<DocsOverview go={noop} onCoverage={noop} />)],
-      ["docsMcp", () => render(<DocsMcp go={noop} />)],
-      ["docsClients", () => render(<DocsClients go={noop} />)],
-      ["docsSdk", () => render(<DocsSdk go={noop} />)],
-      ["docsTroubleshooting", () => render(<DocsTroubleshooting go={noop} />)],
-      ["faq", () => render(<Faq go={noop} />)],
-      ["about", () => render(<About go={noop} />)],
       ["privacy", () => render(<PrivacyPolicy go={noop} />)],
       ["security", () => render(<Security go={noop} />)],
-      ["transparency", () => render(<Transparency go={noop} />)],
-      ["testdata", () => render(<TestData go={noop} onTryDemo={noop} />)],
     ]
 
     for (const [name, mount] of pages) {

@@ -264,13 +264,13 @@ export function buildLlmsFullSvHeader(productContract, benchmarkRelease, indepen
   const header = [
     "# Maskera (maskera.dev) - komplett svensk dokumentation",
     "",
-    "> Svenskt, lokalt skyddslager för personuppgifter framför alla AI-modeller. Namn, personnummer, adresser, telefonnummer, e-post och kontonummer maskeras på din egen enhet (webbläsartillägg för Chrome, Edge och Firefox, lokal LLM-proxy/MCP via `@maskera/mcp` eller npm-SDK i webbläsare/Node.js) innan text lämnar enheten. Ingen text skickas till Maskera, inget PUB-avtal krävs med Hägvall Labs AB för maskerad text.",
+    "> Svenskt, lokalt skyddslager för personuppgifter framför alla AI-modeller. Namn, personnummer, adresser, telefonnummer, e-post och kontonummer maskeras på din egen enhet (webbläsartillägg för Chrome, Edge och Firefox, lokal MCP-server och guard via `@maskera/mcp` eller npm-SDK i webbläsare/Node.js) innan text lämnar enheten. Ingen text skickas till Maskera, inget PUB-avtal krävs med Hägvall Labs AB för maskerad text.",
     "",
     "Snabbfakta:",
     `- Paket (MIT): \`@maskera/mcp\` v${productContract.packages.mcp}, \`maskera\` v${productContract.packages.maskera}, \`@maskera/core\` v${productContract.packages.core}.`,
     `- Modell: \`joelhagvall/maskera-sv-ner\` ${benchmarkRelease.release} (${modelSizeMb} MB q4 ONNX, MIT). Oberoende svensk benchmark utan SUC 3.0 (11 057 texter, ${benchmarkRelease.publishedAt}): ${svPct(ownBench.names.maskedPct)} namn (vs Presidio KB-BERT ${svPct(presidioBench.names.maskedPct)}, swedish-pii ${svPct(swedishPiiBench.names.maskedPct)}, OpenAI Privacy Filter ${svPct(openaiBench.names.maskedPct)}), ${svPct(ownBench.namesLowercase.maskedPct)} namn i gemener, ${svPct(ownBench.places.maskedPct)} platser, ${svPct(ownBench.addresses.maskedPct)} gatuadresser och postnummer, ${svPct(ownBench.overMasking.pct)} träff i entitetsfri SIC2-mening.`,
     `- Pris (webbläsartillägg): Gratis ${productContract.plans.free.priceSek} kr (obegränsade regler + ${productContract.plans.free.monthlyAiLimit} AI-maskeringar/mån), Pro ${productContract.plans.pro.priceSekMonthly} kr/mån inkl. moms (${productContract.plans.pro.trialDays} dagar gratis), Team ${productContract.plans.team.priceSekMonthly} kr/användare/mån exkl. moms (${productContract.plans.team.trialDays} dagar gratis, minst ${productContract.plans.team.minSeats} användare, delad E2EE-ordlista, MDM via Intune/Jamf/Google Workspace, årsfaktura). \`@maskera/mcp\` och SDK är gratis (MIT).`,
-    "- Snabbstart för AI-agenter: `npx -y @maskera/mcp wrap -- claude` eller `npx -y @maskera/mcp install all --root . --no-raw-restore`.",
+    "- Snabbstart för AI-agenter: `npx -y @maskera/mcp install all --root . --no-raw-restore` och `npx -y @maskera/mcp doctor --root .`.",
     "- Kort översikt på engelska: https://maskera.dev/llms.txt · Full engelsk dokumentation: https://maskera.dev/llms-full.txt · MCP Server Card: https://maskera.dev/.well-known/mcp/server-card.json",
   ].join("\n")
   if (/\b(?:undefined|NaN)\b/.test(header)) {
@@ -356,7 +356,7 @@ export function buildMcpServerCard(
       title: "Maskera Local Swedish PII Redaction MCP Server",
       version: productContract.packages.mcp,
       description:
-        "Local-first Swedish PII redaction MCP server, fail-closed LLM proxy and guard CLI. Masks names, personnummer, addresses, emails, phones, IBAN and PDF/DOCX/XLSX files on-device before text reaches an AI model, and restores answers locally.",
+        "Local-first Swedish PII redaction stdio MCP server, file redactor, and guard CLI. Masks names, personnummer, addresses, emails, phones, IBAN and PDF/DOCX/XLSX/image files on-device before text reaches an AI model, and restores answers locally.",
       homepage: origin,
       repository: "https://github.com/joelhagvall/maskera",
       license: "MIT",
@@ -368,19 +368,12 @@ export function buildMcpServerCard(
       hostedEndpoint: false,
       sendsPiiToMaskera: false,
       telemetry: false,
-      failClosedProxy: true,
     },
     transports: [
       {
         type: "stdio",
         command: "npx",
         args: ["-y", "@maskera/mcp", "--root", "/path/to/workspace", "--no-raw-restore"],
-      },
-      {
-        type: "streamable-http",
-        localUrl: "http://127.0.0.1:8787/mcp",
-        startCommand: "npx -y @maskera/mcp proxy --root /path/to/workspace",
-        loopbackOnly: true,
       },
     ],
     capabilities: {
@@ -413,8 +406,8 @@ export function buildMcpServerCard(
     ],
     documentation: {
       overview: `${origin}/llms.txt`,
-      mcpDocs: `${origin}/en/docs/mcp`,
-      clientGuides: `${origin}/en/docs/clients`,
+      mcpDocs: `${origin}/en/docs#mcp`,
+      clientGuides: `${origin}/en/docs#klienter`,
       securityAudit: "https://github.com/joelhagvall/maskera/blob/main/packages/mcp/AUDIT.md",
       agentSkill: `${origin}/.well-known/agent-skills/maskera/SKILL.md`,
     },

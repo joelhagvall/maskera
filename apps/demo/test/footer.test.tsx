@@ -8,7 +8,7 @@ import copy from "../src/i18n/sv.json"
 afterEach(cleanup)
 
 describe("Footer", () => {
-  it("links the open-source label to the repository", () => {
+  it("links the open-source label to the repository and core pages", () => {
     const go = vi.fn()
     render(<Footer go={go} />)
 
@@ -26,23 +26,17 @@ describe("Footer", () => {
     )
   })
 
-  it("links the about and contact page", () => {
+  it("links contact and DPO anchors on the security page", () => {
     const go = vi.fn()
-    const { container } = render(<Footer go={go} />)
+    const goSection = vi.fn()
+    const { container } = render(<Footer go={go} goSection={goSection} />)
 
-    const link = within(container).getByRole("link", { name: copy.navigation.about })
-    expect(link.getAttribute("href")).toBe("/om")
-    fireEvent.click(link)
-    expect(go).toHaveBeenCalledWith("about")
-  })
+    const contactLink = within(container).getByRole("link", { name: copy.security.contactTitle })
+    expect(contactLink.getAttribute("href")).toBe("/sakerhet#kontakt")
+    fireEvent.click(contactLink)
+    expect(goSection).toHaveBeenCalledWith("security", "kontakt")
 
-  it("links the FAQ and industries pages", () => {
-    render(<Footer go={vi.fn()} />)
-    expect(screen.getByRole("link", { name: copy.navigation.faq }).getAttribute("href")).toBe(
-      "/fragor",
-    )
-    expect(
-      screen.getByRole("link", { name: copy.navigation.industries }).getAttribute("href"),
-    ).toBe("/branscher")
+    const dpoLink = within(container).getByRole("link", { name: copy.security.dpoTitle })
+    expect(dpoLink.getAttribute("href")).toBe("/sakerhet#dpo")
   })
 })

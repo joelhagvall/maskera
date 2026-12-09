@@ -51,21 +51,7 @@ test("qa-baselines.json stays aligned with benchmark-release.json model artifact
 
 test("package.json exposes every required standard QA release-gate command", () => {
   const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"))
-  for (const script of [
-    "test:quick",
-    "test:full",
-    "test:stress",
-    "test:stress:nightly",
-    "test:mutations",
-    "test:fuzz:nightly",
-    "qa:ratchet",
-    "test:e2e",
-    "test:security",
-    "test:performance",
-    "test:compatibility",
-    "audit:production",
-    "release:verify",
-  ]) {
+  for (const script of ["qa", "test:performance", "audit:production", "check:secrets"]) {
     assert.equal(typeof pkg.scripts[script], "string", `Missing root script ${script}`)
   }
 })

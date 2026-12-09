@@ -376,8 +376,8 @@ export function DemoWorkspace({
         </ol>
         <p className="exnote">
           {copy.demo.testDataNote}{" "}
-          <a href={viewPaths.testdata} onClick={navClick(() => go("testdata"))}>
-            {copy.demo.testDataCta}
+          <a href={`${viewPaths.security}#vad-maskeras`} onClick={navClick(onCoverage)}>
+            {copy.outputCard.coverageLink}
           </a>
         </p>
         <HomeTrust go={go} />

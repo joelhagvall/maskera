@@ -50,7 +50,7 @@ describe("htmlToMarkdown", () => {
     expect(accuracy).toMatch(/^\| .+ \|$/m)
     expect(accuracy).toMatch(/^\| -{3,}/m)
 
-    const dev = markdownFor("/en/docs/sdk")
+    const dev = markdownFor("/en/docs")
     expect(dev).toContain("```")
     expect(dev).toContain("## ")
     expect(dev).not.toMatch(/\]\(\/[a-z]/)
@@ -63,10 +63,10 @@ describe("htmlToMarkdown", () => {
     expect(services).toContain("\nnpm install maskera @huggingface/transformers\n")
     expect(services).not.toMatch(/\]\([^)]+\)\[/)
 
-    const about = markdownFor("/en/about")
-    expect(about.startsWith("# About Maskera")).toBe(true)
-    expect(about).toContain("hej@maskera.dev")
-    expect(about).toContain("559598-0110")
+    const security = markdownFor("/en/security")
+    expect(security.startsWith("# Security in Maskera")).toBe(true)
+    expect(security).toContain("hej@maskera.dev")
+    expect(security).toContain("559598-0110")
   })
 
   it("produces a substantial, clean document for every page without glued text or escaped placeholders", () => {
@@ -102,7 +102,7 @@ describe("htmlToMarkdown", () => {
   }, 15_000)
 
   it("builds a footer-free llms-full document when stripFooter is enabled", () => {
-    const pages = ["/en", "/en/about"].map((path) => {
+    const pages = ["/en", "/en/security"].map((path) => {
       const info = routeInfo(path)
       return {
         url: info.url,
@@ -111,7 +111,7 @@ describe("htmlToMarkdown", () => {
     })
     const combined = buildLlmsFullDocument("# Maskera (maskera.dev)\n\nOverview", pages)
     expect(combined).toContain("# Use AI without sharing personal data.")
-    expect(combined).toContain("# About Maskera")
+    expect(combined).toContain("# Security in Maskera")
     expect(combined).not.toContain("A product by [Hägvall Labs AB]")
   })
 })

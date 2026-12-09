@@ -106,7 +106,7 @@ function buildGates(mode, includeLive, noLive = false) {
       ...secretDirs,
     ])
     add("maskera.unit-adversarial", "unit", "pnpm", ["-r", "test", "--sequence.shuffle"])
-    add("mcp.audit-quick", "security", "pnpm", ["audit:quick"])
+    add("mcp.audit-quick", "security", "pnpm", ["--filter", "@maskera/mcp", "audit:quick"])
     add(
       "extension.unit-typecheck",
       "unit",
@@ -142,9 +142,9 @@ function buildGates(mode, includeLive, noLive = false) {
       add("maskera.fixtures", "privacy", "pnpm", ["check:fixtures"])
       add("maskera.training-privacy", "privacy", "pnpm", ["check:training-privacy"])
     }
-    add("mcp.audit-privacy", "privacy", "pnpm", ["audit:privacy"])
-    add("mcp.audit-security", "security", "pnpm", ["audit:security"])
-    add("mcp.audit-offline", "privacy", "pnpm", ["audit:offline"])
+    add("mcp.audit-privacy", "privacy", "pnpm", ["--filter", "@maskera/mcp", "audit:privacy"])
+    add("mcp.audit-security", "security", "pnpm", ["--filter", "@maskera/mcp", "audit:security"])
+    add("mcp.audit-offline", "privacy", "pnpm", ["--filter", "@maskera/mcp", "audit:offline"])
     add("maskera.dep-audit", "supply-chain", "pnpm", ["audit", "--audit-level=high"])
     add(
       "extension.fail-closed-tests",
@@ -241,8 +241,16 @@ function buildGates(mode, includeLive, noLive = false) {
     add("all.performance-bundles", "performance", process.execPath, [
       join(ROOT, "scripts/qa/check-performance.mjs"),
     ])
-    add("mcp.audit-adversarial-chaos", "chaos", "pnpm", ["audit:adversarial"])
-    add("mcp.audit-benchmark-onnx-soak", "soak", "pnpm", ["audit:benchmark"])
+    add("mcp.audit-adversarial-chaos", "chaos", "pnpm", [
+      "--filter",
+      "@maskera/mcp",
+      "audit:adversarial",
+    ])
+    add("mcp.audit-benchmark-onnx-soak", "soak", "pnpm", [
+      "--filter",
+      "@maskera/mcp",
+      "audit:benchmark",
+    ])
     add("demo.e2e-privacy-browsers", "e2e", "pnpm", ["--filter", "@maskera/demo", "test:e2e"])
     add("demo.lighthouse-gate", "performance", "pnpm", [
       "--filter",
@@ -276,9 +284,9 @@ function buildGates(mode, includeLive, noLive = false) {
       join(ROOT, "scripts/qa/deep-fuzz.mjs"),
       "--runs=10000",
     ])
-    add("mcp.audit-privacy", "privacy", "pnpm", ["audit:privacy"])
-    add("mcp.audit-security", "security", "pnpm", ["audit:security"])
-    add("mcp.audit-offline", "privacy", "pnpm", ["audit:offline"])
+    add("mcp.audit-privacy", "privacy", "pnpm", ["--filter", "@maskera/mcp", "audit:privacy"])
+    add("mcp.audit-security", "security", "pnpm", ["--filter", "@maskera/mcp", "audit:security"])
+    add("mcp.audit-offline", "privacy", "pnpm", ["--filter", "@maskera/mcp", "audit:offline"])
     add(
       "extension.canary-ai-sites",
       "canary",

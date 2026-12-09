@@ -264,12 +264,6 @@ html[data-theme="dark"] .theme-toggle .theme-moon {
   letter-spacing: -0.04em;
   max-width: 10.65em;
 }
-.hero .lede {
-  max-width: 39.8em;
-}
-.hero .hero-cta-row {
-  justify-content: center;
-}
 /* The hero window: a plain, light browser frame (grey dots, address field,
    the Maskera toolbar icon) around the real extension captures. The popup
    opens under the toolbar icon over the page's empty right side; the page
@@ -448,15 +442,6 @@ html[data-theme="dark"] .theme-toggle .theme-moon {
   color: #09090b;
   font-size: 14px;
   line-height: 1.6;
-}
-html[data-theme="dark"] .stage-window .token {
-  color: var(--pii-light);
-  background: var(--pii-light-bg);
-}
-html[data-theme="dark"] .stage-window .hl {
-  background: var(--pii-light-highlight);
-  box-shadow: inset 0 -2px 0 var(--pii-light);
-  color: #09090b;
 }
 .stage-window-bar {
   display: flex;
@@ -863,9 +848,6 @@ html[data-theme="dark"] .stage-window .hl {
   border-top: 1px solid var(--border);
   text-align: center;
 }
-.home-closing .hero-cta-row {
-  justify-content: center;
-}
 /* FAQ: question in the foreground colour, answer muted, hairline between. */
 .faq-list {
   margin: 0;
@@ -1022,14 +1004,14 @@ html[data-theme="dark"] .stage-window .hl {
    the model is ready (a 0.22 CLS on the home page before). The phone layout
    already stacks the status in its own column. */
 @media (min-width: 821px) {
-  .controls > .status,
-  .controls > .model-status-group {
-    flex-basis: 100%;
-  }
   .model-status-group {
     flex-direction: row;
     align-items: center;
     gap: 12px;
+  }
+  .controls > .status,
+  .controls > .model-status-group {
+    flex-basis: 100%;
   }
   .model-download-note {
     max-width: none;
@@ -1320,44 +1302,6 @@ html[data-theme="dark"] .stage-window .hl {
 }
 .try-toggle button:hover {
   color: var(--fg);
-}
-/* In a step the editor grows with its text (the backdrop sets the height,
-   the textarea overlays it). Only what can be edited gets a frame: one
-   hairline, no fill, darker on focus. Read-only results stay unframed. */
-.try-step .editor {
-  height: auto;
-}
-.try-step .backdrop {
-  position: relative;
-  min-height: 5.2em;
-  max-height: 420px;
-}
-.try-step .backdrop,
-.try-step .editor textarea {
-  padding: 12px 14px;
-  border: 1px solid transparent;
-  border-radius: var(--radius);
-  background: transparent;
-  font-size: 15px;
-}
-.try-step .editor textarea {
-  border-color: var(--border);
-}
-.try-step .editor textarea:hover {
-  border-color: var(--border-hover);
-}
-.try-step .editor textarea:focus-visible {
-  border-color: var(--fg);
-}
-.try-step .output {
-  min-height: 0;
-  padding: 0;
-  border: 0;
-  background: none;
-  font-size: 15px;
-}
-.try-step .card-links {
-  margin-top: 10px;
 }
 
 /* ---- editor (highlight overlay) ---- */
@@ -1805,25 +1749,11 @@ html[data-browser="mobile"] .hero-cta-primary[data-for="mobile"] {
   line-height: 1.55;
   color: var(--muted);
 }
-.ext-install p.ext-install-zip a {
-  display: inline;
-  color: var(--fg);
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
 .ext-install ul.ext-browsers {
   margin: 0;
   padding: 0;
   list-style: none;
   border-top: 1px solid var(--border);
-}
-.ext-install ul.ext-browsers li {
-  margin: 0;
-  padding: 0;
-  border-bottom: 1px solid var(--border);
-}
-.ext-install ul.ext-browsers li::before {
-  content: none;
 }
 .ext-install .ext-browser {
   display: flex;
@@ -1832,14 +1762,6 @@ html[data-browser="mobile"] .hero-cta-primary[data-for="mobile"] {
   padding: 12px 0;
   color: var(--fg);
   text-decoration: none;
-}
-.ext-install a.ext-browser:hover .ext-browser-name {
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-.ext-browser-soon .ext-browser-icon,
-.ext-browser-soon .ext-browser-name {
-  color: var(--muted);
 }
 .ext-browser-text {
   display: flex;
@@ -1850,6 +1772,14 @@ html[data-browser="mobile"] .hero-cta-primary[data-for="mobile"] {
 .ext-browser-name {
   font-size: 14px;
   font-weight: 600;
+}
+.ext-browser-soon .ext-browser-icon,
+.ext-browser-soon .ext-browser-name {
+  color: var(--muted);
+}
+.ext-install a.ext-browser:hover .ext-browser-name {
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 .ext-browser-store {
   font-size: 12px;
@@ -2184,12 +2114,6 @@ main:has(.prose-foot) + .footer {
   margin: 0;
   padding-left: 22px;
 }
-.prose ol:not(:where(.hero-window *)) > li {
-  padding-left: 4px;
-}
-.prose ol:not(:where(.hero-window *)) > li::before {
-  content: none;
-}
 .prose strong:not(:where(.hero-window *)) {
   font-weight: 600;
   color: var(--fg);
@@ -2228,12 +2152,6 @@ main:has(.prose-foot) + .footer {
 .coverage-group[data-id="rules"] {
   grid-column: 1 / -1;
 }
-.prose .coverage-group h3 {
-  margin: 0;
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: -0.005em;
-}
 .coverage-group > p {
   margin: 7px 0 12px;
   font-size: 12.5px;
@@ -2244,22 +2162,6 @@ main:has(.prose-foot) + .footer {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-}
-.prose .coverage-labels li {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 6px;
-  margin: 0;
-  padding: 4px 8px;
-  font-size: 12px;
-  line-height: 1.35;
-  color: var(--fg);
-  background: var(--gray-100);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-token);
-}
-.prose .coverage-labels li::before {
-  content: none;
 }
 .coverage-tag {
   font-size: 11px;
@@ -2275,9 +2177,6 @@ main:has(.prose-foot) + .footer {
   font-size: 13px;
   line-height: 1.6;
   color: var(--muted);
-}
-.coverage-notes p + p {
-  margin-top: 7px;
 }
 .coverage-link {
   margin: 18px 0 0;
@@ -2534,9 +2433,6 @@ html[data-theme="dark"] .stage-window .tok-c {
 .benchmark-section {
   margin-top: 40px;
 }
-.accuracy-page .benchmark-section h2 {
-  margin-bottom: 8px;
-}
 .benchmark-current {
   display: grid;
   gap: 16px;
@@ -2761,9 +2657,6 @@ html[data-theme="dark"] .stage-window .tok-c {
 .model-comparison .data-table td {
   white-space: nowrap;
 }
-.model-comparison .data-table .comparison-own td {
-  font-weight: 600;
-}
 
 .model-comparison {
   overflow-x: auto;
@@ -2916,10 +2809,6 @@ html[data-theme="dark"] .stage-window .tok-c {
   color: var(--muted);
   white-space: nowrap;
 }
-.ext-compare .plan-yes svg {
-  display: block;
-  color: var(--fg);
-}
 .ext-compare .plan-no {
   color: var(--muted);
 }
@@ -2997,11 +2886,6 @@ html[data-theme="dark"] .stage-window .tok-c {
   font-size: 13px;
   color: var(--muted);
 }
-.prose .ext-trial-links a {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-}
 @media (max-width: 720px) {
   .ext-plan-actions {
     grid-template-columns: 1fr;
@@ -3059,9 +2943,6 @@ html[data-theme="dark"] .stage-window .tok-c {
   margin-top: 0;
   padding-top: 0;
   border-top: 0;
-}
-.services-overview td a {
-  font-weight: 500;
 }
 .services-cta-row {
   display: flex;
@@ -3216,6 +3097,12 @@ html[data-theme="dark"] .stage-window .tok-c {
   font-weight: 500;
   color: var(--muted);
 }
+.prose ol:not(:where(.hero-window *)) > li {
+  padding-left: 4px;
+}
+.prose ol:not(:where(.hero-window *)) > li::before {
+  content: none;
+}
 .prose .toc ul {
   display: flex;
   flex-wrap: wrap;
@@ -3232,11 +3119,6 @@ html[data-theme="dark"] .stage-window .tok-c {
 }
 .prose .toc li::before {
   content: none;
-}
-.prose .toc a {
-  display: flex;
-  align-items: center;
-  min-height: 32px;
 }
 .prose .foot-links li {
   margin: 0;
@@ -3264,23 +3146,6 @@ html[data-theme="dark"] .stage-window .tok-c {
 }
 .prose .docs-next li::before {
   content: none;
-}
-.prose .docs-next a {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-  text-align: left;
-  height: 100%;
-  padding: 14px 16px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  color: var(--fg);
-  text-decoration: none;
-}
-.prose .docs-next a:hover,
-.prose .docs-next a:focus-visible {
-  border-color: var(--fg);
 }
 .docs-next-title {
   font-size: 14.5px;
@@ -3420,8 +3285,8 @@ html[data-theme="dark"] .stage-window .tok-c {
 }
 
 @media (max-width: 560px) {
-  .prose .toc a,
-  .prose-foot a {
+  .prose-foot a,
+  .prose .toc a {
     min-height: 44px;
   }
   .prose a.layers-expand {
@@ -3515,4 +3380,138 @@ html[data-theme="dark"] .stage-window .tok-c {
   .prose-with-toc {
     max-width: none;
   }
+}
+
+/* ---- scoped overrides (placed after base selectors for ascending specificity) ---- */
+.hero .lede {
+  max-width: 39.8em;
+}
+.hero .hero-cta-row {
+  justify-content: center;
+}
+html[data-theme="dark"] .stage-window .token {
+  color: var(--pii-light);
+  background: var(--pii-light-bg);
+}
+html[data-theme="dark"] .stage-window .hl {
+  background: var(--pii-light-highlight);
+  box-shadow: inset 0 -2px 0 var(--pii-light);
+  color: #09090b;
+}
+.try-step .editor {
+  height: auto;
+}
+.try-step .backdrop {
+  position: relative;
+  min-height: 5.2em;
+  max-height: 420px;
+}
+.try-step .backdrop,
+.try-step .editor textarea {
+  padding: 12px 14px;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: transparent;
+  font-size: 15px;
+}
+.try-step .editor textarea {
+  border-color: var(--border);
+}
+.try-step .editor textarea:hover {
+  border-color: var(--border-hover);
+}
+.try-step .editor textarea:focus-visible {
+  border-color: var(--fg);
+}
+.try-step .output {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 15px;
+}
+.try-step .card-links {
+  margin-top: 10px;
+}
+.home-closing .hero-cta-row {
+  justify-content: center;
+}
+.prose .coverage-group h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+}
+.prose .coverage-labels li {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 0;
+  padding: 4px 8px;
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--fg);
+  background: var(--gray-100);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-token);
+}
+.prose .coverage-labels li::before {
+  content: none;
+}
+.coverage-notes p + p {
+  margin-top: 7px;
+}
+.accuracy-page .benchmark-section h2 {
+  margin-bottom: 8px;
+}
+.model-comparison .data-table .comparison-own td {
+  font-weight: 600;
+}
+.ext-compare .plan-yes svg {
+  display: block;
+  color: var(--fg);
+}
+.services-overview td a {
+  font-weight: 500;
+}
+.prose .toc a {
+  display: flex;
+  align-items: center;
+  min-height: 32px;
+}
+.prose .ext-trial-links a {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.prose .docs-next a {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  text-align: left;
+  height: 100%;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--fg);
+  text-decoration: none;
+}
+.prose .docs-next a:hover,
+.prose .docs-next a:focus-visible {
+  border-color: var(--fg);
+}
+.ext-install p.ext-install-zip a {
+  display: inline;
+  color: var(--fg);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.ext-install ul.ext-browsers li {
+  margin: 0;
+  padding: 0;
+  border-bottom: 1px solid var(--border);
+}
+.ext-install ul.ext-browsers li::before {
+  content: none;
 }

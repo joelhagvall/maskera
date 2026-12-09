@@ -156,7 +156,7 @@ export function OutputCard({
         )}
         <a
           className="link"
-          href={`${viewPaths.transparency}#vad-maskeras`}
+          href={`${viewPaths.security}#vad-maskeras`}
           onClick={navClick(onCoverage)}
         >
           {copy.outputCard.coverageLink}

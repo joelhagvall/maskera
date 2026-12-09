@@ -16,7 +16,7 @@ const LINKS = {
   docs: `${SITE_ORIGIN}/en/docs`,
   docsMarkdown: `${SITE_ORIGIN}/en/docs.md`,
   extension: `${SITE_ORIGIN}/en/services`,
-  about: `${SITE_ORIGIN}/en/about`,
+  about: `${SITE_ORIGIN}/en/security#kontakt`,
   source: "https://github.com/joelhagvall/maskera",
 } as const
 
@@ -47,7 +47,7 @@ export function notFoundMarkdown(pathname: string): string {
   const path = displayPath(pathname)
   return `# 404: nothing at ${path} on maskera.dev
 
-maskera.dev is the public site for Maskera: Swedish-first, on-device masking of personal data before text reaches AI (a browser extension for AI chats, a local proxy and MCP server for AI agents, and open-source npm packages).
+maskera.dev is the public site for Maskera: Swedish-first, on-device masking of personal data before text reaches AI (a browser extension for AI chats, a local MCP server and guard CLI for AI agents, and open-source npm packages).
 
 ${NO_API_HINT}
 
@@ -134,7 +134,7 @@ export function notFoundHtml(pathname: string): string {
   const t = english ? STRINGS.en : STRINGS.sv
   const home = english ? "/en" : "/"
   const docs = english ? "/en/docs" : "/docs"
-  const about = english ? "/en/about" : "/om"
+  const about = english ? "/en/security#kontakt" : "/sakerhet#kontakt"
   const path = escapeHtml(displayPath(pathname))
   // Same tokens and font as the app's styles.css so the page reads as part of
   // the site; /theme-init.js applies the stored theme before first paint.

@@ -13,13 +13,10 @@ describe("site claims", () => {
     expect(where).toContain("heroScenes OG_SAMPLE")
     for (const locale of ["sv", "en"]) {
       expect(where).toContain(`${locale} developerApi.codeExample`)
-      expect(where.some((w: string) => w.startsWith(`${locale} docs.sdk.`))).toBe(true)
+      expect(where.some((w: string) => w.startsWith(`${locale} docs.overview.`))).toBe(true)
       expect(
         where.filter((w: string) => w.startsWith(`${locale} accuracy.contextExamples`)),
       ).toHaveLength(i18n.copies[locale as "sv" | "en"].accuracy.contextExamples.length)
-      expect(
-        where.filter((w: string) => w.startsWith(`${locale} industries.sections`)),
-      ).toHaveLength(i18n.copies[locale as "sv" | "en"].industries.sections.length)
     }
     for (const claim of claims) expect(claim.masked, claim.where).toMatch(/\[[A-ZÅÄÖ_]+_\d+\]/)
   })

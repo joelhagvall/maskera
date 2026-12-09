@@ -6,24 +6,28 @@ import { portalUrl } from "../portal"
 import { navClick, type View, viewPaths } from "../routing"
 import { loadView } from "../views"
 
-type FooterLink = { view: View; label: string } | { href: string; label: string }
+type FooterLink = { view: View; anchor?: string; label: string } | { href: string; label: string }
 
 /**
  * The site footer: three columns of links. Internal pages navigate in-app
  * through `go` and warm their code chunk on hover or focus; external links
- * open in a new tab. The columns are data, so a new page is one entry here.
+ * open in a new tab.
  */
-export function Footer({ go }: { go: (view: View) => void }) {
-  // Read localized labels during render, never at module load, so SSR for
-  // /en/* and in-page locale switches stay in sync.
+export function Footer({
+  go,
+  goSection,
+}: {
+  go: (view: View) => void
+  goSection?: (view: View, id: string) => void
+}) {
   const columns: { heading: string; links: FooterLink[] }[] = [
     {
       heading: copy.footer.columns.product,
       links: [
         { view: "services", label: copy.navigation.services },
         { view: "docs", label: copy.navigation.docs },
-        { view: "industries", label: copy.navigation.industries },
         { view: "accuracy", label: copy.navigation.accuracy },
+        { view: "vsPresidio", label: copy.navigation.vsPresidio },
         { href: portalUrl("/login", "footer_portal"), label: copy.footer.portal },
       ],
     },
@@ -31,10 +35,9 @@ export function Footer({ go }: { go: (view: View) => void }) {
       heading: copy.footer.columns.trust,
       links: [
         { view: "security", label: copy.navigation.security },
-        { view: "transparency", label: copy.navigation.transparency },
-        { view: "faq", label: copy.navigation.faq },
+        { view: "security", anchor: "vad-maskeras", label: copy.outputCard.coverageLink },
+        { view: "security", anchor: "dpo", label: copy.security.dpoTitle },
         { view: "privacy", label: copy.navigation.privacyPolicy },
-        { view: "testdata", label: copy.navigation.testData },
       ],
     },
     {
@@ -43,7 +46,7 @@ export function Footer({ go }: { go: (view: View) => void }) {
         { href: GITHUB, label: copy.footer.openSource },
         { href: HF_MODEL, label: copy.footer.modelLink },
         { href: "/whitepaper.pdf", label: copy.footer.whitepaper },
-        { view: "about", label: copy.navigation.about },
+        { view: "security", anchor: "kontakt", label: copy.security.contactTitle },
       ],
     },
   ]
@@ -60,13 +63,16 @@ export function Footer({ go }: { go: (view: View) => void }) {
     const warm = () => {
       void loadView(link.view)
     }
+    const href = link.anchor ? `${viewPaths[link.view]}#${link.anchor}` : viewPaths[link.view]
     return (
       <a
         className="footer-link"
-        href={viewPaths[link.view]}
+        href={href}
         onMouseEnter={warm}
         onFocus={warm}
-        onClick={navClick(() => go(link.view))}
+        onClick={navClick(() =>
+          link.anchor && goSection ? goSection(link.view, link.anchor) : go(link.view),
+        )}
       >
         {link.label}
       </a>

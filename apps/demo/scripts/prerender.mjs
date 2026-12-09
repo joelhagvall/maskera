@@ -55,21 +55,10 @@ const LLMS_VIEW_ORDER = [
   "demo",
   "services",
   "docs",
-  "docsMcp",
-  "docsClients",
-  "docsSdk",
-  "docsTroubleshooting",
   "accuracy",
   "vsPresidio",
-  "vsAvidentifiera",
-  "guideChatgptGdpr",
   "security",
-  "industries",
-  "faq",
-  "transparency",
-  "testdata",
   "privacy",
-  "about",
 ]
 
 const llmsPagesByLocale = { en: new Map(), sv: new Map() }

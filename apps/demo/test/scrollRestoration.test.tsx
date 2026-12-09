@@ -40,7 +40,7 @@ describe("useRoute scroll restoration", () => {
     scrollTo.mockClear()
 
     setScrollY(320)
-    act(() => result.current.navigate("transparency", { skipScrollRestoration: true }))
+    act(() => result.current.navigate("security", { skipScrollRestoration: true }))
 
     expect(scrollTo).not.toHaveBeenCalled()
   })

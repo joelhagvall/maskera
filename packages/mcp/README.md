@@ -1,85 +1,14 @@
 # @maskera/mcp
 
-Local Swedish PII redaction for any AI agent or LLM client:
+Local Swedish PII redaction for AI agents and CLI workflows:
 
-1. **`maskera-mcp wrap -- <cmd>`**: starts a loopback proxy on a free port, injects `ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`, `MASKERA_PROXY_URL`, and `MASKERA_MCP_URL`, and prints a session receipt on exit.
-2. **`maskera-mcp proxy` / `service install`**: persistent local Anthropic/OpenAI proxy with SSE restoration, Streamable HTTP MCP at `/mcp`, and live inspector at `/_maskera` (`launchd` on macOS, `systemd --user` on Linux).
-3. **`maskera-mcp`**: stdio MCP server for redacting and restoring local UTF-8, PDF, DOCX, XLSX, and image files without exposing raw PII to the LLM.
-4. **`maskera-mcp redact` / `guard`**: redact local files on disk (burning PDF pixels and stripping metadata/hyperlinks) or block/redact PII in hooks and Unix pipelines.
-5. **`maskera-mcp install` / `doctor`**: configure supported clients, run a synthetic Swedish PII check, and print a zero-PII setup receipt.
+1. **`maskera-mcp`**: stdio MCP server for redacting and restoring local UTF-8, PDF, DOCX, XLSX, and image files without exposing raw PII to the LLM.
+2. **`maskera-mcp redact` / `guard`**: redact local files on disk (burning PDF pixels and stripping metadata/hyperlinks) or block/redact PII in hooks and Unix pipelines.
+3. **`maskera-mcp install` / `doctor`**: configure supported clients, run a synthetic Swedish PII check, and print a zero-PII setup receipt.
 
 Redaction runs locally using `maskera` (deterministic Swedish rules + `joelhagvall/maskera-sv-ner`, ~100 MB in default `q8` on Node, ~68 MB in `q4`).
 
-## 1. Local LLM proxy + warm Streamable HTTP MCP
-
-Start the proxy on loopback (`127.0.0.1:8787`):
-
-```bash
-# Single-terminal wrapper
-npx -y @maskera/mcp wrap -- claude
-npx -y @maskera/mcp wrap --open -- codex
-
-# Foreground proxy + /mcp (opens /_maskera automatically)
-npx -y @maskera/mcp proxy --root /path/to/workspace --open
-
-# Persistent background service
-npx -y @maskera/mcp service install --root /path/to/workspace --no-raw-restore
-npx -y @maskera/mcp service status
-npx -y @maskera/mcp service uninstall
-```
-
-Point any client that accepts a custom API URL at it, or connect an MCP client to `/mcp` on the same warm process:
-
-```bash
-# Claude Code / Anthropic SDK
-ANTHROPIC_BASE_URL=http://127.0.0.1:8787 claude
-
-# Codex (API key) / OpenAI SDK / Cursor custom OpenAI base URL
-# Note: Codex logged in with a ChatGPT subscription requires HTTPS on chatgpt_base_url;
-# use the MCP stdio server below (`codex mcp add maskera -- npx -y @maskera/mcp`) instead.
-OPENAI_BASE_URL=http://127.0.0.1:8787/v1 codex
-
-# Connect an HTTP MCP client to the same warm ONNX model & vault
-claude mcp add --transport http maskera 'http://127.0.0.1:8787/mcp?no_raw_restore=1'
-
-# Or require browser approval before raw PII ever leaves the vault
-claude mcp add --transport http maskera 'http://127.0.0.1:8787/mcp?approval_mode=browser'
-
-# Inspect live redactions and answer pending approvals (originals hidden until toggled)
-open http://127.0.0.1:8787/_maskera
-
-# Optional: write local metadata-only audit logs (counts only, never raw text)
-npx -y @maskera/mcp proxy --audit-log ./maskera-audit.jsonl
-```
-
-- Routes Anthropic (`/v1/messages`, `/anthropic/*`) and OpenAI (`/v1/chat/completions`, `/v1/responses`, `/openai/*`) automatically, or use `--upstream <url>` for any OpenAI/Anthropic-compatible endpoint (Azure, OpenRouter, LiteLLM).
-- Restores placeholders even when split across SSE stream chunks, including JSON `tool_use` / `tool_calls` arguments.
-- Fails closed (`502`) if local redaction fails: raw PII is never forwarded upstream.
-
-### Which mode to use
-
-- **Proxy** for text typed straight into the chat and tool results.
-- **Streamable HTTP MCP (`/mcp`)** when multiple clients should share one warm ONNX model, one session vault, and browser approvals.
-- **MCP stdio server** for local files the agent reads with `maskera_read_file` when no background proxy is running.
-
-### Claude Desktop through the proxy
-
-Claude Desktop can send its chat traffic to an Anthropic-compatible gateway. Point it at the proxy and everything you type in the chat is masked on your machine before it reaches Anthropic. Requests are billed to the API key you enter, not to a Claude plan. Setup reference: [Claude Desktop in-app configuration](https://claude.com/docs/third-party/claude-desktop/in-app-configuration).
-
-1. Start the proxy and keep it running: `npx -y @maskera/mcp proxy`. While it is stopped, Desktop's chat fails instead of sending unmasked text.
-2. In Claude Desktop, choose **Help → Troubleshooting → Enable Developer Mode**, then **Developer → Configure Third-Party Inference…**.
-3. Under **Connection**, set **Inference provider** to **Gateway**.
-4. Fill in **Gateway credentials**:
-   - **Credential kind**: **Static API key**
-   - **Gateway base URL**: `http://127.0.0.1:8787` (no `/v1`; Desktop adds `/v1/messages` itself)
-   - **Gateway API key**: your Anthropic API key
-   - **Gateway auth scheme**: **x-api-key**. Anthropic's API takes API keys in this header, and it tells the proxy to route the request to Anthropic. The default **Bearer** is forwarded as-is and Anthropic rejects it.
-5. Click **Apply Changes**, then **Save & Restart**.
-6. Test with made-up data. Open `http://127.0.0.1:8787/_maskera` and send `Skriv ett kort mejl till provnamn.maskera@example.com och bekräfta mötet.` The inspector shows `[EPOST_1]` going upstream, and Desktop's reply shows the address restored.
-
-To go back to your Claude account, choose the Anthropic sign-in option on the sign-in screen. The gateway settings stay on the device and can be changed in the same window.
-
-## 2. MCP server setup (`install`, stdio, and scoped policies)
+## 1. MCP server setup (`install`, stdio, and scoped policies)
 
 Generate or write the configuration for your client directly:
 
@@ -87,11 +16,11 @@ Generate or write the configuration for your client directly:
 # Auto-detect installed clients, or target one (claude-code, claude-desktop, codex, cursor, opencode, t3-code, or all)
 npx -y @maskera/mcp install
 npx -y @maskera/mcp install cursor --root /path/to/workspace --no-raw-restore --with-hook
-npx -y @maskera/mcp install claude-code --transport http --no-raw-restore --apply --with-hook --receipt ./maskera-receipt.json
+npx -y @maskera/mcp install claude-code --no-raw-restore --apply --with-hook --receipt ./maskera-receipt.json
 npx -y @maskera/mcp doctor --receipt ./maskera-receipt.json
 ```
 
-Pass `--apply` to execute `claude mcp add` / `codex mcp add` directly, `--project` to write project-local `.mcp.json` for Claude Code, `--with-hook` to add a `maskera-mcp guard` prompt hook, or `--no-verify` to skip the verification receipt. When a local proxy is running, both `install` and `doctor` also execute a live JSON-RPC `maskera_redact` probe against `/mcp` and verify zero leaked PII.
+Pass `--apply` to execute `claude mcp add` / `codex mcp add` directly, `--project` to write project-local `.mcp.json` for Claude Code, `--with-hook` to add a `maskera-mcp guard` prompt hook, or `--no-verify` to skip the verification receipt.
 
 Or configure stdio manually:
 
@@ -113,22 +42,20 @@ Tools:
 - `maskera_redact_file`: Produce a redacted copy of a local PDF (burned pixels + stripped metadata), DOCX, XLSX, PNG/JPEG/WebP/GIF/BMP image, or text file on disk without exposing raw PII to the LLM.
 - `maskera_write_file`: Restore placeholders from `session_id` and write directly to disk without exposing raw PII back to the LLM. Without `session_id` it uses the latest session that knows every placeholder in the text, and refuses when several sessions would restore it differently.
 - `maskera_redact`: Redact text locally (`mode: "auto"` or `"rules"`, `profile: "general" | "clinical"`, `custom_terms`).
-- `maskera_restore`: Restore placeholders using `session_id` or an explicit map (hidden and blocked under `--no-raw-restore`, or gated under `--approval-mode browser|native`).
+- `maskera_restore`: Restore placeholders using `session_id` or an explicit map (hidden and blocked under `--no-raw-restore`, or gated under `--approval-mode native`).
 - `maskera_list_sessions` / `maskera_clear_session` / `maskera_status`: Inspect counts (never raw PII), clear memory, or check model and policy status.
-- `maskera_resume`: Exposed in `--approval-mode browser` to resume a paused raw-PII export once approved in `http://127.0.0.1:8787/_maskera`.
 
 Built-in MCP `prompts` and `resources`:
 - Prompts: `maskera-workflow` (with optional `profile` and `custom_terms`) and `maskera-redact-file`.
 - Resources: `maskera://skills/maskera/SKILL.md` (agent operating guide) and `maskera://status`.
 
-## 3. Guard / hook
+## 2. Guard, hooks, and file redaction
 
 ```bash
-# Block prompts or hook JSON containing PII (exits 2 on match, 0 if clean).
-# Reuses a running local proxy on 127.0.0.1:8787 when available.
+# Block prompts or hook JSON containing PII (exits 2 on match, 0 if clean)
 echo '{"prompt":"Ring 070-174 06 58"}' | npx -y @maskera/mcp guard
 
-# Redact any pipe locally (pass --no-proxy to force in-process execution)
+# Redact any pipe locally
 cat klient.txt | npx -y @maskera/mcp guard --redact
 
 # Redact a local PDF, DOCX, XLSX, image, or text file on disk (burns PDF pixels + scrubs metadata)
@@ -136,7 +63,7 @@ npx -y @maskera/mcp redact journal.pdf -o journal.masked.pdf
 npx -y @maskera/mcp guard --file journal.pdf
 ```
 
-## 4. Agent skill (`SKILL.md`)
+## 3. Agent skill (`SKILL.md`)
 
 Install the skill directly in Claude Code, Codex, Cursor, or OpenCode:
 
@@ -146,17 +73,14 @@ npx skills add joelhagvall/maskera
 
 ## Options and environment
 
-Query parameters on `/mcp` (`?no_raw_restore=1`, `?read_only=1`, `?approval_mode=browser`) may only tighten server defaults, never weaken them.
-
 - `--rules-only` or `MASKERA_MCP_MODE=rules`: Deterministic rules only without loading the ONNX model.
 - `--profile general|clinical`: Built-in precision profile.
 - `--custom-term <word>` (repeatable): Extra protected words (client names, codenames, case IDs).
-- `--no-raw-restore`, `MASKERA_MCP_NO_RAW_RESTORE=1`, or `?no_raw_restore=1`: Hides and blocks `maskera_restore` and `include_map: true`; agents can still write restored output directly to disk via `maskera_write_file`.
-- `--read-only`, `MASKERA_MCP_READ_ONLY=1`, or `?read_only=1`: Hides and blocks `maskera_write_file` and `maskera_clear_session`.
-- `--approval-mode automatic|browser|native`, `MASKERA_MCP_APPROVAL_MODE`, or `?approval_mode=browser`: Gates raw PII exports behind browser approval in `/_maskera` or native MCP form elicitation (`elicitation/create`).
-- `--ocr` or `MASKERA_OCR=1`: Local Tesseract OCR for scanned image-only PDF pages (blocked otherwise) and for inline images in the proxy. Image files passed to `maskera_read_file`, `maskera_redact_file`, and `redact` are always OCR'd locally; tools also accept `ocr: true` per call.
-- `--port <n>` / `--host <addr>` / `--upstream <url>` / `--no-restore`: Proxy options.
-- `--root <dir>` (repeatable) or `MASKERA_MCP_ROOTS`: Allowed file roots for MCP file tools (works on both `mcp` and `proxy`).
+- `--no-raw-restore` or `MASKERA_MCP_NO_RAW_RESTORE=1`: Hides and blocks `maskera_restore` and `include_map: true`; agents can still write restored output directly to disk via `maskera_write_file`.
+- `--read-only` or `MASKERA_MCP_READ_ONLY=1`: Hides and blocks `maskera_write_file` and `maskera_clear_session`.
+- `--approval-mode automatic|native` or `MASKERA_MCP_APPROVAL_MODE`: Gates raw PII exports behind native MCP form elicitation (`elicitation/create`).
+- `--ocr` or `MASKERA_OCR=1`: Local Tesseract OCR for scanned image-only PDF pages (blocked otherwise). Image files passed to `maskera_read_file`, `maskera_redact_file`, and `redact` are always OCR'd locally; tools also accept `ocr: true` per call.
+- `--root <dir>` (repeatable) or `MASKERA_MCP_ROOTS`: Allowed file roots for MCP file tools.
 - `MASKERA_MODEL_PATH` + `MASKERA_MODEL_ID` + `MASKERA_ALLOW_REMOTE_MODELS=0`: Load a local ONNX model directory offline.
 
 Audit evidence and threat model: [AUDIT.md](https://github.com/joelhagvall/maskera/blob/main/packages/mcp/AUDIT.md), [THREAT_MODEL.md](https://github.com/joelhagvall/maskera/blob/main/packages/mcp/THREAT_MODEL.md).

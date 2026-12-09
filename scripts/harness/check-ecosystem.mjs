@@ -119,14 +119,6 @@ export function auditEcosystem(maskeraRoot = ROOT) {
     if (readFileSync(vendoredBench, "utf8") !== benchRaw) {
       errors.push("maskera-cloud: docs/maskera-benchmark-release.json drifted from maskera")
     }
-    const manifest = JSON.parse(
-      readFileSync(join(cloudRoot, "apps", "gateway", "model-manifest.json"), "utf8"),
-    )
-    if (manifest.revision !== revision) {
-      errors.push(
-        `maskera-cloud: apps/gateway/model-manifest.json revision=${manifest.revision}, expected ${revision}`,
-      )
-    }
     const cloudModelCopyFiles = [
       "apps/web/src/i18n/sv.json",
       "apps/web/src/i18n/en.json",

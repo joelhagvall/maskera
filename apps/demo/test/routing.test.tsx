@@ -40,15 +40,13 @@ function mountAt(path: string) {
 describe("useRoute: initial view from pathname", () => {
   const cases = [
     ["/", "demo"],
-    ["/docs/sdk", "docsSdk"],
-    ["/integritet", "transparency"],
-    ["/testdata", "testdata"],
+    ["/docs", "docs"],
     ["/integritetspolicy", "privacy"],
     ["/tjanster", "services"],
     ["/traffsakerhet", "accuracy"],
     ["/sakerhet", "security"],
-    ["/om", "about"],
-    ["/docs/sdk/", "docsSdk"], // trailing slash
+    ["/jamfor/presidio", "vsPresidio"],
+    ["/docs/", "docs"], // trailing slash
     ["/tjanster///", "services"], // repeated trailing slashes
     ["/okand-sida", "demo"], // unknown path falls back to home
   ] as const
@@ -65,14 +63,12 @@ describe("useRoute: initial view from pathname", () => {
 describe("viewFromPath: localized paths", () => {
   const cases = [
     ["/en", "demo"],
-    ["/en/docs/sdk", "docsSdk"],
-    ["/en/privacy", "transparency"],
-    ["/en/test-data", "testdata"],
+    ["/en/docs", "docs"],
     ["/en/privacy-policy", "privacy"],
     ["/en/services", "services"],
     ["/en/accuracy", "accuracy"],
     ["/en/security", "security"],
-    ["/en/about", "about"],
+    ["/en/vs-presidio", "vsPresidio"],
     ["/en/security/", "security"],
   ] as const
 
@@ -94,8 +90,8 @@ describe("useRoute: document.title", () => {
   })
 
   it("fresh landing on a sub-page sets its title immediately", () => {
-    const { unmount } = mountAt("/docs/sdk")
-    expect(document.title).toBe(viewMeta.docsSdk.title)
+    const { unmount } = mountAt("/docs")
+    expect(document.title).toBe(viewMeta.docs.title)
     unmount()
   })
 
@@ -111,9 +107,9 @@ describe("useRoute: document.title", () => {
 
   it("navigating away from home sets the sub-page title", () => {
     const { result, unmount } = mountAt("/")
-    act(() => result.current.navigate("docsSdk"))
-    expect(document.title).toBe(viewMeta.docsSdk.title)
-    expect(window.location.pathname).toBe("/docs/sdk")
+    act(() => result.current.navigate("docs"))
+    expect(document.title).toBe(viewMeta.docs.title)
+    expect(window.location.pathname).toBe("/docs")
     unmount()
   })
 
@@ -152,18 +148,18 @@ describe("useRoute: route metadata", () => {
   })
 
   it("sets canonical, description and social metadata on a direct sub-page landing", () => {
-    const { unmount } = mountAt("/docs/sdk")
+    const { unmount } = mountAt("/docs")
     expect(document.querySelector<HTMLLinkElement>('link[rel="canonical"]')?.href).toBe(
-      "https://maskera.dev/docs/sdk",
+      "https://maskera.dev/docs",
     )
     expect(document.querySelector<HTMLMetaElement>('meta[name="description"]')?.content).toContain(
-      "@maskera/core",
+      "MCP-server",
     )
     expect(document.querySelector<HTMLMetaElement>('meta[property="og:url"]')?.content).toBe(
-      "https://maskera.dev/docs/sdk",
+      "https://maskera.dev/docs",
     )
     expect(document.querySelector<HTMLMetaElement>('meta[name="twitter:title"]')?.content).toBe(
-      viewMeta.docsSdk.title,
+      viewMeta.docs.title,
     )
     unmount()
   })

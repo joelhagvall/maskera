@@ -30,7 +30,7 @@ export function ArchitectureFigure({ onCoverage }: { onCoverage: () => void }) {
         alt={copy.developerApi.diagramAlt}
       />
       <figcaption>
-        <a href={`${viewPaths.transparency}#vad-maskeras`} onClick={navClick(onCoverage)}>
+        <a href={`${viewPaths.security}#vad-maskeras`} onClick={navClick(onCoverage)}>
           {copy.coverage.linkCta}
         </a>
         {/* Exactly one image and one link is displayed per theme (styles.css),

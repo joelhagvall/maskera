@@ -92,23 +92,12 @@ export function applyViewMeta(view: View, locale = activeLocale) {
 export function viewFromPath(pathname: string): View {
   const path = pathname.replace(/\/+$/, "") || "/"
   const paths = getViewPaths(localeFromPath(path))
-  if (path === paths.docs) return "docs"
-  if (path === paths.docsMcp) return "docsMcp"
-  if (path === paths.docsClients) return "docsClients"
-  if (path === paths.docsSdk) return "docsSdk"
-  if (path === paths.docsTroubleshooting) return "docsTroubleshooting"
-  if (path === paths.transparency) return "transparency"
-  if (path === paths.testdata) return "testdata"
-  if (path === paths.privacy) return "privacy"
   if (path === paths.services) return "services"
+  if (path === paths.docs) return "docs"
   if (path === paths.accuracy) return "accuracy"
   if (path === paths.security) return "security"
-  if (path === paths.about) return "about"
-  if (path === paths.faq) return "faq"
-  if (path === paths.industries) return "industries"
   if (path === paths.vsPresidio) return "vsPresidio"
-  if (path === paths.vsAvidentifiera) return "vsAvidentifiera"
-  if (path === paths.guideChatgptGdpr) return "guideChatgptGdpr"
+  if (path === paths.privacy) return "privacy"
   return "demo"
 }
 

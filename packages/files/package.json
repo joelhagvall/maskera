@@ -1,10 +1,21 @@
 {
   "name": "@maskera/files",
   "version": "0.1.3",
-  "private": true,
-  "description": "Local client-side Swedish PII extraction and true redaction for PDF, DOCX, XLSX, and text files.",
+  "description": "Local client-side Swedish PII extraction and true redaction for PDF, DOCX, XLSX, images, and text files.",
   "type": "module",
   "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/joelhagvall/maskera.git",
+    "directory": "packages/files"
+  },
+  "homepage": "https://maskera.dev",
+  "files": [
+    "dist"
+  ],
   "engines": {
     "node": ">=22.13.0"
   },

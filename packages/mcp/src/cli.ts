@@ -12,7 +12,7 @@ import type { RedactionProfile } from "maskera"
 import type { ApprovalMode } from "./approvals"
 import { formatDoctorReport, runDoctor, writeDoctorReceipt } from "./doctor"
 import { createMaskeraEngine, createModelProgressLogger, type MaskMode } from "./engine"
-import { runGuard, runGuardViaWarmProxy } from "./guard"
+import { runGuard } from "./guard"
 import {
   detectInstalledClients,
   type InstallClient,
@@ -23,13 +23,10 @@ import {
   SUPPORTED_CLIENTS,
 } from "./install"
 import { getSharedOcrProvider, terminateSharedOcrProvider } from "./ocr.js"
-import { startMaskeraProxy } from "./proxy"
 import { createMaskeraMcpServer, SERVER_NAME, SERVER_VERSION } from "./server"
-import { runService, type ServiceAction } from "./service"
 import { createStdioMcpTransport } from "./stdio"
-import { openUrlInBrowser, runWrap } from "./wrap"
 
-type Subcommand = "mcp" | "proxy" | "wrap" | "guard" | "redact" | "install" | "doctor" | "service"
+type Subcommand = "mcp" | "guard" | "redact" | "install" | "doctor"
 
 interface ParsedCli {
   command: Subcommand
@@ -42,29 +39,12 @@ interface ParsedCli {
   approvalMode: ApprovalMode
   help: boolean
   version: boolean
-  // proxy & wrap flags
-  host: string
-  port: number
-  portExplicit: boolean
-  upstream?: string
-  anthropicUpstream?: string
-  openaiUpstream?: string
-  restoreResponses: boolean
-  blockBinary: boolean
   ocr: boolean
-  auditLogPath?: string
-  openInspector: boolean
-  // wrap child command
-  wrapCommand?: string
-  wrapArgs: string[]
-  // guard & redact flags
   redact: boolean
-  noProxy: boolean
   file?: string
   outFile?: string
   overwrite: boolean
   showLabels: boolean
-  // install flags
   client?: InstallClient | "all"
   transport: InstallTransport
   mcpUrl?: string
@@ -74,36 +54,25 @@ interface ParsedCli {
   withHook: boolean
   dryRun: boolean
   verify: boolean
-  // service flags
-  serviceAction?: ServiceAction
-  // doctor / receipt flags
-  proxyUrl?: string
   receiptPath?: string
   json: boolean
 }
 
 function parseApprovalMode(raw: string): ApprovalMode {
   const v = raw.trim().toLowerCase()
-  if (v === "automatic" || v === "browser" || v === "native") return v
-  throw new Error(`Invalid --approval-mode "${raw}": expected "automatic", "browser", or "native".`)
-}
-
-function isServiceAction(value: string): value is ServiceAction {
-  return value === "install" || value === "status" || value === "uninstall"
+  if (v === "automatic" || v === "native") return v
+  throw new Error(`Invalid --approval-mode "${raw}": expected "automatic" or "native".`)
 }
 
 function parseArgs(argv: readonly string[]): ParsedCli {
   let startIndex = 0
   let command: Subcommand = "mcp"
   if (
-    argv[0] === "proxy" ||
-    argv[0] === "wrap" ||
     argv[0] === "guard" ||
     argv[0] === "redact" ||
     argv[0] === "mcp" ||
     argv[0] === "install" ||
-    argv[0] === "doctor" ||
-    argv[0] === "service"
+    argv[0] === "doctor"
   ) {
     command = argv[0]
     startIndex = 1
@@ -120,21 +89,8 @@ function parseArgs(argv: readonly string[]): ParsedCli {
     : "automatic"
   let help = false
   let version = false
-  let host = process.env.MASKERA_PROXY_HOST || "127.0.0.1"
-  let port = Number(process.env.MASKERA_PROXY_PORT || "8787")
-  let portExplicit = Boolean(process.env.MASKERA_PROXY_PORT)
-  let upstream = process.env.MASKERA_PROXY_UPSTREAM || undefined
-  let anthropicUpstream = process.env.MASKERA_ANTHROPIC_UPSTREAM || undefined
-  let openaiUpstream = process.env.MASKERA_OPENAI_UPSTREAM || undefined
-  let restoreResponses = true
-  let blockBinary = process.env.MASKERA_PROXY_BLOCK_BINARY === "1"
   let ocr = process.env.MASKERA_OCR === "1"
-  let auditLogPath = process.env.MASKERA_AUDIT_LOG || undefined
-  let openInspector = false
-  let wrapCommand: string | undefined
-  const wrapArgs: string[] = []
   let redact = false
-  let noProxy = process.env.MASKERA_GUARD_NO_PROXY === "1"
   let file: string | undefined
   let outFile: string | undefined
   let overwrite = false
@@ -148,8 +104,6 @@ function parseArgs(argv: readonly string[]): ParsedCli {
   let withHook = false
   let dryRun = false
   let verify = true
-  let serviceAction: ServiceAction | undefined
-  let proxyUrl: string | undefined
   let receiptPath: string | undefined
   let json = false
 
@@ -182,20 +136,6 @@ function parseArgs(argv: readonly string[]): ParsedCli {
 
   for (let i = startIndex; i < argv.length; i++) {
     const arg = argv[i] ?? ""
-
-    if (command === "wrap") {
-      if (arg === "--") {
-        wrapCommand = argv[i + 1]
-        wrapArgs.push(...argv.slice(i + 2))
-        break
-      }
-      if (!arg.startsWith("-")) {
-        wrapCommand = arg
-        wrapArgs.push(...argv.slice(i + 1))
-        break
-      }
-    }
-
     const eq = arg.indexOf("=")
     const flag = eq >= 0 ? arg.slice(0, eq) : arg
     const nextVal = (allowDash = false): string => {
@@ -216,18 +156,10 @@ function parseArgs(argv: readonly string[]): ParsedCli {
       readOnly = true
     } else if (flag === "--approval-mode" || flag === "--elicitation-mode") {
       approvalMode = parseApprovalMode(nextVal())
-    } else if (flag === "--no-restore") {
-      restoreResponses = false
-    } else if (flag === "--block-binary") {
-      blockBinary = true
     } else if (flag === "--ocr") {
       ocr = true
-    } else if (flag === "--open") {
-      openInspector = true
     } else if (flag === "--redact") {
       redact = true
-    } else if (flag === "--no-proxy") {
-      noProxy = true
     } else if (flag === "--apply") {
       apply = true
     } else if (flag === "--project") {
@@ -243,22 +175,6 @@ function parseArgs(argv: readonly string[]): ParsedCli {
     } else if (flag === "--root") {
       const value = nextVal().trim()
       if (value) roots.push(value)
-    } else if (flag === "--host") {
-      host = nextVal().trim()
-    } else if (flag === "--port") {
-      const value = nextVal()
-      const parsedPort = Number(value.trim())
-      if (!Number.isInteger(parsedPort) || parsedPort < 0 || parsedPort > 65535) {
-        throw new Error(`Invalid --port "${value}": expected integer 0..65535.`)
-      }
-      port = parsedPort
-      portExplicit = true
-    } else if (flag === "--upstream") {
-      upstream = nextVal().trim()
-    } else if (flag === "--anthropic-upstream") {
-      anthropicUpstream = nextVal().trim()
-    } else if (flag === "--openai-upstream") {
-      openaiUpstream = nextVal().trim()
     } else if (flag === "--profile") {
       const value = nextVal()
       if (value !== "general" && value !== "clinical") {
@@ -267,8 +183,6 @@ function parseArgs(argv: readonly string[]): ParsedCli {
       profile = value
     } else if (flag === "--custom-term") {
       customTerms.push(nextVal(true))
-    } else if (flag === "--audit-log") {
-      auditLogPath = nextVal().trim() || undefined
     } else if (flag === "--file") {
       file = nextVal(true)
     } else if (flag === "--out" || flag === "-o") {
@@ -287,8 +201,6 @@ function parseArgs(argv: readonly string[]): ParsedCli {
       mcpUrl = nextVal().trim()
     } else if (flag === "--config") {
       configPath = nextVal(true)
-    } else if (flag === "--proxy-url") {
-      proxyUrl = nextVal().trim()
     } else if (flag === "--receipt") {
       receiptPath = nextVal(true)
     } else if (command === "install" && !arg.startsWith("-") && !client) {
@@ -303,20 +215,12 @@ function parseArgs(argv: readonly string[]): ParsedCli {
       }
     } else if (command === "redact" && !arg.startsWith("-") && !file) {
       file = arg
-    } else if (command === "service" && !arg.startsWith("-") && !serviceAction) {
-      if (!isServiceAction(arg)) {
-        throw new Error(`Unknown service action "${arg}". Expected: install, status, or uninstall.`)
-      }
-      serviceAction = arg
     } else {
       throw new Error(`Unknown option "${arg}". Run with --help for usage.`)
     }
   }
 
   if (roots.length === 0) roots.push(process.cwd())
-  if (!Number.isInteger(port) || port < 0 || port > 65535) {
-    throw new Error(`Invalid port "${String(port)}": expected integer 0..65535.`)
-  }
 
   return {
     command,
@@ -329,21 +233,8 @@ function parseArgs(argv: readonly string[]): ParsedCli {
     approvalMode,
     help,
     version,
-    host,
-    port,
-    portExplicit,
-    upstream,
-    anthropicUpstream,
-    openaiUpstream,
-    restoreResponses,
-    blockBinary,
     ocr,
-    auditLogPath,
-    openInspector,
-    wrapCommand,
-    wrapArgs,
     redact,
-    noProxy,
     file,
     outFile,
     overwrite,
@@ -357,8 +248,6 @@ function parseArgs(argv: readonly string[]): ParsedCli {
     withHook,
     dryRun,
     verify,
-    serviceAction,
-    proxyUrl,
     receiptPath,
     json,
   }
@@ -368,27 +257,21 @@ function printHelp(): void {
   process.stdout.write(
     [
       `${SERVER_NAME} ${SERVER_VERSION}`,
-      "Local Swedish PII redaction for AI agents.",
+      "Local Swedish PII redaction MCP server and CLI for AI agents.",
       "",
       "Usage:",
       "  maskera-mcp [mcp]              [--root <dir>] [--no-raw-restore] [--read-only] [--approval-mode automatic|native] [--rules-only]",
-      "  maskera-mcp proxy              [--port 8787] [--host 127.0.0.1] [--root <dir>] [--open] [--upstream <url>] [--audit-log <file.jsonl>] [--no-raw-restore] [--read-only] [--approval-mode automatic|browser] [--rules-only] [--no-restore] [--block-binary]",
-      "  maskera-mcp wrap [flags] -- <cmd> [args...]",
-      "  maskera-mcp guard              [--redact] [--file <path>] [--out <path>] [--overwrite] [--proxy-url <url>] [--no-proxy] [--rules-only]",
-      "  maskera-mcp redact <file>      [-o|--out <path>] [--overwrite] [--no-labels] [--profile general|clinical] [--rules-only] [--json]",
-      `  maskera-mcp install [client|all] [--transport stdio|http] [--url <http://127.0.0.1:8787/mcp>] [--root <dir>] [--apply] [--project] [--with-hook] [--no-raw-restore] [--read-only] [--config <path>] [--receipt <file.json>] [--no-verify] [--dry-run]`,
-      "  maskera-mcp doctor             [--root <dir>] [--proxy-url <url>] [--receipt <file.json>] [--rules-only] [--json]",
-      "  maskera-mcp service <install|status|uninstall> [--port 8787] [--root <dir>] [--no-raw-restore] [--rules-only] [--dry-run] [--json]",
+      "  maskera-mcp guard              [--redact] [--file <path>] [--out <path>] [--overwrite] [--ocr] [--rules-only]",
+      "  maskera-mcp redact <file>      [-o|--out <path>] [--overwrite] [--no-labels] [--ocr] [--profile general|clinical] [--rules-only] [--json]",
+      `  maskera-mcp install [client|all] [--root <dir>] [--apply] [--project] [--with-hook] [--no-raw-restore] [--read-only] [--config <path>] [--receipt <file.json>] [--no-verify] [--dry-run]`,
+      "  maskera-mcp doctor             [--root <dir>] [--receipt <file.json>] [--rules-only] [--json]",
       "",
       "Subcommands:",
-      "  mcp       (default) Start MCP stdio server (read/write/redact/list/search UTF-8/PDF/DOCX/XLSX files, restore, prompts, resources)",
-      "  proxy     Start local Anthropic/OpenAI HTTP reverse proxy + Streamable HTTP /mcp + live inspector",
-      "  wrap      One-command launcher: starts ephemeral local proxy, verifies 0 leaks, runs any CLI with proxy env vars, prints session receipt on exit",
-      "  guard     Check stdin or UTF-8/PDF/DOCX/XLSX file for PII (exits 2 if PII found, or outputs redacted text/file with --redact)",
-      "  redact    Redact a local PDF, DOCX, XLSX, or UTF-8 text file to a verified clean output file on disk",
-      `  install   Auto-detect or configure an MCP client (${SUPPORTED_CLIENTS.join(", ")}, or all) + optional guard hook (--with-hook) + setup receipt`,
-      "  doctor    Verify Node runtime, workspace roots, local Swedish PII roundtrip, and running proxy + /mcp",
-      "  service   Install, inspect, or remove a local launchd (macOS) or systemd --user (Linux) background proxy service",
+      "  mcp       (default) Start MCP stdio server (read/write/redact/list/search UTF-8/PDF/DOCX/XLSX/image files, restore, prompts, resources)",
+      "  guard     Check stdin or UTF-8/PDF/DOCX/XLSX/image file for PII (exits 2 if PII found, or outputs redacted text/file with --redact)",
+      "  redact    Redact a local PDF, DOCX, XLSX, image, or UTF-8 text file to a verified clean output file on disk",
+      `  install   Auto-detect or configure an MCP client (${SUPPORTED_CLIENTS.join(", ")}, or all) + optional guard hook (--with-hook)`,
+      "  doctor    Verify Node runtime, workspace roots, and local Swedish PII roundtrip",
       "",
       "Common options:",
       "  --rules-only            Deterministic Swedish rules only (no ONNX model load)",
@@ -396,21 +279,20 @@ function printHelp(): void {
       "  --custom-term <word>    Extra protected word/phrase (repeatable)",
       "  --no-raw-restore        Block maskera_restore and include_map=true (allow maskera_write_file only)",
       "  --read-only             Hide and block maskera_write_file and maskera_clear_session",
-      "  --approval-mode <m>     Raw PII export gate: 'automatic' (default), 'browser', or 'native'",
-      "  --block-binary          Block uninspectable binary attachments (images/PDFs) in proxy with HTTP 415",
-      "  --open                  Open local live inspector (/_maskera) in the browser (proxy/wrap)",
+      "  --approval-mode <m>     Raw PII export gate: 'automatic' (default) or 'native'",
+      "  --ocr                   Enable local OCR for scanned PDFs",
       "  -v, --version           Print version",
       "  -h, --help              Print this help",
       "",
       "Environment:",
-      "  MASKERA_MCP_ROOTS           Path-delimited allowed workspace roots (mcp/proxy)",
+      "  MASKERA_MCP_ROOTS           Path-delimited allowed workspace roots",
       "  MASKERA_MCP_MODE            'auto' (default) or 'rules'",
       "  MASKERA_MCP_NO_RAW_RESTORE  '1' to disable raw PII export into model context",
       "  MASKERA_MCP_READ_ONLY       '1' to disable file writes and session clears",
-      "  MASKERA_MCP_APPROVAL_MODE   'automatic', 'browser', or 'native'",
+      "  MASKERA_MCP_APPROVAL_MODE   'automatic' or 'native'",
       "  MASKERA_MODEL_PATH          Local ONNX model directory base path",
       "  MASKERA_MODEL_ID            Model id (defaults to joelhagvall/maskera-sv-ner)",
-      "  MASKERA_DTYPE               ONNX dtype: 'q8' (default on Node, ~2.5x faster), 'q4', or 'fp32'",
+      "  MASKERA_DTYPE               ONNX dtype: 'q8' (default on Node), 'q4', or 'fp32'",
       "  MASKERA_CACHE_DIR           Transformers.js cache directory",
       "  MASKERA_ALLOW_REMOTE_MODELS '0' to disable Hugging Face Hub downloads",
       "",
@@ -438,7 +320,7 @@ function buildEngine(args: ParsedCli) {
   })
 }
 
-const MAX_GUARD_INPUT_BYTES = 16 * 1024 * 1024 // 16 MiB ceiling
+const MAX_GUARD_INPUT_BYTES = 16 * 1024 * 1024
 
 async function readStdinAll(maxBytes = MAX_GUARD_INPUT_BYTES): Promise<string> {
   const chunks: Buffer[] = []
@@ -500,8 +382,6 @@ async function main(): Promise<void> {
     return
   }
 
-  // Route third-party console output (Transformers.js / ONNX warnings) to
-  // stderr so stdout stays clean for MCP JSON-RPC, install/doctor --json, and guard --redact.
   const writeStderr = (...items: unknown[]) => {
     process.stderr.write(`${format(...items)}\n`)
   }
@@ -509,38 +389,6 @@ async function main(): Promise<void> {
   console.info = writeStderr
   console.debug = writeStderr
   console.warn = writeStderr
-
-  if (args.command === "service") {
-    const action: ServiceAction = args.serviceAction ?? "status"
-    const res = await runService({
-      action,
-      host: args.host,
-      port: args.port,
-      roots: args.roots,
-      rulesOnly: args.defaultMode === "rules",
-      noRawRestore: !args.allowRawRestore,
-      readOnly: args.readOnly,
-      approvalMode: args.approvalMode,
-      profile: args.profile,
-      customTerms: args.customTerms,
-      auditLogPath: args.auditLogPath,
-      dryRun: args.dryRun,
-    })
-    if (args.json) {
-      process.stdout.write(`${JSON.stringify(res, null, 2)}\n`)
-    } else {
-      process.stdout.write(`${res.detail}\n`)
-      if (args.dryRun && res.snippet) {
-        process.stdout.write(`\n${res.snippet}`)
-      } else if (res.action === "install" && res.installed) {
-        process.stdout.write(
-          `  Inspector:           ${res.inspectorUrl}\n  Streamable HTTP MCP: ${res.mcpUrl}\n`,
-        )
-      }
-    }
-    if (res.manager === "unsupported" && action !== "status") process.exit(1)
-    return
-  }
 
   if (args.command === "install") {
     let targets: InstallClient[] = []
@@ -620,8 +468,6 @@ async function main(): Promise<void> {
         mode: args.defaultMode,
         profile: args.profile,
         customTerms: args.customTerms.length > 0 ? args.customTerms : undefined,
-        proxyUrl: args.proxyUrl,
-        mcpUrl: args.transport === "http" ? args.mcpUrl : undefined,
         client: targets.length === 1 ? primary.client : targets.join(","),
         transport: primary.transport,
         configPath: targets.length === 1 ? primary.configPath : null,
@@ -850,32 +696,12 @@ async function main(): Promise<void> {
         raw = await readStdinAll()
       }
 
-      // Reuse a warm local proxy's already-loaded ONNX model when running in hybrid
-      // mode (or when --proxy-url was explicitly passed) so hooks finish in ~10ms
-      // instead of cold-loading 68 MB per invocation. Falls back locally if offline.
-      const shouldTryWarmProxy =
-        !args.noProxy && (args.defaultMode !== "rules" || Boolean(args.proxyUrl))
-      const warmProxyUrl = args.proxyUrl ?? process.env.MASKERA_PROXY_URL ?? "http://127.0.0.1:8787"
-
-      const warmResult = shouldTryWarmProxy
-        ? await runGuardViaWarmProxy(raw, {
-            proxyUrl: warmProxyUrl,
-            mode: args.defaultMode,
-            profile: args.profile,
-            customTerms: args.customTerms.length > 0 ? args.customTerms : undefined,
-            preserveJsonStructure: args.redact,
-            includeRedacted: args.redact,
-          })
-        : null
-
-      const result =
-        warmResult ??
-        (await runGuard(raw, buildEngine(args), {
-          mode: args.defaultMode,
-          profile: args.profile,
-          customTerms: args.customTerms.length > 0 ? args.customTerms : undefined,
-          preserveJsonStructure: args.redact,
-        }))
+      const result = await runGuard(raw, buildEngine(args), {
+        mode: args.defaultMode,
+        profile: args.profile,
+        customTerms: args.customTerms.length > 0 ? args.customTerms : undefined,
+        preserveJsonStructure: args.redact,
+      })
       if (args.redact) {
         process.stdout.write(result.redacted)
         return
@@ -900,38 +726,6 @@ async function main(): Promise<void> {
 
   const engine = buildEngine(args)
 
-  if (args.command === "wrap") {
-    if (!args.wrapCommand) {
-      throw new Error(
-        "Missing command to wrap. Usage: maskera-mcp wrap [flags] -- <command> [args...]",
-      )
-    }
-    const wrapRes = await runWrap({
-      command: args.wrapCommand,
-      args: args.wrapArgs,
-      engine,
-      roots: args.roots,
-      host: args.host,
-      port: args.portExplicit ? args.port : 0,
-      upstream: args.upstream,
-      anthropicUpstream: args.anthropicUpstream,
-      openaiUpstream: args.openaiUpstream,
-      allowRawRestore: args.allowRawRestore,
-      readOnly: args.readOnly,
-      approvalMode: args.approvalMode,
-      profile: args.profile,
-      customTerms: args.customTerms.length > 0 ? args.customTerms : undefined,
-      restoreResponses: args.restoreResponses,
-      blockBinary: args.blockBinary,
-      ocr: args.ocr,
-      auditLogPath: args.auditLogPath,
-      verify: args.verify,
-      receiptPath: args.receiptPath,
-      openInspector: args.openInspector,
-    })
-    process.exit(wrapRes.exitCode)
-  }
-
   if (args.command === "doctor") {
     const report = await runDoctor({
       engine,
@@ -939,8 +733,6 @@ async function main(): Promise<void> {
       mode: args.defaultMode,
       profile: args.profile,
       customTerms: args.customTerms.length > 0 ? args.customTerms : undefined,
-      proxyUrl: args.proxyUrl,
-      mcpUrl: args.mcpUrl,
     })
     const savedPath = args.receiptPath
       ? await writeDoctorReceipt(args.receiptPath, report)
@@ -957,53 +749,6 @@ async function main(): Promise<void> {
     return
   }
 
-  if (args.command === "proxy") {
-    const running = await startMaskeraProxy({
-      host: args.host,
-      port: args.port,
-      upstream: args.upstream,
-      anthropicUpstream: args.anthropicUpstream,
-      openaiUpstream: args.openaiUpstream,
-      engine,
-      mcpRoots: args.roots,
-      allowRawRestore: args.allowRawRestore,
-      readOnly: args.readOnly,
-      approvalMode: args.approvalMode,
-      profile: args.profile,
-      customTerms: args.customTerms.length > 0 ? args.customTerms : undefined,
-      restoreResponses: args.restoreResponses,
-      blockBinary: args.blockBinary,
-      ocr: args.ocr,
-      auditLogPath: args.auditLogPath,
-      onLog: (line) => process.stderr.write(`${line}\n`),
-    })
-    engine.warmup()
-    process.stderr.write(
-      [
-        `[maskera-proxy] listening on ${running.url} (mode=${args.defaultMode}, restore=${args.restoreResponses})`,
-        `  Inspector:               ${running.inspectorUrl}`,
-        `  Streamable HTTP MCP:     ${running.mcpUrl}`,
-        `  Claude Code / Anthropic: ANTHROPIC_BASE_URL=${running.url}`,
-        `  Codex / Cursor / OpenAI: OPENAI_BASE_URL=${running.url}/v1`,
-        ...(args.auditLogPath ? [`  Local audit log (JSONL): ${args.auditLogPath}`] : []),
-        "",
-      ].join("\n"),
-    )
-    if (args.openInspector) {
-      openUrlInBrowser(running.inspectorUrl)
-    }
-    let shutdownState: "running" | "shutting_down" = "running"
-    const shutdown = () => {
-      if (shutdownState !== "running") return
-      shutdownState = "shutting_down"
-      void running.close().finally(() => process.exit(0))
-    }
-    process.on("SIGINT", shutdown)
-    process.on("SIGTERM", shutdown)
-    return
-  }
-
-  // Default: MCP stdio server with bidirectional elicitation support.
   const transport = createStdioMcpTransport({
     writeStdout: (line) => {
       process.stdout.write(line)
@@ -1023,7 +768,6 @@ async function main(): Promise<void> {
     approvalMode: args.approvalMode,
     requestElicitation: (req) => transport.requestElicitation(req),
   })
-  // Warm up ONNX in the background while the MCP client completes initialize/tools/list.
   engine.warmup()
   const rl = createInterface({ input: process.stdin, crlfDelay: Number.POSITIVE_INFINITY })
 
@@ -1041,7 +785,5 @@ const isGuardCommand = process.argv[2] === "guard"
 
 void main().catch((err) => {
   process.stderr.write(`[maskera-mcp] fatal: ${err instanceof Error ? err.message : String(err)}\n`)
-  // Guard fails closed with exit code 2 so agent hooks (e.g. Claude Code)
-  // block rather than silently allowing unredacted prompts when guard errors.
   process.exit(isGuardCommand ? 2 : 1)
 })

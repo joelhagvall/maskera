@@ -1,5 +1,1 @@
-{
-  "apps/demo/scripts/evaluate-candidate-gates.mjs": {
-    "lint/suspicious/noAssignInExpressions": 1
-  }
-}
+{}
