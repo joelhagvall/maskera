@@ -50,6 +50,29 @@ export function diffDirectoryBytes(sourceDir, mirrorDir, label) {
   return errors
 }
 
+export function checkN8nNoticeAndLockfiles(n8nRoot, expectedCoreVersion) {
+  const errors = []
+  const noticePath = join(n8nRoot, "NOTICE")
+  if (!existsSync(noticePath)) {
+    errors.push("n8n-nodes-maskera: missing NOTICE file")
+  } else {
+    const notice = readFileSync(noticePath, "utf8")
+    if (!notice.includes(`@maskera/core ${expectedCoreVersion}:`)) {
+      errors.push(
+        `n8n-nodes-maskera: NOTICE missing "@maskera/core ${expectedCoreVersion}:" (run npm run sync:core)`,
+      )
+    }
+  }
+  for (const forbidden of ["bun.lock", "bun.lockb", "pnpm-lock.yaml", "yarn.lock"]) {
+    if (existsSync(join(n8nRoot, forbidden))) {
+      errors.push(
+        `n8n-nodes-maskera: forbidden lockfile "${forbidden}" found (repo uses npm / package-lock.json)`,
+      )
+    }
+  }
+  return errors
+}
+
 export function auditEcosystem(maskeraRoot = ROOT) {
   const parent = resolve(maskeraRoot, "..")
   const errors = []
@@ -143,6 +166,7 @@ export function auditEcosystem(maskeraRoot = ROOT) {
         "n8n-nodes-maskera/lib/maskera-core",
       ),
     )
+    errors.push(...checkN8nNoticeAndLockfiles(n8nRoot, contract.packages.core))
   }
 
   // 4. hagvall-labs

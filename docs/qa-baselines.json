@@ -46,7 +46,7 @@
     "packages/core/dist/index.js": 27,
     "packages/ner/dist/index.js": 55,
     "packages/files/dist/index.js": 130,
-    "packages/mcp/dist/cli.js": 450,
+    "packages/mcp/dist/cli.js": 280,
     "apps/demo/dist/entryJs": 450,
     "apps/demo/dist/entryCss": 90,
     "maskera-extension/dist/background.js": 120,

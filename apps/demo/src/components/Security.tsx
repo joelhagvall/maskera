@@ -18,11 +18,11 @@ import { SERVICES_SECTIONS } from "./ExtensionInstall"
 import { PageToc } from "./PageToc"
 import { TopBar } from "./TopBar"
 
-const ADVISORY_URL = GITHUB + "/security/advisories/new"
-const ISSUES_URL = GITHUB + "/issues"
-const PRODUCTION_URL = GITHUB + "/blob/main/docs/PRODUCTION.md"
-const AUDIT_URL = GITHUB + "/blob/main/packages/mcp/AUDIT.md"
-const AUDIT_JSON_URL = GITHUB + "/blob/main/packages/mcp/audit-results.json"
+const ADVISORY_URL = `${GITHUB}/security/advisories/new`
+const ISSUES_URL = `${GITHUB}/issues`
+const PRODUCTION_URL = `${GITHUB}/blob/main/docs/PRODUCTION.md`
+const AUDIT_URL = `${GITHUB}/blob/main/packages/mcp/AUDIT.md`
+const AUDIT_JSON_URL = `${GITHUB}/blob/main/packages/mcp/audit-results.json`
 
 export function Security({
   go,
@@ -281,8 +281,8 @@ function AuditSection({ go }: { go: (view: View) => void }) {
 
 function TextSection({ id, title, children }: { id: string; title: string; children: string[] }) {
   return (
-    <section id={id} aria-labelledby={id + "-heading"}>
-      <h2 id={id + "-heading"}>{title}</h2>
+    <section id={id} aria-labelledby={`${id}-heading`}>
+      <h2 id={`${id}-heading`}>{title}</h2>
       {children.map((paragraph) => (
         <p className="prose-body" key={paragraph}>
           {paragraph}

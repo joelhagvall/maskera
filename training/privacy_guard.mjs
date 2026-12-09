@@ -14,7 +14,7 @@ import { isIP } from "node:net"
 const unique = (items) => [...new Set(items)]
 
 function addMatches(issues, text, pattern, kind) {
-  for (const match of text.matchAll(pattern)) {
+  for (const _match of text.matchAll(pattern)) {
     issues.push(kind)
   }
 }

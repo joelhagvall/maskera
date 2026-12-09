@@ -3,10 +3,10 @@ import test from "node:test"
 import { classifyAddressCoverage, summarizeAddressCoverage } from "./analyze-address-coverage.mjs"
 
 const street = "Maskeragatan"
-const address = street + " 12-14"
-const partialAddress = street + " 12"
+const address = `${street} 12-14`
+const partialAddress = `${street} 12`
 const sensitiveLength = address.replace(/[^\p{L}\p{N}]/gu, "").length
-const text = "skicka till " + address + " idag"
+const text = `skicka till ${address} idag`
 const start = text.indexOf(street)
 const gold = { start, end: start + address.length, label: "ADDRESS" }
 
