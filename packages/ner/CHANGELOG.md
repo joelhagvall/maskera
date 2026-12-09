@@ -1,5 +1,11 @@
 # maskera
 
+## 0.17.2
+
+### Patch Changes
+
+- Sync package README and release metadata.
+
 ## 0.17.1
 
 ### Patch Changes

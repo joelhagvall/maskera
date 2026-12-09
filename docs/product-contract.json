@@ -21,7 +21,7 @@
   },
   "packages": {
     "core": "0.9.4",
-    "maskera": "0.17.1",
+    "maskera": "0.17.2",
     "mcp": "0.5.7"
   },
   "sites": {
