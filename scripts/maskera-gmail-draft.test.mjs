@@ -89,6 +89,25 @@ describe("maskera-gmail-draft", () => {
     assert.equal(bad.length >= 4, true)
   })
 
+  it("rejects personal portfolio link joelhagvall.com/projects in Maskera outreach", () => {
+    const bad = validateMaskeraDraft({
+      to: "mottagare@example.com",
+      subject: "Maskera test",
+      body: [
+        "Hej Anders!",
+        "",
+        "Resten av mina grejer finns på https://joelhagvall.com/projects",
+        "",
+        SWEDISH_SIGNATURE,
+      ].join("\n"),
+      language: "sv",
+    })
+    assert.equal(
+      bad.some((e) => e.includes("joelhagvall.com/projects")),
+      true,
+    )
+  })
+
   it("verifies multipart readback headers, links, HTML, and exact signature", () => {
     const stored = makeMultipartStored({
       to: "mottagare@example.com",

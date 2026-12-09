@@ -58,6 +58,11 @@ export function validateMaskeraDraft({ to, subject, body, language = "sv", bcc =
   if (/gateway/i.test(`${subject} ${body}`)) {
     errors.push("dormant Gateway must not be mentioned")
   }
+  if (/joelhagvall\.com\/projects/i.test(`${subject} ${body}`)) {
+    errors.push(
+      "personal portfolio link joelhagvall.com/projects belongs in job outreach, not Maskera customer outreach",
+    )
+  }
   const normalizedBody = (body ?? "").replace(/\r\n/g, "\n").trimEnd()
   if (language === "sv") {
     if (!normalizedBody.endsWith(SWEDISH_SIGNATURE)) {
