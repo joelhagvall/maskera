@@ -6,12 +6,14 @@ on:
     paths:
       - "packages/mcp/**"
       - "packages/core/**"
+      - "packages/files/**"
       - "packages/ner/**"
       - ".github/workflows/mcp-audit.yml"
   pull_request:
     paths:
       - "packages/mcp/**"
       - "packages/core/**"
+      - "packages/files/**"
       - "packages/ner/**"
       - ".github/workflows/mcp-audit.yml"
   workflow_dispatch:
@@ -36,7 +38,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Build packages
-        run: pnpm --filter @maskera/core --filter maskera --filter @maskera/mcp build
+        run: pnpm --filter @maskera/mcp... build
       - name: Fetch checksum-pinned Swedish ONNX model
         run: node apps/demo/scripts/fetch-model.mjs
       - name: Run @maskera/mcp unit tests (randomized order)
