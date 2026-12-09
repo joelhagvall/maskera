@@ -22,6 +22,7 @@
     "test:performance": "node scripts/qa/check-performance.mjs",
     "test:compatibility": "node scripts/qa/run-qa.mjs --mode=compatibility",
     "audit:production": "node scripts/qa/audit-production.mjs",
+    "audit:ecosystem": "node scripts/qa/audit-ecosystem-cves.mjs",
     "release:verify": "node scripts/qa/run-qa.mjs --mode=release",
     "check:secrets": "node scripts/qa/check-secrets.mjs",
     "test:mcp:e2e": "pnpm --filter @maskera/mcp test:e2e",
