@@ -3,7 +3,7 @@
        original stays byte-coupled to docs/layers.svg for the npm/HF embeds).
        Re-derive when layers.svg changes. -->
   <title>maskera: två lager, regler först</title>
-  <desc>Inkommande text delas upp i två lager: deterministiska formatmedvetna regler för strukturerade personuppgifter som personnummer, och en svensk AI-modell på 43 MB för fri text som namn. Reglerna vinner vid överlapp, och det sammanslagna resultatet är den maskerade texten.</desc>
+  <desc>Inkommande text delas upp i två lager: deterministiska formatmedvetna regler för strukturerade personuppgifter som personnummer, och en svensk AI-modell på 68 MB för fri text som namn. Reglerna vinner vid överlapp, och det sammanslagna resultatet är den maskerade texten.</desc>
 
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
@@ -63,7 +63,7 @@
   <!-- ============ Card: Lager 2, AI-modell ============ -->
   <rect x="380" y="340" width="340" height="160" rx="10" fill="#ffffff" stroke="#eaeaea" stroke-width="1.5"/>
   <text x="400" y="372" font-size="16.5" font-weight="650" fill="#000000">Lager 2 · AI-modell</text>
-  <text x="400" y="395" font-size="12.2" fill="#666666">maskera-sv-ner · 43 MB · körs i webbläsaren</text>
+  <text x="400" y="395" font-size="12.2" fill="#666666">maskera-sv-ner · 68 MB · körs i webbläsaren</text>
   <text x="400" y="422" font-size="12.4" fill="#555555">fångar det regex aldrig kan: namn,</text>
   <text x="400" y="440" font-size="12.4" fill="#555555">platser, företag, gatuadresser …</text>
 

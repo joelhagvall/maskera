@@ -73,6 +73,20 @@ export function checkN8nNoticeAndLockfiles(n8nRoot, expectedCoreVersion) {
   return errors
 }
 
+export function checkSiblingModelSizeCopy(expectedMb, files) {
+  const errors = []
+  for (const { label, content } of files) {
+    const stale = [...content.matchAll(/\b(43|44|58|64)[\s\u00a0]*MB\b/g)].map((m) => Number(m[1]))
+    const mismatched = [...new Set(stale.filter((n) => n !== expectedMb))]
+    if (mismatched.length > 0) {
+      errors.push(
+        `${label}: states stale model size ${mismatched.map((n) => `${n} MB`).join(", ")} (expected ${expectedMb} MB)`,
+      )
+    }
+  }
+  return errors
+}
+
 export function auditEcosystem(maskeraRoot = ROOT) {
   const parent = resolve(maskeraRoot, "..")
   const errors = []
@@ -83,6 +97,7 @@ export function auditEcosystem(maskeraRoot = ROOT) {
   const benchRaw = readFileSync(join(maskeraRoot, "docs", "benchmark-release.json"), "utf8")
   const bench = JSON.parse(benchRaw)
   const { revision, sha256, bytes } = bench.artifact
+  const expectedModelMb = Math.round(bytes / 1_000_000)
 
   // 0. maskera itself
   if (!existsSync(join(maskeraRoot, ".githooks", "pre-push"))) {
@@ -112,6 +127,18 @@ export function auditEcosystem(maskeraRoot = ROOT) {
         `maskera-cloud: apps/gateway/model-manifest.json revision=${manifest.revision}, expected ${revision}`,
       )
     }
+    const cloudModelCopyFiles = [
+      "apps/web/src/i18n/sv.json",
+      "apps/web/src/i18n/en.json",
+      "docs/extension/mdm-deployment.md",
+      "docs/outreach-mallar.md",
+    ]
+      .filter((rel) => existsSync(join(cloudRoot, rel)))
+      .map((rel) => ({
+        label: `maskera-cloud/${rel}`,
+        content: readFileSync(join(cloudRoot, rel), "utf8"),
+      }))
+    errors.push(...checkSiblingModelSizeCopy(expectedModelMb, cloudModelCopyFiles))
   }
 
   // 2. maskera-extension
@@ -143,6 +170,13 @@ export function auditEcosystem(maskeraRoot = ROOT) {
         "maskera-extension/src/offscreen/files",
       ),
     )
+    const extModelCopyFiles = ["README.md", "AGENTS.md", "scripts/e2e-browsers.ts"]
+      .filter((rel) => existsSync(join(extRoot, rel)))
+      .map((rel) => ({
+        label: `maskera-extension/${rel}`,
+        content: readFileSync(join(extRoot, rel), "utf8"),
+      }))
+    errors.push(...checkSiblingModelSizeCopy(expectedModelMb, extModelCopyFiles))
   }
 
   // 3. n8n-nodes-maskera

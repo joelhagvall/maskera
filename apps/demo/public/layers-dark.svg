@@ -2,7 +2,7 @@
   <!-- DERIVED dark variant of layers.svg, adapted for the demo's dark palette.
        Re-derive when layers.svg changes. -->
   <title>maskera: two layers, rules first</title>
-  <desc>Input text forks into two layers: deterministic format-aware rules for structured PII like personnummer, and a 43 MB Swedish AI model for free text like names. Rules win on overlap, and the merged result is the masked output.</desc>
+  <desc>Input text forks into two layers: deterministic format-aware rules for structured PII like personnummer, and a 68 MB Swedish AI model for free text like names. Rules win on overlap, and the merged result is the masked output.</desc>
 
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
@@ -60,7 +60,7 @@
   <!-- ============ Card: Layer 2, AI model ============ -->
   <rect x="380" y="340" width="340" height="160" rx="10" fill="#0a0a0a" stroke="#262626" stroke-width="1.5"/>
   <text x="400" y="372" font-size="16.5" font-weight="650" fill="#ededed">Layer 2 · AI model</text>
-  <text x="400" y="395" font-size="12.2" fill="#a1a1a1">maskera-sv-ner · 43 MB · runs in the browser</text>
+  <text x="400" y="395" font-size="12.2" fill="#a1a1a1">maskera-sv-ner · 68 MB · runs in the browser</text>
   <text x="400" y="422" font-size="12.4" fill="#c9c9c9">catches what regex never can: names,</text>
   <text x="400" y="440" font-size="12.4" fill="#c9c9c9">places, companies, street addresses …</text>
 

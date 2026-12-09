@@ -80,6 +80,30 @@ export function checkLayersSvgParity({ docsBytes, demoBytes }) {
   return []
 }
 
+/** Pure check: every layers*.svg variant must report the live model's rounded MB size. */
+export function checkLayersSvgModelSize({ expectedMb, svgFiles }) {
+  const errors = []
+  const expectedLabel = `${expectedMb} MB`
+  for (const { path, content } of svgFiles) {
+    if (content === null) {
+      errors.push(`missing ${path}`)
+      continue
+    }
+    const mbMatches = [...content.matchAll(/\b(\d+)\s*MB\b/g)].map((m) => Number(m[1]))
+    if (mbMatches.length === 0) {
+      errors.push(`${path} does not state model size (expected "${expectedLabel}")`)
+      continue
+    }
+    const wrong = [...new Set(mbMatches.filter((n) => n !== expectedMb))]
+    if (wrong.length > 0) {
+      errors.push(
+        `${path} states stale model size ${wrong.map((n) => `${n} MB`).join(", ")} (expected "${expectedLabel}" from docs/benchmark-release.json)`,
+      )
+    }
+  }
+  return errors
+}
+
 /** Strip YAML frontmatter and fenced/inline code before language-checking a changeset. */
 function stripChangesetCodeAndFrontmatter(markdown) {
   const withoutFrontmatter = markdown.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "")
@@ -447,6 +471,22 @@ export function auditRepoInvariants(root = ROOT, env = process.env) {
     .map((f) => f.content)
     .join("\n")
 
+  const benchPath = join(root, "docs", "benchmark-release.json")
+  const expectedModelMb = existsSync(benchPath)
+    ? Math.round(JSON.parse(readFileSync(benchPath, "utf8")).artifact.bytes / 1_000_000)
+    : null
+  const layerSvgPaths = [
+    "docs/layers.svg",
+    "apps/demo/public/layers.svg",
+    "apps/demo/public/layers-dark.svg",
+    "apps/demo/public/layers-sv.svg",
+    "apps/demo/public/layers-sv-dark.svg",
+  ]
+  const layerSvgFiles = layerSvgPaths.map((rel) => {
+    const full = join(root, rel)
+    return { path: rel, content: existsSync(full) ? readFileSync(full, "utf8") : null }
+  })
+
   return [
     ...checkBranchPolicy({
       ci: Boolean(env.CI || env.VERCEL),
@@ -461,6 +501,9 @@ export function auditRepoInvariants(root = ROOT, env = process.env) {
       docsBytes: existsSync(docsLayersPath) ? readFileSync(docsLayersPath) : null,
       demoBytes: existsSync(demoLayersPath) ? readFileSync(demoLayersPath) : null,
     }),
+    ...(expectedModelMb !== null
+      ? checkLayersSvgModelSize({ expectedMb: expectedModelMb, svgFiles: layerSvgFiles })
+      : []),
     ...checkChangesetsEnglish(changesetFiles),
     ...checkTransformersPatch({
       patchedDependencies: patchedDeps,

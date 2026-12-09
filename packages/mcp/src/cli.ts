@@ -852,7 +852,7 @@ async function main(): Promise<void> {
 
       // Reuse a warm local proxy's already-loaded ONNX model when running in hybrid
       // mode (or when --proxy-url was explicitly passed) so hooks finish in ~10ms
-      // instead of cold-loading 43 MB per invocation. Falls back locally if offline.
+      // instead of cold-loading 68 MB per invocation. Falls back locally if offline.
       const shouldTryWarmProxy =
         !args.noProxy && (args.defaultMode !== "rules" || Boolean(args.proxyUrl))
       const warmProxyUrl = args.proxyUrl ?? process.env.MASKERA_PROXY_URL ?? "http://127.0.0.1:8787"

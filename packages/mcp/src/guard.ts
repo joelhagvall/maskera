@@ -198,7 +198,7 @@ function isLoopbackUrl(rawUrl: string): string | null {
 /**
  * Sends a `guard` check to an already-running local loopback Maskera proxy
  * (`POST /_maskera/guard`) to reuse its warm ONNX NER model (~5-15ms instead of
- * cold-loading the 43 MB model per hook call).
+ * cold-loading the 68 MB model per hook call).
  *
  * Returns `null` when no compatible local proxy is listening (so callers fall
  * back transparently to local in-process redaction). Rejects non-loopback URLs

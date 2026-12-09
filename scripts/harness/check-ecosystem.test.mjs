@@ -3,7 +3,11 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
-import { checkN8nNoticeAndLockfiles, diffDirectoryBytes } from "./check-ecosystem.mjs"
+import {
+  checkN8nNoticeAndLockfiles,
+  checkSiblingModelSizeCopy,
+  diffDirectoryBytes,
+} from "./check-ecosystem.mjs"
 
 test("diffDirectoryBytes passes on identical directories and catches content or file drift", () => {
   const dirA = mkdtempSync(join(tmpdir(), "maskera-eco-a-"))
@@ -40,4 +44,17 @@ test("checkN8nNoticeAndLockfiles catches stale NOTICE version and stray bun.lock
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test("checkSiblingModelSizeCopy rejects stale 43 MB copy including NBSP", () => {
+  assert.deepEqual(
+    checkSiblingModelSizeCopy(68, [{ label: "sv.json", content: "modellen på 68\u00a0MB" }]),
+    [],
+  )
+  const errs = checkSiblingModelSizeCopy(68, [
+    { label: "sv.json", content: "modellen på 43\u00a0MB" },
+  ])
+  assert.equal(errs.length, 1)
+  assert(errs[0].includes("43 MB"))
+  assert(errs[0].includes("68 MB"))
 })

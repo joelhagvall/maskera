@@ -7,7 +7,7 @@
  * when the site, the rules or the model wrapper change.
  *
  * Needs packages/ner built (`pnpm --filter maskera build`) and the model in
- * the Transformers.js cache (downloaded on the first run, ~43 MB).
+ * the Transformers.js cache (downloaded on the first run, ~68 MB).
  *
  * Run: pnpm --filter @maskera/demo check:claims
  */

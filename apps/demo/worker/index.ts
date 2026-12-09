@@ -288,7 +288,7 @@ async function handleR2Asset(
   }
 
   // On a cold cache miss, use HEAD first for HEAD requests or conditional
-  // If-None-Match probes so clients cannot open a 43 MB R2 body stream just
+  // If-None-Match probes so clients cannot open a 68 MB R2 body stream just
   // to receive 304.
   if (request.method === "HEAD" || ifNoneMatch) {
     const headObj = await env.MODELS_BUCKET.head(key)

@@ -5,6 +5,7 @@ import {
   checkAgentsMdBudget,
   checkBranchPolicy,
   checkChangesetsEnglish,
+  checkLayersSvgModelSize,
   checkLayersSvgParity,
   checkNoDormantGatewayCopy,
   checkNoEmDashes,
@@ -48,6 +49,23 @@ test("checkLayersSvgParity detects byte drift and missing files", () => {
     1,
   )
   assert.equal(checkLayersSvgParity({ docsBytes: null, demoBytes: svg }).length, 1)
+})
+
+test("checkLayersSvgModelSize rejects stale model MB labels across all layers*.svg variants", () => {
+  assert.deepEqual(
+    checkLayersSvgModelSize({
+      expectedMb: 68,
+      svgFiles: [{ path: "apps/demo/public/layers-sv.svg", content: "<text>68 MB</text>" }],
+    }),
+    [],
+  )
+  const stale = checkLayersSvgModelSize({
+    expectedMb: 68,
+    svgFiles: [{ path: "apps/demo/public/layers-sv.svg", content: "<text>43 MB</text>" }],
+  })
+  assert.equal(stale.length, 1)
+  assert.match(stale[0], /43 MB/)
+  assert.match(stale[0], /68 MB/)
 })
 
 test("checkChangesetsEnglish allows English prose with backticked Swedish identifiers and rejects Swedish prose", () => {
