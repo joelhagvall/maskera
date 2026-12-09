@@ -1,23 +1,31 @@
 #!/usr/bin/env python3
-"""Microsoft Presidio predictions for the bench, configured for Swedish.
+"""Microsoft Presidio predictions for the legacy local corpora (curated, adr, gold-real).
 
-Presidio has no Swedish recognizers out of the box; the documented way to run
-it on Swedish free text is a spaCy NLP engine with a Swedish pipeline
-(sv_core_news_lg, the largest one) and an explicit entity mapping. That is
-what this does, with ORGANIZATION detection enabled (Presidio ignores ORG by
-default because spaCy ORG is noisy; leaving it off would be unfair here since
-the gold sets contain organizations).
+Presidio 2.2.363+ ships built-in Swedish recognizers (SePersonnummerRecognizer
+and SeOrganisationsnummerRecognizer), though they are not enabled by default in
+RecognizerRegistry.load_predefined_recognizers(languages=["sv"]). For the full
+fair four-configuration Swedish comparison (spaCy baseline, spaCy + built-in
+Swedish recognizers, TransformersNlpEngine with KB/bert-base-swedish-cased-ner
+matching helsingborg-stad/presidio-config, and a combined setup), run:
 
-Run inside the bench venv:
-  .venv-presidio/bin/python run_presidio.py
+  pnpm bench:presidio
+  # or directly:
+  bench/.venv/bin/python bench/independent/run_presidio_configs.py tmp/indep/corpora/*.jsonl
+
+This script runs spaCy sv_core_news_lg with explicit Swedish entity mapping and
+built-in Swedish recognizers on the local bench/corpora/*.json sets.
 """
 
 import json
 import os
 import sys
 
-from presidio_analyzer import AnalyzerEngine
+from presidio_analyzer import AnalyzerEngine, RecognizerRegistry
 from presidio_analyzer.nlp_engine import NlpEngineProvider
+from presidio_analyzer.predefined_recognizers import (
+    SeOrganisationsnummerRecognizer,
+    SePersonnummerRecognizer,
+)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CORPORA = ["curated", "adr", "gold-real"]
@@ -33,14 +41,19 @@ NLP_CONF = {
             "GPE": "LOCATION",
             "ORG": "ORGANIZATION",
         },
-        "labels_to_ignore": [],
+        "labels_to_ignore": ["TME", "MSR", "WRK", "OBJ", "EVN", "O"],
         "low_confidence_score_multiplier": 0.4,
         "low_score_entity_names": [],
     },
 }
 
 provider = NlpEngineProvider(nlp_configuration=NLP_CONF)
-analyzer = AnalyzerEngine(nlp_engine=provider.create_engine(), supported_languages=["sv"])
+nlp_engine = provider.create_engine()
+registry = RecognizerRegistry(supported_languages=["sv"])
+registry.load_predefined_recognizers(nlp_engine=nlp_engine, languages=["sv"])
+registry.add_recognizer(SePersonnummerRecognizer(supported_language="sv"))
+registry.add_recognizer(SeOrganisationsnummerRecognizer(supported_language="sv"))
+analyzer = AnalyzerEngine(nlp_engine=nlp_engine, registry=registry, supported_languages=["sv"])
 
 # Keep only the labels the gold sets annotate.
 KEEP = {"PERSON", "LOCATION", "ORGANIZATION"}

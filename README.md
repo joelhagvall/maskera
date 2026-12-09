@@ -5,7 +5,7 @@
 > **Pasting Swedish customer, patient, or employee text into an LLM leaks personal data, and generic PII tools miss Swedish personnummer, addresses, and lowercase names.** Maskera masks them locally on your device before text leaves, then restores the original values in the reply.
 
 - **On-device, zero telemetry:** text, model weights, and restore maps stay in your browser or Node process.
-- **Rules + 68 MB Swedish AI model:** catches personnummer, bankgiro, IBAN, phone numbers, plus free-text names (97.4% recall, 94.9% lowercase), places (98.3%), and addresses (95.2%).
+- **Rules + 68 MB Swedish AI model:** catches personnummer, bankgiro, IBAN, phone numbers, plus free-text names (98.2% recall, 97.9% lowercase), places (99.4%), and addresses (95.2%).
 - **Reversible placeholders:** swaps PII for stable tokens like `[NAMN_1]` and restores them in the model's answer.
 - **Three ways to run:** TypeScript/JS packages (`maskera`, `@maskera/core`), local MCP server & HTTP proxy (`@maskera/mcp` with PDF, DOCX, and XLSX redaction), and Chrome/Edge/Firefox extension.
 - **Tunable for real workflows:** opt into `profile: "clinical"` for medical text or extend with custom `regexDetector` rules.
@@ -54,16 +54,18 @@ Placeholders are stable within a call. For clinical text, pass `profile: "clinic
 
 ## Benchmarks
 
-Share of values hidden across four public Swedish corpora (measured 2026-12-09): the SUC 3.0 test split (National Library of Sweden), SIC2 Swedish blogs (Språkbanken Text), the MultiCoNER v2 Swedish test split (persons) and the Swedish rows of ai4privacy openpii. Raw results: [`docs/benchmark-independent-v28.json`](docs/benchmark-independent-v28.json).
+Share of values hidden across three leak-free public Swedish corpora excluding SUC 3.0 (measured 2026-12-09), 11,057 texts: SIC2 Swedish blogs (Språkbanken Text), the MultiCoNER v2 Swedish test split (persons, lowercase) and the Swedish rows of ai4privacy openpii. SUC 3.0 (12,923 sentences) is reported separately because both spaCy `sv_core_news_lg` and `KB/bert-base-swedish-cased-ner` are trained on SUC 3.0. Raw results: [`docs/benchmark-independent-v28.json`](docs/benchmark-independent-v28.json) and [`docs/benchmark-presidio-v28.json`](docs/benchmark-presidio-v28.json).
 
-| System | Names | Lowercase names | Places | Addresses + postcodes | Entity-free sentences with a hit (lower is better) |
+| System | Names | Lowercase names | Places | Addresses + postcodes | Entity-free SIC2 sentences with a hit (lower is better) |
 | --- | --- | --- | --- | --- | --- |
-| **Maskera v28 q4 (68 MB)** | **97.4%** | **94.9%** | **98.3%** | **95.2%** | 4.5% |
-| Microsoft Presidio + sv spaCy | 72.3% | 71.4% | 97.1% | 47.0% | **2.5%** |
-| swedish-pii 1.2.0 | 55.3% | 0.3% | 82.7% | 77.3% | 7.0% |
-| OpenAI Privacy Filter q4 | 52.2% | 10.3% | 33.5% | 63.3% | 3.5% |
+| **Maskera v28 q4 (68 MB)** | **98.2%** | **97.9%** | **99.4%** | **95.2%** | 2.2% |
+| Microsoft Presidio 2.2.366 + KB-BERT (Helsingborg config, 515 MB) | 76.3% | 29.7% | 99.3% | 94.9% | 2.5% |
+| Microsoft Presidio 2.2.366 Combined (KB-BERT + spaCy lg, 771 MB) | 89.6% | 74.1% | **99.6%** | 95.1% | 4.9% |
+| Microsoft Presidio 2.2.366 + sv spaCy lg (256 MB) | 67.1% | 68.8% | 97.6% | 47.0% | 3.1% |
+| swedish-pii 1.2.0 | 49.4% | 0.4% | 98.5% | 77.3% | 12.1% |
+| OpenAI Privacy Filter q4 | 55.1% | 13.2% | 40.6% | 63.3% | 3.6% |
 
-Presidio's spaCy model is trained on SUC 3.0, one of the tests. Personnummer, bankgiro and IBAN have no independent Swedish corpus and are not in this table.
+Reproduce all four Presidio configurations (A-D) from scratch with `pnpm bench:presidio`. Separate SUC 3.0 results (where Presidio wins on cased text and spaCy is 4x faster on CPU) live in **[docs/BENCHMARKS.md](docs/BENCHMARKS.md)**.
 
 Full report and internal release gates: **[docs/BENCHMARKS.md](docs/BENCHMARKS.md)**.
 

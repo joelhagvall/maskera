@@ -31,6 +31,7 @@
     "bench:mcp": "pnpm --filter @maskera/mcp bench",
     "bench:browser": "pnpm --filter @maskera/demo bench:browser",
     "bench:perf": "node scripts/bench-perf.mjs",
+    "bench:presidio": "node bench/independent/run-presidio-bench.mjs",
     "audit:quick": "pnpm --filter @maskera/mcp audit:quick",
     "audit:privacy": "pnpm --filter @maskera/mcp audit:privacy",
     "audit:security": "pnpm --filter @maskera/mcp audit:security",

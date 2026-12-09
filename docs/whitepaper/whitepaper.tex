@@ -43,14 +43,17 @@ including inside a browser tab. The input text never leaves the caller's
 environment, the packages collect no telemetry, and the mapping that restores
 masked values is held locally by the caller. In the default setup the browser
 downloads the static assets once from a public host; self-hosting those
-assets makes zero external requests. On independent Swedish text written by
-others and absent from Maskera's task training (SUC~3.0, SIC2 Swedish blogs,
-MultiCoNER~v2, and ai4privacy; 23,980 texts), the published v28 q4 pipeline
-hid 97.4\% of names (12,245/12,570), 94.9\% of lowercase names, 98.3\% of
+assets makes zero external requests. On leak-free independent Swedish text written by
+others and absent from all systems' task training (SIC2 Swedish blogs,
+MultiCoNER~v2, and ai4privacy; 11,057 texts, excluding SUC~3.0 because both
+spaCy \pkg{sv\_core\_news\_lg} and \pkg{KB/bert-base-swedish-cased-ner} are
+trained on SUC~3.0), the published v28 q4 pipeline
+hid 98.2\% of names (10,077/10,263), 97.9\% of lowercase names, 99.4\% of
 places, and 95.2\% of street addresses and postcodes, while triggering a
-detection in 4.5\% of entity-free sentences (down 63.4\% from 12.3\% in v21;
-vs.\ 2.5\% for Microsoft Presidio with Swedish spaCy, which is trained on
-SUC~3.0). In a separate, author-coupled
+detection in 2.2\% of entity-free SIC2 sentences (vs.\ 2.5\% for Microsoft
+Presidio with KB-BERT per \pkg{helsingborg-stad/presidio-config} and 3.1\%
+with Swedish spaCy). SUC~3.0 (12,923 sentences) is reported separately, where
+Presidio leads on cased text and spaCy runs 4$\times$ faster on CPU. In a separate, author-coupled
 comparison on 211 synthetic Swedish names, places, and organisations, the same
 q4 artifact masked 211/211 with original casing and 211/211 lowercased; KBLab
 lowermix fp32 masked 205 and 187.
@@ -313,39 +316,48 @@ corpora absent from Maskera v28's task training: the SUC~3.0 test split from the
 National Library of Sweden (12,923 sentences, normal casing and lowercased),
 SIC2 Swedish blogs from Spr\aa{}kbanken Text (809 sentences), MultiCoNER~v2
 Swedish test split (2,000 lowercase sentences, persons only), and the Swedish
-validation rows of ai4privacy openpii (8,248 texts). ``Hidden'' means the value
-is overlapped by any detection regardless of label. Over-masking is measured on
-the 10,800 entity-free sentences of SUC~3.0 (10,161) and SIC2 (639).
+validation rows of ai4privacy openpii (8,248 texts). Because both spaCy
+\pkg{sv\_core\_news\_lg} and \pkg{KB/bert-base-swedish-cased-ner} were
+fine-tuned on SUC~3.0, SUC~3.0 (12,923 sentences) is excluded from the headline
+table below and reported separately in \pkg{docs/BENCHMARKS.md}. ``Hidden''
+means the value is overlapped by any detection regardless of label.
+Over-masking in this leak-free table is measured on the 639 entity-free
+sentences of SIC2.
 
 \begin{table}[H]
 \centering
 \footnotesize
-\setlength{\tabcolsep}{4.5pt}
+\setlength{\tabcolsep}{4.0pt}
 \begin{tabular}{lrrrrr}
 \toprule
-System & Names & Lowercase & Places & Addresses & Clean hit \\
+System & Names & Lowercase & Places & Addresses & SIC2 clean \\
 \midrule
-\textbf{Maskera v28 q4 (68\,MB)} & \textbf{97.4\%} & \textbf{94.9\%} & \textbf{98.3\%} & \textbf{95.2\%} & 4.5\% \\
-Presidio + sv spaCy & 72.3\% & 71.4\% & 97.1\% & 47.0\% & \textbf{2.5\%} \\
-swedish-pii 1.2.0 & 55.3\% & 0.3\% & 82.7\% & 77.3\% & 7.0\% \\
-OpenAI Privacy Filter q4 & 52.2\% & 10.3\% & 33.5\% & 63.3\% & 3.5\% \\
+\textbf{Maskera v28 q4 (68\,MB)} & \textbf{98.2\%} & \textbf{97.9\%} & 99.4\% & \textbf{95.2\%} & \textbf{2.2\%} \\
+Presidio C (KB-BERT / HBG, 515\,MB) & 76.3\% & 29.7\% & 99.3\% & 94.9\% & 2.5\% \\
+Presidio D (combined, 771\,MB) & 89.6\% & 74.1\% & \textbf{99.6\%} & 95.1\% & 4.9\% \\
+Presidio A/B (sv spaCy lg, 256\,MB) & 67.1\% & 68.8\% & 97.6\% & 47.0\% & 3.1\% \\
+swedish-pii 1.2.0 & 49.4\% & 0.4\% & 98.5\% & 77.3\% & 12.1\% \\
+OpenAI Privacy Filter q4 & 55.1\% & 13.2\% & 40.6\% & 63.3\% & 3.6\% \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-One main trade-off is reported openly: Presidio (whose
-\pkg{sv\_core\_news\_lg} model is trained on SUC~3.0, one of the corpora)
-over-masks less often (2.5\% vs.\ 4.5\% of entity-free sentences, down 63.4\%
-from 12.3\% in v21), while
-Maskera v28 leads on all four coverage columns: names (97.4\% vs.\ 72.3\%),
-lowercase names (94.9\% vs.\ 71.4\%), places (98.3\% vs.\ 97.1\%), and street
-addresses + postcodes (95.2\% vs.\ 47.0\%), while beating \pkg{swedish-pii} on
-clean-sentence precision (4.5\% vs.\ 7.0\%). On the informal SIC2 blog corpus,
-Maskera achieves 71.2\% on names, 63.8\% on places, and 66.7\% on organisations
-with 2.2\% over-masking (down from 13.0\% in v21). Structured Swedish identifiers
-(personnummer, organisationsnummer, bankgiro, IBAN) have no independent Swedish
-corpus and are excluded from this table. Full per-corpus scores, checksums, and
-reproduction commands live in \pkg{docs/}\allowbreak\pkg{BENCHMARKS.md} and
+Where each system wins is reported openly: Presidio with spaCy is roughly
+4$\times$ faster on CPU (3.3--3.6\,ms vs.\ 14.6\,ms/text) and beats Maskera
+on cased SUC~3.0 (in-domain) including lower clean false positives (2.5\% vs.\
+4.7\% on SUC~3.0); Presidio C with KB-BERT slightly edges Maskera on informal
+SIC2 person names (76.9\% vs.\ 74.3\% F1) and matches address + postcode hidden
+share (94.9\% vs.\ 95.2\%, though trailing 88.8\% vs.\ 95.9\% on typed F1);
+and Presidio D edges Maskera on places hidden share (99.6\% vs.\ 99.4\%).
+Maskera v28 leads decisively on lowercase Swedish names (97.9\% vs.\ 29.7\% for
+Presidio C and 74.1\% for Presidio D), pooled leak-free names (98.2\% vs.\
+76.3\% and 89.6\%), address + postcode typed F1 (95.9\% vs.\ 88.8\% and
+90.7\%), and SIC2 entity-free precision (2.2\% vs.\ 2.5--4.9\%) with a
+7.6$\times$ smaller model than Presidio C (68\,MB vs.\ 515\,MB). Structured
+Swedish identifiers (personnummer, organisationsnummer, bankgiro, IBAN) have no
+independent Swedish corpus with valid checksums and are noted separately. Full
+per-corpus and separate SUC~3.0 scores, checksums, and reproduction commands
+live in \pkg{docs/}\allowbreak\pkg{BENCHMARKS.md} and
 \pkg{docs/}\allowbreak\pkg{benchmark-independent-v28.json}.
 
 \subsection{Published v28 release snapshot}
@@ -642,12 +654,14 @@ all, so the limitations are reported as plainly as the results.
         text. Data outside those types, and PII in other languages, is not
         caught by the model (structured identifiers are caught by the rules
         regardless).
-  \item \textbf{Over-masking on clean text.} On the 10,800 entity-free Swedish
-        sentences of SUC~3.0 and SIC2, Maskera v28 triggers a detection in
-        4.5\% of sentences (down from 5.6\% in v22, 12.3\% in v21
-        and 21.4\% in v20; vs.\ 2.5\% for Presidio). High recall on lowercase
-        and unusual names still carries a small precision trade-off on ordinary
-        words.
+  \item \textbf{Over-masking on clean text.} On the 639 entity-free Swedish
+        blog sentences of SIC2 (leak-free), Maskera v28 triggers a detection in
+        2.2\% of sentences (vs.\ 2.5\% for Presidio C KB-BERT and 3.1\% for
+        Presidio spaCy). On the 10,161 entity-free sentences of cased SUC~3.0
+        (reported separately), Maskera triggers in 4.7\% (vs.\ 2.5\% for
+        in-domain Presidio spaCy and 6.1\% for Presidio C KB-BERT). High recall
+        on lowercase and unusual names still carries a small precision
+        trade-off on ordinary words.
   \item \textbf{Domain coverage.} While the independent benchmark covers
         23,980 Swedish texts across news, fiction, government, blogs, Wikipedia,
         and synthetic PII, no public Swedish benchmark covers healthcare notes,

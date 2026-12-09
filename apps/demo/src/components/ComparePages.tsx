@@ -1,7 +1,17 @@
 import { DEMO_ANCHOR, GITHUB } from "../constants"
 import copy, { fill } from "../i18n"
 import { ArrowUpRightIcon } from "../icons"
-import { COVERAGE_CELLS, formatMb, formatPct, sizeMb, summary } from "../independentBench"
+import {
+  COVERAGE_CELLS,
+  formatMb,
+  formatMs,
+  formatPct,
+  latencyMs,
+  PRESIDIO_SYSTEMS,
+  sizeMb,
+  suc3,
+  summary,
+} from "../independentBench"
 import { navClick, type View, viewPaths } from "../routing"
 import { Code } from "./CodeSnippet"
 import { SERVICES_SECTIONS } from "./ExtensionInstall"
@@ -10,8 +20,9 @@ import { TopBar } from "./TopBar"
 
 /**
  * Fair, benchmark-backed comparison between Maskera and Microsoft Presidio on
- * Swedish text. Every accuracy and size number comes straight from
- * independentBench.ts (docs/benchmark-independent-v28.json) so it cannot drift.
+ * Swedish text (configurations A-D). Every accuracy, size and latency number
+ * comes straight from independentBench.ts (docs/benchmark-independent-v28.json)
+ * so it cannot drift.
  */
 export function VsPresidio({
   go,
@@ -22,16 +33,35 @@ export function VsPresidio({
 }) {
   const c = copy.comparePresidio
   const maskera = summary.maskera
-  const presidio = summary.presidio
+  const presidioSpacy = summary["presidio-b-spacy-se"]
+  const presidioKbBert = summary["presidio-c-kb-bert-hbg"]
+  const presidioCombined = summary["presidio-d-combined"]
+  const maskeraSucCased = suc3.maskera?.cased
+  const presidioSpacySucCased = suc3["presidio-b-spacy-se"]?.cased
   const vars = {
     maskeraNames: formatPct(maskera.names?.maskedPct ?? 0),
-    presidioNames: formatPct(presidio.names?.maskedPct ?? 0),
+    maskeraLower: formatPct(maskera.namesLowercase?.maskedPct ?? 0),
     maskeraAddresses: formatPct(maskera.addresses?.maskedPct ?? 0),
-    presidioAddresses: formatPct(presidio.addresses?.maskedPct ?? 0),
+    maskeraAddressF1: formatPct(maskera.addresses?.f1Pct ?? 0),
     maskeraOver: formatPct(maskera.overMasking?.pct ?? 0),
-    presidioOver: formatPct(presidio.overMasking?.pct ?? 0),
     maskeraSize: formatMb(sizeMb("maskera")),
-    presidioSize: formatMb(sizeMb("presidio")),
+    maskeraMs: formatMs(latencyMs("maskera") ?? 0),
+    presidioNames: formatPct(presidioKbBert.names?.maskedPct ?? 0),
+    presidioLower: formatPct(presidioKbBert.namesLowercase?.maskedPct ?? 0),
+    presidioAddresses: formatPct(presidioKbBert.addresses?.maskedPct ?? 0),
+    presidioAddressF1: formatPct(presidioKbBert.addresses?.f1Pct ?? 0),
+    presidioOver: formatPct(presidioKbBert.overMasking?.pct ?? 0),
+    presidioSize: formatMb(sizeMb("presidio-c-kb-bert-hbg")),
+    presidioMs: formatMs(latencyMs("presidio-c-kb-bert-hbg") ?? 0),
+    presidioSpacyNames: formatPct(presidioSpacy.names?.maskedPct ?? 0),
+    presidioSpacySize: formatMb(sizeMb("presidio-b-spacy-se")),
+    presidioSpacyMs: formatMs(latencyMs("presidio-b-spacy-se") ?? 0),
+    presidioSpacySucOver: formatPct(presidioSpacySucCased?.clean?.withDetectionPct ?? 0),
+    maskeraSucOver: formatPct(maskeraSucCased?.clean?.withDetectionPct ?? 0),
+    presidioCombinedNames: formatPct(presidioCombined.names?.maskedPct ?? 0),
+    presidioCombinedLower: formatPct(presidioCombined.namesLowercase?.maskedPct ?? 0),
+    presidioCombinedPlaces: formatPct(presidioCombined.places?.maskedPct ?? 0),
+    presidioCombinedSize: formatMb(sizeMb("presidio-d-combined")),
   }
 
   return (
@@ -57,26 +87,34 @@ export function VsPresidio({
                   <tr>
                     <th scope="col">{copy.accuracy.table.system}</th>
                     <th scope="col">{copy.accuracy.table.size}</th>
+                    <th scope="col">{c.latencyCol}</th>
                     {COVERAGE_CELLS.map((cell) => (
                       <th scope="col" key={cell}>
                         {copy.accuracy.table[cell]}
                       </th>
                     ))}
-                    <th scope="col">{copy.accuracy.table.overMasking}</th>
+                    <th scope="col">{c.cleanSic2Col}</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {(["maskera", "presidio"] as const).map((system) => {
+                  {PRESIDIO_SYSTEMS.map((system) => {
                     const row = summary[system]
+                    const ms = latencyMs(system)
                     return (
                       <tr
                         key={system}
                         className={system === "maskera" ? "comparison-own" : undefined}
                       >
-                        <th scope="row" translate="no">
-                          {copy.accuracy.systems[system].name}
+                        <th scope="row">
+                          <span translate="no">{copy.accuracy.systems[system].name}</span>
+                          <span className="model-description">
+                            {copy.accuracy.systems[system].description}
+                          </span>
                         </th>
                         <td data-label={copy.accuracy.table.size}>{formatMb(sizeMb(system))}</td>
+                        <td data-label={c.latencyCol}>
+                          {ms != null ? formatMs(ms) : copy.accuracy.table.notMeasured}
+                        </td>
                         {COVERAGE_CELLS.map((cell) => (
                           <td data-label={copy.accuracy.table[cell]} key={cell}>
                             {row[cell]
@@ -84,7 +122,7 @@ export function VsPresidio({
                               : copy.accuracy.table.notMeasured}
                           </td>
                         ))}
-                        <td data-label={copy.accuracy.table.overMasking}>
+                        <td data-label={c.cleanSic2Col}>
                           {row.overMasking
                             ? formatPct(row.overMasking.pct)
                             : copy.accuracy.table.notMeasured}
@@ -96,6 +134,60 @@ export function VsPresidio({
               </table>
             </div>
             <p className="prose-note">{c.benchmarkNote}</p>
+
+            <h3>{c.sucTitle}</h3>
+            <p className="prose-body">{c.sucBody}</p>
+            <div className="comparison-case comparison-unified model-comparison">
+              <table className="data-table">
+                <caption className="sr-only">{c.sucCaption}</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">{copy.accuracy.table.system}</th>
+                    <th scope="col">{c.sucCols.casedPer}</th>
+                    <th scope="col">{c.sucCols.lowerPer}</th>
+                    <th scope="col">{c.sucCols.casedOrg}</th>
+                    <th scope="col">{c.sucCols.cleanCased}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {PRESIDIO_SYSTEMS.map((system) => {
+                    const cased = suc3[system]?.cased
+                    const lower = suc3[system]?.lower
+                    return (
+                      <tr
+                        key={system}
+                        className={system === "maskera" ? "comparison-own" : undefined}
+                      >
+                        <th scope="row" translate="no">
+                          {copy.accuracy.systems[system].name}
+                        </th>
+                        <td data-label={c.sucCols.casedPer}>
+                          {cased
+                            ? `${formatPct(cased.byType.PER.f1Pct)} (${formatPct(cased.byType.PER.maskedRecallPct)})`
+                            : copy.accuracy.table.notMeasured}
+                        </td>
+                        <td data-label={c.sucCols.lowerPer}>
+                          {lower
+                            ? `${formatPct(lower.byType.PER.f1Pct)} (${formatPct(lower.byType.PER.maskedRecallPct)})`
+                            : copy.accuracy.table.notMeasured}
+                        </td>
+                        <td data-label={c.sucCols.casedOrg}>
+                          {cased
+                            ? `${formatPct(cased.byType.ORG.f1Pct)} (${formatPct(cased.byType.ORG.maskedRecallPct)})`
+                            : copy.accuracy.table.notMeasured}
+                        </td>
+                        <td data-label={c.sucCols.cleanCased}>
+                          {cased?.clean
+                            ? formatPct(cased.clean.withDetectionPct)
+                            : copy.accuracy.table.notMeasured}
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+            <p className="prose-note">{c.sucNote}</p>
           </section>
 
           <section id="skillnader" aria-labelledby="skillnader-heading">

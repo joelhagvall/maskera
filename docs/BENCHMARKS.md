@@ -46,19 +46,113 @@ frozen evaluation-environment checksum is
 
 ## Independent Swedish benchmark (what maskera.dev shows)
 
-Measured 2026-12-09 on CPU, on Swedish text that neither Maskera nor its
-developer wrote, and that is not in Maskera's training (v28 trains only on
-`training/generate_data.mjs` output). Every system ran on the same texts and
-is scored by one rule set (`bench/independent/score.mjs`). **Hidden** means the
-value is overlapped by any detection, whatever its label: what a masking
-product is judged on. Pooled cells count each independent sentence once.
+Measured 2026-12-09 on CPU (Apple M4 Pro, 24 GB RAM, macOS), on Swedish text
+that neither Maskera nor its developer wrote, and that is not in Maskera's
+training (v28 trains only on `training/generate_data.mjs` output). Every
+system ran on the exact same splits, seed (`seed=42`) and label normalization
+(`bench/independent/score.mjs`).
 
-| System | Names | Lowercase names | Places | Street addresses + postcodes | Entity-free sentences with a hit (SUC + SIC2) |
+**Data-leakage policy:** both spaCy `sv_core_news_lg` (3.8.0) and
+`KB/bert-base-swedish-cased-ner` (fine-tuned by KBLab on SUC 3.0) were
+trained on SUC 3.0. Therefore **SUC 3.0 is excluded from the headline table
+below and reported separately**. The headline pools only the three leak-free
+non-SUC corpora: `ai4privacy-sv` (8,248 texts), `multiconer-sv` (2,000 texts),
+and `sic2-sv` (809 texts) = **11,057 Swedish texts**. **Hidden** means the
+value is overlapped by any detection, whatever its label; typed Precision,
+Recall and F1 are reported per entity below.
+
+### Leak-free headline (11,057 non-SUC Swedish texts)
+
+| System | Model size | CPU latency (mean / p50) | Names | Lowercase names | Places | Street addresses + postcodes | Entity-free SIC2 sentences with a hit |
+|---|---|---|---|---|---|---|---|
+| **Maskera v28 (q4)** | 67.8 MB | 14.6 ms (10.3 ms p50) | 98.2% (10,077/10,263) | 97.9% (2,470/2,522) | 99.4% (4,396/4,422) | 95.2% (5,217/5,482) | 2.2% (14/639) |
+| Presidio C: KB-BERT NER (helsingborg-stad config) | 514.7 MB | 18.3 ms (15.3 ms p50) | 76.3% (7,826/10,263) | 29.7% (750/2,522) | 99.3% (4,390/4,422) | 94.9% (5,200/5,482) | 2.5% (16/639) |
+| Presidio D: KB-BERT + spaCy lg + SE rules | 770.6 MB | 19.3 ms (16.2 ms p50) | 89.6% (9,193/10,263) | 74.1% (1,870/2,522) | 99.6% (4,405/4,422) | 95.1% (5,213/5,482) | 4.9% (31/639) |
+| Presidio B: spaCy lg + built-in SE IDs | 255.9 MB | 3.3 ms (2.5 ms p50) | 67.1% (6,887/10,263) | 68.8% (1,734/2,522) | 97.6% (4,317/4,422) | 47.0% (2,579/5,482) | 3.1% (20/639) |
+| Presidio A: spaCy sv_core_news_lg (baseline) | 255.9 MB | 3.5 ms (2.6 ms p50) | 67.1% (6,887/10,263) | 68.8% (1,734/2,522) | 97.6% (4,317/4,422) | 47.0% (2,579/5,482) | 3.1% (20/639) |
+| swedish-pii 1.2.0 | n/a | n/a | 49.4% (5,069/10,263) | 0.4% (11/2,522) | 98.5% (4,356/4,422) | 77.3% (4,239/5,482) | 12.1% (77/639) |
+| OpenAI Privacy Filter (q4 ONNX) | n/a | n/a | 55.1% (5,655/10,263) | 13.2% (333/2,522) | 40.6% (1,795/4,422) | 63.3% (3,469/5,482) | 3.6% (23/639) |
+
+### Per-entity Precision / Recall / F1 and hidden share (Maskera v28 vs Presidio A-D, non-SUC)
+
+All four Presidio configurations run pinned `presidio-analyzer==2.2.366` and
+`presidio-anonymizer==2.2.366` (reproduce with `pnpm bench:presidio`; machine
+JSON in [`docs/benchmark-presidio-v28.json`](benchmark-presidio-v28.json)).
+
+| Entity type (n) | System | Precision | Recall | F1 | Hidden (any label) |
+|---|---|---:|---:|---:|---:|
+| Person name (PER, non-SUC) (10,263) | **Maskera v28 (q4)** | 88.0% | 95.8% | 91.7% | 98.2% |
+| Person name (PER, non-SUC) (10,263) | Presidio A: spaCy sv_core_news_lg (baseline) | 82.7% | 63.8% | 72.0% | 67.1% |
+| Person name (PER, non-SUC) (10,263) | Presidio B: spaCy lg + built-in SE IDs | 82.7% | 63.8% | 72.0% | 67.1% |
+| Person name (PER, non-SUC) (10,263) | Presidio C: KB-BERT NER (helsingborg-stad config) | 86.3% | 75.3% | 80.4% | 76.3% |
+| Person name (PER, non-SUC) (10,263) | Presidio D: KB-BERT + spaCy lg + SE rules | 81.7% | 87.2% | 84.3% | 89.6% |
+| Lowercase person name (MultiCoNER) (2,522) | **Maskera v28 (q4)** | 90.0% | 91.0% | 90.5% | 97.9% |
+| Lowercase person name (MultiCoNER) (2,522) | Presidio A: spaCy sv_core_news_lg (baseline) | 92.1% | 65.0% | 76.2% | 68.8% |
+| Lowercase person name (MultiCoNER) (2,522) | Presidio B: spaCy lg + built-in SE IDs | 92.1% | 65.0% | 76.2% | 68.8% |
+| Lowercase person name (MultiCoNER) (2,522) | Presidio C: KB-BERT NER (helsingborg-stad config) | 90.4% | 29.3% | 44.2% | 29.7% |
+| Lowercase person name (MultiCoNER) (2,522) | Presidio D: KB-BERT + spaCy lg + SE rules | 90.1% | 70.4% | 79.0% | 74.1% |
+| Location (LOC, non-SUC) (4,422) | **Maskera v28 (q4)** | 90.2% | 96.3% | 93.2% | 99.4% |
+| Location (LOC, non-SUC) (4,422) | Presidio A: spaCy sv_core_news_lg (baseline) | 58.2% | 95.8% | 72.4% | 97.6% |
+| Location (LOC, non-SUC) (4,422) | Presidio B: spaCy lg + built-in SE IDs | 58.2% | 95.8% | 72.4% | 97.6% |
+| Location (LOC, non-SUC) (4,422) | Presidio C: KB-BERT NER (helsingborg-stad config) | 57.6% | 98.5% | 72.7% | 99.3% |
+| Location (LOC, non-SUC) (4,422) | Presidio D: KB-BERT + spaCy lg + SE rules | 54.9% | 98.5% | 70.5% | 99.6% |
+| Street address + postcode (ai4privacy) (5,482) | **Maskera v28 (q4)** | 97.9% | 94.1% | 95.9% | 95.2% |
+| Street address + postcode (ai4privacy) (5,482) | Presidio A: spaCy sv_core_news_lg (baseline) | 100.0% | 41.8% | 59.0% | 47.0% |
+| Street address + postcode (ai4privacy) (5,482) | Presidio B: spaCy lg + built-in SE IDs | 100.0% | 41.8% | 59.0% | 47.0% |
+| Street address + postcode (ai4privacy) (5,482) | Presidio C: KB-BERT NER (helsingborg-stad config) | 90.8% | 86.9% | 88.8% | 94.9% |
+| Street address + postcode (ai4privacy) (5,482) | Presidio D: KB-BERT + spaCy lg + SE rules | 93.5% | 88.0% | 90.7% | 95.1% |
+| Street address only (ADDRESS) (3,057) | **Maskera v28 (q4)** | 96.7% | 89.7% | 93.0% | 91.6% |
+| Street address only (ADDRESS) (3,057) | Presidio A: spaCy sv_core_news_lg (baseline) | 100.0% | 75.0% | 85.7% | 81.0% |
+| Street address only (ADDRESS) (3,057) | Presidio B: spaCy lg + built-in SE IDs | 100.0% | 75.0% | 85.7% | 81.0% |
+| Street address only (ADDRESS) (3,057) | Presidio C: KB-BERT NER (helsingborg-stad config) | 100.0% | 89.9% | 94.7% | 91.1% |
+| Street address only (ADDRESS) (3,057) | Presidio D: KB-BERT + spaCy lg + SE rules | 100.0% | 89.9% | 94.7% | 91.5% |
+| Postcode only (ZIPCODE) (2,425) | **Maskera v28 (q4)** | 99.3% | 99.6% | 99.4% | 99.6% |
+| Postcode only (ZIPCODE) (2,425) | Presidio A: spaCy sv_core_news_lg (baseline) | 0.0% | 0.0% | 0.0% | 4.3% |
+| Postcode only (ZIPCODE) (2,425) | Presidio B: spaCy lg + built-in SE IDs | 0.0% | 0.0% | 0.0% | 4.3% |
+| Postcode only (ZIPCODE) (2,425) | Presidio C: KB-BERT NER (helsingborg-stad config) | 80.6% | 83.2% | 81.9% | 99.6% |
+| Postcode only (ZIPCODE) (2,425) | Presidio D: KB-BERT + spaCy lg + SE rules | 86.1% | 85.6% | 85.9% | 99.6% |
+| Organization (ORG, SIC2, n=21) (21) | **Maskera v28 (q4)** | 31.4% | 52.4% | 39.3% | 66.7% |
+| Organization (ORG, SIC2, n=21) (21) | Presidio A: spaCy sv_core_news_lg (baseline) | 27.3% | 14.3% | 18.7% | 33.3% |
+| Organization (ORG, SIC2, n=21) (21) | Presidio B: spaCy lg + built-in SE IDs | 27.3% | 14.3% | 18.7% | 33.3% |
+| Organization (ORG, SIC2, n=21) (21) | Presidio C: KB-BERT NER (helsingborg-stad config) | 31.3% | 23.8% | 27.0% | 57.1% |
+| Organization (ORG, SIC2, n=21) (21) | Presidio D: KB-BERT + spaCy lg + SE rules | 27.3% | 28.6% | 27.9% | 61.9% |
+| Email (ai4privacy) (4,603) | **Maskera v28 (q4)** | 99.8% | 100.0% | 99.9% | 100.0% |
+| Email (ai4privacy) (4,603) | Presidio A: spaCy sv_core_news_lg (baseline) | 99.8% | 100.0% | 99.9% | 100.0% |
+| Email (ai4privacy) (4,603) | Presidio B: spaCy lg + built-in SE IDs | 99.8% | 100.0% | 99.9% | 100.0% |
+| Email (ai4privacy) (4,603) | Presidio C: KB-BERT NER (helsingborg-stad config) | 99.8% | 100.0% | 99.9% | 100.0% |
+| Email (ai4privacy) (4,603) | Presidio D: KB-BERT + spaCy lg + SE rules | 99.8% | 100.0% | 99.9% | 100.0% |
+| Phone (ai4privacy, synthetic formats*) (3,390) | **Maskera v28 (q4)** | 68.6% | 42.8% | 52.7% | 46.0% |
+| Phone (ai4privacy, synthetic formats*) (3,390) | Presidio A: spaCy sv_core_news_lg (baseline) | 41.7% | 51.8% | 46.2% | 54.8% |
+| Phone (ai4privacy, synthetic formats*) (3,390) | Presidio B: spaCy lg + built-in SE IDs | 43.6% | 51.8% | 47.4% | 54.9% |
+| Phone (ai4privacy, synthetic formats*) (3,390) | Presidio C: KB-BERT NER (helsingborg-stad config) | 55.7% | 9.8% | 16.7% | 43.3% |
+| Phone (ai4privacy, synthetic formats*) (3,390) | Presidio D: KB-BERT + spaCy lg + SE rules | 51.4% | 46.6% | 48.9% | 70.2% |
+| Personnummer (ai4privacy, synthetic formats*) (1,442) | **Maskera v28 (q4)** | 23.7% | 45.6% | 31.2% | 74.5% |
+| Personnummer (ai4privacy, synthetic formats*) (1,442) | Presidio A: spaCy sv_core_news_lg (baseline) | 0.0% | 0.0% | 0.0% | 66.3% |
+| Personnummer (ai4privacy, synthetic formats*) (1,442) | Presidio B: spaCy lg + built-in SE IDs | 40.9% | 6.9% | 11.8% | 68.9% |
+| Personnummer (ai4privacy, synthetic formats*) (1,442) | Presidio C: KB-BERT NER (helsingborg-stad config) | 38.1% | 58.9% | 46.3% | 75.0% |
+| Personnummer (ai4privacy, synthetic formats*) (1,442) | Presidio D: KB-BERT + spaCy lg + SE rules | 40.9% | 6.9% | 11.8% | 47.2% |
+
+### SUC 3.0 reported separately (in-domain / trained-on for spaCy `sv_core_news_lg` and `KB/bert-base-swedish-cased-ner`)
+
+12,923 sentences (`KBLab/sucx3_ner` test split, normal casing and forced
+lowercase; 2,307 PER, 1,327 LOC, 461 ORG, 10,161 entity-free sentences).
+Both spaCy `sv_core_news_lg` and `KB/bert-base-swedish-cased-ner` were
+fine-tuned on SUC 3.0. Maskera's base model `KBLab/bert-base-swedish-cased`
+was pretrained unsupervised on broad Swedish text and never trained on SUC
+labels.
+
+| Casing | System | PER P / R / F1 (hidden) | LOC P / R / F1 (hidden) | ORG P / R / F1 (hidden) | Entity-free FP (10,161) |
 |---|---|---|---|---|---|
-| **Maskera v28 (q4)** | 97.4% (12,245/12,570) | 94.9% (4,584/4,829) | 98.3% (5,652/5,749) | 95.2% (5,217/5,482) | 4.5% (488/10,800) |
-| Microsoft Presidio 2.2.366 + sv_core_news_lg 3.8.0 | 72.3% (9,087/12,570) | 71.4% (3,450/4,829) | 97.1% (5,581/5,749) | 47.0% (2,579/5,482) | 2.5% (269/10,800) |
-| swedish-pii 1.2.0 | 55.3% (6,955/12,570) | 0.3% (16/4,829) | 82.7% (4,756/5,749) | 77.3% (4,239/5,482) | 7.0% (757/10,800) |
-| OpenAI Privacy Filter (q4 ONNX) | 52.2% (6,567/12,570) | 10.3% (498/4,829) | 33.5% (1,924/5,749) | 63.3% (3,469/5,482) | 3.5% (373/10,800) |
+| Normal casing | **Maskera v28 (q4)** | 87.1% / 92.4% / 89.7% (94.0%) | 91.6% / 90.4% / 91.0% (94.6%) | 48.7% / 78.3% / 60.0% (85.7%) | 4.7% (474/10,161) |
+| Normal casing | Presidio A: spaCy sv_core_news_lg (baseline) | 92.5% / 95.1% / 93.8% (95.4%) | 92.4% / 92.9% / 92.6% (95.3%) | 72.6% / 67.2% / 69.8% (75.5%) | 2.5% (249/10,161) |
+| Normal casing | Presidio B: spaCy lg + built-in SE IDs | 92.5% / 95.1% / 93.8% (95.4%) | 92.4% / 92.9% / 92.6% (95.3%) | 72.6% / 67.2% / 69.8% (75.5%) | 2.5% (249/10,161) |
+| Normal casing | Presidio C: KB-BERT NER (helsingborg-stad config) | 87.2% / 98.2% / 92.4% (98.8%) | 90.1% / 97.0% / 93.4% (98.9%) | 57.4% / 79.8% / 66.8% (89.4%) | 6.1% (620/10,161) |
+| Normal casing | Presidio D: KB-BERT + spaCy lg + SE rules | 85.5% / 98.5% / 91.5% (99.1%) | 88.0% / 97.4% / 92.5% (99.2%) | 55.4% / 86.1% / 67.5% (95.0%) | 6.9% (702/10,161) |
+| Lowercased | **Maskera v28 (q4)** | 86.9% / 90.0% / 88.4% (91.6%) | 89.9% / 86.1% / 88.0% (90.9%) | 47.6% / 66.8% / 55.6% (77.7%) | 4.2% (430/10,161) |
+| Lowercased | Presidio A: spaCy sv_core_news_lg (baseline) | 94.9% / 73.7% / 83.0% (74.4%) | 94.7% / 70.5% / 80.8% (72.4%) | 69.2% / 23.9% / 35.5% (30.8%) | 0.9% (90/10,161) |
+| Lowercased | Presidio B: spaCy lg + built-in SE IDs | 94.9% / 73.7% / 83.0% (74.4%) | 94.7% / 70.5% / 80.8% (72.4%) | 69.2% / 23.9% / 35.5% (30.8%) | 0.9% (90/10,161) |
+| Lowercased | Presidio C: KB-BERT NER (helsingborg-stad config) | 85.5% / 30.6% / 45.1% (30.8%) | 90.7% / 34.6% / 50.1% (36.0%) | 43.3% / 24.5% / 31.3% (28.2%) | 2.7% (273/10,161) |
+| Lowercased | Presidio D: KB-BERT + spaCy lg + SE rules | 90.4% / 77.8% / 83.6% (78.5%) | 92.1% / 75.7% / 83.1% (78.1%) | 49.2% / 39.3% / 43.7% (47.9%) | 3.4% (341/10,161) |
 
 ### Per corpus (hidden share and typed F1)
 
@@ -67,16 +161,22 @@ product is judged on. Pooled cells count each independent sentence once.
 | System | ADDRESS hidden / F1 | CARD* hidden / F1 | EMAIL hidden / F1 | LOC hidden / F1 | PER hidden / F1 | PERSONNUMMER* hidden / F1 | PHONE* hidden / F1 | ZIPCODE hidden / F1 |
 |---|---|---|---|---|---|---|---|---|
 | Maskera v28 (q4) | 91.6% / 93.0% | 47.9% / 18.3% | 100.0% / 99.9% | 99.8% / 93.5% | 98.9% / 92.5% | 74.5% / 31.2% | 46.0% / 52.7% | 99.6% / 99.4% |
-| Microsoft Presidio 2.2.366 + sv_core_news_lg 3.8.0 | 81.0% / 85.7% | 15.1% / 12.9% | 100.0% / 99.9% | 98.0% / 72.6% | 66.6% / 70.7% | 68.9% / 11.8% | 54.9% / 47.4% | 4.3% / 0.0% |
+| Presidio C: KB-BERT NER (helsingborg-stad config) | 91.1% / 94.7% | 6.9% / 12.9% | 100.0% / 99.9% | 99.7% / 72.9% | 91.8% / 88.3% | 75.0% / 46.3% | 43.3% / 16.7% | 99.6% / 81.9% |
+| Presidio D: KB-BERT + spaCy lg + SE rules | 91.5% / 94.7% | 15.1% / 12.9% | 100.0% / 99.9% | 99.9% / 70.7% | 95.0% / 86.0% | 47.2% / 11.8% | 70.2% / 48.9% | 99.6% / 85.9% |
+| Presidio B: spaCy lg + built-in SE IDs | 81.0% / 85.7% | 8.8% / 0.0% | 100.0% / 99.9% | 98.0% / 72.6% | 66.6% / 70.7% | 68.9% / 11.8% | 54.9% / 47.4% | 4.3% / 0.0% |
+| Presidio A: spaCy sv_core_news_lg (baseline) | 81.0% / 85.7% | 1.5% / 0.0% | 100.0% / 99.9% | 98.0% / 72.6% | 66.6% / 70.7% | 66.3% / 0.0% | 54.8% / 46.2% | 4.3% / 0.0% |
 | swedish-pii 1.2.0 | 85.2% / 78.3% | 26.9% / 42.3% | 100.0% / 99.7% | 99.2% / 93.6% | 65.3% / 56.2% | 75.0% / 49.5% | 26.2% / 38.3% | 67.4% / 80.5% |
 | OpenAI Privacy Filter (q4 ONNX) | 55.0% / 53.1% | 96.3% / 32.6% | 99.5% / 99.7% | 40.8% / 50.9% | 69.7% / 75.1% | 95.6% / 0.0% | 99.4% / 73.5% | 73.8% / 66.9% |
 
-**MultiCoNER v2 Swedish test split (persons only)**: 2,000 texts, 2,522 gold spans, sha256 `d3368438baa90b815a5288b364fe37c919860fe51996f1739172f0f5229ec415`
+**MultiCoNER v2 Swedish test split (persons only, lowercase)**: 2,000 texts, 2,522 gold spans, sha256 `d3368438baa90b815a5288b364fe37c919860fe51996f1739172f0f5229ec415`
 
 | System | PER hidden / F1 |
 |---|---|
 | Maskera v28 (q4) | 97.9% / 90.5% |
-| Microsoft Presidio 2.2.366 + sv_core_news_lg 3.8.0 | 68.8% / 76.2% |
+| Presidio C: KB-BERT NER (helsingborg-stad config) | 29.7% / 44.2% |
+| Presidio D: KB-BERT + spaCy lg + SE rules | 74.1% / 79.0% |
+| Presidio B: spaCy lg + built-in SE IDs | 68.8% / 76.2% |
+| Presidio A: spaCy sv_core_news_lg (baseline) | 68.8% / 76.2% |
 | swedish-pii 1.2.0 | 0.4% / 0.0% |
 | OpenAI Privacy Filter (q4 ONNX) | 13.2% / 21.3% |
 
@@ -85,36 +185,71 @@ product is judged on. Pooled cells count each independent sentence once.
 | System | LOC hidden / F1 | ORG hidden / F1 | PER hidden / F1 |
 |---|---|---|---|
 | Maskera v28 (q4) | 63.8% / 47.8% | 66.7% / 39.3% | 71.2% / 74.3% |
-| Microsoft Presidio 2.2.366 + sv_core_news_lg 3.8.0 | 59.6% / 42.3% | 33.3% / 18.7% | 65.9% / 72.1% |
+| Presidio C: KB-BERT NER (helsingborg-stad config) | 61.7% / 41.7% | 57.1% / 27.0% | 75.3% / 76.9% |
+| Presidio D: KB-BERT + spaCy lg + SE rules | 72.3% / 39.0% | 61.9% / 27.9% | 75.9% / 74.3% |
+| Presidio B: spaCy lg + built-in SE IDs | 59.6% / 42.3% | 33.3% / 18.7% | 65.9% / 72.1% |
+| Presidio A: spaCy sv_core_news_lg (baseline) | 59.6% / 42.3% | 33.3% / 18.7% | 65.9% / 72.1% |
 | swedish-pii 1.2.0 | 34.0% / 22.6% | 19.0% / 0.0% | 66.5% / 59.6% |
 | OpenAI Privacy Filter (q4 ONNX) | 17.0% / 12.0% | 0.0% / 0.0% | 25.3% / 33.2% |
 
-**SUC 3.0 test split, normal casing**: 12,923 texts, 4,095 gold spans, sha256 `264dc1f701fa444d8f2b6b88fba3648d1cec4a8a142410827532d1cddaa3862b`
+**SUC 3.0 test split, normal casing (separate: in-domain for Presidio models)**: 12,923 texts, 4,095 gold spans, sha256 `264dc1f701fa444d8f2b6b88fba3648d1cec4a8a142410827532d1cddaa3862b`
 
 | System | LOC hidden / F1 | ORG hidden / F1 | PER hidden / F1 |
 |---|---|---|---|
 | Maskera v28 (q4) | 94.6% / 91.0% | 85.7% / 60.0% | 94.0% / 89.7% |
-| Microsoft Presidio 2.2.366 + sv_core_news_lg 3.8.0 | 95.3% / 92.6% | 75.5% / 69.8% | 95.4% / 93.8% |
+| Presidio C: KB-BERT NER (helsingborg-stad config) | 98.9% / 93.4% | 89.4% / 66.8% | 98.8% / 92.4% |
+| Presidio D: KB-BERT + spaCy lg + SE rules | 99.2% / 92.5% | 95.0% / 67.5% | 99.1% / 91.5% |
+| Presidio B: spaCy lg + built-in SE IDs | 95.3% / 92.6% | 75.5% / 69.8% | 95.4% / 93.8% |
+| Presidio A: spaCy sv_core_news_lg (baseline) | 95.3% / 92.6% | 75.5% / 69.8% | 95.4% / 93.8% |
 | swedish-pii 1.2.0 | 30.1% / 25.7% | 22.1% / 0.0% | 81.8% / 76.1% |
 | OpenAI Privacy Filter (q4 ONNX) | 9.7% / 3.6% | 3.5% / 0.0% | 39.5% / 47.6% |
 
-**SUC 3.0 test split, lowercased**: 12,923 texts, 4,095 gold spans, sha256 `ef07bc9c50d7718606cc1b528da1cc04a033e7f57e162c3b8c222da31ac9e458`
+**SUC 3.0 test split, lowercased (separate: in-domain for Presidio models)**: 12,923 texts, 4,095 gold spans, sha256 `ef07bc9c50d7718606cc1b528da1cc04a033e7f57e162c3b8c222da31ac9e458`
 
 | System | LOC hidden / F1 | ORG hidden / F1 | PER hidden / F1 |
 |---|---|---|---|
 | Maskera v28 (q4) | 90.9% / 88.0% | 77.7% / 55.6% | 91.6% / 88.4% |
-| Microsoft Presidio 2.2.366 + sv_core_news_lg 3.8.0 | 72.4% / 80.8% | 30.8% / 35.5% | 74.4% / 83.0% |
+| Presidio C: KB-BERT NER (helsingborg-stad config) | 36.0% / 50.1% | 28.2% / 31.3% | 30.8% / 45.1% |
+| Presidio D: KB-BERT + spaCy lg + SE rules | 78.1% / 83.1% | 47.9% / 43.7% | 78.5% / 83.6% |
+| Presidio B: spaCy lg + built-in SE IDs | 72.4% / 80.8% | 30.8% / 35.5% | 74.4% / 83.0% |
+| Presidio A: spaCy sv_core_news_lg (baseline) | 72.4% / 80.8% | 30.8% / 35.5% | 74.4% / 83.0% |
 | swedish-pii 1.2.0 | 0.8% / 0.0% | 2.4% / 0.0% | 0.2% / 0.0% |
 | OpenAI Privacy Filter (q4 ONNX) | 2.3% / 0.5% | 0.4% / 0.0% | 7.2% / 12.3% |
 
+### Entity label normalization (Maskera vs Presidio)
+
+| Shared gold type | Maskera labels | Presidio labels (A-D) | Symmetric cross-accept (`ALSO_ACCEPTS`) |
+|---|---|---|---|
+| `PER` | `NAMN` | `PERSON` | none |
+| `LOC` | `PLATS` | `LOCATION` | `ADDRESS` |
+| `ADDRESS` | `ADRESS`, `LAGENHETSNUMMER` | *(none; street addresses tagged `LOCATION`)* | `LOC`, `ZIPCODE` |
+| `ZIPCODE` | `POSTNUMMER` | `SE_POSTAL_CODE` (configs C & D) | `ADDRESS` |
+| `ORG` | `ORGANISATION` | `ORGANIZATION` | none |
+| `EMAIL` | `EPOST` | `EMAIL_ADDRESS` | none |
+| `PHONE` | `TELEFON` | `PHONE_NUMBER`, `SE_PHONE_NUMBER` (configs C & D) | none |
+| `PERSONNUMMER` | `PERSONNUMMER`, `SAMORDNINGSNUMMER` | `SE_PERSONNUMMER` (B, C, D), `SE_SAMORDNINGSNUMMER` (C) | none |
+| `CARD` | `KORTNUMMER` | `CREDIT_CARD` | none |
+
+### Dataset licenses and publication rights
+
+| Dataset | License | Publishing aggregate results allowed? | Notes |
+|---|---|---|---|
+| **SUC 3.0** (`KBLab/sucx3_ner`) | CC BY 4.0 (KBLab HF conversion; original Språkbanken distribution uses an individual research license) | Yes (with attribution) | Raw corpus text is not committed; excluded from main headline due to Presidio training overlap. |
+| **SIC2** (Stockholm Internet Corpus v2, Språkbanken Text, DOI `10.23695/se5f-d274`) | CC BY 4.0 (Språkbanken XML metadata; original SIC2 README cites CC BY-SA 3.0 Unported) | Yes (with attribution) | Informal Swedish blogs; aggregate evaluation metrics are not corpus redistributions. |
+| **MultiCoNER v2** (`MultiCoNER/multiconer_v2`) | CC BY 4.0 | Yes (with attribution) | Swedish test split (all lowercase, persons only, `seed=42` 2,000-text sample). |
+| **ai4privacy OpenPII 1.5M** (`ai4privacy/pii-masking-openpii-1.5m`) | CC BY 4.0 (Ai4Privacy / Ai Suisse SA) | Yes (with attribution) | Explicitly allows research and commercial use; synthetic PII only. |
+
 Notes:
 
-- Presidio's spaCy model `sv_core_news_lg` is trained on SUC 3.0, so it is in-domain on the SUC rows.
-- KB-BERT, Maskera's base model, was pretrained by the National Library of Sweden on broad Swedish text and may have seen the same source texts, never the labels.
-- MultiCoNER v2 scores persons only: its place and organisation labels mark common words and the split injects typos.
-- ai4privacy types marked `*` (phone, personnummer, card) hold many values that are not valid Swedish formats; they are reported here but not on the site.
-- SIC2 (Stockholm Internet Corpus v2, Språkbanken Text, DOI 10.23695/se5f-d274) is manually annotated informal Swedish blog text; sentences with any other `<name>` type (work, animal, product, time) are excluded from the entity-free over-masking count.
-- Adjacent detections of the same type are merged for every system (swedish-pii splits first and last names).
+- **Presidio configurations:** A = `sv_core_news_lg` 3.8.0 with default predefined `sv` recognizers; B = A + built-in Luhn-validated `SePersonnummerRecognizer` and `SeOrganisationsnummerRecognizer` (added in 2.2.363, disabled by default); C = `TransformersNlpEngine` with `KB/bert-base-swedish-cased-ner` (`5226665bfceabcfe48ed424744c4b89e7731a2ad`) + `sv_core_news_sm` + exact `github.com/helsingborg-stad/presidio-config` (`nlp_config.yaml`, `recognizers.yaml`, `analyzer_config.yaml`); D = KB-BERT with full compound SUC tag mapping (`ORG/PRS`, `LOC/PRS`, `PRS/WRK`, `LOC/ORG`, `OBJ/ORG`) + `sv_core_news_lg` fallback NER + built-in Luhn Swedish IDs + `PhoneRecognizer(regions=SE,US,GB,DE)` + Helsingborg Swedish phone/postal/bankgiro patterns, without `DateRecognizer`.
+- **Address vs Location precision note:** Presidio has no `ADDRESS` entity label and tags street addresses as `LOCATION`. Because `ALSO_ACCEPTS` credits `LOCATION` hits on gold `ADDRESS` spans, Presidio receives full recall on `ADDRESS` (and reads 100.0% `ADDRESS`-only precision since it emits no `ADDRESS` label), while those same street-address `LOCATION` spans count as unmatched `LOC` spans on `ai4privacy-sv`, lowering Presidio's `LOC` precision.
+- **Latency measurement:** single-process sequential CPU inference on Apple M4 Pro (24 GB RAM, macOS) over the same deterministic 400-text stratified sample (`seed42`, 100 texts each from `ai4privacy-sv`, `multiconer-sv`, `sic2-sv`, `suc3-test-cased`, after 10 warmup texts, `torch.set_num_threads(1)`).
+- **KB-BERT base vs NER:** Maskera's base model `KBLab/bert-base-swedish-cased` was pretrained unsupervised on broad Swedish text and never saw SUC NER labels, whereas `KB/bert-base-swedish-cased-ner` (Presidio C & D) was fine-tuned on SUC 3.0.
+- **MultiCoNER v2** scores persons only: its place and organisation labels mark common words and the split injects typos.
+- **ai4privacy types marked `*`** (`PHONE*`, `PERSONNUMMER*`, `CARD*`) hold many synthetic values that are not valid Swedish formats or Luhn checksums; unvalidated regexes (like Presidio C's `SwedishPersonnummerRecognizer`) therefore score higher on `PERSONNUMMER*` than strict Luhn validators (Presidio B/D), while rejecting non-Swedish phone formats lowers Presidio C's `PHONE*` recall.
+- **SIC2** excludes sentences with any other `<name>` type (work, animal, product, time) from the entity-free over-masking count (639 clean sentences).
+- Adjacent detections of the same mapped type are merged for every system (`swedish-pii` splits first and last names).
+- Reproduce the full Presidio A-D comparison from scratch with `pnpm bench:presidio`.
 - The author-written suites below remain internal release gates and are not shown on maskera.dev.
 
 <!-- independent-benchmark:end -->

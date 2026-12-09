@@ -23,9 +23,9 @@
   "whitepaper": {
     "version": "1.29",
     "source": "docs/whitepaper/whitepaper.tex",
-    "sourceSha256": "a4df9b99762fbf5e22788520a06a8c0388919aa1573ba302f1d983af92931b0c",
+    "sourceSha256": "7609268d13129cb23f07c0564849f689a00ee40bdcf38ba426edaeeac6730b4d",
     "pdf": "apps/demo/public/whitepaper.pdf",
-    "pdfSha256": "c33bfdda80fee1092b0cbddca3fdd48b19e8c354b70b147413e24089119c74d6"
+    "pdfSha256": "b5d4823350957c86068713d9c882c8c4169abde3a8ce28c7b428bd36bca30e98"
   },
   "evaluation": {
     "command": "pnpm eval:release",
@@ -244,7 +244,7 @@
   "independentComparison": {
     "status": "current-v28-independent",
     "measuredAt": "2026-12-09",
-    "scope": "Independent Swedish end-product comparison: text neither Maskera nor its developer wrote and none of it in Maskera's training. Masked share (any label) and typed F1 for names, places, organisations, addresses, postcodes and e-mail; over-masking on entity-free SUC 3.0 and SIC2 sentences. This is the only benchmark maskera.dev shows.",
+    "scope": "Independent Swedish end-product comparison: text neither Maskera nor its developer wrote and none of it in Maskera's training. SUC 3.0 is excluded from the headline summary and reported separately because both spaCy sv_core_news_lg and KB/bert-base-swedish-cased-ner are fine-tuned on SUC 3.0. Headline pools ai4privacy-sv, multiconer-sv, and sic2-sv (11,057 texts); Presidio 2.2.366 runs in four configurations (A-D) including KB-BERT per helsingborg-stad/presidio-config.",
     "commands": {
       "build": "pnpm eval:independent:build",
       "maskera": "pnpm eval:independent:maskera",
@@ -253,14 +253,16 @@
       "score": "pnpm eval:independent:score"
     },
     "resultFile": "docs/benchmark-independent-v28.json",
-    "resultSha256": "b432d52943a79e1534a98c022c27f7c78ceef15f838794933525f82805db9b84",
-    "suiteSha256": "2a9eb64a9535f0f7bf5c475e7497dbedc6e895be5254acb45e09160e84098897",
+    "resultSha256": "01ab58c18346d3e2be5732b43c0f086b31d7a6f67570a04097c8f5a0d8213710",
+    "suiteSha256": "27cb6d25fa9326a6e60b3ec88c1c0606fd9b756f0ec7d4e76466d697bfb6477b",
     "files": [
       "bench/independent/build_corpora.py",
       "bench/independent/render-markdown.mjs",
       "bench/independent/requirements.txt",
       "bench/independent/run-maskera.mjs",
+      "bench/independent/run-presidio-bench.mjs",
       "bench/independent/run-swedish-pii.mjs",
+      "bench/independent/run_presidio_configs.py",
       "bench/independent/run_python_systems.py",
       "bench/independent/score.mjs",
       "bench/package.json",
@@ -271,7 +273,7 @@
       "packages/core/src/detectors/index.ts"
     ],
     "environment": {
-      "hardware": "Apple Silicon macOS (CPU inference)",
+      "hardware": "Apple M4 Pro (12 cores, 24 GB RAM), macOS (CPU inference)",
       "node": "v24.22.1",
       "python": "3.13.18",
       "requirements": "bench/independent/requirements.txt",

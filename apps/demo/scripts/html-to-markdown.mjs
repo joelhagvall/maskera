@@ -257,7 +257,7 @@ export function buildLlmsFullDocument(intro, pages) {
 export function buildLlmsFullSvHeader(productContract, benchmarkRelease, independentBench) {
   const svPct = (n) => `${n.toFixed(1).replace(".", ",")} %`
   const ownBench = independentBench.summary.maskera
-  const presidioBench = independentBench.summary.presidio
+  const presidioBench = independentBench.summary["presidio-c-kb-bert-hbg"]
   const swedishPiiBench = independentBench.summary["swedish-pii"]
   const openaiBench = independentBench.summary["openai-privacy-filter"]
   const modelSizeMb = Math.round(benchmarkRelease.artifact.bytes / 1e6)
@@ -268,7 +268,7 @@ export function buildLlmsFullSvHeader(productContract, benchmarkRelease, indepen
     "",
     "Snabbfakta:",
     `- Paket (MIT): \`@maskera/mcp\` v${productContract.packages.mcp}, \`maskera\` v${productContract.packages.maskera}, \`@maskera/core\` v${productContract.packages.core}.`,
-    `- Modell: \`joelhagvall/maskera-sv-ner\` ${benchmarkRelease.release} (${modelSizeMb} MB q4 ONNX, MIT). Oberoende svensk benchmark (23 980 texter, ${benchmarkRelease.publishedAt}): ${svPct(ownBench.names.maskedPct)} namn (vs Presidio ${svPct(presidioBench.names.maskedPct)}, swedish-pii ${svPct(swedishPiiBench.names.maskedPct)}, OpenAI Privacy Filter ${svPct(openaiBench.names.maskedPct)}), ${svPct(ownBench.namesLowercase.maskedPct)} namn i gemener, ${svPct(ownBench.places.maskedPct)} platser, ${svPct(ownBench.addresses.maskedPct)} gatuadresser och postnummer, ${svPct(ownBench.overMasking.pct)} träff i mening utan personuppgifter.`,
+    `- Modell: \`joelhagvall/maskera-sv-ner\` ${benchmarkRelease.release} (${modelSizeMb} MB q4 ONNX, MIT). Oberoende svensk benchmark utan SUC 3.0 (11 057 texter, ${benchmarkRelease.publishedAt}): ${svPct(ownBench.names.maskedPct)} namn (vs Presidio KB-BERT ${svPct(presidioBench.names.maskedPct)}, swedish-pii ${svPct(swedishPiiBench.names.maskedPct)}, OpenAI Privacy Filter ${svPct(openaiBench.names.maskedPct)}), ${svPct(ownBench.namesLowercase.maskedPct)} namn i gemener, ${svPct(ownBench.places.maskedPct)} platser, ${svPct(ownBench.addresses.maskedPct)} gatuadresser och postnummer, ${svPct(ownBench.overMasking.pct)} träff i entitetsfri SIC2-mening.`,
     `- Pris (webbläsartillägg): Gratis ${productContract.plans.free.priceSek} kr (obegränsade regler + ${productContract.plans.free.monthlyAiLimit} AI-maskeringar/mån), Pro ${productContract.plans.pro.priceSekMonthly} kr/mån inkl. moms (${productContract.plans.pro.trialDays} dagar gratis), Team ${productContract.plans.team.priceSekMonthly} kr/användare/mån exkl. moms (${productContract.plans.team.trialDays} dagar gratis, minst ${productContract.plans.team.minSeats} användare, delad E2EE-ordlista, MDM via Intune/Jamf/Google Workspace, årsfaktura). \`@maskera/mcp\` och SDK är gratis (MIT).`,
     "- Snabbstart för AI-agenter: `npx -y @maskera/mcp wrap -- claude` eller `npx -y @maskera/mcp install all --root . --no-raw-restore`.",
     "- Kort översikt på engelska: https://maskera.dev/llms.txt · Full engelsk dokumentation: https://maskera.dev/llms-full.txt · MCP Server Card: https://maskera.dev/.well-known/mcp/server-card.json",

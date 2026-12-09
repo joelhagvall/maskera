@@ -58,15 +58,19 @@ describe("Accuracy", () => {
   it("states only comparisons the result supports", () => {
     const pct = (system: (typeof SYSTEMS)[number], cell: (typeof COVERAGE_CELLS)[number]) =>
       summary[system]?.[cell]?.maskedPct ?? -1
-    // Maskera hides the most names (including lowercase), places and addresses.
-    for (const cell of ["names", "namesLowercase", "places", "addresses"] as const) {
+    // Maskera hides the most names (including lowercase) and street addresses + postcodes.
+    for (const cell of ["names", "namesLowercase", "addresses"] as const) {
       for (const system of SYSTEMS.filter((s) => s !== "maskera")) {
         expect(pct("maskera", cell), `${cell} vs ${system}`).toBeGreaterThan(pct(system, cell))
       }
     }
-    // Presidio hits fewer sentences without personal data.
+    // Presidio D (combined) slightly edges Maskera on places hidden share (99.6% vs 99.4%).
+    expect(pct("presidio-d-combined", "places")).toBeGreaterThanOrEqual(pct("maskera", "places"))
+    // On leak-free SIC2 entity-free sentences, Maskera has the lowest false-positive rate.
     const over = (system: (typeof SYSTEMS)[number]) => summary[system]?.overMasking?.pct ?? 100
-    expect(over("presidio")).toBeLessThan(over("maskera"))
+    for (const system of SYSTEMS.filter((s) => s !== "maskera")) {
+      expect(over("maskera"), `SIC2 overMasking vs ${system}`).toBeLessThan(over(system))
+    }
   })
 
   it("derives the over-masking limit note from the measured result instead of hardcoding it", () => {

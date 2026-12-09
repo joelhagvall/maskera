@@ -635,7 +635,7 @@
     "metaTitle": "Swedish PII benchmark vs Presidio",
     "metaDescription": "How much of the names, places and addresses Maskera hides in Swedish text we did not write, compared with Presidio, swedish-pii and OpenAI Privacy Filter.",
     "title": "How well does Maskera find personal data?",
-    "lede": "Measured on Swedish text we did not write and the model never trained on: SUC 3.0 from the National Library of Sweden, SIC2 from Språkbanken Text, MultiCoNER v2 and ai4privacy.",
+    "lede": "Measured on 11,057 Swedish texts we did not write and none of the systems trained on: ai4privacy, MultiCoNER v2 and SIC2 from Språkbanken Text. SUC 3.0 is reported separately because both spaCy sv_core_news_lg and KB/bert-base-swedish-cased-ner are trained on SUC 3.0.",
     "servicesCta": "See test results and limitations",
     "toc": [
       {
@@ -670,7 +670,7 @@
     },
     "ofTotal": "{masked} of {total}",
     "comparisonTitle": "Compared with other local tools",
-    "comparisonBody": "The same texts and the same counting for all four. Higher is better in every column except the last, where lower is better.",
+    "comparisonBody": "The same texts, same seed and same entity normalization for every system. Higher is better in every column except the last (entity-free SIC2 sentences), where lower is better.",
     "barTitle": "Names hidden in independent Swedish text",
     "table": {
       "caption": "Share of values hidden per tool in independent Swedish text",
@@ -686,11 +686,23 @@
     "systems": {
       "maskera": {
         "name": "Maskera v28",
-        "description": "Swedish model and format rules, local"
+        "description": "Swedish q4 ONNX model and format rules, local"
       },
-      "presidio": {
-        "name": "Microsoft Presidio",
-        "description": "Swedish spaCy (sv_core_news_lg) and Swedish ID rules"
+      "presidio-a-spacy": {
+        "name": "Presidio A (spaCy lg)",
+        "description": "sv_core_news_lg 3.8.0, default recognizers without Swedish ID rules"
+      },
+      "presidio-b-spacy-se": {
+        "name": "Presidio B (spaCy lg + SE)",
+        "description": "Config A plus built-in SE_PERSONNUMMER and organisationsnummer"
+      },
+      "presidio-c-kb-bert-hbg": {
+        "name": "Presidio C (KB-BERT / HBG)",
+        "description": "KB/bert-base-swedish-cased-ner matching helsingborg-stad/presidio-config"
+      },
+      "presidio-d-combined": {
+        "name": "Presidio D (combined)",
+        "description": "KB-BERT + spaCy lg + built-in SE IDs, SE phone and postal code"
       },
       "swedish-pii": {
         "name": "swedish-pii 1.2",
@@ -701,7 +713,7 @@
         "description": "Multilingual model, q4 ONNX"
       }
     },
-    "comparisonSummary": "Presidio's spaCy model is trained on SUC 3.0, one of the tests.",
+    "comparisonSummary": "SUC 3.0 (12,923 sentences) is excluded from the headline table above because both spaCy sv_core_news_lg and KB-BERT NER are trained on SUC 3.0. See docs/BENCHMARKS.md and /en/vs-presidio for separate SUC tables.",
     "testsTitle": "The tests",
     "tests": [
       {
@@ -748,7 +760,7 @@
       "Personal identity numbers, organisation numbers, bankgiro and IBAN have no independent Swedish test text with valid values. They are found with format rules and check digits and are covered by the project's own tests on GitHub.",
       "No automatic masking is error-free. Review the text yourself when a mistake could have serious consequences."
     ],
-    "provenance": "Measured on CPU on 2026-12-09: Maskera v28 (q4), Presidio 2.2.366 with sv_core_news_lg 3.8.0, swedish-pii 1.2.0 and OpenAI Privacy Filter (q4 ONNX). The test texts are fetched from Hugging Face and Språkbanken Text when the test runs. Scripts and checksums are on GitHub.",
+    "provenance": "Measured on CPU (Apple M4 Pro) on 2026-12-09: Maskera v28 (q4), Microsoft Presidio 2.2.366 in four configurations (spaCy sv_core_news_lg and KB/bert-base-swedish-cased-ner matching helsingborg-stad/presidio-config), swedish-pii 1.2.0 and OpenAI Privacy Filter (q4 ONNX). Reproduce with pnpm bench:presidio.",
     "demoCta": "Try the browser demo",
     "benchmarksCta": "Full report and scripts on GitHub"
   },
@@ -1758,32 +1770,65 @@
   },
   "comparePresidio": {
     "metaTitle": "Maskera vs Microsoft Presidio",
-    "metaDescription": "Maskera vs Microsoft Presidio on Swedish text: 97.4% vs 72.3% names, 68 MB vs 245 MB, local ONNX vs Python, and where Presidio wins.",
+    "metaDescription": "Maskera v28 vs Microsoft Presidio 2.2.366 (spaCy and KB-BERT per Helsingborg config): 98.2% vs 76.3% names, 97.9% vs 29.7% lowercase.",
     "title": "Maskera vs Microsoft Presidio for Swedish PII",
-    "lede": "Across 23,980 zero-overlap Swedish texts, Maskera hides {maskeraNames} of names and {maskeraAddresses} of street addresses ({maskeraSize}), versus {presidioNames} of names and {presidioAddresses} of addresses for Microsoft Presidio ({presidioSize}). Presidio has lower over-masking ({presidioOver} vs {maskeraOver}) and broader multi-language Python support.",
+    "lede": "Across 11,057 leak-free Swedish texts (excluding SUC 3.0), Maskera hides {maskeraNames} of names and {maskeraLower} of lowercase names ({maskeraSize}, {maskeraMs}), versus {presidioNames} and {presidioLower} for Presidio with KB-BERT per Helsingborg's config ({presidioSize}, {presidioMs}). Presidio spaCy is 4x faster on CPU ({presidioSpacyMs}) and wins on cased SUC 3.0.",
     "toc": [
-      { "href": "#matning", "label": "Independent benchmark" },
-      { "href": "#skillnader", "label": "Architecture and features" },
-      { "href": "#val", "label": "When to choose which" },
-      { "href": "#kod", "label": "Code comparison" }
+      {
+        "href": "#matning",
+        "label": "Fair benchmark (A-D)"
+      },
+      {
+        "href": "#skillnader",
+        "label": "Architecture and features"
+      },
+      {
+        "href": "#val",
+        "label": "When to choose which"
+      },
+      {
+        "href": "#kod",
+        "label": "Code comparison"
+      }
     ],
-    "benchmarkTitle": "Measured on zero-overlap Swedish text",
-    "benchmarkBody": "Both systems ran on CPU across SUC 3.0 test, SIC2 Swedish blogs, MultiCoNER v2 Swedish persons, and ai4privacy Swedish rows (23,980 texts never seen in Maskera training). Presidio ran at version 2.2.366 with spaCy sv_core_news_lg.",
-    "benchmarkCaption": "Comparison of Maskera and Microsoft Presidio on independent Swedish corpora",
-    "benchmarkNote": "Presidio's spaCy model is trained on SUC 3.0. Personnummer, organisationsnummer, bankgiro, and IBAN have no independent Swedish corpus and are handled by checksum-validated rules in both tools.",
+    "benchmarkTitle": "Measured against four Presidio configurations",
+    "benchmarkBody": "Maskera v28 and Microsoft Presidio 2.2.366 ran on CPU (Apple M4 Pro) using the same splits, seed and label normalization. The headline table pools 11,057 texts with zero training overlap (ai4privacy, MultiCoNER v2, SIC2). SUC 3.0 is reported separately below because both spaCy sv_core_news_lg and KB/bert-base-swedish-cased-ner are fine-tuned on SUC 3.0.",
+    "benchmarkCaption": "Comparison of Maskera v28 and Microsoft Presidio 2.2.366 (configurations A-D) excluding SUC 3.0",
+    "latencyCol": "Latency (CPU)",
+    "cleanSic2Col": "SIC2 clean FP (639)",
+    "benchmarkNote": "Share of values hidden across 11,057 texts (ai4privacy, MultiCoNER v2, SIC2). On street addresses + postcodes, Presidio C reaches 94.9% hidden using Helsingborg's postcode regex but 88.8% typed F1 vs Maskera's 95.9% F1. On informal SIC2 blog names (n=170), Presidio C edges Maskera at 76.9% vs 74.3% F1. Combined D hits 99.6% places hidden vs Maskera's 99.4%, at 4.9% SIC2 false positives.",
+    "sucTitle": "SUC 3.0 reported separately (in-domain for Presidio models)",
+    "sucBody": "12,923 sentences from KBLab/sucx3_ner test split in normal casing and forced lowercase (typed F1 with hidden share in parentheses). Both spaCy sv_core_news_lg and KB/bert-base-swedish-cased-ner are fine-tuned on SUC 3.0; Maskera never trained on SUC.",
+    "sucCaption": "SUC 3.0 test split results (cased and lowercased) for Maskera v28 and Presidio A-D",
+    "sucCols": {
+      "casedPer": "PER cased (F1 / hidden)",
+      "lowerPer": "PER lower (F1 / hidden)",
+      "casedOrg": "ORG cased (F1 / hidden)",
+      "cleanCased": "Cased clean FP (10,161)"
+    },
+    "sucNote": "On cased SUC 3.0, Presidio leads on names, places and organisations, and spaCy A/B has the lowest false-positive rate (2.5% vs Maskera's 4.7%, while KB-BERT C sits at 6.1%). On lowercased SUC 3.0, KB-BERT C drops from 92.4% to 45.1% person F1 while Maskera holds 88.4% F1.",
     "diffTitle": "Architecture and day-to-day fit",
     "diffCaption": "Technical comparison between Maskera and Microsoft Presidio",
-    "diffCols": { "area": "Area", "maskera": "Maskera", "presidio": "Microsoft Presidio" },
+    "diffCols": {
+      "area": "Area",
+      "maskera": "Maskera",
+      "presidio": "Microsoft Presidio"
+    },
     "diffRows": [
       {
         "area": "Language focus",
-        "maskera": "Swedish-first (and mixed Swedish/English), trained for Swedish inflections and lowercase chat",
+        "maskera": "Swedish-first (and mixed Swedish/English), trained for inflections, addresses and lowercase chat",
         "presidio": "Multi-language framework (20+ languages via spaCy or Transformers)"
       },
       {
-        "area": "Runtime and size",
-        "maskera": "TypeScript/Node.js and browser (WebGPU/WASM), {maskeraSize} q4 ONNX model",
-        "presidio": "Python service/library, {presidioSize} for sv_core_news_lg"
+        "area": "Runtime, size and latency",
+        "maskera": "TypeScript/Node.js and browser (WebGPU/WASM), {maskeraSize} q4 ONNX, {maskeraMs}/text",
+        "presidio": "Python service/library: {presidioSpacySize} ({presidioSpacyMs}) for spaCy lg, {presidioSize} ({presidioMs}) for KB-BERT"
+      },
+      {
+        "area": "Swedish rules",
+        "maskera": "Built-in checksum-validated rules for personnummer, samordningsnummer, org.nr, bankgiro, postcodes and phone",
+        "presidio": "SePersonnummerRecognizer and SeOrganisationsnummerRecognizer built in since 2.2.363 (opt-in); postcodes/bankgiro/SE phone require custom config"
       },
       {
         "area": "Ready-to-use tools",
@@ -1793,26 +1838,26 @@
       {
         "area": "License",
         "maskera": "MIT (core, NER model, SDK, and @maskera/mcp)",
-        "presidio": "MIT"
+        "presidio": "MIT (KB-BERT model MIT/CC0)"
       }
     ],
     "chooseTitle": "When to choose each tool",
     "chooseMaskeraTitle": "Choose Maskera when",
     "chooseMaskera": [
-      "Your text is Swedish and includes street addresses, lowercase chat names, or Swedish formats like bankgiro and apartment numbers.",
-      "Redaction needs to run directly in the browser, inside a Node/TypeScript app, or in front of coding agents like Claude Code and Codex via @maskera/mcp.",
-      "Non-technical staff need a ready Chrome, Edge, and Firefox extension with local PDF, Word, and Excel redaction and no servers to operate."
+      "Your text is Swedish and includes lowercase chat, street addresses, postcodes or Swedish formats like bankgiro and apartment numbers.",
+      "You want higher name F1 and fewer false positives than KB-BERT on non-SUC text in a 7.6x smaller model ({maskeraSize} vs {presidioSize}) with faster CPU latency ({maskeraMs} vs {presidioMs}).",
+      "Redaction must run in the browser, inside Node/TypeScript, or in front of coding agents via @maskera/mcp with no Python servers to run."
     ],
     "choosePresidioTitle": "Choose Microsoft Presidio when",
     "choosePresidio": [
-      "You need PII detection across many languages beyond Swedish and English in a single pipeline.",
-      "Your backend is already Python and you want a server-side microservice with the lowest possible over-masking ({presidioOver}).",
-      "You are building image and OCR redaction workflows on top of presidio-image-redactor."
+      "You need PII detection across many languages beyond Swedish and English in a single Python pipeline.",
+      "You process well-cased Swedish prose in a Python backend and want maximum CPU throughput ({presidioSpacyMs} with spaCy lg) or the lowest false-positive rate on cased news/government text.",
+      "You are building image/OCR workflows on presidio-image-redactor or already operate helsingborg-stad/presidio-config on your servers."
     ],
     "codeTitle": "Code comparison",
     "maskeraSnippet": "import { createNerRecognizer, redactWithNer } from \"maskera\"\n\nconst recognizer = createNerRecognizer()\nconst { text, restore } = await redactWithNer(\n  \"hej jag heter provnamn maskera, personnummer 19900101-2385, och bor i provbyn\",\n  { recognizer },\n)",
-    "presidioSnippet": "from presidio_analyzer import AnalyzerEngine\nfrom presidio_anonymizer import AnonymizerEngine\n\nanalyzer = AnalyzerEngine()\nanonymizer = AnonymizerEngine()\nresults = analyzer.analyze(text=sample, language=\"sv\")\nanonymized = anonymizer.anonymize(text=sample, analyzer_results=results)",
-    "asOf": "Details and measurements verified as of 2026-12-09 against Maskera v28 and Microsoft Presidio 2.2.366.",
+    "presidioSnippet": "from presidio_analyzer import AnalyzerEngine, RecognizerRegistry\nfrom presidio_analyzer.nlp_engine import NlpEngineProvider\nfrom presidio_analyzer.predefined_recognizers import (\n    SeOrganisationsnummerRecognizer, SePersonnummerRecognizer,\n)\n\nnlp_engine = NlpEngineProvider(nlp_configuration={\n    \"nlp_engine_name\": \"transformers\",\n    \"models\": [{\"lang_code\": \"sv\", \"model_name\": {\n        \"spacy\": \"sv_core_news_sm\",\n        \"transformers\": \"KB/bert-base-swedish-cased-ner\",\n    }}],\n}).create_engine()\nregistry = RecognizerRegistry(supported_languages=[\"sv\"])\nregistry.load_predefined_recognizers(nlp_engine=nlp_engine, languages=[\"sv\"])\nregistry.add_recognizer(SePersonnummerRecognizer(supported_language=\"sv\"))\nregistry.add_recognizer(SeOrganisationsnummerRecognizer(supported_language=\"sv\"))\nanalyzer = AnalyzerEngine(nlp_engine=nlp_engine, registry=registry, supported_languages=[\"sv\"])",
+    "asOf": "Details and measurements verified as of 2026-12-09 against Maskera v28 and Microsoft Presidio 2.2.366 (reproduce with pnpm bench:presidio).",
     "rawJsonCta": "Raw benchmark JSON on GitHub"
   },
   "compareAvidentifiera": {
@@ -1821,13 +1866,26 @@
     "title": "Maskera vs Avidentifiera.se for Swedish GDPR redaction",
     "lede": "Maskera runs all redaction locally on the user's device (browser extension, @maskera/mcp, and open-source MIT SDK) so customer text never leaves the machine and no DPA is required with Maskera. Avidentifiera.se is a Swedish hosted service offering built-in OCR for scanned images and documents plus a REST/gRPC API.",
     "toc": [
-      { "href": "#oversikt", "label": "Side-by-side comparison" },
-      { "href": "#val", "label": "When to choose which" },
-      { "href": "#gdpr", "label": "GDPR and DPA boundary" }
+      {
+        "href": "#oversikt",
+        "label": "Side-by-side comparison"
+      },
+      {
+        "href": "#val",
+        "label": "When to choose which"
+      },
+      {
+        "href": "#gdpr",
+        "label": "GDPR and DPA boundary"
+      }
     ],
     "tableTitle": "Side-by-side comparison",
     "tableCaption": "Comparison between Maskera and Avidentifiera.se",
-    "cols": { "area": "Area", "maskera": "Maskera", "avidentifiera": "Avidentifiera.se" },
+    "cols": {
+      "area": "Area",
+      "maskera": "Maskera",
+      "avidentifiera": "Avidentifiera.se"
+    },
     "rows": [
       {
         "area": "Where text is processed",
@@ -1885,11 +1943,26 @@
     "title": "How to mask Swedish personal data for ChatGPT and Copilot under GDPR",
     "lede": "You can use ChatGPT, Microsoft Copilot, and Claude on work text without exposing personal data by replacing names, personnummer, addresses, and contact details locally before sending. On-device masking keeps raw identifiers on your machine so the AI model only sees placeholders like [NAMN_1].",
     "toc": [
-      { "href": "#gdpr", "label": "Why GDPR blocks raw prompts" },
-      { "href": "#pseudonymisering", "label": "Pseudonymization vs anonymization" },
-      { "href": "#steg", "label": "Three practical steps" },
-      { "href": "#pub-avtal", "label": "DPA with local masking" },
-      { "href": "#checklista", "label": "Team and public-sector checklist" }
+      {
+        "href": "#gdpr",
+        "label": "Why GDPR blocks raw prompts"
+      },
+      {
+        "href": "#pseudonymisering",
+        "label": "Pseudonymization vs anonymization"
+      },
+      {
+        "href": "#steg",
+        "label": "Three practical steps"
+      },
+      {
+        "href": "#pub-avtal",
+        "label": "DPA with local masking"
+      },
+      {
+        "href": "#checklista",
+        "label": "Team and public-sector checklist"
+      }
     ],
     "whyTitle": "Why pasting personal data into AI chats conflicts with GDPR",
     "whyBody": [

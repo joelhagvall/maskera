@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { mergeAdjacent, scoreCorpus, summarize, typeOf } from "./score.mjs"
+import { mergeAdjacent, scoreCorpus, summarize, summarizeSuc3, typeOf } from "./score.mjs"
 
 const row = (id, text, gold, clean = gold.length === 0) => ({ id, text, gold, clean })
 
@@ -48,7 +48,13 @@ test("only sentences marked clean count toward over-masking", () => {
     ["other", [{ start: 6, end: 17, label: "NAMN" }]],
   ])
   const clean = scoreCorpus("maskera", rows, preds).clean
-  assert.deepEqual(clean, { sentences: 1, withDetection: 1, withDetectionPct: 100, spans: 1 })
+  assert.deepEqual(clean, {
+    sentences: 1,
+    withDetection: 1,
+    withDetectionPct: 100,
+    spans: 1,
+    byLabel: { NAMN: 1 },
+  })
 })
 
 test("types marked * score like the plain type", () => {
@@ -57,32 +63,44 @@ test("types marked * score like the plain type", () => {
   assert.equal(scoreCorpus("maskera", rows, preds).byType["PHONE*"].tp, 1)
 })
 
-test("system labels map to shared types", () => {
+test("system labels map to shared types across all Presidio configs", () => {
   assert.equal(typeOf("presidio", "PERSON"), "PER")
+  assert.equal(typeOf("presidio-c-kb-bert-hbg", "SE_POSTAL_CODE"), "ZIPCODE")
+  assert.equal(typeOf("presidio-c-kb-bert-hbg", "SE_PHONE_NUMBER"), "PHONE")
+  assert.equal(typeOf("presidio-c-kb-bert-hbg", "SE_SAMORDNINGSNUMMER"), "PERSONNUMMER")
+  assert.equal(typeOf("presidio-d-combined", "SE_PERSONNUMMER"), "PERSONNUMMER")
   assert.equal(typeOf("openai-privacy-filter", "private_address"), "ADDRESS")
   assert.equal(typeOf("swedish-pii", "SE_PERSONAL_IDENTITY_NUMBER_MALE"), "PERSONNUMMER")
   assert.equal(typeOf("maskera", "OKÄND"), null)
 })
 
-test("summary pools distinct texts and skips systems missing a corpus", () => {
-  const cell = (masked, entities, clean = null) => ({
-    byType: { PER: { masked, entities } },
+test("summary excludes SUC 3.0 from headline metrics and reports SUC separately", () => {
+  const cell = (masked, entities, tp = masked, fp = 0, fn = entities - masked, clean = null) => ({
+    byType: { PER: { masked, entities, tp, fp, fn } },
     clean,
   })
   const results = {
     "suc3-test-cased": {
-      a: cell(9, 10, { sentences: 100, withDetection: 20, withDetectionPct: 20 }),
-      b: cell(1, 10, { sentences: 100, withDetection: 5, withDetectionPct: 5 }),
+      a: cell(9, 10, 9, 0, 1, { sentences: 100, withDetection: 20, withDetectionPct: 20 }),
+      b: cell(1, 10, 1, 0, 9, { sentences: 100, withDetection: 5, withDetectionPct: 5 }),
     },
     "multiconer-sv": { a: cell(5, 10), b: cell(1, 10) },
     "ai4privacy-sv": { a: cell(6, 10) },
     "sic2-sv": {
-      a: cell(4, 10, { sentences: 50, withDetection: 10, withDetectionPct: 20 }),
-      b: cell(2, 10, { sentences: 50, withDetection: 1, withDetectionPct: 2 }),
+      a: cell(4, 10, 4, 0, 6, { sentences: 50, withDetection: 10, withDetectionPct: 20 }),
+      b: cell(2, 10, 2, 0, 8, { sentences: 50, withDetection: 1, withDetectionPct: 2 }),
     },
   }
   const summary = summarize(results)
-  assert.deepEqual(summary.a.names, { masked: 24, total: 40, maskedPct: 60 })
-  assert.deepEqual(summary.a.overMasking, { sentences: 150, withDetection: 30, pct: 20 })
+  // Headline names must pool multiconer + ai4privacy + sic2 only (5+6+4 = 15/30), excluding suc3 (9/10).
+  assert.equal(summary.a.names.masked, 15)
+  assert.equal(summary.a.names.total, 30)
+  assert.equal(summary.a.names.maskedPct, 50)
+  // Headline over-masking excludes suc3 clean sentences, using sic2 only (10/50 = 20%).
+  assert.deepEqual(summary.a.overMasking, { sentences: 50, withDetection: 10, pct: 20 })
   assert.equal(summary.b.names, null)
+
+  const suc3 = summarizeSuc3(results)
+  assert.equal(suc3.a.cased.byType.PER.masked, 9)
+  assert.equal(suc3.b.cased.clean.withDetection, 5)
 })

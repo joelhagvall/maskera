@@ -1,143 +1,2368 @@
 {
+  "leakagePolicy": "SUC 3.0 (suc3-test-cased and suc3-test-lower) is excluded from summary because both spaCy sv_core_news_lg and KB/bert-base-swedish-cased-ner are fine-tuned on SUC 3.0. SUC 3.0 is reported separately under suc3 and results.",
+  "labelMapping": {
+    "maskera": {
+      "NAMN": "PER",
+      "PLATS": "LOC",
+      "ADRESS": "ADDRESS",
+      "POSTNUMMER": "ZIPCODE",
+      "LAGENHETSNUMMER": "ADDRESS",
+      "ORGANISATION": "ORG",
+      "EPOST": "EMAIL",
+      "TELEFON": "PHONE",
+      "PERSONNUMMER": "PERSONNUMMER",
+      "SAMORDNINGSNUMMER": "PERSONNUMMER",
+      "KORTNUMMER": "CARD"
+    },
+    "presidio": {
+      "PERSON": "PER",
+      "LOCATION": "LOC",
+      "ORGANIZATION": "ORG",
+      "EMAIL_ADDRESS": "EMAIL",
+      "PHONE_NUMBER": "PHONE",
+      "SE_PHONE_NUMBER": "PHONE",
+      "SE_POSTAL_CODE": "ZIPCODE",
+      "SE_PERSONNUMMER": "PERSONNUMMER",
+      "SE_SAMORDNINGSNUMMER": "PERSONNUMMER",
+      "CREDIT_CARD": "CARD"
+    },
+    "alsoAccepts": {
+      "LOC": ["ADDRESS"],
+      "ADDRESS": ["LOC", "ZIPCODE"],
+      "ZIPCODE": ["ADDRESS"]
+    }
+  },
+  "datasetLicenses": {
+    "suc3-test-cased": {
+      "dataset": "SUC 3.0 (KBLab/sucx3_ner)",
+      "license": "CC BY 4.0 (KBLab HF conversion; original Sprakbanken SUC 3.0 uses an individual research license)",
+      "url": "https://huggingface.co/datasets/KBLab/sucx3_ner",
+      "allowsPublishingResults": true,
+      "notes": "Attribution required under CC BY 4.0; raw corpus sentences are not checked into git. Both spaCy sv_core_news_lg and KB/bert-base-swedish-cased-ner are fine-tuned on SUC 3.0, so SUC 3.0 is excluded from the main headline."
+    },
+    "suc3-test-lower": {
+      "dataset": "SUC 3.0 lowercased (KBLab/sucx3_ner)",
+      "license": "CC BY 4.0 (derived from KBLab/sucx3_ner test split)",
+      "url": "https://huggingface.co/datasets/KBLab/sucx3_ner",
+      "allowsPublishingResults": true,
+      "notes": "Same sentences as suc3-test-cased forced to lowercase; reported separately from the main headline."
+    },
+    "sic2-sv": {
+      "dataset": "SIC2 - Stockholm Internet Corpus v2 (Sprakbanken Text, DOI 10.23695/se5f-d274)",
+      "license": "CC BY 4.0 (Sprakbanken XML distribution metadata; original SIC2 README cites CC BY-SA 3.0 Unported)",
+      "url": "https://spraakbanken.gu.se/resurser/sic2",
+      "allowsPublishingResults": true,
+      "notes": "Attribution required; aggregate benchmark metrics are not corpus redistributions and may be published freely."
+    },
+    "multiconer-sv": {
+      "dataset": "MultiCoNER v2 Swedish test split (MultiCoNER/multiconer_v2)",
+      "license": "CC BY 4.0",
+      "url": "https://huggingface.co/datasets/MultiCoNER/multiconer_v2",
+      "allowsPublishingResults": true,
+      "notes": "Attribution required; publishing aggregate evaluation results is permitted."
+    },
+    "ai4privacy-sv": {
+      "dataset": "ai4privacy OpenPII 1.5M validation split (ai4privacy/pii-masking-openpii-1.5m)",
+      "license": "CC BY 4.0 (Ai4Privacy / Ai Suisse SA, synthetic PII only)",
+      "url": "https://huggingface.co/datasets/ai4privacy/pii-masking-openpii-1.5m",
+      "allowsPublishingResults": true,
+      "notes": "Explicitly permits research, commercial use, redistribution and modification with attribution to Ai4Privacy / Ai Suisse SA."
+    }
+  },
+  "systemMeta": {
+    "maskera": {
+      "system": "maskera",
+      "modelSize": {
+        "bytes": 67764132,
+        "sizeMb": 67.8,
+        "components": {
+          "maskera-sv-ner-v28": 67764132
+        }
+      },
+      "latency": {
+        "sampleTexts": 400,
+        "sampleSeed": "seed42",
+        "meanMs": 14.57,
+        "medianMs": 10.33,
+        "p95Ms": 43.3,
+        "textsPerSec": 68.6
+      },
+      "hardware": {
+        "cpu": "Apple M4 Pro",
+        "cpuCores": 12,
+        "ramGb": 24,
+        "os": "darwin 27.2.0 (arm64)",
+        "device": "cpu",
+        "node": "v24.22.1"
+      },
+      "corpusTimings": {
+        "ai4privacy-sv": {
+          "texts": 8248,
+          "wallSec": 276.35,
+          "workers": 1
+        },
+        "multiconer-sv": {
+          "texts": 2000,
+          "wallSec": 23.57,
+          "workers": 1
+        },
+        "sic2-sv": {
+          "texts": 809,
+          "wallSec": 8.84,
+          "workers": 1
+        },
+        "suc3-test-cased": {
+          "texts": 12923,
+          "wallSec": 152.66,
+          "workers": 1
+        },
+        "suc3-test-lower": {
+          "texts": 12923,
+          "wallSec": 137.13,
+          "workers": 1
+        }
+      }
+    },
+    "presidio-a-spacy": {
+      "system": "presidio-a-spacy",
+      "modelSize": {
+        "bytes": 255930079,
+        "sizeMb": 255.9,
+        "components": {
+          "sv_core_news_lg": 255930079
+        }
+      },
+      "latency": {
+        "anonymizerVerified": true,
+        "sampleTexts": 400,
+        "sampleSeed": "seed42",
+        "meanMs": 3.55,
+        "medianMs": 2.63,
+        "p95Ms": 9.25,
+        "textsPerSec": 281.7
+      },
+      "hardware": {
+        "cpu": "Apple M4 Pro",
+        "cpuCores": 12,
+        "ramGb": 24,
+        "os": "macOS 27.2.1 (arm64)",
+        "device": "cpu",
+        "python": "3.13.18",
+        "packages": {
+          "presidio-analyzer": "2.2.366",
+          "presidio-anonymizer": "2.2.366",
+          "spacy": "3.8.18",
+          "sv_core_news_lg": "3.8.0",
+          "sv_core_news_sm": "3.8.0",
+          "transformers": "4.57.6",
+          "torch": "2.15.0",
+          "spacy-huggingface-pipelines": "0.0.4"
+        },
+        "kbBertModel": "KB/bert-base-swedish-cased-ner",
+        "kbBertRevision": "5226665bfceabcfe48ed424744c4b89e7731a2ad"
+      },
+      "corpusTimings": {
+        "ai4privacy-sv": {
+          "texts": 8248,
+          "wallSec": 12.39,
+          "workers": 8
+        },
+        "multiconer-sv": {
+          "texts": 2000,
+          "wallSec": 1.28,
+          "workers": 8
+        },
+        "sic2-sv": {
+          "texts": 809,
+          "wallSec": 0.67,
+          "workers": 8
+        },
+        "suc3-test-cased": {
+          "texts": 12923,
+          "wallSec": 6.3,
+          "workers": 8
+        },
+        "suc3-test-lower": {
+          "texts": 12923,
+          "wallSec": 5.48,
+          "workers": 8
+        }
+      }
+    },
+    "presidio-b-spacy-se": {
+      "system": "presidio-b-spacy-se",
+      "modelSize": {
+        "bytes": 255930079,
+        "sizeMb": 255.9,
+        "components": {
+          "sv_core_news_lg": 255930079
+        }
+      },
+      "latency": {
+        "anonymizerVerified": true,
+        "sampleTexts": 400,
+        "sampleSeed": "seed42",
+        "meanMs": 3.26,
+        "medianMs": 2.48,
+        "p95Ms": 8.36,
+        "textsPerSec": 307.1
+      },
+      "hardware": {
+        "cpu": "Apple M4 Pro",
+        "cpuCores": 12,
+        "ramGb": 24,
+        "os": "macOS 27.2.1 (arm64)",
+        "device": "cpu",
+        "python": "3.13.18",
+        "packages": {
+          "presidio-analyzer": "2.2.366",
+          "presidio-anonymizer": "2.2.366",
+          "spacy": "3.8.18",
+          "sv_core_news_lg": "3.8.0",
+          "sv_core_news_sm": "3.8.0",
+          "transformers": "4.57.6",
+          "torch": "2.15.0",
+          "spacy-huggingface-pipelines": "0.0.4"
+        },
+        "kbBertModel": "KB/bert-base-swedish-cased-ner",
+        "kbBertRevision": "5226665bfceabcfe48ed424744c4b89e7731a2ad"
+      },
+      "corpusTimings": {
+        "ai4privacy-sv": {
+          "texts": 8248,
+          "wallSec": 16.38,
+          "workers": 8
+        },
+        "multiconer-sv": {
+          "texts": 2000,
+          "wallSec": 1.41,
+          "workers": 8
+        },
+        "sic2-sv": {
+          "texts": 809,
+          "wallSec": 0.66,
+          "workers": 8
+        },
+        "suc3-test-cased": {
+          "texts": 12923,
+          "wallSec": 5.7,
+          "workers": 8
+        },
+        "suc3-test-lower": {
+          "texts": 12923,
+          "wallSec": 5.24,
+          "workers": 8
+        }
+      }
+    },
+    "presidio-c-kb-bert-hbg": {
+      "system": "presidio-c-kb-bert-hbg",
+      "modelSize": {
+        "bytes": 514677436,
+        "sizeMb": 514.7,
+        "components": {
+          "KB/bert-base-swedish-cased-ner": 499230834,
+          "sv_core_news_sm": 15446602
+        }
+      },
+      "latency": {
+        "anonymizerVerified": true,
+        "sampleTexts": 400,
+        "sampleSeed": "seed42",
+        "meanMs": 18.25,
+        "medianMs": 15.29,
+        "p95Ms": 34.96,
+        "textsPerSec": 54.8
+      },
+      "hardware": {
+        "cpu": "Apple M4 Pro",
+        "cpuCores": 12,
+        "ramGb": 24,
+        "os": "macOS 27.2.1 (arm64)",
+        "device": "cpu",
+        "python": "3.13.18",
+        "packages": {
+          "presidio-analyzer": "2.2.366",
+          "presidio-anonymizer": "2.2.366",
+          "spacy": "3.8.18",
+          "sv_core_news_lg": "3.8.0",
+          "sv_core_news_sm": "3.8.0",
+          "transformers": "4.57.6",
+          "torch": "2.15.0",
+          "spacy-huggingface-pipelines": "0.0.4"
+        },
+        "kbBertModel": "KB/bert-base-swedish-cased-ner",
+        "kbBertRevision": "5226665bfceabcfe48ed424744c4b89e7731a2ad"
+      },
+      "corpusTimings": {
+        "ai4privacy-sv": {
+          "texts": 8248,
+          "wallSec": 78.38,
+          "workers": 8
+        },
+        "multiconer-sv": {
+          "texts": 2000,
+          "wallSec": 10.15,
+          "workers": 8
+        },
+        "sic2-sv": {
+          "texts": 809,
+          "wallSec": 4.6,
+          "workers": 8
+        },
+        "suc3-test-cased": {
+          "texts": 12923,
+          "wallSec": 56.33,
+          "workers": 8
+        },
+        "suc3-test-lower": {
+          "texts": 12923,
+          "wallSec": 59.46,
+          "workers": 8
+        }
+      }
+    },
+    "presidio-d-combined": {
+      "system": "presidio-d-combined",
+      "modelSize": {
+        "bytes": 770607515,
+        "sizeMb": 770.6,
+        "components": {
+          "KB/bert-base-swedish-cased-ner": 499230834,
+          "sv_core_news_sm": 15446602,
+          "sv_core_news_lg": 255930079
+        }
+      },
+      "latency": {
+        "anonymizerVerified": true,
+        "sampleTexts": 400,
+        "sampleSeed": "seed42",
+        "meanMs": 19.34,
+        "medianMs": 16.23,
+        "p95Ms": 38.03,
+        "textsPerSec": 51.7
+      },
+      "hardware": {
+        "cpu": "Apple M4 Pro",
+        "cpuCores": 12,
+        "ramGb": 24,
+        "os": "macOS 27.2.1 (arm64)",
+        "device": "cpu",
+        "python": "3.13.18",
+        "packages": {
+          "presidio-analyzer": "2.2.366",
+          "presidio-anonymizer": "2.2.366",
+          "spacy": "3.8.18",
+          "sv_core_news_lg": "3.8.0",
+          "sv_core_news_sm": "3.8.0",
+          "transformers": "4.57.6",
+          "torch": "2.15.0",
+          "spacy-huggingface-pipelines": "0.0.4"
+        },
+        "kbBertModel": "KB/bert-base-swedish-cased-ner",
+        "kbBertRevision": "5226665bfceabcfe48ed424744c4b89e7731a2ad"
+      },
+      "corpusTimings": {
+        "ai4privacy-sv": {
+          "texts": 8248,
+          "wallSec": 79.84,
+          "workers": 8
+        },
+        "multiconer-sv": {
+          "texts": 2000,
+          "wallSec": 10.13,
+          "workers": 8
+        },
+        "sic2-sv": {
+          "texts": 809,
+          "wallSec": 5.02,
+          "workers": 8
+        },
+        "suc3-test-cased": {
+          "texts": 12923,
+          "wallSec": 61.59,
+          "workers": 8
+        },
+        "suc3-test-lower": {
+          "texts": 12923,
+          "wallSec": 65.71,
+          "workers": 8
+        }
+      }
+    }
+  },
   "corpora": {
     "ai4privacy-sv": {
       "texts": 8248,
       "goldSpans": 28736,
       "cleanSentences": 0,
-      "sha256": "1924d3fc2b8d6e00405ea659d8cb63587fcd0d0cf85da9ebaed222bf789cbf7e"
+      "sha256": "1924d3fc2b8d6e00405ea659d8cb63587fcd0d0cf85da9ebaed222bf789cbf7e",
+      "excludedFromHeadline": false,
+      "license": {
+        "dataset": "ai4privacy OpenPII 1.5M validation split (ai4privacy/pii-masking-openpii-1.5m)",
+        "license": "CC BY 4.0 (Ai4Privacy / Ai Suisse SA, synthetic PII only)",
+        "url": "https://huggingface.co/datasets/ai4privacy/pii-masking-openpii-1.5m",
+        "allowsPublishingResults": true,
+        "notes": "Explicitly permits research, commercial use, redistribution and modification with attribution to Ai4Privacy / Ai Suisse SA."
+      }
     },
     "multiconer-sv": {
       "texts": 2000,
       "goldSpans": 2522,
       "cleanSentences": 0,
-      "sha256": "d3368438baa90b815a5288b364fe37c919860fe51996f1739172f0f5229ec415"
+      "sha256": "d3368438baa90b815a5288b364fe37c919860fe51996f1739172f0f5229ec415",
+      "excludedFromHeadline": false,
+      "license": {
+        "dataset": "MultiCoNER v2 Swedish test split (MultiCoNER/multiconer_v2)",
+        "license": "CC BY 4.0",
+        "url": "https://huggingface.co/datasets/MultiCoNER/multiconer_v2",
+        "allowsPublishingResults": true,
+        "notes": "Attribution required; publishing aggregate evaluation results is permitted."
+      }
     },
     "sic2-sv": {
       "texts": 809,
       "goldSpans": 238,
       "cleanSentences": 639,
-      "sha256": "f05d40bc58be64ac7e912994ba8b4308477d7d22439d8a9fc97122a5c4fa9656"
+      "sha256": "f05d40bc58be64ac7e912994ba8b4308477d7d22439d8a9fc97122a5c4fa9656",
+      "excludedFromHeadline": false,
+      "license": {
+        "dataset": "SIC2 - Stockholm Internet Corpus v2 (Sprakbanken Text, DOI 10.23695/se5f-d274)",
+        "license": "CC BY 4.0 (Sprakbanken XML distribution metadata; original SIC2 README cites CC BY-SA 3.0 Unported)",
+        "url": "https://spraakbanken.gu.se/resurser/sic2",
+        "allowsPublishingResults": true,
+        "notes": "Attribution required; aggregate benchmark metrics are not corpus redistributions and may be published freely."
+      }
     },
     "suc3-test-cased": {
       "texts": 12923,
       "goldSpans": 4095,
       "cleanSentences": 10161,
-      "sha256": "264dc1f701fa444d8f2b6b88fba3648d1cec4a8a142410827532d1cddaa3862b"
+      "sha256": "264dc1f701fa444d8f2b6b88fba3648d1cec4a8a142410827532d1cddaa3862b",
+      "excludedFromHeadline": true,
+      "license": {
+        "dataset": "SUC 3.0 (KBLab/sucx3_ner)",
+        "license": "CC BY 4.0 (KBLab HF conversion; original Sprakbanken SUC 3.0 uses an individual research license)",
+        "url": "https://huggingface.co/datasets/KBLab/sucx3_ner",
+        "allowsPublishingResults": true,
+        "notes": "Attribution required under CC BY 4.0; raw corpus sentences are not checked into git. Both spaCy sv_core_news_lg and KB/bert-base-swedish-cased-ner are fine-tuned on SUC 3.0, so SUC 3.0 is excluded from the main headline."
+      }
     },
     "suc3-test-lower": {
       "texts": 12923,
       "goldSpans": 4095,
       "cleanSentences": 10161,
-      "sha256": "ef07bc9c50d7718606cc1b528da1cc04a033e7f57e162c3b8c222da31ac9e458"
+      "sha256": "ef07bc9c50d7718606cc1b528da1cc04a033e7f57e162c3b8c222da31ac9e458",
+      "excludedFromHeadline": true,
+      "license": {
+        "dataset": "SUC 3.0 lowercased (KBLab/sucx3_ner)",
+        "license": "CC BY 4.0 (derived from KBLab/sucx3_ner test split)",
+        "url": "https://huggingface.co/datasets/KBLab/sucx3_ner",
+        "allowsPublishingResults": true,
+        "notes": "Same sentences as suc3-test-cased forced to lowercase; reported separately from the main headline."
+      }
     }
   },
   "summary": {
     "maskera": {
       "names": {
-        "masked": 12245,
-        "total": 12570,
-        "maskedPct": 97.4
+        "masked": 10077,
+        "total": 10263,
+        "maskedPct": 98.2,
+        "tp": 9830,
+        "fp": 1338,
+        "fn": 433,
+        "precisionPct": 88,
+        "recallPct": 95.8,
+        "f1Pct": 91.7
       },
       "namesLowercase": {
-        "masked": 4584,
-        "total": 4829,
-        "maskedPct": 94.9
+        "masked": 2470,
+        "total": 2522,
+        "maskedPct": 97.9,
+        "tp": 2296,
+        "fp": 255,
+        "fn": 226,
+        "precisionPct": 90,
+        "recallPct": 91,
+        "f1Pct": 90.5
       },
       "places": {
-        "masked": 5652,
-        "total": 5749,
-        "maskedPct": 98.3
+        "masked": 4396,
+        "total": 4422,
+        "maskedPct": 99.4,
+        "tp": 4260,
+        "fp": 463,
+        "fn": 162,
+        "precisionPct": 90.2,
+        "recallPct": 96.3,
+        "f1Pct": 93.2
       },
       "addresses": {
         "masked": 5217,
         "total": 5482,
-        "maskedPct": 95.2
+        "maskedPct": 95.2,
+        "tp": 5158,
+        "fp": 113,
+        "fn": 324,
+        "precisionPct": 97.9,
+        "recallPct": 94.1,
+        "f1Pct": 95.9
       },
       "overMasking": {
-        "sentences": 10800,
-        "withDetection": 488,
-        "pct": 4.5
+        "sentences": 639,
+        "withDetection": 14,
+        "pct": 2.2
+      },
+      "byEntity": {
+        "person": {
+          "masked": 10077,
+          "total": 10263,
+          "maskedPct": 98.2,
+          "tp": 9830,
+          "fp": 1338,
+          "fn": 433,
+          "precisionPct": 88,
+          "recallPct": 95.8,
+          "f1Pct": 91.7
+        },
+        "personLowercase": {
+          "masked": 2470,
+          "total": 2522,
+          "maskedPct": 97.9,
+          "tp": 2296,
+          "fp": 255,
+          "fn": 226,
+          "precisionPct": 90,
+          "recallPct": 91,
+          "f1Pct": 90.5
+        },
+        "location": {
+          "masked": 4396,
+          "total": 4422,
+          "maskedPct": 99.4,
+          "tp": 4260,
+          "fp": 463,
+          "fn": 162,
+          "precisionPct": 90.2,
+          "recallPct": 96.3,
+          "f1Pct": 93.2
+        },
+        "addressAndPostcode": {
+          "masked": 5217,
+          "total": 5482,
+          "maskedPct": 95.2,
+          "tp": 5158,
+          "fp": 113,
+          "fn": 324,
+          "precisionPct": 97.9,
+          "recallPct": 94.1,
+          "f1Pct": 95.9
+        },
+        "address": {
+          "masked": 2801,
+          "total": 3057,
+          "maskedPct": 91.6,
+          "tp": 2742,
+          "fp": 95,
+          "fn": 315,
+          "precisionPct": 96.7,
+          "recallPct": 89.7,
+          "f1Pct": 93
+        },
+        "postcode": {
+          "masked": 2416,
+          "total": 2425,
+          "maskedPct": 99.6,
+          "tp": 2416,
+          "fp": 18,
+          "fn": 9,
+          "precisionPct": 99.3,
+          "recallPct": 99.6,
+          "f1Pct": 99.4
+        },
+        "organization": {
+          "masked": 14,
+          "total": 21,
+          "maskedPct": 66.7,
+          "tp": 11,
+          "fp": 24,
+          "fn": 10,
+          "precisionPct": 31.4,
+          "recallPct": 52.4,
+          "f1Pct": 39.3
+        },
+        "email": {
+          "masked": 4603,
+          "total": 4603,
+          "maskedPct": 100,
+          "tp": 4601,
+          "fp": 7,
+          "fn": 2,
+          "precisionPct": 99.8,
+          "recallPct": 100,
+          "f1Pct": 99.9
+        },
+        "phone": {
+          "masked": 1560,
+          "total": 3390,
+          "maskedPct": 46,
+          "tp": 1451,
+          "fp": 664,
+          "fn": 1939,
+          "precisionPct": 68.6,
+          "recallPct": 42.8,
+          "f1Pct": 52.7
+        },
+        "personnummer": {
+          "masked": 1074,
+          "total": 1442,
+          "maskedPct": 74.5,
+          "tp": 657,
+          "fp": 2111,
+          "fn": 785,
+          "precisionPct": 23.7,
+          "recallPct": 45.6,
+          "f1Pct": 31.2
+        }
       }
     },
-    "openai-privacy-filter": {
+    "presidio-a-spacy": {
       "names": {
-        "masked": 6567,
-        "total": 12570,
-        "maskedPct": 52.2
+        "masked": 6887,
+        "total": 10263,
+        "maskedPct": 67.1,
+        "tp": 6544,
+        "fp": 1369,
+        "fn": 3719,
+        "precisionPct": 82.7,
+        "recallPct": 63.8,
+        "f1Pct": 72
       },
       "namesLowercase": {
-        "masked": 498,
-        "total": 4829,
-        "maskedPct": 10.3
+        "masked": 1734,
+        "total": 2522,
+        "maskedPct": 68.8,
+        "tp": 1639,
+        "fp": 140,
+        "fn": 883,
+        "precisionPct": 92.1,
+        "recallPct": 65,
+        "f1Pct": 76.2
       },
       "places": {
-        "masked": 1924,
-        "total": 5749,
-        "maskedPct": 33.5
-      },
-      "addresses": {
-        "masked": 3469,
-        "total": 5482,
-        "maskedPct": 63.3
-      },
-      "overMasking": {
-        "sentences": 10800,
-        "withDetection": 373,
-        "pct": 3.5
-      }
-    },
-    "presidio": {
-      "names": {
-        "masked": 9087,
-        "total": 12570,
-        "maskedPct": 72.3
-      },
-      "namesLowercase": {
-        "masked": 3450,
-        "total": 4829,
-        "maskedPct": 71.4
-      },
-      "places": {
-        "masked": 5581,
-        "total": 5749,
-        "maskedPct": 97.1
+        "masked": 4317,
+        "total": 4422,
+        "maskedPct": 97.6,
+        "tp": 4236,
+        "fp": 3038,
+        "fn": 186,
+        "precisionPct": 58.2,
+        "recallPct": 95.8,
+        "f1Pct": 72.4
       },
       "addresses": {
         "masked": 2579,
         "total": 5482,
-        "maskedPct": 47
+        "maskedPct": 47,
+        "tp": 2294,
+        "fp": 0,
+        "fn": 3188,
+        "precisionPct": 100,
+        "recallPct": 41.8,
+        "f1Pct": 59
       },
       "overMasking": {
-        "sentences": 10800,
-        "withDetection": 269,
+        "sentences": 639,
+        "withDetection": 20,
+        "pct": 3.1
+      },
+      "byEntity": {
+        "person": {
+          "masked": 6887,
+          "total": 10263,
+          "maskedPct": 67.1,
+          "tp": 6544,
+          "fp": 1369,
+          "fn": 3719,
+          "precisionPct": 82.7,
+          "recallPct": 63.8,
+          "f1Pct": 72
+        },
+        "personLowercase": {
+          "masked": 1734,
+          "total": 2522,
+          "maskedPct": 68.8,
+          "tp": 1639,
+          "fp": 140,
+          "fn": 883,
+          "precisionPct": 92.1,
+          "recallPct": 65,
+          "f1Pct": 76.2
+        },
+        "location": {
+          "masked": 4317,
+          "total": 4422,
+          "maskedPct": 97.6,
+          "tp": 4236,
+          "fp": 3038,
+          "fn": 186,
+          "precisionPct": 58.2,
+          "recallPct": 95.8,
+          "f1Pct": 72.4
+        },
+        "addressAndPostcode": {
+          "masked": 2579,
+          "total": 5482,
+          "maskedPct": 47,
+          "tp": 2294,
+          "fp": 0,
+          "fn": 3188,
+          "precisionPct": 100,
+          "recallPct": 41.8,
+          "f1Pct": 59
+        },
+        "address": {
+          "masked": 2475,
+          "total": 3057,
+          "maskedPct": 81,
+          "tp": 2294,
+          "fp": 0,
+          "fn": 763,
+          "precisionPct": 100,
+          "recallPct": 75,
+          "f1Pct": 85.7
+        },
+        "postcode": {
+          "masked": 104,
+          "total": 2425,
+          "maskedPct": 4.3,
+          "tp": 0,
+          "fp": 0,
+          "fn": 2425,
+          "precisionPct": 0,
+          "recallPct": 0,
+          "f1Pct": 0
+        },
+        "organization": {
+          "masked": 7,
+          "total": 21,
+          "maskedPct": 33.3,
+          "tp": 3,
+          "fp": 8,
+          "fn": 18,
+          "precisionPct": 27.3,
+          "recallPct": 14.3,
+          "f1Pct": 18.7
+        },
+        "email": {
+          "masked": 4603,
+          "total": 4603,
+          "maskedPct": 100,
+          "tp": 4602,
+          "fp": 7,
+          "fn": 1,
+          "precisionPct": 99.8,
+          "recallPct": 100,
+          "f1Pct": 99.9
+        },
+        "phone": {
+          "masked": 1859,
+          "total": 3390,
+          "maskedPct": 54.8,
+          "tp": 1757,
+          "fp": 2453,
+          "fn": 1633,
+          "precisionPct": 41.7,
+          "recallPct": 51.8,
+          "f1Pct": 46.2
+        },
+        "personnummer": {
+          "masked": 956,
+          "total": 1442,
+          "maskedPct": 66.3,
+          "tp": 0,
+          "fp": 0,
+          "fn": 1442,
+          "precisionPct": 0,
+          "recallPct": 0,
+          "f1Pct": 0
+        }
+      }
+    },
+    "presidio-b-spacy-se": {
+      "names": {
+        "masked": 6887,
+        "total": 10263,
+        "maskedPct": 67.1,
+        "tp": 6544,
+        "fp": 1369,
+        "fn": 3719,
+        "precisionPct": 82.7,
+        "recallPct": 63.8,
+        "f1Pct": 72
+      },
+      "namesLowercase": {
+        "masked": 1734,
+        "total": 2522,
+        "maskedPct": 68.8,
+        "tp": 1639,
+        "fp": 140,
+        "fn": 883,
+        "precisionPct": 92.1,
+        "recallPct": 65,
+        "f1Pct": 76.2
+      },
+      "places": {
+        "masked": 4317,
+        "total": 4422,
+        "maskedPct": 97.6,
+        "tp": 4236,
+        "fp": 3038,
+        "fn": 186,
+        "precisionPct": 58.2,
+        "recallPct": 95.8,
+        "f1Pct": 72.4
+      },
+      "addresses": {
+        "masked": 2579,
+        "total": 5482,
+        "maskedPct": 47,
+        "tp": 2294,
+        "fp": 0,
+        "fn": 3188,
+        "precisionPct": 100,
+        "recallPct": 41.8,
+        "f1Pct": 59
+      },
+      "overMasking": {
+        "sentences": 639,
+        "withDetection": 20,
+        "pct": 3.1
+      },
+      "byEntity": {
+        "person": {
+          "masked": 6887,
+          "total": 10263,
+          "maskedPct": 67.1,
+          "tp": 6544,
+          "fp": 1369,
+          "fn": 3719,
+          "precisionPct": 82.7,
+          "recallPct": 63.8,
+          "f1Pct": 72
+        },
+        "personLowercase": {
+          "masked": 1734,
+          "total": 2522,
+          "maskedPct": 68.8,
+          "tp": 1639,
+          "fp": 140,
+          "fn": 883,
+          "precisionPct": 92.1,
+          "recallPct": 65,
+          "f1Pct": 76.2
+        },
+        "location": {
+          "masked": 4317,
+          "total": 4422,
+          "maskedPct": 97.6,
+          "tp": 4236,
+          "fp": 3038,
+          "fn": 186,
+          "precisionPct": 58.2,
+          "recallPct": 95.8,
+          "f1Pct": 72.4
+        },
+        "addressAndPostcode": {
+          "masked": 2579,
+          "total": 5482,
+          "maskedPct": 47,
+          "tp": 2294,
+          "fp": 0,
+          "fn": 3188,
+          "precisionPct": 100,
+          "recallPct": 41.8,
+          "f1Pct": 59
+        },
+        "address": {
+          "masked": 2475,
+          "total": 3057,
+          "maskedPct": 81,
+          "tp": 2294,
+          "fp": 0,
+          "fn": 763,
+          "precisionPct": 100,
+          "recallPct": 75,
+          "f1Pct": 85.7
+        },
+        "postcode": {
+          "masked": 104,
+          "total": 2425,
+          "maskedPct": 4.3,
+          "tp": 0,
+          "fp": 0,
+          "fn": 2425,
+          "precisionPct": 0,
+          "recallPct": 0,
+          "f1Pct": 0
+        },
+        "organization": {
+          "masked": 7,
+          "total": 21,
+          "maskedPct": 33.3,
+          "tp": 3,
+          "fp": 8,
+          "fn": 18,
+          "precisionPct": 27.3,
+          "recallPct": 14.3,
+          "f1Pct": 18.7
+        },
+        "email": {
+          "masked": 4603,
+          "total": 4603,
+          "maskedPct": 100,
+          "tp": 4602,
+          "fp": 7,
+          "fn": 1,
+          "precisionPct": 99.8,
+          "recallPct": 100,
+          "f1Pct": 99.9
+        },
+        "phone": {
+          "masked": 1862,
+          "total": 3390,
+          "maskedPct": 54.9,
+          "tp": 1757,
+          "fp": 2269,
+          "fn": 1633,
+          "precisionPct": 43.6,
+          "recallPct": 51.8,
+          "f1Pct": 47.4
+        },
+        "personnummer": {
+          "masked": 993,
+          "total": 1442,
+          "maskedPct": 68.9,
+          "tp": 99,
+          "fp": 143,
+          "fn": 1343,
+          "precisionPct": 40.9,
+          "recallPct": 6.9,
+          "f1Pct": 11.8
+        }
+      }
+    },
+    "presidio-c-kb-bert-hbg": {
+      "names": {
+        "masked": 7826,
+        "total": 10263,
+        "maskedPct": 76.3,
+        "tp": 7729,
+        "fp": 1224,
+        "fn": 2534,
+        "precisionPct": 86.3,
+        "recallPct": 75.3,
+        "f1Pct": 80.4
+      },
+      "namesLowercase": {
+        "masked": 750,
+        "total": 2522,
+        "maskedPct": 29.7,
+        "tp": 738,
+        "fp": 78,
+        "fn": 1784,
+        "precisionPct": 90.4,
+        "recallPct": 29.3,
+        "f1Pct": 44.2
+      },
+      "places": {
+        "masked": 4390,
+        "total": 4422,
+        "maskedPct": 99.3,
+        "tp": 4356,
+        "fp": 3206,
+        "fn": 66,
+        "precisionPct": 57.6,
+        "recallPct": 98.5,
+        "f1Pct": 72.7
+      },
+      "addresses": {
+        "masked": 5200,
+        "total": 5482,
+        "maskedPct": 94.9,
+        "tp": 4765,
+        "fp": 484,
+        "fn": 717,
+        "precisionPct": 90.8,
+        "recallPct": 86.9,
+        "f1Pct": 88.8
+      },
+      "overMasking": {
+        "sentences": 639,
+        "withDetection": 16,
         "pct": 2.5
+      },
+      "byEntity": {
+        "person": {
+          "masked": 7826,
+          "total": 10263,
+          "maskedPct": 76.3,
+          "tp": 7729,
+          "fp": 1224,
+          "fn": 2534,
+          "precisionPct": 86.3,
+          "recallPct": 75.3,
+          "f1Pct": 80.4
+        },
+        "personLowercase": {
+          "masked": 750,
+          "total": 2522,
+          "maskedPct": 29.7,
+          "tp": 738,
+          "fp": 78,
+          "fn": 1784,
+          "precisionPct": 90.4,
+          "recallPct": 29.3,
+          "f1Pct": 44.2
+        },
+        "location": {
+          "masked": 4390,
+          "total": 4422,
+          "maskedPct": 99.3,
+          "tp": 4356,
+          "fp": 3206,
+          "fn": 66,
+          "precisionPct": 57.6,
+          "recallPct": 98.5,
+          "f1Pct": 72.7
+        },
+        "addressAndPostcode": {
+          "masked": 5200,
+          "total": 5482,
+          "maskedPct": 94.9,
+          "tp": 4765,
+          "fp": 484,
+          "fn": 717,
+          "precisionPct": 90.8,
+          "recallPct": 86.9,
+          "f1Pct": 88.8
+        },
+        "address": {
+          "masked": 2784,
+          "total": 3057,
+          "maskedPct": 91.1,
+          "tp": 2748,
+          "fp": 0,
+          "fn": 309,
+          "precisionPct": 100,
+          "recallPct": 89.9,
+          "f1Pct": 94.7
+        },
+        "postcode": {
+          "masked": 2416,
+          "total": 2425,
+          "maskedPct": 99.6,
+          "tp": 2017,
+          "fp": 484,
+          "fn": 408,
+          "precisionPct": 80.6,
+          "recallPct": 83.2,
+          "f1Pct": 81.9
+        },
+        "organization": {
+          "masked": 12,
+          "total": 21,
+          "maskedPct": 57.1,
+          "tp": 5,
+          "fp": 11,
+          "fn": 16,
+          "precisionPct": 31.3,
+          "recallPct": 23.8,
+          "f1Pct": 27
+        },
+        "email": {
+          "masked": 4603,
+          "total": 4603,
+          "maskedPct": 100,
+          "tp": 4602,
+          "fp": 7,
+          "fn": 1,
+          "precisionPct": 99.8,
+          "recallPct": 100,
+          "f1Pct": 99.9
+        },
+        "phone": {
+          "masked": 1469,
+          "total": 3390,
+          "maskedPct": 43.3,
+          "tp": 333,
+          "fp": 265,
+          "fn": 3057,
+          "precisionPct": 55.7,
+          "recallPct": 9.8,
+          "f1Pct": 16.7
+        },
+        "personnummer": {
+          "masked": 1081,
+          "total": 1442,
+          "maskedPct": 75,
+          "tp": 849,
+          "fp": 1380,
+          "fn": 593,
+          "precisionPct": 38.1,
+          "recallPct": 58.9,
+          "f1Pct": 46.3
+        }
+      }
+    },
+    "presidio-d-combined": {
+      "names": {
+        "masked": 9193,
+        "total": 10263,
+        "maskedPct": 89.6,
+        "tp": 8949,
+        "fp": 2010,
+        "fn": 1314,
+        "precisionPct": 81.7,
+        "recallPct": 87.2,
+        "f1Pct": 84.3
+      },
+      "namesLowercase": {
+        "masked": 1870,
+        "total": 2522,
+        "maskedPct": 74.1,
+        "tp": 1775,
+        "fp": 194,
+        "fn": 747,
+        "precisionPct": 90.1,
+        "recallPct": 70.4,
+        "f1Pct": 79
+      },
+      "places": {
+        "masked": 4405,
+        "total": 4422,
+        "maskedPct": 99.6,
+        "tp": 4356,
+        "fp": 3578,
+        "fn": 66,
+        "precisionPct": 54.9,
+        "recallPct": 98.5,
+        "f1Pct": 70.5
+      },
+      "addresses": {
+        "masked": 5213,
+        "total": 5482,
+        "maskedPct": 95.1,
+        "tp": 4823,
+        "fp": 334,
+        "fn": 659,
+        "precisionPct": 93.5,
+        "recallPct": 88,
+        "f1Pct": 90.7
+      },
+      "overMasking": {
+        "sentences": 639,
+        "withDetection": 31,
+        "pct": 4.9
+      },
+      "byEntity": {
+        "person": {
+          "masked": 9193,
+          "total": 10263,
+          "maskedPct": 89.6,
+          "tp": 8949,
+          "fp": 2010,
+          "fn": 1314,
+          "precisionPct": 81.7,
+          "recallPct": 87.2,
+          "f1Pct": 84.3
+        },
+        "personLowercase": {
+          "masked": 1870,
+          "total": 2522,
+          "maskedPct": 74.1,
+          "tp": 1775,
+          "fp": 194,
+          "fn": 747,
+          "precisionPct": 90.1,
+          "recallPct": 70.4,
+          "f1Pct": 79
+        },
+        "location": {
+          "masked": 4405,
+          "total": 4422,
+          "maskedPct": 99.6,
+          "tp": 4356,
+          "fp": 3578,
+          "fn": 66,
+          "precisionPct": 54.9,
+          "recallPct": 98.5,
+          "f1Pct": 70.5
+        },
+        "addressAndPostcode": {
+          "masked": 5213,
+          "total": 5482,
+          "maskedPct": 95.1,
+          "tp": 4823,
+          "fp": 334,
+          "fn": 659,
+          "precisionPct": 93.5,
+          "recallPct": 88,
+          "f1Pct": 90.7
+        },
+        "address": {
+          "masked": 2797,
+          "total": 3057,
+          "maskedPct": 91.5,
+          "tp": 2748,
+          "fp": 0,
+          "fn": 309,
+          "precisionPct": 100,
+          "recallPct": 89.9,
+          "f1Pct": 94.7
+        },
+        "postcode": {
+          "masked": 2416,
+          "total": 2425,
+          "maskedPct": 99.6,
+          "tp": 2075,
+          "fp": 334,
+          "fn": 350,
+          "precisionPct": 86.1,
+          "recallPct": 85.6,
+          "f1Pct": 85.9
+        },
+        "organization": {
+          "masked": 13,
+          "total": 21,
+          "maskedPct": 61.9,
+          "tp": 6,
+          "fp": 16,
+          "fn": 15,
+          "precisionPct": 27.3,
+          "recallPct": 28.6,
+          "f1Pct": 27.9
+        },
+        "email": {
+          "masked": 4603,
+          "total": 4603,
+          "maskedPct": 100,
+          "tp": 4602,
+          "fp": 7,
+          "fn": 1,
+          "precisionPct": 99.8,
+          "recallPct": 100,
+          "f1Pct": 99.9
+        },
+        "phone": {
+          "masked": 2380,
+          "total": 3390,
+          "maskedPct": 70.2,
+          "tp": 1581,
+          "fp": 1493,
+          "fn": 1809,
+          "precisionPct": 51.4,
+          "recallPct": 46.6,
+          "f1Pct": 48.9
+        },
+        "personnummer": {
+          "masked": 680,
+          "total": 1442,
+          "maskedPct": 47.2,
+          "tp": 99,
+          "fp": 143,
+          "fn": 1343,
+          "precisionPct": 40.9,
+          "recallPct": 6.9,
+          "f1Pct": 11.8
+        }
       }
     },
     "swedish-pii": {
       "names": {
-        "masked": 6955,
-        "total": 12570,
-        "maskedPct": 55.3
+        "masked": 5069,
+        "total": 10263,
+        "maskedPct": 49.4,
+        "tp": 5047,
+        "fp": 5160,
+        "fn": 5216,
+        "precisionPct": 49.4,
+        "recallPct": 49.2,
+        "f1Pct": 49.3
       },
       "namesLowercase": {
-        "masked": 16,
-        "total": 4829,
-        "maskedPct": 0.3
+        "masked": 11,
+        "total": 2522,
+        "maskedPct": 0.4,
+        "tp": 0,
+        "fp": 0,
+        "fn": 2522,
+        "precisionPct": 0,
+        "recallPct": 0,
+        "f1Pct": 0
       },
       "places": {
-        "masked": 4756,
-        "total": 5749,
-        "maskedPct": 82.7
+        "masked": 4356,
+        "total": 4422,
+        "maskedPct": 98.5,
+        "tp": 3884,
+        "fp": 29,
+        "fn": 538,
+        "precisionPct": 99.3,
+        "recallPct": 87.8,
+        "f1Pct": 93.2
       },
       "addresses": {
         "masked": 4239,
         "total": 5482,
-        "maskedPct": 77.3
+        "maskedPct": 77.3,
+        "tp": 4205,
+        "fp": 939,
+        "fn": 1277,
+        "precisionPct": 81.7,
+        "recallPct": 76.7,
+        "f1Pct": 79.1
       },
       "overMasking": {
-        "sentences": 10800,
-        "withDetection": 757,
-        "pct": 7
+        "sentences": 639,
+        "withDetection": 77,
+        "pct": 12.1
+      },
+      "byEntity": {
+        "person": {
+          "masked": 5069,
+          "total": 10263,
+          "maskedPct": 49.4,
+          "tp": 5047,
+          "fp": 5160,
+          "fn": 5216,
+          "precisionPct": 49.4,
+          "recallPct": 49.2,
+          "f1Pct": 49.3
+        },
+        "personLowercase": {
+          "masked": 11,
+          "total": 2522,
+          "maskedPct": 0.4,
+          "tp": 0,
+          "fp": 0,
+          "fn": 2522,
+          "precisionPct": 0,
+          "recallPct": 0,
+          "f1Pct": 0
+        },
+        "location": {
+          "masked": 4356,
+          "total": 4422,
+          "maskedPct": 98.5,
+          "tp": 3884,
+          "fp": 29,
+          "fn": 538,
+          "precisionPct": 99.3,
+          "recallPct": 87.8,
+          "f1Pct": 93.2
+        },
+        "addressAndPostcode": {
+          "masked": 4239,
+          "total": 5482,
+          "maskedPct": 77.3,
+          "tp": 4205,
+          "fp": 939,
+          "fn": 1277,
+          "precisionPct": 81.7,
+          "recallPct": 76.7,
+          "f1Pct": 79.1
+        },
+        "address": {
+          "masked": 2604,
+          "total": 3057,
+          "maskedPct": 85.2,
+          "tp": 2570,
+          "fp": 939,
+          "fn": 487,
+          "precisionPct": 73.2,
+          "recallPct": 84.1,
+          "f1Pct": 78.3
+        },
+        "postcode": {
+          "masked": 1635,
+          "total": 2425,
+          "maskedPct": 67.4,
+          "tp": 1635,
+          "fp": 0,
+          "fn": 790,
+          "precisionPct": 100,
+          "recallPct": 67.4,
+          "f1Pct": 80.5
+        },
+        "organization": {
+          "masked": 4,
+          "total": 21,
+          "maskedPct": 19,
+          "tp": 0,
+          "fp": 0,
+          "fn": 21,
+          "precisionPct": 0,
+          "recallPct": 0,
+          "f1Pct": 0
+        },
+        "email": {
+          "masked": 4603,
+          "total": 4603,
+          "maskedPct": 100,
+          "tp": 4580,
+          "fp": 7,
+          "fn": 23,
+          "precisionPct": 99.8,
+          "recallPct": 99.5,
+          "f1Pct": 99.7
+        },
+        "phone": {
+          "masked": 889,
+          "total": 3390,
+          "maskedPct": 26.2,
+          "tp": 887,
+          "fp": 353,
+          "fn": 2503,
+          "precisionPct": 71.5,
+          "recallPct": 26.2,
+          "f1Pct": 38.3
+        },
+        "personnummer": {
+          "masked": 1082,
+          "total": 1442,
+          "maskedPct": 75,
+          "tp": 929,
+          "fp": 1380,
+          "fn": 513,
+          "precisionPct": 40.2,
+          "recallPct": 64.4,
+          "f1Pct": 49.5
+        }
+      }
+    },
+    "openai-privacy-filter": {
+      "names": {
+        "masked": 5655,
+        "total": 10263,
+        "maskedPct": 55.1,
+        "tp": 5501,
+        "fp": 1085,
+        "fn": 4762,
+        "precisionPct": 83.5,
+        "recallPct": 53.6,
+        "f1Pct": 65.3
+      },
+      "namesLowercase": {
+        "masked": 333,
+        "total": 2522,
+        "maskedPct": 13.2,
+        "tp": 307,
+        "fp": 50,
+        "fn": 2215,
+        "precisionPct": 86,
+        "recallPct": 12.2,
+        "f1Pct": 21.3
+      },
+      "places": {
+        "masked": 1795,
+        "total": 4422,
+        "maskedPct": 40.6,
+        "tp": 1497,
+        "fp": 0,
+        "fn": 2925,
+        "precisionPct": 100,
+        "recallPct": 33.9,
+        "f1Pct": 50.6
+      },
+      "addresses": {
+        "masked": 3469,
+        "total": 5482,
+        "maskedPct": 63.3,
+        "tp": 2793,
+        "fp": 1292,
+        "fn": 2689,
+        "precisionPct": 68.4,
+        "recallPct": 50.9,
+        "f1Pct": 58.4
+      },
+      "overMasking": {
+        "sentences": 639,
+        "withDetection": 23,
+        "pct": 3.6
+      },
+      "byEntity": {
+        "person": {
+          "masked": 5655,
+          "total": 10263,
+          "maskedPct": 55.1,
+          "tp": 5501,
+          "fp": 1085,
+          "fn": 4762,
+          "precisionPct": 83.5,
+          "recallPct": 53.6,
+          "f1Pct": 65.3
+        },
+        "personLowercase": {
+          "masked": 333,
+          "total": 2522,
+          "maskedPct": 13.2,
+          "tp": 307,
+          "fp": 50,
+          "fn": 2215,
+          "precisionPct": 86,
+          "recallPct": 12.2,
+          "f1Pct": 21.3
+        },
+        "location": {
+          "masked": 1795,
+          "total": 4422,
+          "maskedPct": 40.6,
+          "tp": 1497,
+          "fp": 0,
+          "fn": 2925,
+          "precisionPct": 100,
+          "recallPct": 33.9,
+          "f1Pct": 50.6
+        },
+        "addressAndPostcode": {
+          "masked": 3469,
+          "total": 5482,
+          "maskedPct": 63.3,
+          "tp": 2793,
+          "fp": 1292,
+          "fn": 2689,
+          "precisionPct": 68.4,
+          "recallPct": 50.9,
+          "f1Pct": 58.4
+        },
+        "address": {
+          "masked": 1680,
+          "total": 3057,
+          "maskedPct": 55,
+          "tp": 1574,
+          "fp": 1292,
+          "fn": 1483,
+          "precisionPct": 54.9,
+          "recallPct": 51.5,
+          "f1Pct": 53.1
+        },
+        "postcode": {
+          "masked": 1789,
+          "total": 2425,
+          "maskedPct": 73.8,
+          "tp": 1219,
+          "fp": 0,
+          "fn": 1206,
+          "precisionPct": 100,
+          "recallPct": 50.3,
+          "f1Pct": 66.9
+        },
+        "organization": {
+          "masked": 0,
+          "total": 21,
+          "maskedPct": 0,
+          "tp": 0,
+          "fp": 0,
+          "fn": 21,
+          "precisionPct": 0,
+          "recallPct": 0,
+          "f1Pct": 0
+        },
+        "email": {
+          "masked": 4580,
+          "total": 4603,
+          "maskedPct": 99.5,
+          "tp": 4578,
+          "fp": 2,
+          "fn": 25,
+          "precisionPct": 100,
+          "recallPct": 99.5,
+          "f1Pct": 99.7
+        },
+        "phone": {
+          "masked": 3370,
+          "total": 3390,
+          "maskedPct": 99.4,
+          "tp": 3349,
+          "fp": 2375,
+          "fn": 41,
+          "precisionPct": 58.5,
+          "recallPct": 98.8,
+          "f1Pct": 73.5
+        },
+        "personnummer": {
+          "masked": 1378,
+          "total": 1442,
+          "maskedPct": 95.6,
+          "tp": 0,
+          "fp": 0,
+          "fn": 1442,
+          "precisionPct": 0,
+          "recallPct": 0,
+          "f1Pct": 0
+        }
+      }
+    }
+  },
+  "suc3": {
+    "maskera": {
+      "cased": {
+        "texts": 12923,
+        "byType": {
+          "LOC": {
+            "entities": 1327,
+            "masked": 1256,
+            "tp": 1199,
+            "fp": 110,
+            "fn": 128,
+            "precisionPct": 91.6,
+            "recallPct": 90.4,
+            "f1Pct": 91,
+            "maskedRecallPct": 94.6
+          },
+          "ORG": {
+            "entities": 461,
+            "masked": 395,
+            "tp": 361,
+            "fp": 381,
+            "fn": 100,
+            "precisionPct": 48.7,
+            "recallPct": 78.3,
+            "f1Pct": 60,
+            "maskedRecallPct": 85.7
+          },
+          "PER": {
+            "entities": 2307,
+            "masked": 2168,
+            "tp": 2132,
+            "fp": 315,
+            "fn": 175,
+            "precisionPct": 87.1,
+            "recallPct": 92.4,
+            "f1Pct": 89.7,
+            "maskedRecallPct": 94
+          }
+        },
+        "clean": {
+          "sentences": 10161,
+          "withDetection": 474,
+          "withDetectionPct": 4.7,
+          "spans": 555,
+          "byLabel": {
+            "ORGANISATION": 245,
+            "NAMN": 241,
+            "PLATS": 65,
+            "BANKGIRO": 2,
+            "ADRESS": 1,
+            "IP_ADRESS": 1
+          }
+        }
+      },
+      "lower": {
+        "texts": 12923,
+        "byType": {
+          "LOC": {
+            "entities": 1327,
+            "masked": 1206,
+            "tp": 1143,
+            "fp": 128,
+            "fn": 184,
+            "precisionPct": 89.9,
+            "recallPct": 86.1,
+            "f1Pct": 88,
+            "maskedRecallPct": 90.9
+          },
+          "ORG": {
+            "entities": 461,
+            "masked": 358,
+            "tp": 308,
+            "fp": 339,
+            "fn": 153,
+            "precisionPct": 47.6,
+            "recallPct": 66.8,
+            "f1Pct": 55.6,
+            "maskedRecallPct": 77.7
+          },
+          "PER": {
+            "entities": 2307,
+            "masked": 2114,
+            "tp": 2076,
+            "fp": 312,
+            "fn": 231,
+            "precisionPct": 86.9,
+            "recallPct": 90,
+            "f1Pct": 88.4,
+            "maskedRecallPct": 91.6
+          }
+        },
+        "clean": {
+          "sentences": 10161,
+          "withDetection": 430,
+          "withDetectionPct": 4.2,
+          "spans": 508,
+          "byLabel": {
+            "NAMN": 221,
+            "ORGANISATION": 215,
+            "PLATS": 67,
+            "ADRESS": 2,
+            "BANKGIRO": 2,
+            "IP_ADRESS": 1
+          }
+        }
+      }
+    },
+    "presidio-a-spacy": {
+      "cased": {
+        "texts": 12923,
+        "byType": {
+          "LOC": {
+            "entities": 1327,
+            "masked": 1264,
+            "tp": 1233,
+            "fp": 102,
+            "fn": 94,
+            "precisionPct": 92.4,
+            "recallPct": 92.9,
+            "f1Pct": 92.6,
+            "maskedRecallPct": 95.3
+          },
+          "ORG": {
+            "entities": 461,
+            "masked": 348,
+            "tp": 310,
+            "fp": 117,
+            "fn": 151,
+            "precisionPct": 72.6,
+            "recallPct": 67.2,
+            "f1Pct": 69.8,
+            "maskedRecallPct": 75.5
+          },
+          "PER": {
+            "entities": 2307,
+            "masked": 2200,
+            "tp": 2193,
+            "fp": 178,
+            "fn": 114,
+            "precisionPct": 92.5,
+            "recallPct": 95.1,
+            "f1Pct": 93.8,
+            "maskedRecallPct": 95.4
+          }
+        },
+        "clean": {
+          "sentences": 10161,
+          "withDetection": 249,
+          "withDetectionPct": 2.5,
+          "spans": 274,
+          "byLabel": {
+            "PERSON": 131,
+            "ORGANIZATION": 90,
+            "LOCATION": 50,
+            "PHONE_NUMBER": 2,
+            "IP_ADDRESS": 1
+          }
+        }
+      },
+      "lower": {
+        "texts": 12923,
+        "byType": {
+          "LOC": {
+            "entities": 1327,
+            "masked": 961,
+            "tp": 935,
+            "fp": 52,
+            "fn": 392,
+            "precisionPct": 94.7,
+            "recallPct": 70.5,
+            "f1Pct": 80.8,
+            "maskedRecallPct": 72.4
+          },
+          "ORG": {
+            "entities": 461,
+            "masked": 142,
+            "tp": 110,
+            "fp": 49,
+            "fn": 351,
+            "precisionPct": 69.2,
+            "recallPct": 23.9,
+            "f1Pct": 35.5,
+            "maskedRecallPct": 30.8
+          },
+          "PER": {
+            "entities": 2307,
+            "masked": 1716,
+            "tp": 1701,
+            "fp": 91,
+            "fn": 606,
+            "precisionPct": 94.9,
+            "recallPct": 73.7,
+            "f1Pct": 83,
+            "maskedRecallPct": 74.4
+          }
+        },
+        "clean": {
+          "sentences": 10161,
+          "withDetection": 90,
+          "withDetectionPct": 0.9,
+          "spans": 97,
+          "byLabel": {
+            "PERSON": 49,
+            "ORGANIZATION": 25,
+            "LOCATION": 20,
+            "PHONE_NUMBER": 2,
+            "IP_ADDRESS": 1
+          }
+        }
+      }
+    },
+    "presidio-b-spacy-se": {
+      "cased": {
+        "texts": 12923,
+        "byType": {
+          "LOC": {
+            "entities": 1327,
+            "masked": 1264,
+            "tp": 1233,
+            "fp": 102,
+            "fn": 94,
+            "precisionPct": 92.4,
+            "recallPct": 92.9,
+            "f1Pct": 92.6,
+            "maskedRecallPct": 95.3
+          },
+          "ORG": {
+            "entities": 461,
+            "masked": 348,
+            "tp": 310,
+            "fp": 117,
+            "fn": 151,
+            "precisionPct": 72.6,
+            "recallPct": 67.2,
+            "f1Pct": 69.8,
+            "maskedRecallPct": 75.5
+          },
+          "PER": {
+            "entities": 2307,
+            "masked": 2200,
+            "tp": 2193,
+            "fp": 178,
+            "fn": 114,
+            "precisionPct": 92.5,
+            "recallPct": 95.1,
+            "f1Pct": 93.8,
+            "maskedRecallPct": 95.4
+          }
+        },
+        "clean": {
+          "sentences": 10161,
+          "withDetection": 249,
+          "withDetectionPct": 2.5,
+          "spans": 274,
+          "byLabel": {
+            "PERSON": 131,
+            "ORGANIZATION": 90,
+            "LOCATION": 50,
+            "PHONE_NUMBER": 2,
+            "IP_ADDRESS": 1
+          }
+        }
+      },
+      "lower": {
+        "texts": 12923,
+        "byType": {
+          "LOC": {
+            "entities": 1327,
+            "masked": 961,
+            "tp": 935,
+            "fp": 52,
+            "fn": 392,
+            "precisionPct": 94.7,
+            "recallPct": 70.5,
+            "f1Pct": 80.8,
+            "maskedRecallPct": 72.4
+          },
+          "ORG": {
+            "entities": 461,
+            "masked": 142,
+            "tp": 110,
+            "fp": 49,
+            "fn": 351,
+            "precisionPct": 69.2,
+            "recallPct": 23.9,
+            "f1Pct": 35.5,
+            "maskedRecallPct": 30.8
+          },
+          "PER": {
+            "entities": 2307,
+            "masked": 1716,
+            "tp": 1701,
+            "fp": 91,
+            "fn": 606,
+            "precisionPct": 94.9,
+            "recallPct": 73.7,
+            "f1Pct": 83,
+            "maskedRecallPct": 74.4
+          }
+        },
+        "clean": {
+          "sentences": 10161,
+          "withDetection": 90,
+          "withDetectionPct": 0.9,
+          "spans": 97,
+          "byLabel": {
+            "PERSON": 49,
+            "ORGANIZATION": 25,
+            "LOCATION": 20,
+            "PHONE_NUMBER": 2,
+            "IP_ADDRESS": 1
+          }
+        }
+      }
+    },
+    "presidio-c-kb-bert-hbg": {
+      "cased": {
+        "texts": 12923,
+        "byType": {
+          "LOC": {
+            "entities": 1327,
+            "masked": 1312,
+            "tp": 1287,
+            "fp": 142,
+            "fn": 40,
+            "precisionPct": 90.1,
+            "recallPct": 97,
+            "f1Pct": 93.4,
+            "maskedRecallPct": 98.9
+          },
+          "ORG": {
+            "entities": 461,
+            "masked": 412,
+            "tp": 368,
+            "fp": 273,
+            "fn": 93,
+            "precisionPct": 57.4,
+            "recallPct": 79.8,
+            "f1Pct": 66.8,
+            "maskedRecallPct": 89.4
+          },
+          "PER": {
+            "entities": 2307,
+            "masked": 2279,
+            "tp": 2265,
+            "fp": 331,
+            "fn": 42,
+            "precisionPct": 87.2,
+            "recallPct": 98.2,
+            "f1Pct": 92.4,
+            "maskedRecallPct": 98.8
+          }
+        },
+        "clean": {
+          "sentences": 10161,
+          "withDetection": 620,
+          "withDetectionPct": 6.1,
+          "spans": 689,
+          "byLabel": {
+            "PERSON": 290,
+            "ORGANIZATION": 264,
+            "LOCATION": 106,
+            "SE_POSTAL_CODE": 25,
+            "SE_BANKGIRO": 3,
+            "IP_ADDRESS": 1
+          }
+        }
+      },
+      "lower": {
+        "texts": 12923,
+        "byType": {
+          "LOC": {
+            "entities": 1327,
+            "masked": 478,
+            "tp": 459,
+            "fp": 47,
+            "fn": 868,
+            "precisionPct": 90.7,
+            "recallPct": 34.6,
+            "f1Pct": 50.1,
+            "maskedRecallPct": 36
+          },
+          "ORG": {
+            "entities": 461,
+            "masked": 130,
+            "tp": 113,
+            "fp": 148,
+            "fn": 348,
+            "precisionPct": 43.3,
+            "recallPct": 24.5,
+            "f1Pct": 31.3,
+            "maskedRecallPct": 28.2
+          },
+          "PER": {
+            "entities": 2307,
+            "masked": 711,
+            "tp": 706,
+            "fp": 120,
+            "fn": 1601,
+            "precisionPct": 85.5,
+            "recallPct": 30.6,
+            "f1Pct": 45.1,
+            "maskedRecallPct": 30.8
+          }
+        },
+        "clean": {
+          "sentences": 10161,
+          "withDetection": 273,
+          "withDetectionPct": 2.7,
+          "spans": 298,
+          "byLabel": {
+            "ORGANIZATION": 145,
+            "PERSON": 93,
+            "LOCATION": 31,
+            "SE_POSTAL_CODE": 25,
+            "SE_BANKGIRO": 3,
+            "IP_ADDRESS": 1
+          }
+        }
+      }
+    },
+    "presidio-d-combined": {
+      "cased": {
+        "texts": 12923,
+        "byType": {
+          "LOC": {
+            "entities": 1327,
+            "masked": 1316,
+            "tp": 1293,
+            "fp": 177,
+            "fn": 34,
+            "precisionPct": 88,
+            "recallPct": 97.4,
+            "f1Pct": 92.5,
+            "maskedRecallPct": 99.2
+          },
+          "ORG": {
+            "entities": 461,
+            "masked": 438,
+            "tp": 397,
+            "fp": 319,
+            "fn": 64,
+            "precisionPct": 55.4,
+            "recallPct": 86.1,
+            "f1Pct": 67.5,
+            "maskedRecallPct": 95
+          },
+          "PER": {
+            "entities": 2307,
+            "masked": 2286,
+            "tp": 2273,
+            "fp": 387,
+            "fn": 34,
+            "precisionPct": 85.5,
+            "recallPct": 98.5,
+            "f1Pct": 91.5,
+            "maskedRecallPct": 99.1
+          }
+        },
+        "clean": {
+          "sentences": 10161,
+          "withDetection": 702,
+          "withDetectionPct": 6.9,
+          "spans": 783,
+          "byLabel": {
+            "PERSON": 336,
+            "ORGANIZATION": 293,
+            "LOCATION": 123,
+            "SE_POSTAL_CODE": 25,
+            "SE_BANKGIRO": 3,
+            "PHONE_NUMBER": 2,
+            "IP_ADDRESS": 1
+          }
+        }
+      },
+      "lower": {
+        "texts": 12923,
+        "byType": {
+          "LOC": {
+            "entities": 1327,
+            "masked": 1037,
+            "tp": 1004,
+            "fp": 86,
+            "fn": 323,
+            "precisionPct": 92.1,
+            "recallPct": 75.7,
+            "f1Pct": 83.1,
+            "maskedRecallPct": 78.1
+          },
+          "ORG": {
+            "entities": 461,
+            "masked": 221,
+            "tp": 181,
+            "fp": 187,
+            "fn": 280,
+            "precisionPct": 49.2,
+            "recallPct": 39.3,
+            "f1Pct": 43.7,
+            "maskedRecallPct": 47.9
+          },
+          "PER": {
+            "entities": 2307,
+            "masked": 1810,
+            "tp": 1795,
+            "fp": 190,
+            "fn": 512,
+            "precisionPct": 90.4,
+            "recallPct": 77.8,
+            "f1Pct": 83.6,
+            "maskedRecallPct": 78.5
+          }
+        },
+        "clean": {
+          "sentences": 10161,
+          "withDetection": 341,
+          "withDetectionPct": 3.4,
+          "spans": 375,
+          "byLabel": {
+            "ORGANIZATION": 163,
+            "PERSON": 134,
+            "LOCATION": 47,
+            "SE_POSTAL_CODE": 25,
+            "SE_BANKGIRO": 3,
+            "PHONE_NUMBER": 2,
+            "IP_ADDRESS": 1
+          }
+        }
+      }
+    },
+    "swedish-pii": {
+      "cased": {
+        "texts": 12923,
+        "byType": {
+          "LOC": {
+            "entities": 1327,
+            "masked": 400,
+            "tp": 197,
+            "fp": 10,
+            "fn": 1130,
+            "precisionPct": 95.2,
+            "recallPct": 14.8,
+            "f1Pct": 25.7,
+            "maskedRecallPct": 30.1
+          },
+          "ORG": {
+            "entities": 461,
+            "masked": 102,
+            "tp": 0,
+            "fp": 0,
+            "fn": 461,
+            "precisionPct": 0,
+            "recallPct": 0,
+            "f1Pct": 0,
+            "maskedRecallPct": 22.1
+          },
+          "PER": {
+            "entities": 2307,
+            "masked": 1886,
+            "tp": 1880,
+            "fp": 754,
+            "fn": 427,
+            "precisionPct": 71.4,
+            "recallPct": 81.5,
+            "f1Pct": 76.1,
+            "maskedRecallPct": 81.8
+          }
+        },
+        "clean": {
+          "sentences": 10161,
+          "withDetection": 680,
+          "withDetectionPct": 6.7,
+          "spans": 723,
+          "byLabel": {
+            "PER_FIRST": 242,
+            "PER_LAST": 179,
+            "SE_WORK_PROFESSION": 61,
+            "SE_EDUCATION_PROGRAM": 56,
+            "SE_EDUCATION_ORGANIZATION": 44,
+            "DEMOGRAPHIC": 39,
+            "GENETIC_SEX": 39,
+            "SE_STREET_ADDRESS": 26,
+            "RELIGION": 11,
+            "AGE": 6,
+            "MARITAL_STATUS": 6,
+            "SE_LABOR_UNION": 5,
+            "DISABILITY": 4,
+            "TIME": 2,
+            "IP_ADDRESS": 1,
+            "POLITICAL_IDEOLOGIES": 1,
+            "SEXUAL_ORIENTATION": 1
+          }
+        }
+      },
+      "lower": {
+        "texts": 12923,
+        "byType": {
+          "LOC": {
+            "entities": 1327,
+            "masked": 11,
+            "tp": 0,
+            "fp": 0,
+            "fn": 1327,
+            "precisionPct": 0,
+            "recallPct": 0,
+            "f1Pct": 0,
+            "maskedRecallPct": 0.8
+          },
+          "ORG": {
+            "entities": 461,
+            "masked": 11,
+            "tp": 0,
+            "fp": 0,
+            "fn": 461,
+            "precisionPct": 0,
+            "recallPct": 0,
+            "f1Pct": 0,
+            "maskedRecallPct": 2.4
+          },
+          "PER": {
+            "entities": 2307,
+            "masked": 5,
+            "tp": 0,
+            "fp": 0,
+            "fn": 2307,
+            "precisionPct": 0,
+            "recallPct": 0,
+            "f1Pct": 0,
+            "maskedRecallPct": 0.2
+          }
+        },
+        "clean": {
+          "sentences": 10161,
+          "withDetection": 259,
+          "withDetectionPct": 2.5,
+          "spans": 278,
+          "byLabel": {
+            "SE_WORK_PROFESSION": 62,
+            "SE_EDUCATION_PROGRAM": 56,
+            "SE_EDUCATION_ORGANIZATION": 45,
+            "DEMOGRAPHIC": 42,
+            "GENETIC_SEX": 39,
+            "RELIGION": 12,
+            "MARITAL_STATUS": 7,
+            "AGE": 6,
+            "DISABILITY": 4,
+            "TIME": 2,
+            "IP_ADDRESS": 1,
+            "POLITICAL_IDEOLOGIES": 1,
+            "SEXUAL_ORIENTATION": 1
+          }
+        }
+      }
+    },
+    "openai-privacy-filter": {
+      "cased": {
+        "texts": 12923,
+        "byType": {
+          "LOC": {
+            "entities": 1327,
+            "masked": 129,
+            "tp": 24,
+            "fp": 0,
+            "fn": 1303,
+            "precisionPct": 100,
+            "recallPct": 1.8,
+            "f1Pct": 3.6,
+            "maskedRecallPct": 9.7
+          },
+          "ORG": {
+            "entities": 461,
+            "masked": 16,
+            "tp": 0,
+            "fp": 0,
+            "fn": 461,
+            "precisionPct": 0,
+            "recallPct": 0,
+            "f1Pct": 0,
+            "maskedRecallPct": 3.5
+          },
+          "PER": {
+            "entities": 2307,
+            "masked": 912,
+            "tp": 869,
+            "fp": 474,
+            "fn": 1438,
+            "precisionPct": 64.7,
+            "recallPct": 37.7,
+            "f1Pct": 47.6,
+            "maskedRecallPct": 39.5
+          }
+        },
+        "clean": {
+          "sentences": 10161,
+          "withDetection": 350,
+          "withDetectionPct": 3.4,
+          "spans": 382,
+          "byLabel": {
+            "private_person": 295,
+            "private_date": 44,
+            "private_address": 39,
+            "account_number": 2,
+            "private_url": 1,
+            "secret": 1
+          }
+        }
+      },
+      "lower": {
+        "texts": 12923,
+        "byType": {
+          "LOC": {
+            "entities": 1327,
+            "masked": 30,
+            "tp": 3,
+            "fp": 0,
+            "fn": 1324,
+            "precisionPct": 100,
+            "recallPct": 0.2,
+            "f1Pct": 0.5,
+            "maskedRecallPct": 2.3
+          },
+          "ORG": {
+            "entities": 461,
+            "masked": 2,
+            "tp": 0,
+            "fp": 0,
+            "fn": 461,
+            "precisionPct": 0,
+            "recallPct": 0,
+            "f1Pct": 0,
+            "maskedRecallPct": 0.4
+          },
+          "PER": {
+            "entities": 2307,
+            "masked": 165,
+            "tp": 162,
+            "fp": 164,
+            "fn": 2145,
+            "precisionPct": 49.7,
+            "recallPct": 7,
+            "f1Pct": 12.3,
+            "maskedRecallPct": 7.2
+          }
+        },
+        "clean": {
+          "sentences": 10161,
+          "withDetection": 153,
+          "withDetectionPct": 1.5,
+          "spans": 168,
+          "byLabel": {
+            "private_person": 110,
+            "private_date": 35,
+            "private_address": 18,
+            "private_url": 3,
+            "account_number": 1,
+            "private_phone": 1
+          }
+        }
       }
     }
   },
@@ -237,101 +2462,7 @@
         },
         "clean": null
       },
-      "openai-privacy-filter": {
-        "texts": 8248,
-        "byType": {
-          "ADDRESS": {
-            "entities": 3057,
-            "masked": 1680,
-            "tp": 1574,
-            "fp": 1292,
-            "fn": 1483,
-            "precisionPct": 54.9,
-            "recallPct": 51.5,
-            "f1Pct": 53.1,
-            "maskedRecallPct": 55
-          },
-          "CARD*": {
-            "entities": 1873,
-            "masked": 1803,
-            "tp": 1329,
-            "fp": 4943,
-            "fn": 544,
-            "precisionPct": 21.2,
-            "recallPct": 71,
-            "f1Pct": 32.6,
-            "maskedRecallPct": 96.3
-          },
-          "EMAIL": {
-            "entities": 4603,
-            "masked": 4580,
-            "tp": 4578,
-            "fp": 2,
-            "fn": 25,
-            "precisionPct": 100,
-            "recallPct": 99.5,
-            "f1Pct": 99.7,
-            "maskedRecallPct": 99.5
-          },
-          "LOC": {
-            "entities": 4375,
-            "masked": 1787,
-            "tp": 1494,
-            "fp": 0,
-            "fn": 2881,
-            "precisionPct": 100,
-            "recallPct": 34.1,
-            "f1Pct": 50.9,
-            "maskedRecallPct": 40.8
-          },
-          "PER": {
-            "entities": 7571,
-            "masked": 5279,
-            "tp": 5153,
-            "fp": 999,
-            "fn": 2418,
-            "precisionPct": 83.8,
-            "recallPct": 68.1,
-            "f1Pct": 75.1,
-            "maskedRecallPct": 69.7
-          },
-          "PERSONNUMMER*": {
-            "entities": 1442,
-            "masked": 1378,
-            "tp": 0,
-            "fp": 0,
-            "fn": 1442,
-            "precisionPct": 0,
-            "recallPct": 0,
-            "f1Pct": 0,
-            "maskedRecallPct": 95.6
-          },
-          "PHONE*": {
-            "entities": 3390,
-            "masked": 3370,
-            "tp": 3349,
-            "fp": 2375,
-            "fn": 41,
-            "precisionPct": 58.5,
-            "recallPct": 98.8,
-            "f1Pct": 73.5,
-            "maskedRecallPct": 99.4
-          },
-          "ZIPCODE": {
-            "entities": 2425,
-            "masked": 1789,
-            "tp": 1219,
-            "fp": 0,
-            "fn": 1206,
-            "precisionPct": 100,
-            "recallPct": 50.3,
-            "f1Pct": 66.9,
-            "maskedRecallPct": 73.8
-          }
-        },
-        "clean": null
-      },
-      "presidio": {
+      "presidio-a-spacy": {
         "texts": 8248,
         "byType": {
           "ADDRESS": {
@@ -347,14 +2478,14 @@
           },
           "CARD*": {
             "entities": 1873,
-            "masked": 283,
-            "tp": 129,
+            "masked": 29,
+            "tp": 0,
             "fp": 0,
-            "fn": 1744,
-            "precisionPct": 100,
-            "recallPct": 6.9,
-            "f1Pct": 12.9,
-            "maskedRecallPct": 15.1
+            "fn": 1873,
+            "precisionPct": 0,
+            "recallPct": 0,
+            "f1Pct": 0,
+            "maskedRecallPct": 1.5
           },
           "EMAIL": {
             "entities": 4603,
@@ -371,7 +2502,101 @@
             "entities": 4375,
             "masked": 4289,
             "tp": 4221,
-            "fp": 3027,
+            "fp": 3029,
+            "fn": 154,
+            "precisionPct": 58.2,
+            "recallPct": 96.5,
+            "f1Pct": 72.6,
+            "maskedRecallPct": 98
+          },
+          "PER": {
+            "entities": 7571,
+            "masked": 5041,
+            "tp": 4794,
+            "fp": 1202,
+            "fn": 2777,
+            "precisionPct": 80,
+            "recallPct": 63.3,
+            "f1Pct": 70.7,
+            "maskedRecallPct": 66.6
+          },
+          "PERSONNUMMER*": {
+            "entities": 1442,
+            "masked": 956,
+            "tp": 0,
+            "fp": 0,
+            "fn": 1442,
+            "precisionPct": 0,
+            "recallPct": 0,
+            "f1Pct": 0,
+            "maskedRecallPct": 66.3
+          },
+          "PHONE*": {
+            "entities": 3390,
+            "masked": 1859,
+            "tp": 1757,
+            "fp": 2453,
+            "fn": 1633,
+            "precisionPct": 41.7,
+            "recallPct": 51.8,
+            "f1Pct": 46.2,
+            "maskedRecallPct": 54.8
+          },
+          "ZIPCODE": {
+            "entities": 2425,
+            "masked": 104,
+            "tp": 0,
+            "fp": 0,
+            "fn": 2425,
+            "precisionPct": 0,
+            "recallPct": 0,
+            "f1Pct": 0,
+            "maskedRecallPct": 4.3
+          }
+        },
+        "clean": null
+      },
+      "presidio-b-spacy-se": {
+        "texts": 8248,
+        "byType": {
+          "ADDRESS": {
+            "entities": 3057,
+            "masked": 2475,
+            "tp": 2294,
+            "fp": 0,
+            "fn": 763,
+            "precisionPct": 100,
+            "recallPct": 75,
+            "f1Pct": 85.7,
+            "maskedRecallPct": 81
+          },
+          "CARD*": {
+            "entities": 1873,
+            "masked": 165,
+            "tp": 0,
+            "fp": 0,
+            "fn": 1873,
+            "precisionPct": 0,
+            "recallPct": 0,
+            "f1Pct": 0,
+            "maskedRecallPct": 8.8
+          },
+          "EMAIL": {
+            "entities": 4603,
+            "masked": 4603,
+            "tp": 4602,
+            "fp": 7,
+            "fn": 1,
+            "precisionPct": 99.8,
+            "recallPct": 100,
+            "f1Pct": 99.9,
+            "maskedRecallPct": 100
+          },
+          "LOC": {
+            "entities": 4375,
+            "masked": 4289,
+            "tp": 4221,
+            "fp": 3029,
             "fn": 154,
             "precisionPct": 58.2,
             "recallPct": 96.5,
@@ -404,9 +2629,9 @@
             "entities": 3390,
             "masked": 1862,
             "tp": 1757,
-            "fp": 2267,
+            "fp": 2269,
             "fn": 1633,
-            "precisionPct": 43.7,
+            "precisionPct": 43.6,
             "recallPct": 51.8,
             "f1Pct": 47.4,
             "maskedRecallPct": 54.9
@@ -421,6 +2646,194 @@
             "recallPct": 0,
             "f1Pct": 0,
             "maskedRecallPct": 4.3
+          }
+        },
+        "clean": null
+      },
+      "presidio-c-kb-bert-hbg": {
+        "texts": 8248,
+        "byType": {
+          "ADDRESS": {
+            "entities": 3057,
+            "masked": 2784,
+            "tp": 2748,
+            "fp": 0,
+            "fn": 309,
+            "precisionPct": 100,
+            "recallPct": 89.9,
+            "f1Pct": 94.7,
+            "maskedRecallPct": 91.1
+          },
+          "CARD*": {
+            "entities": 1873,
+            "masked": 129,
+            "tp": 129,
+            "fp": 0,
+            "fn": 1744,
+            "precisionPct": 100,
+            "recallPct": 6.9,
+            "f1Pct": 12.9,
+            "maskedRecallPct": 6.9
+          },
+          "EMAIL": {
+            "entities": 4603,
+            "masked": 4603,
+            "tp": 4602,
+            "fp": 7,
+            "fn": 1,
+            "precisionPct": 99.8,
+            "recallPct": 100,
+            "f1Pct": 99.9,
+            "maskedRecallPct": 100
+          },
+          "LOC": {
+            "entities": 4375,
+            "masked": 4361,
+            "tp": 4341,
+            "fp": 3196,
+            "fn": 34,
+            "precisionPct": 57.6,
+            "recallPct": 99.2,
+            "f1Pct": 72.9,
+            "maskedRecallPct": 99.7
+          },
+          "PER": {
+            "entities": 7571,
+            "masked": 6948,
+            "tp": 6868,
+            "fp": 1119,
+            "fn": 703,
+            "precisionPct": 86,
+            "recallPct": 90.7,
+            "f1Pct": 88.3,
+            "maskedRecallPct": 91.8
+          },
+          "PERSONNUMMER*": {
+            "entities": 1442,
+            "masked": 1081,
+            "tp": 849,
+            "fp": 1380,
+            "fn": 593,
+            "precisionPct": 38.1,
+            "recallPct": 58.9,
+            "f1Pct": 46.3,
+            "maskedRecallPct": 75
+          },
+          "PHONE*": {
+            "entities": 3390,
+            "masked": 1469,
+            "tp": 333,
+            "fp": 265,
+            "fn": 3057,
+            "precisionPct": 55.7,
+            "recallPct": 9.8,
+            "f1Pct": 16.7,
+            "maskedRecallPct": 43.3
+          },
+          "ZIPCODE": {
+            "entities": 2425,
+            "masked": 2416,
+            "tp": 2017,
+            "fp": 484,
+            "fn": 408,
+            "precisionPct": 80.6,
+            "recallPct": 83.2,
+            "f1Pct": 81.9,
+            "maskedRecallPct": 99.6
+          }
+        },
+        "clean": null
+      },
+      "presidio-d-combined": {
+        "texts": 8248,
+        "byType": {
+          "ADDRESS": {
+            "entities": 3057,
+            "masked": 2797,
+            "tp": 2748,
+            "fp": 0,
+            "fn": 309,
+            "precisionPct": 100,
+            "recallPct": 89.9,
+            "f1Pct": 94.7,
+            "maskedRecallPct": 91.5
+          },
+          "CARD*": {
+            "entities": 1873,
+            "masked": 283,
+            "tp": 129,
+            "fp": 0,
+            "fn": 1744,
+            "precisionPct": 100,
+            "recallPct": 6.9,
+            "f1Pct": 12.9,
+            "maskedRecallPct": 15.1
+          },
+          "EMAIL": {
+            "entities": 4603,
+            "masked": 4603,
+            "tp": 4602,
+            "fp": 7,
+            "fn": 1,
+            "precisionPct": 99.8,
+            "recallPct": 100,
+            "f1Pct": 99.9,
+            "maskedRecallPct": 100
+          },
+          "LOC": {
+            "entities": 4375,
+            "masked": 4371,
+            "tp": 4341,
+            "fp": 3563,
+            "fn": 34,
+            "precisionPct": 54.9,
+            "recallPct": 99.2,
+            "f1Pct": 70.7,
+            "maskedRecallPct": 99.9
+          },
+          "PER": {
+            "entities": 7571,
+            "masked": 7194,
+            "tp": 7050,
+            "fp": 1776,
+            "fn": 521,
+            "precisionPct": 79.9,
+            "recallPct": 93.1,
+            "f1Pct": 86,
+            "maskedRecallPct": 95
+          },
+          "PERSONNUMMER*": {
+            "entities": 1442,
+            "masked": 680,
+            "tp": 99,
+            "fp": 143,
+            "fn": 1343,
+            "precisionPct": 40.9,
+            "recallPct": 6.9,
+            "f1Pct": 11.8,
+            "maskedRecallPct": 47.2
+          },
+          "PHONE*": {
+            "entities": 3390,
+            "masked": 2380,
+            "tp": 1581,
+            "fp": 1493,
+            "fn": 1809,
+            "precisionPct": 51.4,
+            "recallPct": 46.6,
+            "f1Pct": 48.9,
+            "maskedRecallPct": 70.2
+          },
+          "ZIPCODE": {
+            "entities": 2425,
+            "masked": 2416,
+            "tp": 2075,
+            "fp": 334,
+            "fn": 350,
+            "precisionPct": 86.1,
+            "recallPct": 85.6,
+            "f1Pct": 85.9,
+            "maskedRecallPct": 99.6
           }
         },
         "clean": null
@@ -518,6 +2931,100 @@
           }
         },
         "clean": null
+      },
+      "openai-privacy-filter": {
+        "texts": 8248,
+        "byType": {
+          "ADDRESS": {
+            "entities": 3057,
+            "masked": 1680,
+            "tp": 1574,
+            "fp": 1292,
+            "fn": 1483,
+            "precisionPct": 54.9,
+            "recallPct": 51.5,
+            "f1Pct": 53.1,
+            "maskedRecallPct": 55
+          },
+          "CARD*": {
+            "entities": 1873,
+            "masked": 1803,
+            "tp": 1329,
+            "fp": 4943,
+            "fn": 544,
+            "precisionPct": 21.2,
+            "recallPct": 71,
+            "f1Pct": 32.6,
+            "maskedRecallPct": 96.3
+          },
+          "EMAIL": {
+            "entities": 4603,
+            "masked": 4580,
+            "tp": 4578,
+            "fp": 2,
+            "fn": 25,
+            "precisionPct": 100,
+            "recallPct": 99.5,
+            "f1Pct": 99.7,
+            "maskedRecallPct": 99.5
+          },
+          "LOC": {
+            "entities": 4375,
+            "masked": 1787,
+            "tp": 1494,
+            "fp": 0,
+            "fn": 2881,
+            "precisionPct": 100,
+            "recallPct": 34.1,
+            "f1Pct": 50.9,
+            "maskedRecallPct": 40.8
+          },
+          "PER": {
+            "entities": 7571,
+            "masked": 5279,
+            "tp": 5153,
+            "fp": 999,
+            "fn": 2418,
+            "precisionPct": 83.8,
+            "recallPct": 68.1,
+            "f1Pct": 75.1,
+            "maskedRecallPct": 69.7
+          },
+          "PERSONNUMMER*": {
+            "entities": 1442,
+            "masked": 1378,
+            "tp": 0,
+            "fp": 0,
+            "fn": 1442,
+            "precisionPct": 0,
+            "recallPct": 0,
+            "f1Pct": 0,
+            "maskedRecallPct": 95.6
+          },
+          "PHONE*": {
+            "entities": 3390,
+            "masked": 3370,
+            "tp": 3349,
+            "fp": 2375,
+            "fn": 41,
+            "precisionPct": 58.5,
+            "recallPct": 98.8,
+            "f1Pct": 73.5,
+            "maskedRecallPct": 99.4
+          },
+          "ZIPCODE": {
+            "entities": 2425,
+            "masked": 1789,
+            "tp": 1219,
+            "fp": 0,
+            "fn": 1206,
+            "precisionPct": 100,
+            "recallPct": 50.3,
+            "f1Pct": 66.9,
+            "maskedRecallPct": 73.8
+          }
+        },
+        "clean": null
       }
     },
     "multiconer-sv": {
@@ -538,24 +3045,7 @@
         },
         "clean": null
       },
-      "openai-privacy-filter": {
-        "texts": 2000,
-        "byType": {
-          "PER": {
-            "entities": 2522,
-            "masked": 333,
-            "tp": 307,
-            "fp": 50,
-            "fn": 2215,
-            "precisionPct": 86,
-            "recallPct": 12.2,
-            "f1Pct": 21.3,
-            "maskedRecallPct": 13.2
-          }
-        },
-        "clean": null
-      },
-      "presidio": {
+      "presidio-a-spacy": {
         "texts": 2000,
         "byType": {
           "PER": {
@@ -568,6 +3058,57 @@
             "recallPct": 65,
             "f1Pct": 76.2,
             "maskedRecallPct": 68.8
+          }
+        },
+        "clean": null
+      },
+      "presidio-b-spacy-se": {
+        "texts": 2000,
+        "byType": {
+          "PER": {
+            "entities": 2522,
+            "masked": 1734,
+            "tp": 1639,
+            "fp": 140,
+            "fn": 883,
+            "precisionPct": 92.1,
+            "recallPct": 65,
+            "f1Pct": 76.2,
+            "maskedRecallPct": 68.8
+          }
+        },
+        "clean": null
+      },
+      "presidio-c-kb-bert-hbg": {
+        "texts": 2000,
+        "byType": {
+          "PER": {
+            "entities": 2522,
+            "masked": 750,
+            "tp": 738,
+            "fp": 78,
+            "fn": 1784,
+            "precisionPct": 90.4,
+            "recallPct": 29.3,
+            "f1Pct": 44.2,
+            "maskedRecallPct": 29.7
+          }
+        },
+        "clean": null
+      },
+      "presidio-d-combined": {
+        "texts": 2000,
+        "byType": {
+          "PER": {
+            "entities": 2522,
+            "masked": 1870,
+            "tp": 1775,
+            "fp": 194,
+            "fn": 747,
+            "precisionPct": 90.1,
+            "recallPct": 70.4,
+            "f1Pct": 79,
+            "maskedRecallPct": 74.1
           }
         },
         "clean": null
@@ -585,6 +3126,23 @@
             "recallPct": 0,
             "f1Pct": 0,
             "maskedRecallPct": 0.4
+          }
+        },
+        "clean": null
+      },
+      "openai-privacy-filter": {
+        "texts": 2000,
+        "byType": {
+          "PER": {
+            "entities": 2522,
+            "masked": 333,
+            "tp": 307,
+            "fp": 50,
+            "fn": 2215,
+            "precisionPct": 86,
+            "recallPct": 12.2,
+            "f1Pct": 21.3,
+            "maskedRecallPct": 13.2
           }
         },
         "clean": null
@@ -632,54 +3190,17 @@
           "sentences": 639,
           "withDetection": 14,
           "withDetectionPct": 2.2,
-          "spans": 20
-        }
-      },
-      "openai-privacy-filter": {
-        "texts": 809,
-        "byType": {
-          "LOC": {
-            "entities": 47,
-            "masked": 8,
-            "tp": 3,
-            "fp": 0,
-            "fn": 44,
-            "precisionPct": 100,
-            "recallPct": 6.4,
-            "f1Pct": 12,
-            "maskedRecallPct": 17
-          },
-          "ORG": {
-            "entities": 21,
-            "masked": 0,
-            "tp": 0,
-            "fp": 0,
-            "fn": 21,
-            "precisionPct": 0,
-            "recallPct": 0,
-            "f1Pct": 0,
-            "maskedRecallPct": 0
-          },
-          "PER": {
-            "entities": 170,
-            "masked": 43,
-            "tp": 41,
-            "fp": 36,
-            "fn": 129,
-            "precisionPct": 53.2,
-            "recallPct": 24.1,
-            "f1Pct": 33.2,
-            "maskedRecallPct": 25.3
+          "spans": 20,
+          "byLabel": {
+            "NAMN": 11,
+            "ORGANISATION": 6,
+            "ADRESS": 1,
+            "PLATS": 1,
+            "URL": 1
           }
-        },
-        "clean": {
-          "sentences": 639,
-          "withDetection": 23,
-          "withDetectionPct": 3.6,
-          "spans": 29
         }
       },
-      "presidio": {
+      "presidio-a-spacy": {
         "texts": 809,
         "byType": {
           "LOC": {
@@ -720,7 +3241,163 @@
           "sentences": 639,
           "withDetection": 20,
           "withDetectionPct": 3.1,
-          "spans": 21
+          "spans": 21,
+          "byLabel": {
+            "PERSON": 14,
+            "LOCATION": 4,
+            "ORGANIZATION": 2,
+            "URL": 1
+          }
+        }
+      },
+      "presidio-b-spacy-se": {
+        "texts": 809,
+        "byType": {
+          "LOC": {
+            "entities": 47,
+            "masked": 28,
+            "tp": 15,
+            "fp": 9,
+            "fn": 32,
+            "precisionPct": 62.5,
+            "recallPct": 31.9,
+            "f1Pct": 42.3,
+            "maskedRecallPct": 59.6
+          },
+          "ORG": {
+            "entities": 21,
+            "masked": 7,
+            "tp": 3,
+            "fp": 8,
+            "fn": 18,
+            "precisionPct": 27.3,
+            "recallPct": 14.3,
+            "f1Pct": 18.7,
+            "maskedRecallPct": 33.3
+          },
+          "PER": {
+            "entities": 170,
+            "masked": 112,
+            "tp": 111,
+            "fp": 27,
+            "fn": 59,
+            "precisionPct": 80.4,
+            "recallPct": 65.3,
+            "f1Pct": 72.1,
+            "maskedRecallPct": 65.9
+          }
+        },
+        "clean": {
+          "sentences": 639,
+          "withDetection": 20,
+          "withDetectionPct": 3.1,
+          "spans": 21,
+          "byLabel": {
+            "PERSON": 14,
+            "LOCATION": 4,
+            "ORGANIZATION": 2,
+            "URL": 1
+          }
+        }
+      },
+      "presidio-c-kb-bert-hbg": {
+        "texts": 809,
+        "byType": {
+          "LOC": {
+            "entities": 47,
+            "masked": 29,
+            "tp": 15,
+            "fp": 10,
+            "fn": 32,
+            "precisionPct": 60,
+            "recallPct": 31.9,
+            "f1Pct": 41.7,
+            "maskedRecallPct": 61.7
+          },
+          "ORG": {
+            "entities": 21,
+            "masked": 12,
+            "tp": 5,
+            "fp": 11,
+            "fn": 16,
+            "precisionPct": 31.3,
+            "recallPct": 23.8,
+            "f1Pct": 27,
+            "maskedRecallPct": 57.1
+          },
+          "PER": {
+            "entities": 170,
+            "masked": 128,
+            "tp": 123,
+            "fp": 27,
+            "fn": 47,
+            "precisionPct": 82,
+            "recallPct": 72.4,
+            "f1Pct": 76.9,
+            "maskedRecallPct": 75.3
+          }
+        },
+        "clean": {
+          "sentences": 639,
+          "withDetection": 16,
+          "withDetectionPct": 2.5,
+          "spans": 18,
+          "byLabel": {
+            "PERSON": 11,
+            "LOCATION": 4,
+            "ORGANIZATION": 2,
+            "URL": 1
+          }
+        }
+      },
+      "presidio-d-combined": {
+        "texts": 809,
+        "byType": {
+          "LOC": {
+            "entities": 47,
+            "masked": 34,
+            "tp": 15,
+            "fp": 15,
+            "fn": 32,
+            "precisionPct": 50,
+            "recallPct": 31.9,
+            "f1Pct": 39,
+            "maskedRecallPct": 72.3
+          },
+          "ORG": {
+            "entities": 21,
+            "masked": 13,
+            "tp": 6,
+            "fp": 16,
+            "fn": 15,
+            "precisionPct": 27.3,
+            "recallPct": 28.6,
+            "f1Pct": 27.9,
+            "maskedRecallPct": 61.9
+          },
+          "PER": {
+            "entities": 170,
+            "masked": 129,
+            "tp": 124,
+            "fp": 40,
+            "fn": 46,
+            "precisionPct": 75.6,
+            "recallPct": 72.9,
+            "f1Pct": 74.3,
+            "maskedRecallPct": 75.9
+          }
+        },
+        "clean": {
+          "sentences": 639,
+          "withDetection": 31,
+          "withDetectionPct": 4.9,
+          "spans": 32,
+          "byLabel": {
+            "PERSON": 20,
+            "LOCATION": 8,
+            "ORGANIZATION": 3,
+            "URL": 1
+          }
         }
       },
       "swedish-pii": {
@@ -764,7 +3441,65 @@
           "sentences": 639,
           "withDetection": 77,
           "withDetectionPct": 12.1,
-          "spans": 83
+          "spans": 83,
+          "byLabel": {
+            "PER_FIRST": 52,
+            "PER_LAST": 16,
+            "SE_EDUCATION_ORGANIZATION": 6,
+            "SE_EDUCATION_PROGRAM": 3,
+            "SE_WORK_PROFESSION": 3,
+            "DEMOGRAPHIC": 1,
+            "GENETIC_SEX": 1,
+            "TIME": 1
+          }
+        }
+      },
+      "openai-privacy-filter": {
+        "texts": 809,
+        "byType": {
+          "LOC": {
+            "entities": 47,
+            "masked": 8,
+            "tp": 3,
+            "fp": 0,
+            "fn": 44,
+            "precisionPct": 100,
+            "recallPct": 6.4,
+            "f1Pct": 12,
+            "maskedRecallPct": 17
+          },
+          "ORG": {
+            "entities": 21,
+            "masked": 0,
+            "tp": 0,
+            "fp": 0,
+            "fn": 21,
+            "precisionPct": 0,
+            "recallPct": 0,
+            "f1Pct": 0,
+            "maskedRecallPct": 0
+          },
+          "PER": {
+            "entities": 170,
+            "masked": 43,
+            "tp": 41,
+            "fp": 36,
+            "fn": 129,
+            "precisionPct": 53.2,
+            "recallPct": 24.1,
+            "f1Pct": 33.2,
+            "maskedRecallPct": 25.3
+          }
+        },
+        "clean": {
+          "sentences": 639,
+          "withDetection": 23,
+          "withDetectionPct": 3.6,
+          "spans": 29,
+          "byLabel": {
+            "private_person": 28,
+            "private_address": 1
+          }
         }
       }
     },
@@ -810,54 +3545,18 @@
           "sentences": 10161,
           "withDetection": 474,
           "withDetectionPct": 4.7,
-          "spans": 555
-        }
-      },
-      "openai-privacy-filter": {
-        "texts": 12923,
-        "byType": {
-          "LOC": {
-            "entities": 1327,
-            "masked": 129,
-            "tp": 24,
-            "fp": 0,
-            "fn": 1303,
-            "precisionPct": 100,
-            "recallPct": 1.8,
-            "f1Pct": 3.6,
-            "maskedRecallPct": 9.7
-          },
-          "ORG": {
-            "entities": 461,
-            "masked": 16,
-            "tp": 0,
-            "fp": 0,
-            "fn": 461,
-            "precisionPct": 0,
-            "recallPct": 0,
-            "f1Pct": 0,
-            "maskedRecallPct": 3.5
-          },
-          "PER": {
-            "entities": 2307,
-            "masked": 912,
-            "tp": 869,
-            "fp": 474,
-            "fn": 1438,
-            "precisionPct": 64.7,
-            "recallPct": 37.7,
-            "f1Pct": 47.6,
-            "maskedRecallPct": 39.5
+          "spans": 555,
+          "byLabel": {
+            "ORGANISATION": 245,
+            "NAMN": 241,
+            "PLATS": 65,
+            "BANKGIRO": 2,
+            "ADRESS": 1,
+            "IP_ADRESS": 1
           }
-        },
-        "clean": {
-          "sentences": 10161,
-          "withDetection": 350,
-          "withDetectionPct": 3.4,
-          "spans": 382
         }
       },
-      "presidio": {
+      "presidio-a-spacy": {
         "texts": 12923,
         "byType": {
           "LOC": {
@@ -898,7 +3597,170 @@
           "sentences": 10161,
           "withDetection": 249,
           "withDetectionPct": 2.5,
-          "spans": 274
+          "spans": 274,
+          "byLabel": {
+            "PERSON": 131,
+            "ORGANIZATION": 90,
+            "LOCATION": 50,
+            "PHONE_NUMBER": 2,
+            "IP_ADDRESS": 1
+          }
+        }
+      },
+      "presidio-b-spacy-se": {
+        "texts": 12923,
+        "byType": {
+          "LOC": {
+            "entities": 1327,
+            "masked": 1264,
+            "tp": 1233,
+            "fp": 102,
+            "fn": 94,
+            "precisionPct": 92.4,
+            "recallPct": 92.9,
+            "f1Pct": 92.6,
+            "maskedRecallPct": 95.3
+          },
+          "ORG": {
+            "entities": 461,
+            "masked": 348,
+            "tp": 310,
+            "fp": 117,
+            "fn": 151,
+            "precisionPct": 72.6,
+            "recallPct": 67.2,
+            "f1Pct": 69.8,
+            "maskedRecallPct": 75.5
+          },
+          "PER": {
+            "entities": 2307,
+            "masked": 2200,
+            "tp": 2193,
+            "fp": 178,
+            "fn": 114,
+            "precisionPct": 92.5,
+            "recallPct": 95.1,
+            "f1Pct": 93.8,
+            "maskedRecallPct": 95.4
+          }
+        },
+        "clean": {
+          "sentences": 10161,
+          "withDetection": 249,
+          "withDetectionPct": 2.5,
+          "spans": 274,
+          "byLabel": {
+            "PERSON": 131,
+            "ORGANIZATION": 90,
+            "LOCATION": 50,
+            "PHONE_NUMBER": 2,
+            "IP_ADDRESS": 1
+          }
+        }
+      },
+      "presidio-c-kb-bert-hbg": {
+        "texts": 12923,
+        "byType": {
+          "LOC": {
+            "entities": 1327,
+            "masked": 1312,
+            "tp": 1287,
+            "fp": 142,
+            "fn": 40,
+            "precisionPct": 90.1,
+            "recallPct": 97,
+            "f1Pct": 93.4,
+            "maskedRecallPct": 98.9
+          },
+          "ORG": {
+            "entities": 461,
+            "masked": 412,
+            "tp": 368,
+            "fp": 273,
+            "fn": 93,
+            "precisionPct": 57.4,
+            "recallPct": 79.8,
+            "f1Pct": 66.8,
+            "maskedRecallPct": 89.4
+          },
+          "PER": {
+            "entities": 2307,
+            "masked": 2279,
+            "tp": 2265,
+            "fp": 331,
+            "fn": 42,
+            "precisionPct": 87.2,
+            "recallPct": 98.2,
+            "f1Pct": 92.4,
+            "maskedRecallPct": 98.8
+          }
+        },
+        "clean": {
+          "sentences": 10161,
+          "withDetection": 620,
+          "withDetectionPct": 6.1,
+          "spans": 689,
+          "byLabel": {
+            "PERSON": 290,
+            "ORGANIZATION": 264,
+            "LOCATION": 106,
+            "SE_POSTAL_CODE": 25,
+            "SE_BANKGIRO": 3,
+            "IP_ADDRESS": 1
+          }
+        }
+      },
+      "presidio-d-combined": {
+        "texts": 12923,
+        "byType": {
+          "LOC": {
+            "entities": 1327,
+            "masked": 1316,
+            "tp": 1293,
+            "fp": 177,
+            "fn": 34,
+            "precisionPct": 88,
+            "recallPct": 97.4,
+            "f1Pct": 92.5,
+            "maskedRecallPct": 99.2
+          },
+          "ORG": {
+            "entities": 461,
+            "masked": 438,
+            "tp": 397,
+            "fp": 319,
+            "fn": 64,
+            "precisionPct": 55.4,
+            "recallPct": 86.1,
+            "f1Pct": 67.5,
+            "maskedRecallPct": 95
+          },
+          "PER": {
+            "entities": 2307,
+            "masked": 2286,
+            "tp": 2273,
+            "fp": 387,
+            "fn": 34,
+            "precisionPct": 85.5,
+            "recallPct": 98.5,
+            "f1Pct": 91.5,
+            "maskedRecallPct": 99.1
+          }
+        },
+        "clean": {
+          "sentences": 10161,
+          "withDetection": 702,
+          "withDetectionPct": 6.9,
+          "spans": 783,
+          "byLabel": {
+            "PERSON": 336,
+            "ORGANIZATION": 293,
+            "LOCATION": 123,
+            "SE_POSTAL_CODE": 25,
+            "SE_BANKGIRO": 3,
+            "PHONE_NUMBER": 2,
+            "IP_ADDRESS": 1
+          }
         }
       },
       "swedish-pii": {
@@ -942,7 +3804,78 @@
           "sentences": 10161,
           "withDetection": 680,
           "withDetectionPct": 6.7,
-          "spans": 723
+          "spans": 723,
+          "byLabel": {
+            "PER_FIRST": 242,
+            "PER_LAST": 179,
+            "SE_WORK_PROFESSION": 61,
+            "SE_EDUCATION_PROGRAM": 56,
+            "SE_EDUCATION_ORGANIZATION": 44,
+            "DEMOGRAPHIC": 39,
+            "GENETIC_SEX": 39,
+            "SE_STREET_ADDRESS": 26,
+            "RELIGION": 11,
+            "AGE": 6,
+            "MARITAL_STATUS": 6,
+            "SE_LABOR_UNION": 5,
+            "DISABILITY": 4,
+            "TIME": 2,
+            "IP_ADDRESS": 1,
+            "POLITICAL_IDEOLOGIES": 1,
+            "SEXUAL_ORIENTATION": 1
+          }
+        }
+      },
+      "openai-privacy-filter": {
+        "texts": 12923,
+        "byType": {
+          "LOC": {
+            "entities": 1327,
+            "masked": 129,
+            "tp": 24,
+            "fp": 0,
+            "fn": 1303,
+            "precisionPct": 100,
+            "recallPct": 1.8,
+            "f1Pct": 3.6,
+            "maskedRecallPct": 9.7
+          },
+          "ORG": {
+            "entities": 461,
+            "masked": 16,
+            "tp": 0,
+            "fp": 0,
+            "fn": 461,
+            "precisionPct": 0,
+            "recallPct": 0,
+            "f1Pct": 0,
+            "maskedRecallPct": 3.5
+          },
+          "PER": {
+            "entities": 2307,
+            "masked": 912,
+            "tp": 869,
+            "fp": 474,
+            "fn": 1438,
+            "precisionPct": 64.7,
+            "recallPct": 37.7,
+            "f1Pct": 47.6,
+            "maskedRecallPct": 39.5
+          }
+        },
+        "clean": {
+          "sentences": 10161,
+          "withDetection": 350,
+          "withDetectionPct": 3.4,
+          "spans": 382,
+          "byLabel": {
+            "private_person": 295,
+            "private_date": 44,
+            "private_address": 39,
+            "account_number": 2,
+            "private_url": 1,
+            "secret": 1
+          }
         }
       }
     },
@@ -988,54 +3921,18 @@
           "sentences": 10161,
           "withDetection": 430,
           "withDetectionPct": 4.2,
-          "spans": 508
-        }
-      },
-      "openai-privacy-filter": {
-        "texts": 12923,
-        "byType": {
-          "LOC": {
-            "entities": 1327,
-            "masked": 30,
-            "tp": 3,
-            "fp": 0,
-            "fn": 1324,
-            "precisionPct": 100,
-            "recallPct": 0.2,
-            "f1Pct": 0.5,
-            "maskedRecallPct": 2.3
-          },
-          "ORG": {
-            "entities": 461,
-            "masked": 2,
-            "tp": 0,
-            "fp": 0,
-            "fn": 461,
-            "precisionPct": 0,
-            "recallPct": 0,
-            "f1Pct": 0,
-            "maskedRecallPct": 0.4
-          },
-          "PER": {
-            "entities": 2307,
-            "masked": 165,
-            "tp": 162,
-            "fp": 164,
-            "fn": 2145,
-            "precisionPct": 49.7,
-            "recallPct": 7,
-            "f1Pct": 12.3,
-            "maskedRecallPct": 7.2
+          "spans": 508,
+          "byLabel": {
+            "NAMN": 221,
+            "ORGANISATION": 215,
+            "PLATS": 67,
+            "ADRESS": 2,
+            "BANKGIRO": 2,
+            "IP_ADRESS": 1
           }
-        },
-        "clean": {
-          "sentences": 10161,
-          "withDetection": 153,
-          "withDetectionPct": 1.5,
-          "spans": 168
         }
       },
-      "presidio": {
+      "presidio-a-spacy": {
         "texts": 12923,
         "byType": {
           "LOC": {
@@ -1076,7 +3973,170 @@
           "sentences": 10161,
           "withDetection": 90,
           "withDetectionPct": 0.9,
-          "spans": 97
+          "spans": 97,
+          "byLabel": {
+            "PERSON": 49,
+            "ORGANIZATION": 25,
+            "LOCATION": 20,
+            "PHONE_NUMBER": 2,
+            "IP_ADDRESS": 1
+          }
+        }
+      },
+      "presidio-b-spacy-se": {
+        "texts": 12923,
+        "byType": {
+          "LOC": {
+            "entities": 1327,
+            "masked": 961,
+            "tp": 935,
+            "fp": 52,
+            "fn": 392,
+            "precisionPct": 94.7,
+            "recallPct": 70.5,
+            "f1Pct": 80.8,
+            "maskedRecallPct": 72.4
+          },
+          "ORG": {
+            "entities": 461,
+            "masked": 142,
+            "tp": 110,
+            "fp": 49,
+            "fn": 351,
+            "precisionPct": 69.2,
+            "recallPct": 23.9,
+            "f1Pct": 35.5,
+            "maskedRecallPct": 30.8
+          },
+          "PER": {
+            "entities": 2307,
+            "masked": 1716,
+            "tp": 1701,
+            "fp": 91,
+            "fn": 606,
+            "precisionPct": 94.9,
+            "recallPct": 73.7,
+            "f1Pct": 83,
+            "maskedRecallPct": 74.4
+          }
+        },
+        "clean": {
+          "sentences": 10161,
+          "withDetection": 90,
+          "withDetectionPct": 0.9,
+          "spans": 97,
+          "byLabel": {
+            "PERSON": 49,
+            "ORGANIZATION": 25,
+            "LOCATION": 20,
+            "PHONE_NUMBER": 2,
+            "IP_ADDRESS": 1
+          }
+        }
+      },
+      "presidio-c-kb-bert-hbg": {
+        "texts": 12923,
+        "byType": {
+          "LOC": {
+            "entities": 1327,
+            "masked": 478,
+            "tp": 459,
+            "fp": 47,
+            "fn": 868,
+            "precisionPct": 90.7,
+            "recallPct": 34.6,
+            "f1Pct": 50.1,
+            "maskedRecallPct": 36
+          },
+          "ORG": {
+            "entities": 461,
+            "masked": 130,
+            "tp": 113,
+            "fp": 148,
+            "fn": 348,
+            "precisionPct": 43.3,
+            "recallPct": 24.5,
+            "f1Pct": 31.3,
+            "maskedRecallPct": 28.2
+          },
+          "PER": {
+            "entities": 2307,
+            "masked": 711,
+            "tp": 706,
+            "fp": 120,
+            "fn": 1601,
+            "precisionPct": 85.5,
+            "recallPct": 30.6,
+            "f1Pct": 45.1,
+            "maskedRecallPct": 30.8
+          }
+        },
+        "clean": {
+          "sentences": 10161,
+          "withDetection": 273,
+          "withDetectionPct": 2.7,
+          "spans": 298,
+          "byLabel": {
+            "ORGANIZATION": 145,
+            "PERSON": 93,
+            "LOCATION": 31,
+            "SE_POSTAL_CODE": 25,
+            "SE_BANKGIRO": 3,
+            "IP_ADDRESS": 1
+          }
+        }
+      },
+      "presidio-d-combined": {
+        "texts": 12923,
+        "byType": {
+          "LOC": {
+            "entities": 1327,
+            "masked": 1037,
+            "tp": 1004,
+            "fp": 86,
+            "fn": 323,
+            "precisionPct": 92.1,
+            "recallPct": 75.7,
+            "f1Pct": 83.1,
+            "maskedRecallPct": 78.1
+          },
+          "ORG": {
+            "entities": 461,
+            "masked": 221,
+            "tp": 181,
+            "fp": 187,
+            "fn": 280,
+            "precisionPct": 49.2,
+            "recallPct": 39.3,
+            "f1Pct": 43.7,
+            "maskedRecallPct": 47.9
+          },
+          "PER": {
+            "entities": 2307,
+            "masked": 1810,
+            "tp": 1795,
+            "fp": 190,
+            "fn": 512,
+            "precisionPct": 90.4,
+            "recallPct": 77.8,
+            "f1Pct": 83.6,
+            "maskedRecallPct": 78.5
+          }
+        },
+        "clean": {
+          "sentences": 10161,
+          "withDetection": 341,
+          "withDetectionPct": 3.4,
+          "spans": 375,
+          "byLabel": {
+            "ORGANIZATION": 163,
+            "PERSON": 134,
+            "LOCATION": 47,
+            "SE_POSTAL_CODE": 25,
+            "SE_BANKGIRO": 3,
+            "PHONE_NUMBER": 2,
+            "IP_ADDRESS": 1
+          }
         }
       },
       "swedish-pii": {
@@ -1120,7 +4180,74 @@
           "sentences": 10161,
           "withDetection": 259,
           "withDetectionPct": 2.5,
-          "spans": 278
+          "spans": 278,
+          "byLabel": {
+            "SE_WORK_PROFESSION": 62,
+            "SE_EDUCATION_PROGRAM": 56,
+            "SE_EDUCATION_ORGANIZATION": 45,
+            "DEMOGRAPHIC": 42,
+            "GENETIC_SEX": 39,
+            "RELIGION": 12,
+            "MARITAL_STATUS": 7,
+            "AGE": 6,
+            "DISABILITY": 4,
+            "TIME": 2,
+            "IP_ADDRESS": 1,
+            "POLITICAL_IDEOLOGIES": 1,
+            "SEXUAL_ORIENTATION": 1
+          }
+        }
+      },
+      "openai-privacy-filter": {
+        "texts": 12923,
+        "byType": {
+          "LOC": {
+            "entities": 1327,
+            "masked": 30,
+            "tp": 3,
+            "fp": 0,
+            "fn": 1324,
+            "precisionPct": 100,
+            "recallPct": 0.2,
+            "f1Pct": 0.5,
+            "maskedRecallPct": 2.3
+          },
+          "ORG": {
+            "entities": 461,
+            "masked": 2,
+            "tp": 0,
+            "fp": 0,
+            "fn": 461,
+            "precisionPct": 0,
+            "recallPct": 0,
+            "f1Pct": 0,
+            "maskedRecallPct": 0.4
+          },
+          "PER": {
+            "entities": 2307,
+            "masked": 165,
+            "tp": 162,
+            "fp": 164,
+            "fn": 2145,
+            "precisionPct": 49.7,
+            "recallPct": 7,
+            "f1Pct": 12.3,
+            "maskedRecallPct": 7.2
+          }
+        },
+        "clean": {
+          "sentences": 10161,
+          "withDetection": 153,
+          "withDetectionPct": 1.5,
+          "spans": 168,
+          "byLabel": {
+            "private_person": 110,
+            "private_date": 35,
+            "private_address": 18,
+            "private_url": 3,
+            "account_number": 1,
+            "private_phone": 1
+          }
         }
       }
     }

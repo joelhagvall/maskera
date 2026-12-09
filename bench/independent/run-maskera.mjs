@@ -12,10 +12,16 @@
  *   node bench/independent/run-maskera.mjs tmp/indep/corpora/*.jsonl
  */
 
+import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import os from "node:os"
 import { basename, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { createNerRecognizer, redactWithNer } from "../../packages/ner/dist/index.js"
+
+const LATENCY_SEED = "seed42"
+const LATENCY_PER_CORPUS = 100
+const LATENCY_CORPORA = ["ai4privacy-sv", "multiconer-sv", "sic2-sv", "suc3-test-cased"]
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url))
 const args = process.argv.slice(2)
@@ -45,6 +51,56 @@ const recognizer = createNerRecognizer({
 await recognizer.ready
 
 mkdirSync(resolve(outDir, "maskera"), { recursive: true })
+
+// Measure single-process sequential CPU latency on the exact same 400-text
+// deterministic sample used by run_presidio_configs.py (seed42).
+const byStem = new Map(files.map((file) => [basename(file, ".jsonl"), resolve(repoRoot, file)]))
+const sampleTexts = []
+for (const stem of LATENCY_CORPORA) {
+  const path = byStem.get(stem)
+  if (!path) continue
+  const rows = readFileSync(path, "utf8")
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line))
+  rows.sort((a, b) => {
+    const ha = createHash("sha256").update(`${LATENCY_SEED}:${a.id}`).digest("hex")
+    const hb = createHash("sha256").update(`${LATENCY_SEED}:${b.id}`).digest("hex")
+    return ha < hb ? -1 : ha > hb ? 1 : 0
+  })
+  for (const row of rows.slice(0, LATENCY_PER_CORPUS)) sampleTexts.push(row.text)
+}
+for (const text of sampleTexts.slice(0, 10)) {
+  await redactWithNer(text, { recognizer })
+}
+const timesMs = []
+for (const text of sampleTexts) {
+  const t0 = performance.now()
+  await redactWithNer(text, { recognizer })
+  timesMs.push(performance.now() - t0)
+}
+timesMs.sort((a, b) => a - b)
+const totalMs = timesMs.reduce((a, b) => a + b, 0)
+const nLat = timesMs.length
+const medianMs =
+  nLat === 0
+    ? null
+    : nLat % 2 === 1
+      ? timesMs[(nLat - 1) / 2]
+      : (timesMs[nLat / 2 - 1] + timesMs[nLat / 2]) / 2
+const latency = {
+  sampleTexts: nLat,
+  sampleSeed: LATENCY_SEED,
+  meanMs: nLat ? Math.round((totalMs / nLat) * 100) / 100 : null,
+  medianMs: medianMs != null ? Math.round(medianMs * 100) / 100 : null,
+  p95Ms: nLat ? Math.round(timesMs[Math.min(nLat - 1, Math.floor(nLat * 0.95))] * 100) / 100 : null,
+  textsPerSec: totalMs > 0 ? Math.round((nLat / (totalMs / 1000)) * 10) / 10 : null,
+}
+console.log(
+  `maskera latency (${nLat} texts, CPU): mean=${latency.meanMs}ms median=${latency.medianMs}ms p95=${latency.p95Ms}ms`,
+)
+
+const corpusTimings = {}
 for (const file of files) {
   const rows = readFileSync(resolve(repoRoot, file), "utf8")
     .split("\n")
@@ -65,5 +121,26 @@ for (const file of files) {
     `${out.map((r) => JSON.stringify(r)).join("\n")}\n`,
   )
   const seconds = (performance.now() - startedAt) / 1000
+  corpusTimings[name] = { texts: rows.length, wallSec: Math.round(seconds * 100) / 100, workers: 1 }
   console.log(`maskera ${name}: ${rows.length} texts in ${seconds.toFixed(1)} s`)
 }
+
+const meta = {
+  system: "maskera",
+  modelSize: {
+    bytes: modelMeta.onnxBytes,
+    sizeMb: Math.round((modelMeta.onnxBytes / 1e6) * 10) / 10,
+    components: { [model]: modelMeta.onnxBytes },
+  },
+  latency,
+  hardware: {
+    cpu: os.cpus()[0]?.model ?? os.arch(),
+    cpuCores: os.cpus().length,
+    ramGb: Math.round(os.totalmem() / 1024 ** 3),
+    os: `${os.platform()} ${os.release()} (${os.arch()})`,
+    device: "cpu",
+    node: process.version,
+  },
+  corpusTimings,
+}
+writeFileSync(resolve(outDir, "maskera", "meta.json"), `${JSON.stringify(meta, null, 2)}\n`)

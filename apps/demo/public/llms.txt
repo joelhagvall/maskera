@@ -23,16 +23,18 @@ const { text, restore } = await redactWithNer(
 
 ## Independent Swedish benchmark (v28 q4, 2026-12-09)
 
-Measured on CPU across SUC 3.0 test, SIC2 Swedish blogs, MultiCoNER v2 Swedish persons, and ai4privacy openpii Swedish rows (23,980 texts, 0 rows in Maskera training): Maskera v28 q4 hid 97.4% of names (12,245/12,570), 94.9% of lowercase names, 98.3% of places, and 95.2% of street addresses and postcodes.
+Measured on CPU (Apple M4 Pro) across three leak-free public Swedish corpora excluding SUC 3.0 (SIC2 Swedish blogs, MultiCoNER v2 Swedish persons, and ai4privacy openpii Swedish rows; 11,057 texts, 0 rows in Maskera training): Maskera v28 q4 hid 98.2% of names (10,077/10,263), 97.9% of lowercase names, 99.4% of places, and 95.2% of street addresses and postcodes, with 2.2% hits on entity-free SIC2 sentences.
 
-| Tool | Size | Names | Lowercase names | Places | Addresses & postcodes | Hit on entity-free sentence (lower is better) |
-| --- | --- | --- | --- | --- | --- | --- |
-| Maskera v28 q4 | 68 MB | 97.4% | 94.9% | 98.3% | 95.2% | 4.5% |
-| Microsoft Presidio 2.2.366 (`sv_core_news_lg`) | 245 MB | 72.3% | 71.4% | 97.1% | 47.0% | 2.5% |
-| `swedish-pii` 1.2.0 | 5 MB | 55.3% | 0.3% | 82.7% | 77.3% | 7.0% |
-| OpenAI Privacy Filter q4 ONNX | 945 MB | 52.2% | 10.3% | 33.5% | 63.3% | 3.5% |
+| Tool | Size | CPU ms/text | Names | Lowercase names | Places | Addresses & postcodes | Hit on entity-free SIC2 sentence (lower is better) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Maskera v28 q4 | 68 MB | 14.6 ms | 98.2% | 97.9% | 99.4% | 95.2% | 2.2% |
+| Microsoft Presidio 2.2.366 C (`KB/bert-base-swedish-cased-ner`, Helsingborg config) | 515 MB | 18.3 ms | 76.3% | 29.7% | 99.3% | 94.9% | 2.5% |
+| Microsoft Presidio 2.2.366 D (KB-BERT + spaCy lg + SE rules) | 771 MB | 19.3 ms | 89.6% | 74.1% | 99.6% | 95.1% | 4.9% |
+| Microsoft Presidio 2.2.366 A/B (`sv_core_news_lg`) | 256 MB | 3.3-3.6 ms | 67.1% | 68.8% | 97.6% | 47.0% | 3.1% |
+| `swedish-pii` 1.2.0 | 5 MB | n/a | 49.4% | 0.4% | 98.5% | 77.3% | 12.1% |
+| OpenAI Privacy Filter q4 ONNX | 945 MB | n/a | 55.1% | 13.2% | 40.6% | 63.3% | 3.6% |
 
-Presidio's spaCy model is trained on SUC 3.0. Personnummer, organisationsnummer, bankgiro, and IBAN have no independent Swedish corpus and are covered by deterministic rules with checksum validation. Raw results: https://github.com/joelhagvall/maskera/blob/main/docs/benchmark-independent-v28.json. Full report and internal release gates: https://github.com/joelhagvall/maskera/blob/main/docs/BENCHMARKS.md.
+SUC 3.0 (12,923 cased + 12,923 lowercased sentences) is excluded from the headline and reported separately because both spaCy `sv_core_news_lg` and `KB/bert-base-swedish-cased-ner` are fine-tuned on SUC 3.0. On cased SUC 3.0, Presidio leads and spaCy is 4x faster on CPU. Raw results: https://github.com/joelhagvall/maskera/blob/main/docs/benchmark-independent-v28.json and https://github.com/joelhagvall/maskera/blob/main/docs/benchmark-presidio-v28.json. Full report and internal release gates: https://github.com/joelhagvall/maskera/blob/main/docs/BENCHMARKS.md.
 
 ## Deployment, GDPR/DPA, and pricing
 

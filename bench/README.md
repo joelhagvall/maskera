@@ -7,17 +7,22 @@ Swedish gold sets, with the same scorer the maskera CI gates run
 safety-critical number for redaction.
 
 > **Independent Swedish benchmark (2026-12-09, what maskera.dev shows):**
-> four local tools scored with one rule set (`bench/independent/score.mjs`) across
-> SUC 3.0 test (cased + lowercased), SIC2 Swedish blogs (Språkbanken Text),
-> MultiCoNER v2 Swedish (persons) and ai4privacy openpii Swedish validation rows
-> (23,980 texts, none in Maskera v28's training). Maskera v28 q4 hid 97.4% of
-> names (12,245/12,570), 94.9% of lowercase names, 98.3% of places and 95.2% of
-> street addresses and postcodes, with a hit in 4.5% of entity-free SUC + SIC2
-> sentences (vs. Presidio 72.3% / 71.4% / 97.1% / 47.0% and 2.5% over-masking;
-> swedish-pii 55.3% / 0.3% / 82.7% / 77.3% and 7.0%; OpenAI Privacy Filter
-> 52.2% / 10.3% / 33.5% / 63.3% and 3.5%). Machine results live in
-> [`docs/benchmark-independent-v28.json`](../docs/benchmark-independent-v28.json);
-> per-corpus tables live in [docs/BENCHMARKS.md](../docs/BENCHMARKS.md).
+> local tools scored with one rule set (`bench/independent/score.mjs`) across
+> SIC2 Swedish blogs (Språkbanken Text), MultiCoNER v2 Swedish (persons,
+> lowercase) and ai4privacy openpii Swedish validation rows (11,057 leak-free
+> texts, none in Maskera v28's training; SUC 3.0's 12,923 sentences are reported
+> separately because both spaCy `sv_core_news_lg` and
+> `KB/bert-base-swedish-cased-ner` are trained on SUC 3.0). Maskera v28 q4 hid 98.2% of
+> names (10,077/10,263), 97.9% of lowercase names, 99.4% of places and 95.2% of
+> street addresses and postcodes, with a hit in 2.2% of entity-free SIC2
+> sentences (vs. Presidio C KB-BERT/Helsingborg 76.3% / 29.7% / 99.3% / 94.9%
+> and 2.5% over-masking; Presidio D combined 89.6% / 74.1% / 99.6% / 95.1% and
+> 4.9%; Presidio A/B spaCy lg 67.1% / 68.8% / 97.6% / 47.0% and 3.1%;
+> swedish-pii 49.4% / 0.4% / 98.5% / 77.3% and 12.1%; OpenAI Privacy Filter
+> 55.1% / 13.2% / 40.6% / 63.3% and 3.6%). Machine results live in
+> [`docs/benchmark-independent-v28.json`](../docs/benchmark-independent-v28.json)
+> and [`docs/benchmark-presidio-v28.json`](../docs/benchmark-presidio-v28.json);
+> per-corpus and separate SUC 3.0 tables live in [docs/BENCHMARKS.md](../docs/BENCHMARKS.md).
 
 > **Historical snapshot:** the tables below describe published v18. On
 > 2026-08-06 the local raw external gold copy, OSM address snapshots, exported

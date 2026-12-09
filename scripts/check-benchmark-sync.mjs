@@ -729,7 +729,7 @@ if (independentNames) {
   await expectFragments("docs/TRANSPARENCY.md", [
     [
       "transparency independent benchmark",
-      `Maskera ${contract.release} q4 hid ${independentNames.maskedPct}% of names (${formattedCount}), ${namesLowercase.maskedPct}% of lowercase names, ${places.maskedPct}% of places, and ${addresses.maskedPct}% of street addresses and postcodes, with a hit in ${overMasking.pct}% of entity-free SUC + SIC2 sentences.`,
+      `Maskera ${contract.release} q4 hid ${independentNames.maskedPct}% of names (${formattedCount}), ${namesLowercase.maskedPct}% of lowercase names, ${places.maskedPct}% of places, and ${addresses.maskedPct}% of street addresses and postcodes, with a hit in ${overMasking.pct}% of entity-free SIC2 sentences.`,
     ],
   ])
 }
