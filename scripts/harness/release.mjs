@@ -375,12 +375,27 @@ function publishGitHubReleases(tags, { dryRun = false, json = false } = {}) {
   return plan
 }
 
+/**
+ * Checks whether npm's abbreviated install packument (the same endpoint `bun`
+ * and `npm` query for semver resolution) already lists `version`.
+ */
+export async function isPackumentVersionReady(name, version, fetchImpl = fetch) {
+  const url = `https://registry.npmjs.org/${name.replace("/", "%2f")}`
+  const response = await fetchImpl(url, {
+    headers: { accept: "application/vnd.npm.install-v1+json" },
+  })
+  if (response.status !== 200) return false
+  const body = await response.json()
+  return Boolean(body?.versions && Object.hasOwn(body.versions, version))
+}
+
 async function waitForRegistry(tags) {
   const deadline = Date.now() + REGISTRY_WAIT_MS
   for (const { tag } of tags) {
     const at = tag.lastIndexOf("@")
-    const url = `https://registry.npmjs.org/${tag.slice(0, at).replace("/", "%2f")}/${tag.slice(at + 1)}`
-    while ((await fetch(url)).status !== 200) {
+    const name = tag.slice(0, at)
+    const version = tag.slice(at + 1)
+    while (!(await isPackumentVersionReady(name, version))) {
       if (Date.now() > deadline) throw new Error(`${tag} is still not on npm after 30 minutes`)
       await sleep(20_000)
     }

@@ -13,6 +13,7 @@ import {
   findAuditEvidenceProblems,
   findUnbumpedReadmeChanges,
   formatGitHubReleaseNotes,
+  isPackumentVersionReady,
   parseModelRevision,
   parsePorcelain,
   parseSyncModelResult,
@@ -241,4 +242,23 @@ test("publishGitHubReleases runs after pushTags in release.mjs", () => {
 test("assertInteractiveReleaseTty rejects non-TTY shells and points to release-from-agent.sh", () => {
   assert.doesNotThrow(() => assertInteractiveReleaseTty(true))
   assert.throws(() => assertInteractiveReleaseTty(false), /release-from-agent\.sh/)
+})
+
+test("isPackumentVersionReady queries the abbreviated install packument for exact version visibility", async () => {
+  const seen = []
+  const fakeFetch = async (url, init) => {
+    seen.push({ url, accept: init?.headers?.accept })
+    return {
+      status: 200,
+      async json() {
+        return { versions: { "0.17.0": {} } }
+      },
+    }
+  }
+  assert.equal(await isPackumentVersionReady("@maskera/mcp", "0.17.0", fakeFetch), true)
+  assert.equal(await isPackumentVersionReady("@maskera/mcp", "0.18.0", fakeFetch), false)
+  assert.deepEqual(seen[0], {
+    url: "https://registry.npmjs.org/@maskera%2fmcp",
+    accept: "application/vnd.npm.install-v1+json",
+  })
 })
