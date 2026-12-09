@@ -59,9 +59,6 @@ export function Industries({
                   </span>
                 </p>
               </div>
-              <p className="prose-note">
-                <strong>{industries.maskedLabel}</strong> {section.masked}
-              </p>
               <p className="prose-body">
                 <a
                   href={`${viewPaths.demo}#${DEMO_ANCHOR}`}

@@ -166,4 +166,27 @@ describe("Docs pages", () => {
     // Fictional example email stays plain text, never a mailto link.
     expect(screen.queryByRole("link", { name: /@example\.com/ })).toBeNull()
   })
+
+  it("shows concrete chat usage examples on /docs/mcp", () => {
+    const { container } = render(<DocsMcp go={vi.fn()} />)
+    const section = container.querySelector("section:has(#exempel)")
+    expect(section).toBeTruthy()
+    expect(container.querySelector('.toc a[href="#exempel"]')).toBeTruthy()
+    expect(section?.querySelectorAll("tbody tr")).toHaveLength(3)
+    const text = section?.textContent ?? ""
+    for (const token of [
+      "maskera-mcp wrap",
+      "maskera_read_file",
+      "maskera_write_file",
+      "maskera_search_files",
+      "maskera_redact_file",
+    ]) {
+      expect(text, token).toContain(token)
+    }
+    // maskera_write_file writes UTF-8 text; never suggest saving a binary office/PDF file with it.
+    const writeRow = section?.querySelectorAll("tbody tr")[0]?.textContent ?? ""
+    expect(writeRow).toContain("maskera_write_file")
+    expect(writeRow).toMatch(/\b(?:utkast|draft)\.md\b/)
+    expect(writeRow).not.toMatch(/(?:spara|save)[^.]*\.(?:docx|pdf|xlsx)\b/i)
+  })
 })

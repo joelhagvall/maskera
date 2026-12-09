@@ -6,7 +6,7 @@ import type { LoadedDemoFile } from "../fileRedaction"
 import { invalidPersonnummer } from "../hints"
 import copy, { activeLocale } from "../i18n"
 import { navClick, type View, viewPaths } from "../routing"
-import { getScenarios, type Scenario } from "../scenarios"
+import { getScenarios, OWN_TEXT_ID, type Scenario } from "../scenarios"
 import { type ModelActivation, useSwedishNer } from "../useSwedishNer"
 import { useWhenNear } from "../useWhenNear"
 import { Controls } from "./Controls"
@@ -205,6 +205,7 @@ export function DemoWorkspace({
     setManualBoxes([])
     setFileError(null)
     setDownloadError(null)
+    setActiveId(OWN_TEXT_ID)
     setText("")
   }
 
@@ -296,7 +297,7 @@ export function DemoWorkspace({
           {activeLocale === "en" ? <p>{copy.demo.languageNote}</p> : null}
         </div>
         <Controls
-          activeId={activeId}
+          activeId={loadedFile || fileLoading ? "" : activeId}
           onPick={pick}
           phase={ner.phase}
           status={ner.status}
@@ -364,7 +365,13 @@ export function DemoWorkspace({
             }
           />
           {showRestore && (
-            <RestoreDemo key={active.id} result={ner.result} scenarioId={active.id} />
+            // A file gets the generic reply, woven from its own placeholders;
+            // the scenario replies only fit their own example texts.
+            <RestoreDemo
+              key={loadedFile ? "file" : active.id}
+              result={ner.result}
+              scenarioId={loadedFile ? undefined : active.id}
+            />
           )}
         </ol>
         <p className="exnote">

@@ -473,6 +473,57 @@ describe("demo file & PDF support", () => {
     }
   })
 
+  it("clears text-tab selection and answers with the generic reply when a visitor uploads a file", async () => {
+    const loadSpy = vi.spyOn(fileRedaction, "loadBrowserFile").mockImplementation(async (file) => ({
+      name: file.name,
+      bytes: new Uint8Array([0x89, 0x50, 0x4e, 0x47]),
+      format: "image",
+      mimeType: file.type,
+      text: "Ring 070-174 06 05 om 19900101-2385",
+      scannedPages: [],
+      warnings: [],
+      ocrApplied: true,
+      imageWidth: 400,
+      imageHeight: 200,
+      ocrWords: [],
+    }))
+
+    let unmount: (() => void) | undefined
+    try {
+      ;({ unmount } = render(
+        <DemoWorkspace
+          go={vi.fn()}
+          goSection={vi.fn()}
+          onCoverage={vi.fn()}
+          requestedScenarioId={null}
+          onRequestedScenarioConsumed={vi.fn()}
+        />,
+      ))
+
+      const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement
+      await act(async () => {
+        fireEvent.change(fileInput, {
+          target: { files: [new File(["x"], "egen.png", { type: "image/png" })] },
+        })
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+
+      expect(loadSpy.mock.calls[0]?.[0].name).toBe("egen.png")
+      expect(screen.getByText("egen.png")).toBeTruthy()
+      // A loaded file is neither an example text nor "Egen text": no tab stays pressed.
+      const pressedTabs = [
+        ...document.querySelectorAll('.controls .tabs button[aria-pressed="true"]'),
+      ]
+      expect(pressedTabs).toHaveLength(0)
+      // The first scenario's canned reply ("Parkinsons ...") must not answer a file.
+      expect(document.body.textContent).not.toContain("Parkinsons")
+    } finally {
+      unmount?.()
+      loadSpy.mockRestore()
+    }
+  })
+
   it("handles 20 manual paint-over drags including reverse drags and ignores tiny clicks", () => {
     const added: Array<{ x: number; y: number; width: number; height: number }> = []
     render(

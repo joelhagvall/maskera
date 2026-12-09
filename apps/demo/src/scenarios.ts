@@ -1,3 +1,6 @@
+/** The "Egen text" tab: the visitor's own text or file. */
+export const OWN_TEXT_ID = "fritext"
+
 export interface Scenario {
   id: string
   name: string

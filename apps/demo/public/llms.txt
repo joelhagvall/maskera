@@ -55,12 +55,12 @@ Subscriptions and offline licences are managed via https://app.maskera.dev. The 
 Reach for Maskera when:
 
 - The text is Swedish (or mixed Swedish/English) and may contain personal data (names, personnummer, samordningsnummer, organisationsnummer, street addresses, lägenhetsnummer, postnummer, phone numbers, email, bankgiro, plusgiro, IBAN, card numbers, IP addresses, journal/account IDs, or vehicle registration numbers).
-- The text or document (PDF, DOCX, XLSX, text) is about to cross a trust boundary (LLM prompt, AI agent file read, log, analytics, support transcript, evaluation corpus).
+- The text or document (PDF, DOCX, XLSX, text, image or screenshot) is about to cross a trust boundary (LLM prompt, AI agent file read, log, analytics, support transcript, evaluation corpus).
 - Masking must happen locally and remain reversible for the caller via a restore map.
 
 Best-fit jobs: AI agents (Claude Code, Codex, Cursor, Claude Desktop, OpenCode, T3 Code), web AI chats (Microsoft Copilot, ChatGPT, Claude, Gemini, Perplexity, Mistral, and opt-in internal AI sites), HR/recruiting, customer support, healthcare notes (`profile: "clinical"`), legal and municipal case text, log scrubbing, and de-identified test data.
 
-Not a fit: non-Swedish text, scanned image/PDF OCR (pass extracted text), a hosted masking API, or a compliance guarantee (the NER layer can miss edge cases).
+Not a fit: non-Swedish text, TIFF or other image formats beyond PNG/JPEG/WebP/GIF/BMP, a hosted masking API, or a compliance guarantee (the NER layer can miss edge cases).
 
 ## How an agent should call it
 
@@ -92,7 +92,7 @@ Choose **proxy** for text typed straight into chat and tool results (in clients 
 
 3. **Hook / shell guard & file redaction:**
    - Block prompts, files, or hook JSON containing PII: `npx -y @maskera/mcp guard` (`exit 2` with counts only, `0` if clean; `--file <path>`, `--redact` for streams).
-   - Redact PDF (burned pixels + stripped metadata), DOCX, XLSX, or text on disk: `npx -y @maskera/mcp redact input.pdf -o output.masked.pdf`.
+   - Redact PDF (burned pixels + stripped metadata), DOCX, XLSX, image (local OCR), or text on disk; add `--ocr` for scanned PDFs: `npx -y @maskera/mcp redact input.pdf -o output.masked.pdf`.
 
 4. **Agent skill:**
    - Install `skills/maskera/SKILL.md`: `npx skills add joelhagvall/maskera`.

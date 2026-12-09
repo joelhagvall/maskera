@@ -91,7 +91,7 @@
     "downloadError": "Kunde inte skapa den maskerade filen.",
     "downloadModelRequired": "AI-modellen kunde inte laddas. Ladda om modellen för att exportera filen säkert.",
     "fileVerifiedNote": "Filen skapas lokalt i webbläsaren och verifieras mot kvarvarande personuppgifter före nedladdning.",
-    "imagePaintHint": "Dra på bilden för att täcka ansikten, logotyper eller annat extra.",
+    "imagePaintHint": "Dra på bilden för att täcka ansikten, logotyper eller annat som missats.",
     "imageUndoBox": "Ångra ruta",
     "imageClearBoxes": "Rensa manuella",
     "imagePreviewAria": "Förhandsvisning av maskerad bild. Dra för att lägga till manuella maskeringsrutor."
@@ -187,8 +187,8 @@
           },
           {
             "id": "filer",
-            "q": "Kan Maskera maskera PDF-, Word- och Excel-filer?",
-            "a": "Ja, lokalt på din enhet i webbläsartillägget, i demon på maskera.dev och i @maskera/mcp (CLI, MCP-server och proxy). I PDF-filer bränns personuppgifterna bort ur bilden och metadata rensas; i Word och Excel maskeras text, länkar och fliknamn. Skannade bild-PDF:er utan textlager kräver OCR och blockeras i stället för att skickas omaskerade."
+            "q": "Kan Maskera maskera PDF-, Word- och Excel-filer och bilder?",
+            "a": "Ja, lokalt på din enhet i webbläsartillägget, i demon på maskera.dev och i @maskera/mcp (CLI, MCP-server och proxy). I PDF-filer ersätts träffar permanent i sidbilden och metadata rensas; i Word och Excel maskeras text, länkar och fliknamn. Bilder och skärmdumpar läses med OCR på enheten. Skannade PDF-filer läses med OCR i demon och i @maskera/mcp med --ocr; tillägget stoppar dem i stället för att skicka dem omaskerade."
           },
           {
             "id": "webblasare",
@@ -213,7 +213,7 @@
           {
             "id": "jamforelse",
             "q": "Hur står sig Maskera mot Microsoft Presidio på svenska?",
-            "a": "På oberoende svensk text som ingen modell tränats på döljer Maskera klart fler svenska namn, namn i gemener och gatuadresser än Microsoft Presidio, swedish-pii och OpenAI Privacy Filter, med en mindre lokal modell som körs direkt i webbläsaren, i tillägget, via @maskera/mcp eller i Node.js. Se fullständiga siffror och metod på /traffsakerhet."
+            "a": "På oberoende svensk text som Maskera aldrig tränats på döljer den klart fler svenska namn, namn i gemener och gatuadresser än Microsoft Presidio, swedish-pii och OpenAI Privacy Filter, med en mindre modell som körs lokalt. Se fullständiga siffror och metod på /traffsakerhet."
           }
         ]
       },
@@ -262,7 +262,6 @@
         "scenario": "hr",
         "title": "HR och rekrytering",
         "body": "CV, löneunderlag och referenser kan granskas av AI utan kandidatens namn, personnummer och kontaktuppgifter.",
-        "masked": "Namn, personnummer, e-post och telefon",
         "exampleInput": "Lönekartläggning enligt diskrimineringslagen (84 anställda): Sara Lindgren (991201-2391, sara.lindgren@example.com, tel 070-174 06 05), projektledare, 51 800 kr/mån (median för lika arbete 47 000 kr). Chef: Per Holmberg, 08-465 004 12. Flagga osakliga skillnader över 3 % och skriv förhandlingsunderlag.",
         "exampleMasked": "Lönekartläggning enligt diskrimineringslagen (84 anställda): [NAMN_1] ([PERSONNUMMER_1], [EPOST_1], tel [TELEFON_1]), projektledare, 51 800 kr/mån (median för lika arbete 47 000 kr). Chef: [NAMN_2], [TELEFON_2]. Flagga osakliga skillnader över 3 % och skriv förhandlingsunderlag."
       },
@@ -271,7 +270,6 @@
         "scenario": "vard",
         "title": "Vård och omsorg",
         "body": "Journalanteckningar och remisser. Med vårdprofilen i npm-paketet och MCP-servern står diagnoser, doser och mätvärden kvar medan patienten maskeras.",
-        "masked": "Namn, personnummer, adresser och anhöriga",
         "exampleInput": "Tre läkare hittar ingen orsak till tröttheten och fallen hos Anna Karlsson (850601-2387, Påhittsgatan 12B, Stockholm). 4 års provsvar: metformin sedan 2022, B12 290 → 220 → 165 → 145 (gräns 140). Vad missar vi? Anhörig: Lars Eriksson (070-174 06 71), anna.karlsson@example.com.",
         "exampleMasked": "Tre läkare hittar ingen orsak till tröttheten och fallen hos [NAMN_1] ([PERSONNUMMER_1], [ADRESS_1], [PLATS_1]). 4 års provsvar: metformin sedan 2022, B12 290 → 220 → 165 → 145 (gräns 140). Vad missar vi? Anhörig: [NAMN_2] ([TELEFON_1]), [EPOST_1]."
       },
@@ -280,7 +278,6 @@
         "scenario": "juridik",
         "title": "Juridik",
         "body": "Klientärenden, motparter och betalningsuppgifter sammanfattas utan att klient eller konto följer med till AI:n.",
-        "masked": "Namn, organisationsnummer och bankgiro",
         "exampleInput": "Granska uppsägningen av Johan Andersson (781101-2397) hos Kommun A, org.nr 202100-4748. Anställning 9 år, muntlig varning i mars, uppsagd i november utan omplaceringsutredning. Vilka brott mot LAS riskerar skadestånd? Ombud: advokat Leila Ahmadi, utbetalning bankgiro 991-2346.",
         "exampleMasked": "Granska uppsägningen av [NAMN_1] ([PERSONNUMMER_1]) hos [ORGANISATION_1], org.nr [ORGANISATIONSNUMMER_1]. Anställning 9 år, muntlig varning i mars, uppsagd i november utan omplaceringsutredning. Vilka brott mot LAS riskerar skadestånd? Ombud: advokat [NAMN_2], utbetalning bankgiro [BANKGIRO_1]."
       },
@@ -289,7 +286,6 @@
         "scenario": "kommun",
         "title": "Kommun och myndighet",
         "body": "Ansökningar och handläggning. Egna format, som diarienummer, kan läggas till som egna regler.",
-        "masked": "Namn, personnummer, adresser och e-post",
         "exampleInput": "Jonas Wikström (20020301 2398, Påhittsvägen 21 i Stockholm, jonas.wikstrom@example.com) fick avslag på bostadsanpassning enligt 8 §. Sambo Elin Bergman intygar fallrisk i trappan. Jämför mot kammarrättsdomar sedan 2020, hitta eventuella brister i avslaget och skriv förslag till omprövning.",
         "exampleMasked": "[NAMN_1] ([PERSONNUMMER_1], [ADRESS_1] i [PLATS_1], [EPOST_1]) fick avslag på bostadsanpassning enligt 8 §. Sambo [NAMN_2] intygar fallrisk i trappan. Jämför mot kammarrättsdomar sedan 2020, hitta eventuella brister i avslaget och skriv förslag till omprövning."
       },
@@ -298,12 +294,10 @@
         "scenario": "support",
         "title": "Kundsupport",
         "body": "Ärenden och klagomål sammanfattas utan kundens kontakt- eller betalningsuppgifter, medan belopp och tidslinje står kvar.",
-        "masked": "Namn, telefon, kortnummer och IBAN",
         "exampleInput": "Kund Amir Haddad (070-174 06 58): Dubbeldragning 4 900 kr, kortnummer 4242 4242 4242 4242, återbetalningskonto IBAN SE42 8000 0890 1191 4616 8423. Säger upp företagsavtalet i dag om det inte löses före kl 15. Bedöm uppsägningsrisken, prioritera ärendet och skriv svarsutkast.",
         "exampleMasked": "Kund [NAMN_1] ([TELEFON_1]): Dubbeldragning 4 900 kr, kortnummer [KORTNUMMER_1], återbetalningskonto IBAN [IBAN_1]. Säger upp företagsavtalet i dag om det inte löses före kl 15. Bedöm uppsägningsrisken, prioritera ärendet och skriv svarsutkast."
       }
     ],
-    "maskedLabel": "Maskeras:",
     "tryCta": "Testa exemplet",
     "dpoCta": "Underlag för IT och dataskyddsombud",
     "teamCta": "Se Team-planen"
@@ -476,7 +470,7 @@
       {
         "id": "model",
         "title": "AI-modellen: fri text",
-        "description": "Hittas utifrån sammanhanget. Modellen är träffsäker men kan ibland missa ovanliga namn eller uttryck.",
+        "description": "Hittas utifrån sammanhanget.",
         "items": [
           {
             "label": "NAMN",
@@ -593,11 +587,11 @@
       },
       {
         "title": "Egna format",
-        "text": "Kund-, order-, faktura- och ärendenummer kan läggas till som egna regler när verksamhetens format är känt."
+        "text": "Kund-, order-, faktura- och ärendenummer kan läggas till som egna regler."
       },
       {
         "title": "Ingår inte automatiskt",
-        "text": "Maskera klassificerar inte all känslig information. Datum, ålder, användarnamn, diagnoser och annan känslig sakinformation maskeras inte enbart för att innehållet är känsligt. Telefonnummer skrivna med bokstäver fångas inte heller av nummerreglerna."
+        "text": "Datum, ålder, användarnamn, diagnoser och annan känslig sakinformation maskeras inte enbart för att innehållet är känsligt. Telefonnummer skrivna med bokstäver fångas inte heller av nummerreglerna."
       }
     ]
   },
@@ -806,10 +800,10 @@
     "dataFlowTitle": "Dataflöde och nätverk",
     "dataFlow": [
       "Texten och nyckeln med originaluppgifterna skickas aldrig till Maskera. Regellagret har inga nätverksberoenden och AI-modellen körs lokalt i webbläsaren eller i din egen Node-process.",
-      "Första gången npm-paketet körs hämtas AI-modellen (68 MB) en gång som en vanlig statisk fil och sparas lokalt. Du kan även lägga modellfilerna på egen server helt utan externa anrop."
+      "Första gången npm-paketet körs hämtas AI-modellen (68 MB) som en vanlig statisk fil och sparas lokalt. Du kan även lägga modellfilerna på egen server helt utan externa anrop."
     ],
     "dpoTitle": "Underlag för IT och dataskyddsombud",
-    "dpoIntro": "Sammanfattning av de sex vanligaste frågorna vid intern granskning av Maskera Team. Skriv ut sidan eller spara som PDF för eget ärende.",
+    "dpoIntro": "Sammanfattning av de sex vanligaste frågorna vid intern granskning av Maskera Team.",
     "dpoTable": {
       "caption": "Säkerhets- och GDPR-underlag för IT och dataskyddsombud",
       "question": "Fråga",
@@ -838,7 +832,7 @@
       },
       {
         "question": "Kontakt och verifiering",
-        "answer": "Frågor och fakturaförfrågningar skickas till hej@maskera.dev. Granskningsresultat och oberoende tester publiceras öppet i detta arkiv."
+        "answer": "Frågor och fakturaförfrågningar skickas till hej@maskera.dev. Granskningsresultat och oberoende tester publiceras öppet på GitHub."
       }
     ],
     "dpoPrintCta": "Skriv ut / spara som PDF",
@@ -924,13 +918,13 @@
     ],
     "qualityBody": "Att modellen missar ett ovanligt namn eller att en regel saknar ett kantfall är normalt en kvalitetsfråga, inte en sårbarhet. Rapportera sådana exempel öppet så att de kan bli regressionsfall. Ett reproducerbart avsiktligt kringgående hör däremot hemma i en privat säkerhetsrapport.",
     "reportTitle": "Rapportera en sårbarhet privat",
-    "reportBody": "Öppna inte ett publikt issue för en möjlig säkerhetsbrist. Använd GitHubs privata vulnerability reporting. Endast de senaste publicerade versionerna av maskera, @maskera/core och @maskera/mcp får säkerhetsfixar, så uppdatera innan du rapporterar.",
+    "reportBody": "Öppna inte ett publikt ärende på GitHub för en möjlig säkerhetsbrist. Använd GitHubs privata sårbarhetsrapportering. Endast de senaste publicerade versionerna av maskera, @maskera/core och @maskera/mcp får säkerhetsfixar, så uppdatera innan du rapporterar.",
     "advisoryCta": "Skicka en privat säkerhetsrapport",
     "issuesCta": "Rapportera ett kvalitetsproblem",
     "productionTitle": "Drift i produktion",
     "productionBody": "Produktionsguiden går igenom säker inkoppling, fallback till regler, loggning, egen hosting, domänspecifika testkorpusar och checklistan för drift.",
     "productionCta": "Läs produktionsguiden",
-    "extensionBody": "Den här sidan gäller npm-paketen och den öppna demon. Webbläsartilläggets lokala databehandling och licensmodell dokumenteras i kundportalen.",
+    "extensionBody": "Webbläsartilläggets lokala databehandling och licensmodell dokumenteras i kundportalen.",
     "extensionCta": "Läs om webbläsartilläggets integritet"
   },
   "transparency": {
@@ -964,13 +958,13 @@
       "Du skriver: ”Bo Ek bor i Boden.” Maskera hittar namnet och platsen.",
       "Innan texten skickas byts de mot platshållare: ”[NAMN_1] bor i [PLATS_1].” Det är allt AI-tjänsten ser.",
       "AI-tjänsten svarar med samma platshållare. Maskera byter tillbaka dem på din enhet, med en nyckel som aldrig lämnar den.",
-      "Två saker hittar uppgifterna. Regler tar fasta format som personnummer, telefonnummer och e-post. En liten svensk AI-modell tar namn, platser, organisationer och adresser i vanlig text. Båda körs i webbläsaren eller i din egen Node-process."
+      "Två saker hittar uppgifterna. Regler tar fasta format som personnummer, telefonnummer och e-post. En liten svensk AI-modell tar namn, platser, organisationer och adresser i vanlig text."
     ],
     "dataTitle": "Så behandlas din text",
     "data": [
       "All maskering sker lokalt på din enhet (webbläsare, tillägg eller egen Node-process). Texten och återställningsnyckeln skickas aldrig till Maskera.",
       "Webbplatsens egen statistik och hosting beskrivs i integritetspolicyn. Texten i verktyget ingår aldrig.",
-      "Regeldelen saknar nätverksberoenden. Npm-paketet hämtar modell och körmiljö en gång som statiska filer och kan självhostas (detaljer på säkerhetssidan)."
+      "Regeldelen saknar nätverksberoenden. Paketet maskera hämtar modell och körmiljö en gång som statiska filer, som du också kan lägga på egen server (detaljer på säkerhetssidan)."
     ],
     "trainingTitle": "Hur modellen tränats",
     "limitsTitle": "Begränsningar",
@@ -1140,7 +1134,7 @@
         "id": "extension",
         "title": "Webbläsartillägg",
         "badge": "Gratis / Pro / Team",
-        "summary": "Maskera text och bifogade PDF-, Word-, Excel- och textfiler direkt i AI-chattar som Copilot, ChatGPT och Claude.",
+        "summary": "Maskera text, bilder och bifogade PDF-, Word-, Excel- och textfiler direkt i AI-chattar som Copilot, ChatGPT och Claude.",
         "cta": "Installera"
       },
       {
@@ -1250,7 +1244,6 @@
     "closingProducts": "Se produkter",
     "heroAgents": "Koppla till din agent",
     "body": "Ingen inloggning krävs förrän du vill aktivera Pro.",
-    "zipLead": "Väntar du på din webbläsares butik?",
     "zipCta": "Ladda ner ZIP-filen",
     "zipTail": "och läs in den okomprimerad via chrome://extensions eller edge://extensions.",
     "zipSteps": "Packa upp och läs in okomprimerad via chrome://extensions eller edge://extensions.",
@@ -1279,6 +1272,8 @@
     "label": "Fakta om Maskera",
     "accuracyDesc": "av namnen i oberoende svensk text",
     "localDesc": "körs lokalt på din enhet",
+    "filesValue": "PDF",
+    "filesDesc": "Word, Excel och bilder",
     "licenseValue": "MIT",
     "licenseDesc": "öppen motor och modell"
   },
@@ -1325,9 +1320,7 @@
       }
     ],
     "whatTitle": "Vad Maskera är",
-    "what": [
-      "Det finns som webbläsartillägg, för AI-agenter och som npm-paket. Allt körs på din enhet."
-    ],
+    "what": ["Det finns som webbläsartillägg, för AI-agenter och som npm-paket."],
     "howCta": "Så fungerar det",
     "productsCta": "Produkter och priser",
     "whoTitle": "Vem som står bakom",
@@ -1424,8 +1417,7 @@
           "title": "Markdown, llms.txt och inbyggd skill",
           "body": "Varje sida på maskera.dev har en ren Markdown-version via Accept: text/markdown eller .md-ändelse (till exempel /docs.md och /docs/mcp.md). För en färdig startprompt till din kodagent finns /setup-prompt.md och det samlade indexet på /llms.txt.",
           "bullets": [
-            "MCP-servern levererar även arbetsflödesguiden direkt som resursen maskera://skills/maskera/SKILL.md och prompten maskera-workflow.",
-            "Använd --no-raw-restore om agenten ska kunna läsa och skriva lokala filer utan att någonsin dra in rå PII i chatten."
+            "MCP-servern levererar även arbetsflödesguiden direkt som resursen maskera://skills/maskera/SKILL.md och prompten maskera-workflow."
           ]
         }
       ]
@@ -1447,6 +1439,31 @@
           "code": "# Varm lokal tjänst: LLM-proxy + Streamable HTTP MCP + live-inspektör\nnpx -y @maskera/mcp proxy --root /sokvag/till/arbetsyta\n\n# Skärp policyn per MCP-anslutning via query-parametrar\n# http://127.0.0.1:8787/mcp?no_raw_restore=1\n# http://127.0.0.1:8787/mcp?read_only=1&no_raw_restore=1\n# http://127.0.0.1:8787/mcp?approval_mode=browser"
         },
         {
+          "id": "exempel",
+          "title": "Exempel i chatten",
+          "body": "Med maskera-mcp wrap eller proxy chattar du som vanligt. Med MCP-servern anger du vilka lokala filer agenten ska arbeta med.",
+          "table": {
+            "headers": ["Uppgift", "Exempelprompt", "Vad som händer lokalt"],
+            "rows": [
+              [
+                "Läs och skriv utkast",
+                "Läs avtal.docx med Maskera, korta ner punkt 4 och spara som utkast.md.",
+                "maskera_read_file skickar bara platshållare till modellen; maskera_write_file återställer originalen direkt i utkast.md (fungerar med --no-raw-restore)."
+              ],
+              [
+                "Sök i mapp",
+                "Sök i mappen arenden/ efter allt som rör [NAMN_1] och sammanfatta tidslinjen.",
+                "maskera_search_files slår upp [NAMN_1] lokalt i mappen och maskerar varje träffrad innan modellen ser svaret."
+              ],
+              [
+                "Maskera fil för delning",
+                "Gör en maskerad kopia av journal.pdf som journal-maskerad.pdf med klinisk profil och maskera även Projekt Norr.",
+                "maskera_redact_file kör profile: clinical och custom_terms och skriver en rensad PDF på disk."
+              ]
+            ]
+          }
+        },
+        {
           "id": "verktyg",
           "title": "MCP-verktyg",
           "table": {
@@ -1464,13 +1481,13 @@
               ],
               [
                 "maskera_read_file",
-                "Läser lokal text-, PDF-, DOCX- eller XLSX-fil och returnerar maskerad text + session_id.",
+                "Läser lokal text-, PDF-, DOCX-, XLSX- eller bildfil och returnerar maskerad text + session_id.",
                 "Original sparas endast i lokalt RAM."
               ],
               [
                 "maskera_redact_file",
-                "Skapar en maskerad kopia av en lokal PDF-, DOCX-, XLSX- eller textfil på disk. PDF-sidor med träffar bränns om som bild och metadata rensas.",
-                "Döljs i --read-only; blockerar skannade PDF-sidor utan textlager."
+                "Skapar en maskerad kopia av en lokal PDF-, DOCX-, XLSX-, text- eller bildfil på disk. Berörda PDF-sidor sparas som bild utan dold text och metadata rensas.",
+                "Döljs i --read-only; stoppar skannade PDF-sidor utan ocr: true."
               ],
               [
                 "maskera_write_file",
@@ -1574,6 +1591,11 @@
               ["MASKERA_MCP_READ_ONLY", "0", "Sätt till 1 för enbart läsverktyg."],
               ["MASKERA_MCP_APPROVAL_MODE", "automatic", "automatic, browser eller native."],
               [
+                "MASKERA_OCR",
+                "0",
+                "Sätt till 1 (eller --ocr) för lokal OCR av skannade PDF-sidor, och av bilder i proxyn."
+              ],
+              [
                 "MASKERA_MODEL_PATH + MASKERA_ALLOW_REMOTE_MODELS=0",
                 "Hugging Face cache",
                 "Ladda en lokal ONNX-modell helt offline utan nätverksanrop."
@@ -1628,7 +1650,7 @@
         {
           "id": "opencode-t3",
           "title": "OpenCode och T3 Code",
-          "body": "Både OpenCode (opencode.json under mcp.servers) och T3 Code stöder både stdio och Streamable HTTP via samma installerare.",
+          "body": "OpenCode (opencode.json under mcp.servers) och T3 Code stöder både stdio och Streamable HTTP via samma installerare.",
           "codeLabel": "Terminal",
           "code": "# OpenCode (uppdaterar opencode.json)\nnpx -y @maskera/mcp install opencode --root . --no-raw-restore\n\n# T3 Code (skriver ut färdig JSON-konfiguration)\nnpx -y @maskera/mcp install t3-code --root . --no-raw-restore"
         },
@@ -1672,7 +1694,7 @@
         {
           "id": "kodexempel",
           "title": "Grundflöde, klinisk profil och egna mönster",
-          "body": "Skapa recognizer en gång vid uppstart och återanvänd den mellan anrop. För vårdtext behåller profile: \"clinical\" doser, mätvärden och vårdtermer medan personuppgifter maskeras. Egna mönster ansluts med regexDetector.",
+          "body": "För vårdtext behåller profile: \"clinical\" doser, mätvärden och vårdtermer medan personuppgifter maskeras. Egna mönster ansluts med regexDetector.",
           "codeLabel": "TypeScript",
           "code": "import {\n  createNerRecognizer,\n  hybridDefaultDetectors,\n  redactWithNer,\n  regexDetector,\n} from \"maskera\"\n\nconst recognizer = createNerRecognizer()\n\n// Egna mönster läggs till de inbyggda reglerna, inte i stället för dem\nconst caseIdDetector = regexDetector(\"ARENDE\", /(?<!\\p{L})ÄRENDE-\\d{4}-\\d{4}(?!\\p{L})/gu)\n\nconst { text, restore } = await redactWithNer(\n  \"Patient Anna Lindqvist (19900101-2385) i ÄRENDE-2026-0412 fick Alvedon 500 mg.\",\n  {\n    recognizer,\n    profile: \"clinical\",\n    detectors: [...hybridDefaultDetectors, caseIdDetector],\n  },\n)\n// text: \"Patient [NAMN_1] ([PERSONNUMMER_1]) i [ARENDE_1] fick Alvedon 500 mg.\"\n\nconst answer = await callYourModel(text)\nconst finalReply = restore(answer)"
         },
@@ -1700,7 +1722,7 @@
       "metaTitle": "Felsökning för @maskera/mcp",
       "metaDescription": "Lös vanliga problem med @maskera/mcp och maskera: 502 fail-closed, Codex med ChatGPT-konto, offline-modeller, loopback-skydd och kända begränsningar.",
       "title": "Felsökning och begränsningar",
-      "lede": "De vanligaste felen, varför Maskera hellre stoppar ett anrop än läcker rå text, och var verktygets gränser går.",
+      "lede": "De vanligaste felen, hur du löser dem och var verktygets gränser går.",
       "summary": "Vanliga fel och vad lokal maskering inte täcker.",
       "verifyTitle": "Första steget vid problem",
       "verifyBody": "Kör npx -y @maskera/mcp doctor --root . för att se exakt vilken del som fallerar (Node-version, katalogrättigheter, ONNX-modell eller lokal proxy).",
@@ -1756,7 +1778,7 @@
           "title": "Begränsningar",
           "bullets": [
             "Maskera är byggt för svensk (och blandad svensk/engelsk) text. Ren text på andra språk täcks bara delvis.",
-            "Bilder och skannade PDF-filer måste OCR-tolkas till text innan de skickas genom Maskera.",
+            "Bilder läses med lokal OCR. Skannade PDF-sidor kräver ocr: true eller --ocr, och maskera_search_files söker inte i bilder.",
             "En AI-modell kan missa ovanliga namn eller stavfel (se uppmätta siffror på /traffsakerhet). Lägg till kända klientnamn och ärendekoder med --custom-term.",
             "En skill styr agentens beteende men kan kringgås om agenten har fria skalverktyg. För teknisk spärr krävs lokal proxy eller att filåtkomst begränsas till Maskera MCP."
           ]
@@ -1885,7 +1907,7 @@
     "rows": [
       {
         "area": "Var texten behandlas",
-        "maskera": "100% lokalt i webbläsaren eller den egna processen (ingen molnserver för maskering)",
+        "maskera": "100% lokalt i webbläsaren eller den egna processen",
         "avidentifiera": "Svensk webbtjänst/API (on-premise erbjuds i Enterprise-plan)"
       },
       {
@@ -1895,7 +1917,7 @@
       },
       {
         "area": "Skannade bilder och OCR",
-        "maskera": "Ingen inbyggd OCR (hanterar text samt textlager i PDF, DOCX och XLSX)",
+        "maskera": "Lokal OCR för bilder och skärmdumpar (PNG, JPG, WebP, GIF, BMP); skannade PDF-filer i demon och i @maskera/mcp med --ocr",
         "avidentifiera": "Inbyggd OCR för PDF, Word och bildfiler (JPG, PNG, TIFF m.fl.)"
       },
       {
@@ -1924,9 +1946,8 @@
     ],
     "chooseAvidentifieraTitle": "Välj Avidentifiera.se när",
     "chooseAvidentifiera": [
-      "Du behöver avidentifiera skannade PDF-filer, foton eller bilddokument med inbyggd OCR.",
-      "Du vill hantera hög volym dokument via ett färdigt webbgränssnitt eller anropa ett REST/gRPC-API från ärendesystem.",
-      "Du behöver visuell maskering på bildbaserade dokument med bibehållen sidlayout."
+      "Du behöver OCR på TIFF-filer eller stora mängder skannade dokument på serversidan.",
+      "Du vill hantera hög volym dokument via ett färdigt webbgränssnitt eller anropa ett REST/gRPC-API från ärendesystem."
     ],
     "gdprTitle": "Varför datagränsen spelar roll enligt GDPR",
     "gdprBody": [
@@ -1967,18 +1988,18 @@
     ],
     "pseudoTitle": "Pseudonymisering eller anonymisering i praktiken",
     "pseudoBody": [
-      "Maskering med återställningsnyckel kallas tekniskt för pseudonymisering: \"Anna\" blir [NAMN_1] i texten som AI:n får, medan din egen enhet håller nyckeln lokalt för att återställa svaret efteråt. Eftersom AI-leverantören aldrig får tillgång till nyckeln minskar exponeringen kraftigt, samtidigt som det maskerade svaret går att läsa direkt.",
+      "Maskering med återställningsnyckel är pseudonymisering: \"Anna\" blir [NAMN_1] i texten som AI:n får, medan din enhet håller nyckeln för att återställa svaret efteråt. Eftersom AI-leverantören aldrig får nyckeln minskar exponeringen kraftigt.",
       "Tänk ändå på indirekta identifierare: en unik kombination av yrkestitel, liten ort och datum kan peka ut en person även utan namn. Lägg till egna skyddade ord för klientnamn och ärendekoder som inte ska lämna datorn."
     ],
     "stepsTitle": "Tre steg för säker AI-användning i webbläsaren",
     "steps": [
       {
         "title": "Maskera texten eller filen lokalt",
-        "body": "Klistra in text i Maskeras webbläsardemo eller installera tillägget för Chrome, Edge eller Firefox. Regler och lokal svensk NER-modell maskerar text samt PDF-, Word- och Excel-filer direkt på enheten."
+        "body": "Klistra in text i Maskeras webbläsardemo eller installera tillägget för Chrome, Edge eller Firefox. Regler och en lokal svensk AI-modell maskerar text, bilder samt PDF-, Word- och Excel-filer direkt på enheten."
       },
       {
         "title": "Skicka bara platshållare till AI-chatten",
-        "body": "Granska markeringarna och skicka prompten till ChatGPT, Copilot eller Claude. Nyckeltabellen stannar i webbläsarens minne."
+        "body": "Granska markeringarna och skicka prompten till ChatGPT, Copilot eller Claude. Återställningsnyckeln stannar i webbläsarens minne."
       },
       {
         "title": "Återställ svaret lokalt",

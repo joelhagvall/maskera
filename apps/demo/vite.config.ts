@@ -44,7 +44,11 @@ const ORT_MIME: Record<string, string> = {
  * refuses module imports of files in public/ (in the production build they
  * are ordinary static files, so this is a dev-only problem). Registered via
  * configureServer, this middleware runs before Vite's internal ones and
- * answers the request before the refusal kicks in.
+ * answers the request before the refusal kicks in. Answering early also skips
+ * Vite's `server.headers`, so the middleware copies them: ORT spawns its
+ * pthread workers from this same .mjs, and under COEP require-corp Chrome
+ * blocks a worker script that lacks COEP (ERR_BLOCKED_BY_RESPONSE), which
+ * leaves the model stuck at "starting".
  */
 function serveOrtInDev(): Plugin {
   return {
@@ -57,6 +61,9 @@ function serveOrtInDev(): Plugin {
         const type = ORT_MIME[extname(name)]
         const file = join(dir, name)
         if (!type || !existsSync(file)) return next()
+        for (const [key, value] of Object.entries(server.config.server.headers ?? {})) {
+          if (value !== undefined) res.setHeader(key, value)
+        }
         res.setHeader("Content-Type", type)
         createReadStream(file).pipe(res)
       })

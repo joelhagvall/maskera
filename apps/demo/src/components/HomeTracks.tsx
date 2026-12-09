@@ -1,4 +1,4 @@
-import { GITHUB } from "../constants"
+import { DEMO_ANCHOR, GITHUB } from "../constants"
 import copy from "../i18n"
 import { ArrowUpRightIcon } from "../icons"
 import { formatMb, formatPct, sizeMb, summary } from "../independentBench"
@@ -42,8 +42,8 @@ export function HomeTracks({ goSection }: { goSection: (view: View, anchor: stri
 
 /**
  * One-line proof strip straight under the hero stage: names hidden in
- * independent Swedish text, model size and licence, each linking to its
- * evidence. The numbers come from the benchmark result and the pinned model
+ * independent Swedish text, model size, the file formats and licence, each
+ * linking to its evidence (the formats link to the demo, which takes files). The numbers come from the benchmark result and the pinned model
  * artifact, never from copy.
  */
 export function HomeProof({ go }: { go: (view: View) => void }) {
@@ -58,6 +58,9 @@ export function HomeProof({ go }: { go: (view: View) => void }) {
       </a>
       <a href={viewPaths.security} onClick={navClick(() => go("security"))}>
         <strong>{formatMb(sizeMb("maskera"))}</strong>, {proof.localDesc} →
+      </a>
+      <a href={`#${DEMO_ANCHOR}`}>
+        <strong>{proof.filesValue}</strong>, {proof.filesDesc} →
       </a>
       <a href={GITHUB} target="_blank" rel="noreferrer">
         <strong>{proof.licenseValue}</strong>, {proof.licenseDesc}

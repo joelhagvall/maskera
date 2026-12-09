@@ -114,7 +114,6 @@ export function ExtensionInstall() {
         <p className="ext-install-body">{text.body}</p>
         {anyStoreLive ? (
           <p className="ext-install-zip">
-            {text.zipLead}{" "}
             <a href={EXTENSION_DOWNLOAD_URL} download>
               {text.zipCta}
             </a>{" "}

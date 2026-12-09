@@ -31,6 +31,9 @@ describe("HomeTracks and HomeProof", () => {
     expect(local.textContent).toContain("68 MB")
     fireEvent.click(local)
     expect(go).toHaveBeenCalledWith("security")
+
+    const files = screen.getByRole("link", { name: new RegExp(copy.homeProof.filesDesc) })
+    expect(files.getAttribute("href")).toBe("#testa")
   })
 
   it("uses the products fallback in HomeClosing so mobile and non-store browsers do not jump back up to the demo", () => {

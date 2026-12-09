@@ -192,6 +192,106 @@ describe("@maskera/mcp PDF & Office documents", () => {
     expect(roTools).not.toContain("maskera_redact_file")
   }, 20_000)
 
+  it("executes all three /docs/mcp#exempel workflows under --no-raw-restore", async () => {
+    const root = mkdtempSync(join(tmpdir(), "maskera-mcp-exempel-"))
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }))
+
+    const casesDir = join(root, "arenden")
+    const { mkdirSync } = await import("node:fs")
+    mkdirSync(casesDir, { recursive: true })
+    writeFileSync(join(root, "avtal.docx"), makeTestDocx())
+    writeFileSync(
+      join(casesDir, "logg.txt"),
+      `2026-11-01: Handläggare kontaktade ${TEST_EMAIL} (${TEST_PNR}) om ärendet.\n`,
+    )
+
+    // Clinical PDF containing both structured PII and custom term "Projekt Norr"
+    const doc = await PDFDocument.create()
+    const font = await doc.embedFont(StandardFonts.Helvetica)
+    doc.setAuthor(TEST_AUTHOR)
+    const page = doc.addPage([595, 842])
+    page.drawText(`Patientnummer: ${TEST_PNR}`, { x: 50, y: 740, size: 12, font })
+    page.drawText("Referens: Projekt Norr", { x: 50, y: 715, size: 12, font })
+    writeFileSync(join(root, "journal.pdf"), new Uint8Array(await doc.save()))
+
+    const engine = createMaskeraEngine({ defaultMode: "rules" })
+    const server = createMaskeraMcpServer({
+      engine,
+      allowedRoots: [root],
+      noRawRestore: true,
+    })
+
+    const callTool = async (id: number, name: string, args: Record<string, unknown>) => {
+      const resp = await server.handleMessage({
+        jsonrpc: "2.0",
+        id,
+        method: "tools/call",
+        params: { name, arguments: args },
+      })
+      return resp?.result as {
+        isError?: boolean
+        content: Array<{ text: string }>
+        structuredContent?: Record<string, unknown>
+      }
+    }
+
+    // Workflow 1: Read avtal.docx -> write restored utkast.md even with --no-raw-restore
+    const readRes = await callTool(1, "maskera_read_file", { path: "avtal.docx" })
+    expect(readRes.isError).toBeUndefined()
+    const readData = readRes.structuredContent as { session_id: string; redacted: string }
+    expect(readData.redacted).toContain("[PERSONNUMMER_1]")
+    expect(readData.redacted).not.toContain(TEST_PNR)
+    expect(readData.redacted).not.toContain(TEST_EMAIL)
+
+    const writeRes = await callTool(2, "maskera_write_file", {
+      path: "utkast.md",
+      session_id: readData.session_id,
+      text: "Punkt 4: Gäller [PERSONNUMMER_1], kontakt [EPOST_1].\n",
+    })
+    expect(writeRes.isError).toBeUndefined()
+    expect(JSON.stringify(writeRes)).not.toContain(TEST_PNR)
+    expect(JSON.stringify(writeRes)).not.toContain(TEST_EMAIL)
+    const draftOnDisk = readFileSync(join(root, "utkast.md"), "utf8")
+    expect(draftOnDisk).toContain(TEST_PNR)
+    expect(draftOnDisk).toContain(TEST_EMAIL)
+
+    // Workflow 2: Search arenden/ by placeholder [PERSONNUMMER_1] from the session
+    const searchRes = await callTool(3, "maskera_search_files", {
+      path: "arenden",
+      query: "[PERSONNUMMER_1]",
+      session_id: readData.session_id,
+    })
+    expect(searchRes.isError).toBeUndefined()
+    const searchData = searchRes.structuredContent as {
+      matches: Array<{ path: string; redacted_line: string }>
+    }
+    expect(searchData.matches.length).toBeGreaterThan(0)
+    expect(searchData.matches[0]?.redacted_line).toContain("[PERSONNUMMER_1]")
+    expect(JSON.stringify(searchData)).not.toContain(TEST_PNR)
+    expect(JSON.stringify(searchData)).not.toContain(TEST_EMAIL)
+
+    // Workflow 3: Redact journal.pdf with profile: "clinical" and custom_terms: ["Projekt Norr"]
+    const redactRes = await callTool(4, "maskera_redact_file", {
+      input_path: "journal.pdf",
+      output_path: "journal-maskerad.pdf",
+      profile: "clinical",
+      custom_terms: ["Projekt Norr"],
+    })
+    expect(redactRes.isError).toBeUndefined()
+    const redactData = redactRes.structuredContent as {
+      verified: boolean
+      total_redactions: number
+    }
+    expect(redactData.verified).toBe(true)
+    expect(redactData.total_redactions).toBeGreaterThanOrEqual(2)
+    const outPdf = await extractFileText(
+      new Uint8Array(readFileSync(join(root, "journal-maskerad.pdf"))),
+    )
+    expect(outPdf.text).not.toContain(TEST_PNR)
+    expect(outPdf.text).not.toContain("Projekt Norr")
+    expect(outPdf.metadata.Author).toBeUndefined()
+  }, 20_000)
+
   it("redacts base64 PDF document attachments in proxy and still blocks scanned PDFs under blockBinary", async () => {
     const receivedBodies: string[] = []
     const upstreamServer = createServer((req, res) => {

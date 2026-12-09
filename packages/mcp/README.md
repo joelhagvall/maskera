@@ -4,7 +4,7 @@ Local Swedish PII redaction for any AI agent or LLM client:
 
 1. **`maskera-mcp wrap -- <cmd>`**: starts a loopback proxy on a free port, injects `ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`, `MASKERA_PROXY_URL`, and `MASKERA_MCP_URL`, and prints a session receipt on exit.
 2. **`maskera-mcp proxy` / `service install`**: persistent local Anthropic/OpenAI proxy with SSE restoration, Streamable HTTP MCP at `/mcp`, and live inspector at `/_maskera` (`launchd` on macOS, `systemd --user` on Linux).
-3. **`maskera-mcp`**: stdio MCP server for redacting and restoring local UTF-8, PDF, DOCX, and XLSX files without exposing raw PII to the LLM.
+3. **`maskera-mcp`**: stdio MCP server for redacting and restoring local UTF-8, PDF, DOCX, XLSX, and image files without exposing raw PII to the LLM.
 4. **`maskera-mcp redact` / `guard`**: redact local files on disk (burning PDF pixels and stripping metadata/hyperlinks) or block/redact PII in hooks and Unix pipelines.
 5. **`maskera-mcp install` / `doctor`**: configure supported clients, run a synthetic Swedish PII check, and print a zero-PII setup receipt.
 
@@ -109,8 +109,8 @@ Or configure stdio manually:
 Tools:
 - `maskera_list_files`: List files inside allowed workspace roots without reading contents.
 - `maskera_search_files`: Search UTF-8, PDF, DOCX, and XLSX files locally and redact every matched line before returning (supports searching by an existing placeholder like `[NAMN_1]`).
-- `maskera_read_file`: Read a local UTF-8, PDF, DOCX, or XLSX file already redacted, storing the restore map locally under `session_id`.
-- `maskera_redact_file`: Produce a redacted copy of a local PDF (burned pixels + stripped metadata), DOCX, XLSX, or text file on disk without exposing raw PII to the LLM.
+- `maskera_read_file`: Read a local UTF-8, PDF, DOCX, XLSX, or image (local OCR) file already redacted, storing the restore map locally under `session_id`.
+- `maskera_redact_file`: Produce a redacted copy of a local PDF (burned pixels + stripped metadata), DOCX, XLSX, PNG/JPEG/WebP/GIF/BMP image, or text file on disk without exposing raw PII to the LLM.
 - `maskera_write_file`: Restore placeholders from `session_id` and write directly to disk without exposing raw PII back to the LLM. Without `session_id` it uses the latest session that knows every placeholder in the text, and refuses when several sessions would restore it differently.
 - `maskera_redact`: Redact text locally (`mode: "auto"` or `"rules"`, `profile: "general" | "clinical"`, `custom_terms`).
 - `maskera_restore`: Restore placeholders using `session_id` or an explicit map (hidden and blocked under `--no-raw-restore`, or gated under `--approval-mode browser|native`).
@@ -131,7 +131,7 @@ echo '{"prompt":"Ring 070-174 06 58"}' | npx -y @maskera/mcp guard
 # Redact any pipe locally (pass --no-proxy to force in-process execution)
 cat klient.txt | npx -y @maskera/mcp guard --redact
 
-# Redact a local PDF, DOCX, XLSX, or text file on disk (burns PDF pixels + scrubs metadata)
+# Redact a local PDF, DOCX, XLSX, image, or text file on disk (burns PDF pixels + scrubs metadata)
 npx -y @maskera/mcp redact journal.pdf -o journal.masked.pdf
 npx -y @maskera/mcp guard --file journal.pdf
 ```
@@ -154,6 +154,7 @@ Query parameters on `/mcp` (`?no_raw_restore=1`, `?read_only=1`, `?approval_mode
 - `--no-raw-restore`, `MASKERA_MCP_NO_RAW_RESTORE=1`, or `?no_raw_restore=1`: Hides and blocks `maskera_restore` and `include_map: true`; agents can still write restored output directly to disk via `maskera_write_file`.
 - `--read-only`, `MASKERA_MCP_READ_ONLY=1`, or `?read_only=1`: Hides and blocks `maskera_write_file` and `maskera_clear_session`.
 - `--approval-mode automatic|browser|native`, `MASKERA_MCP_APPROVAL_MODE`, or `?approval_mode=browser`: Gates raw PII exports behind browser approval in `/_maskera` or native MCP form elicitation (`elicitation/create`).
+- `--ocr` or `MASKERA_OCR=1`: Local Tesseract OCR for scanned image-only PDF pages (blocked otherwise) and for inline images in the proxy. Image files passed to `maskera_read_file`, `maskera_redact_file`, and `redact` are always OCR'd locally; tools also accept `ocr: true` per call.
 - `--port <n>` / `--host <addr>` / `--upstream <url>` / `--no-restore`: Proxy options.
 - `--root <dir>` (repeatable) or `MASKERA_MCP_ROOTS`: Allowed file roots for MCP file tools (works on both `mcp` and `proxy`).
 - `MASKERA_MODEL_PATH` + `MASKERA_MODEL_ID` + `MASKERA_ALLOW_REMOTE_MODELS=0`: Load a local ONNX model directory offline.

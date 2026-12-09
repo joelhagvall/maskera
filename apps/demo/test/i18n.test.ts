@@ -88,6 +88,35 @@ describe("localized copy", () => {
     }
   })
 
+  it("avoids Swenglish PDF burn jargon in Swedish copy", () => {
+    const offenders = leafEntries(sv)
+      .filter(([, value]) => typeof value === "string" && /\bbränn(?:er|s|a|t)\b/i.test(value))
+      .map(([path]) => path)
+    expect(offenders).toEqual([])
+  })
+
+  it.each([
+    ["sv", sv],
+    ["en", en],
+  ] as const)(
+    "keeps site copy free of TL;DR, defensive filler, and AI-slop buzzwords (%s)",
+    (_, strings) => {
+      const banned = [
+        /\bTL;?DR\b/i,
+        /\bburned\s+out\b/i,
+        /\b(?:oroa dig inte|don't worry|tänk på att|keep in mind|observera att|please note|notera att|note that|det kan verka|may look slow|kom ihåg att|remember to)\b/i,
+        /\b(?:ingen inbyggd OCR|no built-in OCR|måste OCR-tolkas|must be converted to text via OCR)\b/i,
+        /\b(?:seamless(?:ly)?|sömlös(?:t|a)?|kraftfull(?:t|a)?|leverage|delve|revolutionerande|revolutionary|thrilled|passionate|effortless(?:ly)?|cutting[- ]edge|game[- ]?chang\w+|banbrytande)\b/i,
+      ]
+      const offenders = leafEntries(strings)
+        .filter(([, value]) => typeof value === "string" && banned.some((re) => re.test(value)))
+        .map(([path]) => path)
+      expect(offenders, "Follow the clean-copy skill: cut filler, jargon, and buzzwords").toEqual(
+        [],
+      )
+    },
+  )
+
   it.each([
     ["sv", sv],
     ["en", en],
