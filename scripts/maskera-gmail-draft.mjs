@@ -16,6 +16,7 @@
  * Usage:
  *   node scripts/maskera-gmail-draft.mjs --batch <drafts.json>
  */
+import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
@@ -89,6 +90,46 @@ function wrapBase64(text) {
     .trimEnd()
 }
 
+const URL_LINKIFY_RE = /(https?:\/\/[^\s<>()]+)/g
+
+function escapeHtml(text) {
+  return text
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;")
+}
+
+function linkifyLine(line) {
+  const parts = line.split(URL_LINKIFY_RE)
+  let out = ""
+  for (let i = 0; i < parts.length; i += 1) {
+    const part = parts[i]
+    if (i % 2 === 1) {
+      const url = part.replace(/[.,;:!?]+$/, "")
+      const trail = part.slice(url.length)
+      const escUrl = escapeHtml(url)
+      out += `<a href="${escUrl}">${escUrl}</a>${escapeHtml(trail)}`
+    } else {
+      out += escapeHtml(part)
+    }
+  }
+  return out
+}
+
+/**
+ * Render plain text as Gmail-native unstyled <div dir="ltr"> HTML so Gmail
+ * never falls back to text/plain-only mode and hard-wraps lines at ~70 chars.
+ */
+export function textToCleanHtml(cleanBody) {
+  const lines = cleanBody.replace(/\r\n/g, "\n").trimEnd().split("\n")
+  const divs = lines.map((line) =>
+    line.trim() === "" ? "<div><br></div>" : `<div>${linkifyLine(line)}</div>`,
+  )
+  return `<div dir="ltr">${divs.join("")}</div>\n`
+}
+
 export function buildMaskeraMime({
   to,
   subject,
@@ -102,6 +143,8 @@ export function buildMaskeraMime({
     throw new Error(`maskera-outreach validation failed: ${errors.join("; ")}`)
   }
   const cleanBody = `${body.replace(/\r\n/g, "\n").trimEnd()}\n`
+  const htmlBody = textToCleanHtml(cleanBody)
+  const boundary = `=_Maskera_${createHash("sha256").update(cleanBody, "utf8").digest("hex").slice(0, 24)}`
   const lines = [
     `From: ${encodeHeaderWord("Joel Hägvall")} <${SENDER_EMAIL}>`,
     `Reply-To: ${SENDER_EMAIL}`,
@@ -117,12 +160,51 @@ export function buildMaskeraMime({
   }
   lines.push(
     "MIME-Version: 1.0",
+    `Content-Type: multipart/alternative; boundary="${boundary}"`,
+    "",
+    `--${boundary}`,
     "Content-Type: text/plain; charset=UTF-8",
     "Content-Transfer-Encoding: base64",
     "",
     wrapBase64(cleanBody),
+    `--${boundary}`,
+    "Content-Type: text/html; charset=UTF-8",
+    "Content-Transfer-Encoding: base64",
+    "",
+    wrapBase64(htmlBody),
+    `--${boundary}--`,
+    "",
   )
   return lines.join("\r\n")
+}
+
+function decodePartData(data) {
+  return Buffer.from(data ?? "", "base64url")
+    .toString("utf8")
+    .replace(/\r\n/g, "\n")
+    .trimEnd()
+}
+
+function extractMimeParts(payload) {
+  const result = { plain: "", html: "" }
+  function visit(part) {
+    if (!part) return
+    const mime = (part.mimeType ?? "").toLowerCase()
+    if (part.body?.data) {
+      if (mime === "text/plain" && !result.plain) {
+        result.plain = decodePartData(part.body.data)
+      } else if (mime === "text/html" && !result.html) {
+        result.html = decodePartData(part.body.data)
+      } else if (!mime && !result.plain) {
+        result.plain = decodePartData(part.body.data)
+      }
+    }
+    for (const child of part.parts ?? []) {
+      visit(child)
+    }
+  }
+  visit(payload)
+  return result
 }
 
 export function verifyStoredDraft(stored, expected) {
@@ -148,17 +230,31 @@ export function verifyStoredDraft(stored, expected) {
   if (expected.threadId && stored?.message?.threadId !== expected.threadId) {
     errors.push(`threadId mismatch: ${stored?.message?.threadId}`)
   }
-  const bodyData = stored?.message?.payload?.body?.data ?? ""
-  const decoded = Buffer.from(bodyData, "base64url")
-    .toString("utf8")
-    .replace(/\r\n/g, "\n")
-    .trimEnd()
-  if (decoded.includes("google.com/url")) {
+  const { plain, html } = extractMimeParts(stored?.message?.payload)
+  if (!plain) {
+    errors.push("stored draft missing text/plain part")
+  }
+  if (!html) {
+    errors.push(
+      "stored draft missing text/html part (text/plain-only causes Gmail ~70-char hard wraps)",
+    )
+  }
+  if (plain.includes("google.com/url") || html.includes("google.com/url")) {
     errors.push("stored draft contains google.com/url redirect")
   }
+  if (html && !html.includes('<div dir="ltr">')) {
+    errors.push('stored draft HTML missing Gmail-native <div dir="ltr"> wrapper')
+  }
+  if (expected.body && plain !== expected.body.replace(/\r\n/g, "\n").trimEnd()) {
+    errors.push("stored draft text/plain body mismatch")
+  }
   const expectedSig = expected.language === "sv" ? SWEDISH_SIGNATURE : ENGLISH_SIGNATURE
-  if (!decoded.endsWith(expectedSig)) {
+  if (!plain.endsWith(expectedSig)) {
     errors.push("stored draft body missing exact signature")
+  }
+  const expectedUrl = expected.language === "sv" ? "https://maskera.dev" : "https://maskera.dev/en"
+  if (html && !html.includes(`href="${expectedUrl}"`)) {
+    errors.push(`stored draft HTML missing signature link ${expectedUrl}`)
   }
   return errors
 }
