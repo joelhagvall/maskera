@@ -30,6 +30,7 @@ export default defineConfig([
     clean: false,
     sourcemap: true,
     treeshake: true,
+    minify: true,
     target: "node18",
     banner: { js: "#!/usr/bin/env node" },
     external: EXTERNAL,

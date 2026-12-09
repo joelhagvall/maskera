@@ -31,14 +31,24 @@ export interface RawPatch {
 export function applyRawPatches(text: string, patches: readonly RawPatch[]): string {
   if (patches.length === 0) return text
   const sorted = [...patches].sort((a, b) => b.start - a.start)
-  let out = text
+  const kept: RawPatch[] = []
   let lastStart = Number.POSITIVE_INFINITY
   for (const p of sorted) {
     if (p.end > lastStart) continue
-    out = out.slice(0, p.start) + p.replacement + out.slice(p.end)
+    kept.push(p)
     lastStart = p.start
   }
-  return out
+  if (kept.length === 0) return text
+  const parts: string[] = []
+  let cursor = 0
+  for (let i = kept.length - 1; i >= 0; i--) {
+    const p = kept[i] as RawPatch
+    if (p.start > cursor) parts.push(text.slice(cursor, p.start))
+    if (p.replacement.length > 0) parts.push(p.replacement)
+    cursor = p.end
+  }
+  if (cursor < text.length) parts.push(text.slice(cursor))
+  return parts.join("")
 }
 
 export function unzipSafely(bytes: Uint8Array): Unzipped {
@@ -175,6 +185,8 @@ function escapeRegexLiteral(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }
 
+const XML_SCAN_RE_CACHE = new Map<string, RegExp>()
+
 export function extractXmlTextContainers(
   xml: string,
   containerTag: string,
@@ -185,25 +197,31 @@ export function extractXmlTextContainers(
     allowPrefix?: boolean
   },
 ): XmlTextContainer[] {
-  const pfx = options?.allowPrefix ? "(?:[A-Za-z_][\\w.-]*:)?" : ""
-  const escapedContainer = `${pfx}${escapeRegexLiteral(containerTag)}`
   const sepTags = options?.separatorTags ?? {}
   const remTags = options?.removableTags ?? {}
-  const sepTagNames = [...Object.keys(sepTags), ...Object.keys(remTags)]
-  const sepAlt = sepTagNames.map((t) => `${pfx}${escapeRegexLiteral(t)}`).join("|")
-  const allSelfClosing = [...textTags, ...sepTagNames]
-    .map((t) => `${pfx}${escapeRegexLiteral(t)}`)
-    .join("|")
-  const textAlt = textTags.map((t) => `${pfx}${escapeRegexLiteral(t)}`).join("|")
+  const cacheKey = `${options?.allowPrefix ? 1 : 0}\0${containerTag}\0${textTags.join(",")}\0${Object.keys(sepTags).join(",")}\0${Object.keys(remTags).join(",")}`
+  let scanRe = XML_SCAN_RE_CACHE.get(cacheKey)
+  if (!scanRe) {
+    const pfx = options?.allowPrefix ? "(?:[A-Za-z_][\\w.-]*:)?" : ""
+    const escapedContainer = `${pfx}${escapeRegexLiteral(containerTag)}`
+    const sepTagNames = [...Object.keys(sepTags), ...Object.keys(remTags)]
+    const sepAlt = sepTagNames.map((t) => `${pfx}${escapeRegexLiteral(t)}`).join("|")
+    const allSelfClosing = [...textTags, ...sepTagNames]
+      .map((t) => `${pfx}${escapeRegexLiteral(t)}`)
+      .join("|")
+    const textAlt = textTags.map((t) => `${pfx}${escapeRegexLiteral(t)}`).join("|")
 
-  const scanParts = [
-    `<(${escapedContainer})(?:\\s[^>]*)?>`,
-    `<\\/(${escapedContainer})>`,
-    `<(${allSelfClosing})(?:\\s[^>]*)?\\/>`,
-    `<(${textAlt})(\\s[^>]*)?>([\\s\\S]*?)<\\/\\4>`,
-  ]
-  if (sepAlt) scanParts.push(`<(${sepAlt})(?:\\s[^>]*)?><\\/\\7>`)
-  const scanRe = new RegExp(scanParts.join("|"), "g")
+    const scanParts = [
+      `<(${escapedContainer})(?:\\s[^>]*)?>`,
+      `<\\/(${escapedContainer})>`,
+      `<(${allSelfClosing})(?:\\s[^>]*)?\\/>`,
+      `<(${textAlt})(\\s[^>]*)?>([\\s\\S]*?)<\\/\\4>`,
+    ]
+    if (sepAlt) scanParts.push(`<(${sepAlt})(?:\\s[^>]*)?><\\/\\7>`)
+    scanRe = new RegExp(scanParts.join("|"), "g")
+    if (XML_SCAN_RE_CACHE.size < 64) XML_SCAN_RE_CACHE.set(cacheKey, scanRe)
+  }
+  scanRe.lastIndex = 0
 
   const stripPrefix = (tag: string): string => {
     if (!options?.allowPrefix) return tag
@@ -421,6 +439,9 @@ export async function redactXmlAttributes(
   let nextXml = xml
 
   for (const spec of specs) {
+    if (!nextXml.includes(spec.attr) || (!spec.allowPrefix && !nextXml.includes(`<${spec.tag}`))) {
+      continue
+    }
     const tagPat = spec.allowPrefix
       ? `(?:[A-Za-z_][\\w.-]*:)?${escapeRegexLiteral(spec.tag)}`
       : escapeRegexLiteral(spec.tag)

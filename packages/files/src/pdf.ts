@@ -1,5 +1,4 @@
 import type { Redaction } from "@maskera/core"
-import { PDFDocument, PDFName } from "pdf-lib"
 import {
   buildOcrNormalizedText,
   buildOcrTextAndWords,
@@ -21,6 +20,7 @@ import type {
 import { countByLabel, unescapeXml } from "./xml"
 
 type PdfjsModule = typeof import("pdfjs-dist/legacy/build/pdf.mjs")
+type PdfLibModule = typeof import("pdf-lib")
 
 interface PdfTextItemLike {
   str: string
@@ -100,6 +100,14 @@ interface Canvas2DContextLike {
 
 let configuredWorkerSrc: string | undefined
 let cachedPdfjsPromise: Promise<PdfjsModule> | null = null
+let cachedPdfLibPromise: Promise<PdfLibModule> | null = null
+
+async function loadPdfLib(): Promise<PdfLibModule> {
+  if (!cachedPdfLibPromise) {
+    cachedPdfLibPromise = import("pdf-lib")
+  }
+  return cachedPdfLibPromise
+}
 
 /**
  * Configures the PDF.js worker URL for browser environments (e.g. Vite `?url`
@@ -1060,6 +1068,7 @@ export async function redactPdf(
     const combinedText = textChunks.join("")
     const result = await redactFn(combinedText)
 
+    const { PDFDocument, PDFName } = await loadPdfLib()
     const srcDoc = await PDFDocument.load(bytes, {
       ignoreEncryption: true,
       updateMetadata: false,
@@ -1067,6 +1076,7 @@ export async function redactPdf(
     const outDoc = await PDFDocument.create()
     const style: PdfRedactionStyle = options?.pdfStyle ?? {}
     const scale = style.scale ?? 2.5
+    const jpegQuality = style.jpegQuality ?? 0.92
 
     let canvasProvider: PdfCanvasProvider | undefined = options?.canvasProvider
     const redactedPages: number[] = []
@@ -1161,6 +1171,15 @@ export async function redactPdf(
         throw new Error("Could not acquire 2D canvas context for PDF redaction.")
       }
 
+      const useJpeg =
+        style.imageFormat !== "png" && typeof canvasProvider.toJpegBytes === "function"
+      if (useJpeg) {
+        // Fill opaque paper white before rendering so transparent PDF canvas
+        // regions encode cleanly as white in JPEG (which has no alpha channel).
+        ctx.fillStyle = "#ffffff"
+        ctx.fillRect(0, 0, canvas.width, canvas.height)
+      }
+
       // Render PDF page pixels (underlying text stream will NOT be copied).
       // Use `intent: "print"` so pdf.js schedules render chunks via microtasks
       // instead of `requestAnimationFrame`, which stalls in hidden browser
@@ -1225,10 +1244,12 @@ export async function redactPdf(
         drawRedactionOverlay(ctx, renderViewport, allBoxes, style)
       }
 
-      const pngBytes = await canvasProvider.toPngBytes(canvas)
-      const pngImage = await outDoc.embedPng(pngBytes)
+      const embeddedImage =
+        useJpeg && canvasProvider.toJpegBytes
+          ? await outDoc.embedJpg(await canvasProvider.toJpegBytes(canvas, jpegQuality))
+          : await outDoc.embedPng(await canvasProvider.toPngBytes(canvas))
       const newPage = outDoc.addPage([unscaledViewport.width, unscaledViewport.height])
-      newPage.drawImage(pngImage, {
+      newPage.drawImage(embeddedImage, {
         x: 0,
         y: 0,
         width: unscaledViewport.width,

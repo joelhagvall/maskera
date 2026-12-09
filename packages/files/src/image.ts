@@ -463,6 +463,21 @@ function bytesToBlob(bytes: Uint8Array, mimeType: string): Blob {
   return new Blob([copy], { type: mimeType })
 }
 
+async function htmlCanvasBytes(
+  canvas: Canvas2DLike,
+  mime: string,
+  quality?: number,
+): Promise<Uint8Array> {
+  const blob = await new Promise<Blob>((resolve, reject) => {
+    ;(canvas as HTMLCanvasElement).toBlob(
+      (b) => (b ? resolve(b) : reject(new Error(`Failed to encode canvas to ${mime}.`))),
+      mime,
+      quality,
+    )
+  })
+  return new Uint8Array(await blob.arrayBuffer())
+}
+
 export async function resolveDefaultImageCanvasProvider(): Promise<ImageCanvasProvider> {
   if (typeof document !== "undefined" && typeof document.createElement === "function") {
     return {
@@ -472,16 +487,8 @@ export async function resolveDefaultImageCanvasProvider(): Promise<ImageCanvasPr
         canvas.height = height
         return canvas
       },
-      async toPngBytes(canvas: Canvas2DLike): Promise<Uint8Array> {
-        const htmlCanvas = canvas as HTMLCanvasElement
-        const blob = await new Promise<Blob>((resolve, reject) => {
-          htmlCanvas.toBlob((b) => {
-            if (b) resolve(b)
-            else reject(new Error("Failed to encode image canvas to PNG."))
-          }, "image/png")
-        })
-        return new Uint8Array(await blob.arrayBuffer())
-      },
+      toPngBytes: (canvas) => htmlCanvasBytes(canvas, "image/png"),
+      toJpegBytes: (canvas, q = 0.92) => htmlCanvasBytes(canvas, "image/jpeg", q),
       async decodeImage(bytes: Uint8Array, mimeType: string): Promise<DecodedImageLike> {
         const blob = bytesToBlob(bytes, mimeType)
         if (typeof createImageBitmap === "function") {
@@ -514,11 +521,16 @@ export async function resolveDefaultImageCanvasProvider(): Promise<ImageCanvasPr
       createCanvas(width: number, height: number): Canvas2DLike {
         return new OffscreenCanvas(width, height)
       },
-      async toPngBytes(canvas: Canvas2DLike): Promise<Uint8Array> {
-        const off = canvas as OffscreenCanvas
-        const blob = await off.convertToBlob({ type: "image/png" })
-        return new Uint8Array(await blob.arrayBuffer())
-      },
+      toPngBytes: async (c) =>
+        new Uint8Array(
+          await (await (c as OffscreenCanvas).convertToBlob({ type: "image/png" })).arrayBuffer(),
+        ),
+      toJpegBytes: async (c, quality = 0.92) =>
+        new Uint8Array(
+          await (
+            await (c as OffscreenCanvas).convertToBlob({ type: "image/jpeg", quality })
+          ).arrayBuffer(),
+        ),
       decodeImage(bytes: Uint8Array, mimeType: string): Promise<DecodedImageLike> {
         return decodeBlobWithImageBitmap(bytesToBlob(bytes, mimeType))
       },
@@ -530,17 +542,27 @@ export async function resolveDefaultImageCanvasProvider(): Promise<ImageCanvasPr
     createCanvas: (
       w: number,
       h: number,
-    ) => Canvas2DLike & { toBuffer(mime: "image/png"): Uint8Array }
+    ) => Canvas2DLike & {
+      toBuffer(mime: "image/png"): Uint8Array
+      toBuffer(mime: "image/jpeg", quality?: number): Uint8Array
+    }
     loadImage: (src: Uint8Array) => Promise<{ width: number; height: number }>
   }
   return {
     createCanvas(width: number, height: number): Canvas2DLike {
       return mod.createCanvas(width, height)
     },
-    toPngBytes(canvas: Canvas2DLike): Uint8Array {
-      const napiCanvas = canvas as Canvas2DLike & { toBuffer(mime: "image/png"): Uint8Array }
-      return new Uint8Array(napiCanvas.toBuffer("image/png"))
-    },
+    toPngBytes: (c) =>
+      new Uint8Array(
+        (c as Canvas2DLike & { toBuffer(m: "image/png"): Uint8Array }).toBuffer("image/png"),
+      ),
+    toJpegBytes: (c, q = 0.92) =>
+      new Uint8Array(
+        (c as Canvas2DLike & { toBuffer(m: "image/jpeg", q?: number): Uint8Array }).toBuffer(
+          "image/jpeg",
+          Math.max(1, Math.min(100, Math.round(q * 100))),
+        ),
+      ),
     async decodeImage(bytes: Uint8Array): Promise<DecodedImageLike> {
       const img = await mod.loadImage(bytes)
       return {

@@ -326,4 +326,10 @@ describe("@maskera/mcp PDF & Office documents", () => {
     )
     expect(afterGuard.status).toBe(0)
   }, 15_000)
+
+  it("keeps pdf-lib lazy-loaded in dist/cli.js so CLI cold start never parses PDF internals eagerly", () => {
+    const cliSource = readFileSync(distCli, "utf8")
+    expect(cliSource).not.toMatch(/\bfrom\s*["']pdf-lib["']/)
+    expect(cliSource).toMatch(/import\(["']pdf-lib["']\)/)
+  })
 })

@@ -105,6 +105,10 @@ export interface PdfRedactionStyle {
   showLabels?: boolean
   /** Render scale for pages with redactions (1.0 = 72 DPI, 2.5 = 180 DPI). Default `2.5`. */
   scale?: number
+  /** Image encoding for burned PDF pages. Default `"jpeg"` when supported by the canvas provider, else `"png"`. */
+  imageFormat?: "jpeg" | "png"
+  /** JPEG quality (0-1) when `imageFormat` is `"jpeg"`. Default `0.92`. */
+  jpegQuality?: number
 }
 
 export interface ImageRedactionStyle {
@@ -125,6 +129,7 @@ export interface Canvas2DLike {
 export interface PdfCanvasProvider {
   createCanvas(width: number, height: number): Canvas2DLike
   toPngBytes(canvas: Canvas2DLike): Promise<Uint8Array> | Uint8Array
+  toJpegBytes?(canvas: Canvas2DLike, quality?: number): Promise<Uint8Array> | Uint8Array
 }
 
 export interface DecodedImageLike {

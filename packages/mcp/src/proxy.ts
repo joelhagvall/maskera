@@ -124,39 +124,46 @@ const HOP_BY_HOP_RESPONSE_HEADERS = new Set([
  * characters immediately so streaming stays low-latency without dropping
  * split placeholders.
  */
+type RestorerTrieNode = { v?: string; next: Map<string, RestorerTrieNode> }
+
 export class StreamingRestorer {
   private buffer = ""
-  private readonly tokens: readonly string[]
-  private readonly map: Readonly<Record<string, string>>
-  private readonly maxTokenLength: number
-  private readonly escapeForJsonString: boolean
+  private readonly root: RestorerTrieNode = { next: new Map() }
+  private readonly hasTokens: boolean
 
   constructor(
     map: Readonly<Record<string, string>>,
     options: { escapeForJsonString?: boolean } = {},
   ) {
-    this.map = map
-    this.tokens = Object.keys(map).sort((a, b) => b.length - a.length)
-    this.maxTokenLength = this.tokens.reduce((max, t) => Math.max(max, t.length), 0)
-    this.escapeForJsonString = options.escapeForJsonString === true
-  }
-
-  private formatReplacement(value: string): string {
-    if (!this.escapeForJsonString) return value
-    // Escape as interior of a JSON string (strip surrounding quotes).
-    return JSON.stringify(value).slice(1, -1)
+    const esc = options.escapeForJsonString === true
+    let count = 0
+    for (const [token, value] of Object.entries(map)) {
+      if (!token) continue
+      count += 1
+      let node = this.root
+      for (let i = 0; i < token.length; i++) {
+        const ch = token[i] as string
+        let child = node.next.get(ch)
+        if (!child) {
+          child = { next: new Map() }
+          node.next.set(ch, child)
+        }
+        node = child
+      }
+      node.v = esc ? JSON.stringify(value).slice(1, -1) : value
+    }
+    this.hasTokens = count > 0
   }
 
   push(chunk: string): string {
-    if (!chunk || this.tokens.length === 0) return chunk
+    if (!chunk || !this.hasTokens) return chunk
     if (!this.buffer && !chunk.includes("[")) return chunk
     this.buffer += chunk
     return this.drain(false)
   }
 
   flush(): string {
-    if (!this.buffer) return ""
-    return this.drain(true)
+    return this.buffer ? this.drain(true) : ""
   }
 
   private drain(final: boolean): string {
@@ -171,43 +178,37 @@ export class StreamingRestorer {
         cursor = buf.length
         break
       }
-
       if (bracket > cursor) {
         out += buf.slice(cursor, bracket)
         cursor = bracket
       }
 
-      const remaining = buf.slice(cursor)
-
-      // Check for an exact placeholder match at `cursor`.
-      let matchedToken: string | null = null
-      for (const token of this.tokens) {
-        if (remaining.startsWith(token)) {
-          matchedToken = token
-          break
+      let node: RestorerTrieNode | undefined = this.root
+      let j = cursor
+      let matchEnd = -1
+      let matchVal: string | undefined
+      while (node && j < buf.length) {
+        const nextNode: RestorerTrieNode | undefined = node.next.get(buf[j] as string)
+        node = nextNode
+        if (!node) break
+        j += 1
+        if (node.v !== undefined) {
+          matchEnd = j
+          matchVal = node.v
         }
       }
-      if (matchedToken) {
-        out += this.formatReplacement(this.map[matchedToken] ?? matchedToken)
-        cursor += matchedToken.length
+
+      if (!final && node && (matchVal === undefined || node.next.size > 0)) break
+      if (matchVal !== undefined) {
+        out += matchVal
+        cursor = matchEnd
         continue
       }
-
-      // If not final and `remaining` is a strict prefix of any known token,
-      // wait for more streamed bytes before deciding.
-      if (!final && remaining.length < this.maxTokenLength) {
-        const couldMatch = this.tokens.some((token) => token.startsWith(remaining))
-        if (couldMatch) {
-          break
-        }
-      }
-
-      // Not a placeholder: emit `[` literally and advance by 1.
       out += "["
       cursor += 1
     }
 
-    this.buffer = buf.slice(cursor)
+    this.buffer = cursor < buf.length ? buf.slice(cursor) : ""
     return out
   }
 }

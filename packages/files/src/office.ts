@@ -114,6 +114,9 @@ interface PartRecord {
 }
 
 function scrubDocxReviewAuthors(xml: string): { xml: string; stripped: string[] } {
+  if (!xml.includes("w:author") && !xml.includes("w:initials")) {
+    return { xml, stripped: [] }
+  }
   const r1 = scrubXmlElementAttrs(
     xml,
     "w:(?:comment|ins|del|moveFrom|moveTo|rPrChange|pPrChange|tblPrChange|sectPrChange|tcPrChange|trPrChange|numberingChange)",
@@ -364,13 +367,24 @@ function mapRedactionsToPartContainers(
   redactions: readonly Redaction[],
 ): Map<string, Map<number, TextReplacementSpan[]>> {
   const byPart = new Map<string, Map<number, TextReplacementSpan[]>>()
+  if (redactions.length === 0) return byPart
 
-  for (const r of redactions) {
-    for (const part of parts) {
-      let partMap = byPart.get(part.partPath)
-      for (let i = 0; i < part.containerOffsets.length; i++) {
-        const range = part.containerOffsets[i]
-        if (!range || r.end <= range.start || r.start >= range.end) continue
+  const sortedRedactions = [...redactions].sort((a, b) => a.start - b.start)
+
+  for (const part of parts) {
+    const offsets = part.containerOffsets
+    if (offsets.length === 0) continue
+    let partMap: Map<number, TextReplacementSpan[]> | undefined
+    let cStart = 0
+    for (const r of sortedRedactions) {
+      while (cStart < offsets.length && (offsets[cStart]?.end ?? 0) <= r.start) {
+        cStart++
+      }
+      for (let i = cStart; i < offsets.length; i++) {
+        const range = offsets[i]
+        if (!range) continue
+        if (range.start >= r.end) break
+        if (range.end <= r.start) continue
         const localStart = Math.max(0, r.start - range.start)
         const localEnd = Math.min(range.end - range.start, r.end - range.start)
         if (localEnd <= localStart) continue
@@ -378,9 +392,12 @@ function mapRedactionsToPartContainers(
           partMap = new Map()
           byPart.set(part.partPath, partMap)
         }
-        const list = partMap.get(i) ?? []
+        let list = partMap.get(i)
+        if (!list) {
+          list = []
+          partMap.set(i, list)
+        }
         list.push({ start: localStart, end: localEnd, replacement: r.replacement })
-        partMap.set(i, list)
       }
     }
   }
@@ -517,11 +534,13 @@ export async function redactDocx(
     let nextXml = partMap
       ? applyXmlContainerReplacements(part.xml, part.containers, partMap)
       : part.xml
-    const instr = await redactXmlLeafElements(nextXml, redactFn, /^w:instrText$/)
-    if (instr.originalValues.length > 0) {
-      nextXml = instr.xml
-      metadataCleared.push(`${part.partPath}:w:instrText`)
-      metadataValues.push(...instr.originalValues)
+    if (nextXml.includes("<w:instrText")) {
+      const instr = await redactXmlLeafElements(nextXml, redactFn, /^w:instrText$/)
+      if (instr.originalValues.length > 0) {
+        nextXml = instr.xml
+        metadataCleared.push(`${part.partPath}:w:instrText`)
+        metadataValues.push(...instr.originalValues)
+      }
     }
     const attrRes = await redactXmlAttributes(nextXml, DOCX_ATTR_SPECS, redactFn)
     if (attrRes.originalValues.length > 0) {

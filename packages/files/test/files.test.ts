@@ -397,4 +397,23 @@ describe("@maskera/files", () => {
     expect(sheetXml).not.toContain(TEST_EMAIL)
     expect(dec.decode(out["docProps/app.xml"])).not.toContain(TEST_PNR)
   })
+
+  it("embeds JPEG streams by default for burned PDF pages and supports explicit PNG override", async () => {
+    const pdf = await createSamplePdf()
+    const jpegRes = await redactFile(pdf, (t) => redact(t), {
+      fileName: "default-jpeg.pdf",
+      pdfStyle: { scale: 1.5 },
+    })
+    expect(jpegRes.verified).toBe(true)
+    const jpegLatin = new TextDecoder("latin1").decode(jpegRes.bytes)
+    expect(jpegLatin).toContain("/DCTDecode")
+
+    const pngRes = await redactFile(pdf, (t) => redact(t), {
+      fileName: "explicit-png.pdf",
+      pdfStyle: { scale: 1.5, imageFormat: "png" },
+    })
+    expect(pngRes.verified).toBe(true)
+    const pngLatin = new TextDecoder("latin1").decode(pngRes.bytes)
+    expect(pngLatin).not.toContain("/DCTDecode")
+  })
 })
