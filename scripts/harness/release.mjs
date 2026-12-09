@@ -572,6 +572,43 @@ async function main() {
   }
 
   const message = `Follow Maskera ${label}`
+  // Deliver maskera-cloud before maskera-extension: maskera-extension's
+  // pre-push runs check-ecosystem, which verifies that maskera-cloud's
+  // vendored benchmark-release.json matches maskera before allowing the push.
+  if (siblings.includes("maskera-cloud")) {
+    step("maskera-cloud")
+    const cwd = join(PARENT, "maskera-cloud")
+    const paths = [
+      ...CLOUD_DEPENDENCY_FILES,
+      ...CLOUD_MODEL_FILES,
+      "bun.lock",
+      "docs/maskera-product-contract.json",
+      "docs/maskera-benchmark-release.json",
+      "apps/web/public/maskera-benchmark-release.json",
+    ]
+    const foreign = paths.filter((path) => dirtyBefore["maskera-cloud"].includes(path))
+    const ownContract = foreign.length === 1 && foreign[0] === "docs/maskera-product-contract.json"
+    if (foreign.length === 0 || ownContract) {
+      for (const file of CLOUD_DEPENDENCY_FILES) {
+        const path = join(cwd, file)
+        const updated = bumpCoreRange(
+          bumpMaskeraRange(readFileSync(path, "utf8"), released.maskera),
+          released.core,
+        )
+        writeFileSync(path, updated)
+      }
+      run("bun", ["install"], cwd)
+      run("bun", ["run", "sync:benchmarks"], cwd)
+      run("bun", ["run", "sync:model"], cwd)
+      run("bun", ["run", "check:benchmarks"], cwd)
+      run("bun", ["run", "check:product"], cwd)
+    }
+    // The contract this script synced in step 2 is its own change, not foreign.
+    const before = dirtyBefore["maskera-cloud"].filter(
+      (path) => path !== "docs/maskera-product-contract.json",
+    )
+    deliver("maskera-cloud", paths, message, before)
+  }
   if (siblings.includes("maskera-extension")) {
     step("maskera-extension")
     const cwd = join(PARENT, "maskera-extension")
@@ -618,40 +655,6 @@ async function main() {
         )
       }
     }
-  }
-  if (siblings.includes("maskera-cloud")) {
-    step("maskera-cloud")
-    const cwd = join(PARENT, "maskera-cloud")
-    const paths = [
-      ...CLOUD_DEPENDENCY_FILES,
-      ...CLOUD_MODEL_FILES,
-      "bun.lock",
-      "docs/maskera-product-contract.json",
-      "docs/maskera-benchmark-release.json",
-      "apps/web/public/maskera-benchmark-release.json",
-    ]
-    const foreign = paths.filter((path) => dirtyBefore["maskera-cloud"].includes(path))
-    const ownContract = foreign.length === 1 && foreign[0] === "docs/maskera-product-contract.json"
-    if (foreign.length === 0 || ownContract) {
-      for (const file of CLOUD_DEPENDENCY_FILES) {
-        const path = join(cwd, file)
-        const updated = bumpCoreRange(
-          bumpMaskeraRange(readFileSync(path, "utf8"), released.maskera),
-          released.core,
-        )
-        writeFileSync(path, updated)
-      }
-      run("bun", ["install"], cwd)
-      run("bun", ["run", "sync:benchmarks"], cwd)
-      run("bun", ["run", "sync:model"], cwd)
-      run("bun", ["run", "check:benchmarks"], cwd)
-      run("bun", ["run", "check:product"], cwd)
-    }
-    // The contract this script synced in step 2 is its own change, not foreign.
-    const before = dirtyBefore["maskera-cloud"].filter(
-      (path) => path !== "docs/maskera-product-contract.json",
-    )
-    deliver("maskera-cloud", paths, message, before)
   }
   if (siblings.includes("hagvall-labs")) {
     step("hagvall-labs")

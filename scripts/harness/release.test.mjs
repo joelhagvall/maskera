@@ -239,6 +239,16 @@ test("publishGitHubReleases runs after pushTags in release.mjs", () => {
   assert.ok(push > 0 && gh > push, "publishGitHubReleases(tags) must run after pushTags(tags)")
 })
 
+test("maskera-cloud is delivered before maskera-extension in release.mjs", () => {
+  const source = readFileSync(new URL("./release.mjs", import.meta.url), "utf8")
+  const cloud = source.indexOf('step("maskera-cloud")')
+  const ext = source.indexOf('step("maskera-extension")')
+  assert.ok(
+    cloud > 0 && ext > cloud,
+    "maskera-cloud must sync benchmark-release.json before maskera-extension pre-push runs check-ecosystem",
+  )
+})
+
 test("assertInteractiveReleaseTty rejects non-TTY shells and points to release-from-agent.sh", () => {
   assert.doesNotThrow(() => assertInteractiveReleaseTty(true))
   assert.throws(() => assertInteractiveReleaseTty(false), /release-from-agent\.sh/)
