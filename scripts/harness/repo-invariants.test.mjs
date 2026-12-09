@@ -7,6 +7,7 @@ import {
   checkChangesetsEnglish,
   checkLayersSvgModelSize,
   checkLayersSvgParity,
+  checkMarkdownRelativeLinks,
   checkNoDormantGatewayCopy,
   checkNoEmDashes,
   checkNoStaleBenchmarkImports,
@@ -66,6 +67,23 @@ test("checkLayersSvgModelSize rejects stale model MB labels across all layers*.s
   assert.equal(stale.length, 1)
   assert.match(stale[0], /43 MB/)
   assert.match(stale[0], /68 MB/)
+})
+
+test("checkMarkdownRelativeLinks catches broken doc links and ignores fenced code and URLs", () => {
+  const ok = checkMarkdownRelativeLinks([
+    {
+      path: "README.md",
+      content:
+        "See [security](SECURITY.md) and [web](https://maskera.dev).\n```md\n[dead](NOPE.md)\n```\n",
+    },
+  ])
+  assert.deepEqual(ok, [])
+
+  const bad = checkMarkdownRelativeLinks([
+    { path: "docs/EXAMPLE.md", content: "Broken [ref](DOES_NOT_EXIST.md#top).\n" },
+  ])
+  assert.equal(bad.length, 1)
+  assert.match(bad[0], /DOES_NOT_EXIST\.md/)
 })
 
 test("checkChangesetsEnglish allows English prose with backticked Swedish identifiers and rejects Swedish prose", () => {

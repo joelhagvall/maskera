@@ -80,6 +80,26 @@ export function checkLayersSvgParity({ docsBytes, demoBytes }) {
   return []
 }
 
+/** Pure check: relative markdown links inside tracked docs must resolve to existing paths. */
+export function checkMarkdownRelativeLinks(files, rootDir = ROOT) {
+  const errors = []
+  for (const { path: relPath, content } of files) {
+    const stripped = content.replace(/```[\s\S]*?```/g, "")
+    const baseDir = resolve(rootDir, relPath, "..")
+    for (const match of stripped.matchAll(/\[[^\]]+\]\(([^)]+)\)/g)) {
+      const href = match[1].trim().split(/\s+/)[0]
+      if (!href || /^(?:https?:|mailto:|tel:|file:|#)/i.test(href)) continue
+      const target = href.split("#")[0].split("?")[0]
+      if (!target) continue
+      const resolvedTarget = resolve(baseDir, target)
+      if (!existsSync(resolvedTarget)) {
+        errors.push(`${relPath} has broken relative markdown link "${href}"`)
+      }
+    }
+  }
+  return errors
+}
+
 /** Pure check: every layers*.svg variant must report the live model's rounded MB size. */
 export function checkLayersSvgModelSize({ expectedMb, svgFiles }) {
   const errors = []
@@ -487,6 +507,16 @@ export function auditRepoInvariants(root = ROOT, env = process.env) {
     return { path: rel, content: existsSync(full) ? readFileSync(full, "utf8") : null }
   })
 
+  const mdLinkFiles = [
+    ...["README.md", "SECURITY.md", "CONTRIBUTING.md", "apps/demo/README.md"]
+      .filter((rel) => existsSync(join(root, rel)))
+      .map((rel) => ({ path: rel, content: readFileSync(join(root, rel), "utf8") })),
+    ...collectFilesRecursive(join(root, "docs"), root, (n) => n.endsWith(".md")).filter(
+      (f) => !f.path.startsWith("docs/outreach/"),
+    ),
+    ...collectFilesRecursive(join(root, "skills"), root, (n) => n.endsWith(".md")),
+  ]
+
   return [
     ...checkBranchPolicy({
       ci: Boolean(env.CI || env.VERCEL),
@@ -504,6 +534,7 @@ export function auditRepoInvariants(root = ROOT, env = process.env) {
     ...(expectedModelMb !== null
       ? checkLayersSvgModelSize({ expectedMb: expectedModelMb, svgFiles: layerSvgFiles })
       : []),
+    ...checkMarkdownRelativeLinks(mdLinkFiles, root),
     ...checkChangesetsEnglish(changesetFiles),
     ...checkTransformersPatch({
       patchedDependencies: patchedDeps,
