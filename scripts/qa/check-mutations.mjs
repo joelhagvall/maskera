@@ -35,7 +35,7 @@ async function runCoreSecurityProbe(mod) {
   if (restored !== sample) throw new Error("KILLED: restore() failed exact roundtrip")
 }
 
-async function runFilesSecurityProbe(filesMod, coreMod, zipSync, unzipSync) {
+async function runFilesSecurityProbe(filesMod, coreMod, zipSync, unzipSync, canvasMod) {
   const enc = new TextEncoder()
   const dec = new TextDecoder()
   const docx = zipSync({
@@ -86,6 +86,108 @@ async function runFilesSecurityProbe(filesMod, coreMod, zipSync, unzipSync) {
   const verifyRes = await filesMod.verifyRedactedFile(leakyBytes, "text", ["19900101-2385"])
   if (verifyRes.verified || verifyRes.leaks.length === 0) {
     throw new Error("KILLED: verifyRedactedFile failed open on known leak")
+  }
+
+  // Image decompression bomb header guard (must reject BEFORE decodeImage is invoked)
+  const bombPng = new Uint8Array(33)
+  bombPng.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0)
+  const bombView = new DataView(bombPng.buffer)
+  bombView.setUint32(8, 13, false)
+  bombPng.set([0x49, 0x48, 0x44, 0x52], 12)
+  bombView.setUint32(16, 65_535, false)
+  bombView.setUint32(20, 65_535, false)
+  bombPng[24] = 8
+  bombPng[25] = 2
+  let bombDecodeCalls = 0
+  let bombRejectedBeforeDecode = false
+  try {
+    await filesMod.redactFile(bombPng, (t) => coreMod.redact(t), {
+      fileName: "bomb.png",
+      ocrProvider: { recognize: async () => ({ words: [] }) },
+      canvasProvider: {
+        createCanvas: () => {
+          throw new Error("unexpected canvas allocation")
+        },
+        toPngBytes: () => new Uint8Array(),
+        decodeImage: async () => {
+          bombDecodeCalls += 1
+          throw new Error("decodeImage invoked on bomb")
+        },
+      },
+    })
+  } catch (err) {
+    bombRejectedBeforeDecode =
+      bombDecodeCalls === 0 && /Unsupported image dimensions/i.test(String(err))
+  }
+  if (!bombRejectedBeforeDecode) {
+    throw new Error("KILLED: image decompression bomb bypassed header dimension guard")
+  }
+
+  // PNG tEXt metadata chunk scrub probe
+  const { createCanvas, loadImage } = canvasMod
+  const baseCanvas = createCanvas(320, 80)
+  const baseCtx = baseCanvas.getContext("2d")
+  baseCtx.fillStyle = "#ffffff"
+  baseCtx.fillRect(0, 0, 320, 80)
+  const baseBuf = baseCanvas.toBuffer("image/png")
+  const basePng = new Uint8Array(baseBuf.buffer, baseBuf.byteOffset, baseBuf.byteLength)
+  const metaPayload = enc.encode("Author\0Anna Testsson 19900101-2385")
+  const metaChunk = new Uint8Array(12 + metaPayload.length)
+  const metaView = new DataView(metaChunk.buffer)
+  metaView.setUint32(0, metaPayload.length, false)
+  metaChunk.set([0x74, 0x45, 0x58, 0x74], 4)
+  metaChunk.set(metaPayload, 8)
+  let crc = 0xffffffff
+  for (let i = 4; i < 8 + metaPayload.length; i++) {
+    crc ^= metaChunk[i] ?? 0
+    for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1))
+  }
+  metaView.setUint32(8 + metaPayload.length, (crc ^ 0xffffffff) >>> 0, false)
+  const iend = basePng.byteLength - 12
+  const dirtyPng = new Uint8Array(basePng.byteLength + metaChunk.byteLength)
+  dirtyPng.set(basePng.subarray(0, iend), 0)
+  dirtyPng.set(metaChunk, iend)
+  dirtyPng.set(basePng.subarray(iend), iend + metaChunk.byteLength)
+  const scrubbedPng = filesMod.stripPngMetadataChunks(dirtyPng)
+  if (new TextDecoder("latin1").decode(scrubbedPng).includes("Anna Testsson")) {
+    throw new Error("KILLED: stripPngMetadataChunks leaked raw tEXt metadata")
+  }
+
+  // Image pixel-burn probe: synthetic OCR hit on white canvas MUST paint dark redaction box into output pixels
+  const imgRes = await filesMod.redactFile(basePng, (t) => coreMod.redact(t), {
+    fileName: "mut-pixel.png",
+    ocrProvider: {
+      recognize: async () => ({
+        words: [
+          {
+            text: "19900101-2385",
+            bbox: { x0: 20, y0: 20, x1: 180, y1: 52 },
+            lineIndex: 0,
+          },
+        ],
+      }),
+    },
+    verify: false,
+  })
+  const burnedImg = await loadImage(Buffer.from(imgRes.bytes))
+  const probeCanvas = createCanvas(burnedImg.width, burnedImg.height)
+  const probeCtx = probeCanvas.getContext("2d")
+  probeCtx.drawImage(burnedImg, 0, 0)
+  const sampleData = probeCtx.getImageData(24, 24, 150, 24).data
+  let darkPixels = 0
+  for (let i = 0; i < sampleData.length; i += 4) {
+    if (
+      (sampleData[i] ?? 255) < 80 &&
+      (sampleData[i + 1] ?? 255) < 80 &&
+      (sampleData[i + 2] ?? 255) < 80
+    ) {
+      darkPixels += 1
+    }
+  }
+  if (darkPixels < 100) {
+    throw new Error(
+      `KILLED: image pixel redaction box not burned into output PNG (${darkPixels} dark px)`,
+    )
   }
 }
 
@@ -166,6 +268,33 @@ export const MUTATIONS = [
       return src.replace(target, `${target} return { verified: true, leaks: [] };`)
     },
   },
+  {
+    id: "FILES-MUT-05-bypass-image-bomb-header-guard",
+    target: "files",
+    apply(src) {
+      const target = "function inspectImageHeaderDimensions(bytes) {"
+      if (!src.includes(target)) return null
+      return src.replace(target, `${target} return null;`)
+    },
+  },
+  {
+    id: "FILES-MUT-06-skip-png-metadata-scrub",
+    target: "files",
+    apply(src) {
+      const target = "function stripPngMetadataChunks(bytes) {"
+      if (!src.includes(target)) return null
+      return src.replace(target, `${target} return bytes;`)
+    },
+  },
+  {
+    id: "FILES-MUT-07-skip-image-pixel-burn",
+    target: "files",
+    apply(src) {
+      const target = "function computePixelRedactionBoxes(tracked, redactions, width, height) {"
+      if (!src.includes(target)) return null
+      return src.replace(target, `${target} return [];`)
+    },
+  },
 ]
 
 export async function runMutationSuite() {
@@ -176,13 +305,14 @@ export async function runMutationSuite() {
 
   const filesRequire = createRequire(join(ROOT, "packages/files/package.json"))
   const { zipSync, unzipSync } = await import(pathToFileURL(filesRequire.resolve("fflate")).href)
+  const canvasMod = filesRequire("@napi-rs/canvas")
 
   const coreMod = await import(pathToFileURL(coreBundlePath).href)
   const filesMod = await import(pathToFileURL(filesBundlePath).href)
 
   // Control run: unmutated bundles MUST pass both probes cleanly (proves non-vacuity)
   await runCoreSecurityProbe(coreMod)
-  await runFilesSecurityProbe(filesMod, coreMod, zipSync, unzipSync)
+  await runFilesSecurityProbe(filesMod, coreMod, zipSync, unzipSync, canvasMod)
 
   // Note: packages/files imports fflate/pdf-lib/pdfjs-dist relative to node_modules,
   // so place the temporary mutated files directory inside packages/files/dist/.mut-tmp-
@@ -220,7 +350,7 @@ export async function runMutationSuite() {
         if (mut.target === "core") {
           await runCoreSecurityProbe(mutatedMod)
         } else {
-          await runFilesSecurityProbe(mutatedMod, coreMod, zipSync, unzipSync)
+          await runFilesSecurityProbe(mutatedMod, coreMod, zipSync, unzipSync, canvasMod)
         }
       } catch (err) {
         killed = true

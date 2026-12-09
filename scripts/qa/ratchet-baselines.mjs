@@ -96,6 +96,30 @@ export const METRIC_MAP = {
     minFloor: 500,
     margin: TIMING_HEAP_MARGIN,
   },
+  "stress.filesImage4kOcr.p99": {
+    section: "stress",
+    key: "filesImage4kOcrMaxMs",
+    minFloor: 1500,
+    margin: TIMING_HEAP_MARGIN,
+  },
+  "stress.filesImageOcrBatch10.elapsed": {
+    section: "stress",
+    key: "filesImageOcrBatch10MaxMs",
+    minFloor: 2000,
+    margin: TIMING_HEAP_MARGIN,
+  },
+  "stress.filesScannedPdfOcr3p.elapsed": {
+    section: "stress",
+    key: "filesScannedPdfOcr3pMaxMs",
+    minFloor: 2500,
+    margin: TIMING_HEAP_MARGIN,
+  },
+  "stress.filesImageOcr.heapDelta": {
+    section: "stress",
+    key: "filesImageOcrHeapGrowthMaxMb",
+    minFloor: 25,
+    margin: TIMING_HEAP_MARGIN,
+  },
   "stress.nerParallel16.elapsed": {
     section: "stress",
     key: "nerParallel16MaxMs",

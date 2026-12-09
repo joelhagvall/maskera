@@ -7,7 +7,8 @@
  *   2. ner.chunk-reconstruct    - maskera defaultLabelMap/offset/seam/reconstruct invariants
  *   3. files.xml-office         - @maskera/files DOCX split-run XML & metadata scrub invariants
  *   4. files.pdf-binary         - @maskera/files corrupted/mutated PDF fail-closed invariants
- *   5. mcp.streaming-restorer   - @maskera/mcp StreamingRestorer arbitrary split/UTF-8 invariants
+ *   5. files.image-binary       - @maskera/files image headers, metadata strip, pixel boxes & fail-closed decode
+ *   6. mcp.streaming-restorer   - @maskera/mcp StreamingRestorer arbitrary split/UTF-8 invariants
  *
  * On ANY finding, automatically writes a reproducible regression fixture JSON
  * under `--out-fixtures=<dir>` (default: `tmp/fuzz-regressions`) with the exact
@@ -124,13 +125,23 @@ export async function runDeepFuzz({
 } = {}) {
   const { redact, restore, canonicalize } = await import("../../packages/core/dist/index.js")
   const { defaultLabelMap } = await import("../../packages/ner/dist/index.js")
-  const { redactFile, detectFileFormat } = await import("../../packages/files/dist/index.js")
+  const {
+    buildOcrTextAndWords,
+    computePixelRedactionBoxes,
+    detectFileFormat,
+    extractImageMetadata,
+    inspectImageHeaderDimensions,
+    normalizeManualBoxesToPixels,
+    redactFile,
+    stripPngMetadataChunks,
+  } = await import("../../packages/files/dist/index.js")
   const { StreamingRestorer } = await import("../../packages/mcp/dist/index.js")
   const filesRequire = createRequire(join(ROOT, "packages/files/package.json"))
   const { zipSync } = await import(pathToFileURL(filesRequire.resolve("fflate")).href)
   const { PDFDocument, StandardFonts, rgb } = await import(
     pathToFileURL(filesRequire.resolve("pdf-lib")).href
   )
+  const { createCanvas } = filesRequire("@napi-rs/canvas")
 
   const enc = new TextEncoder()
   const basePdfDoc = await PDFDocument.create()
@@ -144,6 +155,44 @@ export async function runDeepFuzz({
     color: rgb(0, 0, 0),
   })
   const validPdfTemplate = new Uint8Array(await basePdfDoc.save())
+
+  const baseImgCanvas = createCanvas(96, 32)
+  const baseImgCtx = baseImgCanvas.getContext("2d")
+  baseImgCtx.fillStyle = "#ffffff"
+  baseImgCtx.fillRect(0, 0, 96, 32)
+  const baseImgBuf = baseImgCanvas.toBuffer("image/png")
+  const validPngTemplate = new Uint8Array(
+    baseImgBuf.buffer,
+    baseImgBuf.byteOffset,
+    baseImgBuf.byteLength,
+  )
+  const stubOcr = { recognize: async () => ({ words: [] }) }
+
+  const makePngChunk = (type, data) => {
+    const out = new Uint8Array(12 + data.length)
+    const view = new DataView(out.buffer)
+    view.setUint32(0, data.length, false)
+    for (let k = 0; k < 4; k++) out[4 + k] = type.charCodeAt(k)
+    out.set(data, 8)
+    let crc = 0xffffffff
+    for (let k = 4; k < 8 + data.length; k++) {
+      crc ^= out[k] ?? 0
+      for (let bit = 0; bit < 8; bit++) {
+        crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1))
+      }
+    }
+    view.setUint32(8 + data.length, (crc ^ 0xffffffff) >>> 0, false)
+    return out
+  }
+  const injectPngText = (png, key, val) => {
+    const iendOffset = png.byteLength - 12
+    const chunk = makePngChunk("tEXt", enc.encode(`${key}\0${val}`))
+    const out = new Uint8Array(png.byteLength + chunk.byteLength)
+    out.set(png.subarray(0, iendOffset), 0)
+    out.set(chunk, iendOffset)
+    out.set(png.subarray(iendOffset), iendOffset + chunk.byteLength)
+    return out
+  }
 
   const builtInSurfaces = [
     {
@@ -232,7 +281,7 @@ export async function runDeepFuzz({
         const buf = new Uint8Array(len)
         for (let k = 0; k < len; k++) buf[k] = Math.floor(rng() * 256)
         const detected = detectFileFormat(buf, rng() < 0.3 ? "x.docx" : "x.bin")
-        if (!["text", "pdf", "docx", "xlsx", "binary"].includes(detected.format)) {
+        if (!["text", "pdf", "docx", "xlsx", "image", "binary"].includes(detected.format)) {
           throw new Error(`Unknown format: ${detected.format}`)
         }
         return { len, format: detected.format }
@@ -249,7 +298,7 @@ export async function runDeepFuzz({
           const cut = Math.floor(rng() * Math.max(1, mutated.length - 1))
           const sliced = mutated.slice(0, cut)
           const fmt = detectFileFormat(sliced, "mut.pdf")
-          if (!["text", "pdf", "docx", "xlsx", "binary"].includes(fmt.format)) {
+          if (!["text", "pdf", "docx", "xlsx", "image", "binary"].includes(fmt.format)) {
             throw new Error(`Invalid format classification: ${fmt.format}`)
           }
           return { op: "detect", cut }
@@ -285,6 +334,169 @@ export async function runDeepFuzz({
           if (!(err instanceof Error)) throw new Error("Non-Error thrown on flipped PDF")
         }
         return { op: "flip", flips }
+      },
+    },
+    {
+      name: "files.image-binary",
+      runs,
+      async run(i, rng) {
+        const VALID_FORMATS = ["text", "pdf", "docx", "xlsx", "image", "binary"]
+        if (i % 50 === 0) {
+          // Valid PNG with random PII tEXt chunk: stripPngMetadataChunks must scrub 100% of raw PII
+          const pnr = randomPnr(rng)
+          const mail = randomEmail(rng, i)
+          const dirtyPng = injectPngText(validPngTemplate, "Comment", `${pnr} ${mail}`)
+          const stripped = stripPngMetadataChunks(dirtyPng)
+          const rawAscii = new TextDecoder("latin1").decode(stripped)
+          if (rawAscii.includes(pnr) || rawAscii.includes(mail)) {
+            throw new Error(`stripPngMetadataChunks leaked metadata PII (${pnr} / ${mail})`)
+          }
+          const metaAfter = extractImageMetadata(stripped)
+          if (Object.keys(metaAfter).length > 0) {
+            throw new Error(
+              `stripPngMetadataChunks left residual metadata keys: ${Object.keys(metaAfter).join(",")}`,
+            )
+          }
+          return { op: "png-meta-strip", pnr }
+        }
+        if (i % 20 === 0) {
+          // Truncated or bit-flipped PNG passed through redactFile must fail closed or verify cleanly
+          const mutated = new Uint8Array(validPngTemplate)
+          if (rng() < 0.5) {
+            const cut = Math.floor(rng() * Math.max(1, mutated.length - 1))
+            const sliced = mutated.slice(0, cut)
+            try {
+              const res = await redactFile(sliced, (t) => redact(t), {
+                fileName: "trunc.png",
+                ocrProvider: stubOcr,
+                verify: true,
+              })
+              if (!res.verified) throw new Error("Unverified truncated PNG returned without error")
+            } catch (err) {
+              if (!(err instanceof Error)) throw new Error("Non-Error thrown on truncated PNG")
+            }
+            return { op: "png-truncate", cut }
+          }
+          const flips = 1 + Math.floor(rng() * 10)
+          for (let f = 0; f < flips; f++) {
+            const idx = Math.floor(rng() * mutated.length)
+            mutated[idx] = Math.floor(rng() * 256)
+          }
+          try {
+            const res = await redactFile(mutated, (t) => redact(t), {
+              fileName: "flip.png",
+              ocrProvider: stubOcr,
+              verify: true,
+            })
+            if (!res.verified) throw new Error("Unverified bit-flipped PNG returned without error")
+          } catch (err) {
+            if (!(err instanceof Error)) throw new Error("Non-Error thrown on bit-flipped PNG")
+          }
+          return { op: "png-flip", flips }
+        }
+        if (i % 5 === 0) {
+          // Pixel redaction box + manual box clamping invariants across randomized geometries
+          const width = 40 + Math.floor(rng() * 2400)
+          const height = 40 + Math.floor(rng() * 2400)
+          const words = Array.from({ length: 1 + Math.floor(rng() * 6) }, (_, k) => {
+            const x0 = Math.floor(rng() * (width + 80)) - 40
+            const y0 = Math.floor(rng() * (height + 80)) - 40
+            const x1 = x0 + Math.floor(rng() * 220) - 20
+            const y1 = y0 + Math.floor(rng() * 60) - 10
+            return {
+              text: k === 0 ? "19900101-2385" : `ord${k}`,
+              bbox: { x0, y0, x1, y1 },
+              lineIndex: k % 3,
+            }
+          })
+          const { text, tracked } = buildOcrTextAndWords(words)
+          const boxes = computePixelRedactionBoxes(
+            tracked,
+            [
+              {
+                start: 0,
+                end: Math.min(text.length, 13),
+                label: "PERSONNUMMER",
+                replacement: "[PERSONNUMMER_1]",
+              },
+            ],
+            width,
+            height,
+          )
+          for (const b of boxes) {
+            if (
+              !Number.isFinite(b.x0) ||
+              !Number.isFinite(b.y0) ||
+              !Number.isFinite(b.x1) ||
+              !Number.isFinite(b.y1) ||
+              b.x0 < 0 ||
+              b.y0 < 0 ||
+              b.x1 > width ||
+              b.y1 > height ||
+              b.x1 <= b.x0 ||
+              b.y1 <= b.y0
+            ) {
+              throw new Error(`Out-of-bounds pixel box ${JSON.stringify(b)} for ${width}x${height}`)
+            }
+          }
+          const manual = normalizeManualBoxesToPixels(
+            [
+              {
+                x: rng() * 1.4 - 0.2,
+                y: rng() * 1.4 - 0.2,
+                width: rng() * 1.2 - 0.1,
+                height: rng() * 1.2 - 0.1,
+              },
+            ],
+            width,
+            height,
+          )
+          for (const m of manual) {
+            if (
+              m.x0 < 0 ||
+              m.y0 < 0 ||
+              m.x1 > width ||
+              m.y1 > height ||
+              m.x1 <= m.x0 ||
+              m.y1 <= m.y0
+            ) {
+              throw new Error(
+                `Out-of-bounds manual box ${JSON.stringify(m)} for ${width}x${height}`,
+              )
+            }
+          }
+          return { op: "pixel-boxes", width, height }
+        }
+        // Fast header/metadata fuzz across PNG, JPEG, WebP, GIF, BMP magic prefixes + random bytes
+        const prefixes = [
+          [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
+          [0xff, 0xd8, 0xff, 0xc0],
+          [0x52, 0x49, 0x46, 0x46, 0x20, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50],
+          [0x47, 0x49, 0x46, 0x38, 0x39, 0x61],
+          [0x42, 0x4d],
+        ]
+        const prefix = prefixes[i % prefixes.length]
+        const len = Math.floor(rng() * 96)
+        const buf = new Uint8Array(len)
+        for (let k = 0; k < Math.min(len, prefix.length); k++) buf[k] = prefix[k]
+        for (let k = prefix.length; k < len; k++) buf[k] = Math.floor(rng() * 256)
+        const fmt = detectFileFormat(buf, "fuzz.png")
+        if (!VALID_FORMATS.includes(fmt.format)) {
+          throw new Error(`Invalid image fuzz format: ${fmt.format}`)
+        }
+        const dims = inspectImageHeaderDimensions(buf)
+        if (
+          dims !== null &&
+          (!Number.isFinite(dims.width) ||
+            !Number.isFinite(dims.height) ||
+            dims.width < 0 ||
+            dims.height < 0)
+        ) {
+          throw new Error(`Invalid image dimensions parsed: ${JSON.stringify(dims)}`)
+        }
+        extractImageMetadata(buf)
+        stripPngMetadataChunks(buf)
+        return { op: "header-fuzz", len, format: fmt.format }
       },
     },
     {

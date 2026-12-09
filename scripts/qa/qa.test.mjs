@@ -198,3 +198,35 @@ test("deep-fuzz automatically writes a reproducible regression fixture on findin
     rmSync(tmpDir, { recursive: true, force: true })
   }
 })
+
+test("deep-fuzz exercises built-in files.image-binary surface cleanly", async () => {
+  const report = await runDeepFuzz({
+    seed: 0x20261209,
+    runs: 60,
+    surfaceFilter: "files.image-binary",
+  })
+  assert.equal(report.ok, true)
+  assert.equal(report.results.length, 1)
+  assert.equal(report.results[0].surface, "files.image-binary")
+  assert.equal(report.results[0].completedRuns, 60)
+})
+
+test("qa-baselines.json and ratchet METRIC_MAP include image/OCR stress ceilings", () => {
+  const qa = JSON.parse(readFileSync(join(ROOT, "docs/qa-baselines.json"), "utf8"))
+  for (const key of [
+    "filesImage4kOcrMaxMs",
+    "filesImageOcrBatch10MaxMs",
+    "filesScannedPdfOcr3pMaxMs",
+    "filesImageOcrHeapGrowthMaxMb",
+  ]) {
+    assert.equal(typeof qa.stress[key], "number", `Missing stress baseline ${key}`)
+  }
+  for (const metric of [
+    "stress.filesImage4kOcr.p99",
+    "stress.filesImageOcrBatch10.elapsed",
+    "stress.filesScannedPdfOcr3p.elapsed",
+    "stress.filesImageOcr.heapDelta",
+  ]) {
+    assert.ok(METRIC_MAP[metric], `Missing ratchet metric ${metric}`)
+  }
+})

@@ -226,6 +226,15 @@ function buildGates(mode, includeLive, noLive = false) {
       "--expose-gc",
       join(ROOT, "scripts/qa/check-stress.mjs"),
     ])
+    add("maskera.files-ocr-stress-fuzz", "stress", "pnpm", [
+      "--filter",
+      "@maskera/files",
+      "exec",
+      "vitest",
+      "run",
+      "test/image-ocr.stress.test.ts",
+      "test/image-ocr.fuzz.test.ts",
+    ])
     add("maskera.mutations-core-files", "mutation", process.execPath, [
       join(ROOT, "scripts/qa/check-mutations.mjs"),
     ])

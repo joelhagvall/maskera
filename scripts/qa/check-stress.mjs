@@ -8,7 +8,8 @@
  *   3. @maskera/files large 500-paragraph DOCX redaction + verification (p99 + heap)
  *   4. @maskera/files large 40-page mixed PDF burn + verification (p99 + heap)
  *   5. @maskera/files zip-bomb (entry cap + high compression ratio) & zip-slip fail-closed check
- *   6. maskera parallel redactWithNer (16 concurrent calls with real local ONNX model)
+ *   6. @maskera/files image & scanned-PDF OCR stress (4K PNG + metadata scrub, 10x concurrent OCR batch, 3-page scanned PDF, image decompression bomb fail-closed + heap)
+ *   7. maskera parallel redactWithNer (16 concurrent calls with real local ONNX model)
  *
  * Enforces hard ceilings from docs/qa-baselines.json under `stress`.
  */
@@ -104,6 +105,56 @@ export function buildFiveMbCorpus() {
   return chunk.repeat(Math.ceil(target / chunk.length)).slice(0, target)
 }
 
+function pngCrc32(bytes) {
+  let crc = 0xffffffff
+  for (let i = 0; i < bytes.length; i++) {
+    crc ^= bytes[i] ?? 0
+    for (let bit = 0; bit < 8; bit++) {
+      crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1))
+    }
+  }
+  return (crc ^ 0xffffffff) >>> 0
+}
+
+function injectPngTextChunk(png, key, value) {
+  const iendOffset = png.byteLength - 12
+  const payload = new TextEncoder().encode(`${key}\0${value}`)
+  const chunk = new Uint8Array(12 + payload.length)
+  const view = new DataView(chunk.buffer)
+  view.setUint32(0, payload.length, false)
+  chunk.set([0x74, 0x45, 0x58, 0x74], 4) // tEXt
+  chunk.set(payload, 8)
+  view.setUint32(8 + payload.length, pngCrc32(chunk.subarray(4, 8 + payload.length)), false)
+  const out = new Uint8Array(png.byteLength + chunk.byteLength)
+  out.set(png.subarray(0, iendOffset), 0)
+  out.set(chunk, iendOffset)
+  out.set(png.subarray(iendOffset), iendOffset + chunk.byteLength)
+  return out
+}
+
+function makePngBombHeader(width, height) {
+  const bytes = new Uint8Array(33)
+  bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0)
+  const view = new DataView(bytes.buffer)
+  view.setUint32(8, 13, false)
+  bytes.set([0x49, 0x48, 0x44, 0x52], 12) // IHDR
+  view.setUint32(16, width, false)
+  view.setUint32(20, height, false)
+  bytes[24] = 8
+  bytes[25] = 2
+  return bytes
+}
+
+function makeJpegBombHeader(width, height) {
+  const bytes = new Uint8Array(20)
+  bytes.set([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x0b, 0x08], 0)
+  const view = new DataView(bytes.buffer)
+  view.setUint16(7, height, false)
+  view.setUint16(9, width, false)
+  bytes[11] = 3
+  return bytes
+}
+
 function resolveLocalNerModel() {
   const metaPath = join(ROOT, "apps/demo/src/model-meta.json")
   if (!existsSync(metaPath)) return null
@@ -127,12 +178,15 @@ async function main() {
 
   const { redact, restore } = await import("../../packages/core/dist/index.js")
   const { createNerRecognizer, redactWithNer } = await import("../../packages/ner/dist/index.js")
-  const { redactFile } = await import("../../packages/files/dist/index.js")
+  const { createTesseractOcrProvider, extractImageMetadata, redactFile } = await import(
+    "../../packages/files/dist/index.js"
+  )
   const filesRequire = createRequire(join(ROOT, "packages/files/package.json"))
   const { zipSync } = await import(pathToFileURL(filesRequire.resolve("fflate")).href)
   const { PDFDocument, rgb, StandardFonts } = await import(
     pathToFileURL(filesRequire.resolve("pdf-lib")).href
   )
+  const { createCanvas } = filesRequire("@napi-rs/canvas")
 
   const checks = []
   const failures = []
@@ -467,6 +521,230 @@ async function main() {
     const heapAfter = measureHeapMb()
     const heapDelta = Math.max(0, Number((heapAfter - heapBefore).toFixed(2)))
     record("stress.filesLarge.heapDelta", heapDelta, ceilings.filesLargeHeapGrowthMaxMb, "MB")
+  }
+
+  // 3b. Image & scanned-PDF OCR stress (4K PNG, 10x concurrent OCR, 3-page scanned PDF, image bombs, heap)
+  {
+    const ocr = createTesseractOcrProvider()
+    try {
+      // Image decompression bomb fail-closed check (must reject BEFORE decodeImage)
+      let decodeCalls = 0
+      const spyCanvasProvider = {
+        createCanvas: () => {
+          throw new Error("should not allocate canvas for decompression bomb")
+        },
+        toPngBytes: () => new Uint8Array(),
+        decodeImage: async () => {
+          decodeCalls += 1
+          throw new Error("decodeImage must never run for header-rejected bombs")
+        },
+      }
+      const stubOcr = { recognize: async () => ({ words: [] }) }
+      let pngBombRejected = false
+      try {
+        await redactFile(makePngBombHeader(65_535, 65_535), (t) => redact(t), {
+          fileName: "bomb.png",
+          ocrProvider: stubOcr,
+          canvasProvider: spyCanvasProvider,
+        })
+      } catch (err) {
+        pngBombRejected = /Unsupported image dimensions/i.test(String(err))
+      }
+      let jpegBombRejected = false
+      try {
+        await redactFile(makeJpegBombHeader(15_000, 15_000), (t) => redact(t), {
+          fileName: "bomb.jpg",
+          ocrProvider: stubOcr,
+          canvasProvider: spyCanvasProvider,
+        })
+      } catch (err) {
+        jpegBombRejected = /Unsupported image dimensions/i.test(String(err))
+      }
+      const bombsOk = pngBombRejected && jpegBombRejected && decodeCalls === 0
+      if (!bombsOk) {
+        failures.push(
+          `files.imageBombs: fail-closed check failed (png=${pngBombRejected}, jpeg=${jpegBombRejected}, decodeCalls=${decodeCalls})`,
+        )
+      }
+      checks.push({
+        name: "stress.filesImageBombFailClosed",
+        actual: bombsOk ? 1 : 0,
+        limit: 1,
+        unit: "bool",
+        status: bombsOk ? "pass" : "fail",
+      })
+
+      // Warm up Tesseract WASM worker once before timed measurements
+      const warmCanvas = createCanvas(360, 80)
+      const warmCtx = warmCanvas.getContext("2d")
+      warmCtx.fillStyle = "#ffffff"
+      warmCtx.fillRect(0, 0, 360, 80)
+      warmCtx.fillStyle = "#111111"
+      warmCtx.font = "18px sans-serif"
+      warmCtx.fillText("PNR: 19900101-2385", 16, 48)
+      const warmBuf = warmCanvas.toBuffer("image/png")
+      await redactFile(
+        new Uint8Array(warmBuf.buffer, warmBuf.byteOffset, warmBuf.byteLength),
+        (t) => redact(t),
+        { fileName: "warm.png", ocrProvider: ocr, verify: true },
+      )
+
+      const heapBefore = measureHeapMb()
+
+      // 4K PNG screenshot (3840x2160) with PII + raw PII injected in PNG tEXt metadata
+      const canvas4k = createCanvas(3840, 2160)
+      const ctx4k = canvas4k.getContext("2d")
+      ctx4k.fillStyle = "#ffffff"
+      ctx4k.fillRect(0, 0, 3840, 2160)
+      ctx4k.fillStyle = "#111111"
+      ctx4k.font = "36px Helvetica, Arial, sans-serif"
+      ctx4k.fillText("Personnummer: 19900101-2385", 120, 300)
+      ctx4k.fillText("Telefon: 070-174 06 58", 120, 420)
+      ctx4k.fillText("E-post: anna.testsson@example.com", 2200, 1800)
+      const raw4kBuf = canvas4k.toBuffer("image/png")
+      const png4k = injectPngTextChunk(
+        new Uint8Array(raw4kBuf.buffer, raw4kBuf.byteOffset, raw4kBuf.byteLength),
+        "Author",
+        "Anna Testsson 19900101-2385",
+      )
+
+      const img4kSamples = []
+      let img4kRes = null
+      for (let i = 0; i < 2; i++) {
+        const t0 = performance.now()
+        img4kRes = await redactFile(png4k, (t) => redact(t), {
+          fileName: "stress-4k.png",
+          ocrProvider: ocr,
+          verify: true,
+        })
+        img4kSamples.push(performance.now() - t0)
+      }
+      const out4kMeta = img4kRes ? extractImageMetadata(img4kRes.bytes) : {}
+      const out4kAscii = img4kRes ? new TextDecoder("latin1").decode(img4kRes.bytes) : ""
+      if (
+        !img4kRes?.verified ||
+        img4kRes.verificationLeaks.length > 0 ||
+        (img4kRes.counts.PERSONNUMMER ?? 0) < 1 ||
+        (img4kRes.counts.TELEFON ?? 0) < 1 ||
+        (img4kRes.counts.EPOST ?? 0) < 1 ||
+        Object.keys(out4kMeta).length > 0 ||
+        out4kAscii.includes("Anna Testsson")
+      ) {
+        failures.push(
+          `files.image4kOcr: verification or metadata scrub failed (verified=${img4kRes?.verified}, counts=${JSON.stringify(img4kRes?.counts ?? {})})`,
+        )
+      }
+      const img4kStats = summarizeSamples(img4kSamples)
+      record("stress.filesImage4kOcr.p99", img4kStats.p99, ceilings.filesImage4kOcrMaxMs, "ms", {
+        median: img4kStats.median,
+        max: img4kStats.max,
+      })
+
+      // 10x concurrent image OCR batch (serialized cleanly through shared worker)
+      const batchInputs = Array.from({ length: 10 }, (_, idx) => {
+        const day = String(1 + idx).padStart(2, "0")
+        const seq = String(210 + idx).padStart(3, "0")
+        const pnr = `199001${day}-${seq}${luhnCheckDigit(`9001${day}${seq}`)}`
+        const c = createCanvas(520, 120)
+        const ctx = c.getContext("2d")
+        ctx.fillStyle = "#ffffff"
+        ctx.fillRect(0, 0, 520, 120)
+        ctx.fillStyle = "#111111"
+        ctx.font = "20px sans-serif"
+        ctx.fillText(`Rad ${idx}: ${pnr}`, 24, 70)
+        const buf = c.toBuffer("image/png")
+        return {
+          pnr,
+          bytes: new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength),
+        }
+      })
+      const tBatch0 = performance.now()
+      const batchResults = await Promise.all(
+        batchInputs.map((item, idx) =>
+          redactFile(item.bytes, (t) => redact(t), {
+            fileName: `stress-batch-${idx}.png`,
+            ocrProvider: ocr,
+            verify: true,
+          }),
+        ),
+      )
+      const batchElapsedMs = Number((performance.now() - tBatch0).toFixed(2))
+      for (let i = 0; i < batchResults.length; i++) {
+        const r = batchResults[i]
+        if (!r?.verified || r.verificationLeaks.length > 0 || (r.counts.PERSONNUMMER ?? 0) < 1) {
+          failures.push(`files.imageOcrBatch10[${i}]: failed verification or missed PNR`)
+          break
+        }
+      }
+      record(
+        "stress.filesImageOcrBatch10.elapsed",
+        batchElapsedMs,
+        ceilings.filesImageOcrBatch10MaxMs,
+        "ms",
+        { concurrency: 10 },
+      )
+
+      // 3-page pure scanned image-only PDF with OCR enabled
+      const scannedDoc = await PDFDocument.create()
+      for (let p = 0; p < 3; p++) {
+        const day = String(11 + p).padStart(2, "0")
+        const seq = String(310 + p).padStart(3, "0")
+        const pnr = `199001${day}-${seq}${luhnCheckDigit(`9001${day}${seq}`)}`
+        const pageCanvas = createCanvas(900, 520)
+        const pageCtx = pageCanvas.getContext("2d")
+        pageCtx.fillStyle = "#ffffff"
+        pageCtx.fillRect(0, 0, 900, 520)
+        pageCtx.fillStyle = "#111111"
+        pageCtx.font = "26px sans-serif"
+        pageCtx.fillText(`Skannad sida ${p + 1}: ${pnr}`, 40, 140)
+        pageCtx.fillText("Telefon: 070-174 06 58", 40, 220)
+        const buf = pageCanvas.toBuffer("image/png")
+        const embedded = await scannedDoc.embedPng(
+          new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength),
+        )
+        const pg = scannedDoc.addPage([595, 420])
+        pg.drawImage(embedded, { x: 0, y: 0, width: 595, height: 420 })
+      }
+      const scannedPdfBytes = new Uint8Array(await scannedDoc.save())
+      const tScanned0 = performance.now()
+      const scannedRes = await redactFile(scannedPdfBytes, (t) => redact(t), {
+        fileName: "stress-scanned-3p.pdf",
+        ocrProvider: ocr,
+        ocrScannedPdfPages: true,
+        verify: true,
+      })
+      const scannedElapsedMs = Number((performance.now() - tScanned0).toFixed(2))
+      if (
+        !scannedRes?.verified ||
+        scannedRes.verificationLeaks.length > 0 ||
+        scannedRes.scannedPages.length > 0 ||
+        scannedRes.totalPages !== 3 ||
+        scannedRes.redactedPages.length !== 3 ||
+        (scannedRes.counts.PERSONNUMMER ?? 0) < 3
+      ) {
+        failures.push(
+          `files.scannedPdfOcr3p: verification or OCR redaction incomplete (verified=${scannedRes?.verified}, scannedPages=${JSON.stringify(scannedRes?.scannedPages ?? [])}, counts=${JSON.stringify(scannedRes?.counts ?? {})})`,
+        )
+      }
+      record(
+        "stress.filesScannedPdfOcr3p.elapsed",
+        scannedElapsedMs,
+        ceilings.filesScannedPdfOcr3pMaxMs,
+        "ms",
+        { pages: 3 },
+      )
+
+      const heapAfter = measureHeapMb()
+      const heapDelta = Math.max(0, Number((heapAfter - heapBefore).toFixed(2)))
+      record(
+        "stress.filesImageOcr.heapDelta",
+        heapDelta,
+        ceilings.filesImageOcrHeapGrowthMaxMb,
+        "MB",
+      )
+    } finally {
+      await ocr.terminate?.()
+    }
   }
 
   // 4. Parallel redactWithNer calls (16 concurrent calls with real local ONNX model)

@@ -28,6 +28,12 @@ jobs:
         run: pnpm test:security
       - name: Performance & bundle-size baselines
         run: pnpm test:performance
+      - name: Stress, image/OCR, mutation & deep-fuzz gates
+        run: |
+          node --expose-gc scripts/qa/check-stress.mjs
+          pnpm --filter @maskera/files exec vitest run test/image-ocr.stress.test.ts test/image-ocr.fuzz.test.ts
+          node scripts/qa/check-mutations.mjs
+          node scripts/qa/deep-fuzz.mjs --runs=10000
       - name: Compatibility (packed tarballs & browser engines)
         run: pnpm test:compatibility
       - name: Real-browser demo privacy E2E

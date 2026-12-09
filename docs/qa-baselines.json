@@ -28,6 +28,10 @@
     "filesLargeDocxMaxMs": 166,
     "filesLargePdfMaxMs": 4000,
     "filesLargeHeapGrowthMaxMb": 100,
+    "filesImage4kOcrMaxMs": 20000,
+    "filesImageOcrBatch10MaxMs": 30000,
+    "filesScannedPdfOcr3pMaxMs": 35000,
+    "filesImageOcrHeapGrowthMaxMb": 120,
     "nerParallel16MaxMs": 5000,
     "nerParallel16HeapGrowthMaxMb": 100,
     "demo50RedactionsHeapGrowthMaxMb": 40
