@@ -97,7 +97,7 @@ describe("htmlToMarkdown", () => {
     expect(servicesEn).toContain("Safari (Mac App Store) · Soon")
 
     const accuracySv = markdownFor("/traffsakerhet")
-    expect(accuracySv).toContain("Maskera v25 - ")
+    expect(accuracySv).toContain("Maskera v28 - ")
     expect(accuracySv).toContain("**AI:n ser:** `[NAMN_1]`")
   }, 15_000)
 

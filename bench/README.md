@@ -6,17 +6,17 @@ Swedish gold sets, with the same scorer the maskera CI gates run
 **leaks** = gold entities with zero overlapping prediction, the
 safety-critical number for redaction.
 
-> **Independent Swedish benchmark (2026-12-04, what maskera.dev shows):**
+> **Independent Swedish benchmark (2026-12-09, what maskera.dev shows):**
 > four local tools scored with one rule set (`bench/independent/score.mjs`) across
 > SUC 3.0 test (cased + lowercased), SIC2 Swedish blogs (Språkbanken Text),
 > MultiCoNER v2 Swedish (persons) and ai4privacy openpii Swedish validation rows
-> (23,980 texts, none in Maskera v25's training). Maskera v25 q4 hid 97.1% of
-> names (12,208/12,570), 93.6% of lowercase names, 97.6% of places and 95.6% of
-> street addresses and postcodes, with a hit in 4.3% of entity-free SUC + SIC2
+> (23,980 texts, none in Maskera v28's training). Maskera v28 q4 hid 97.4% of
+> names (12,245/12,570), 94.9% of lowercase names, 98.3% of places and 95.2% of
+> street addresses and postcodes, with a hit in 4.5% of entity-free SUC + SIC2
 > sentences (vs. Presidio 72.3% / 71.4% / 97.1% / 47.0% and 2.5% over-masking;
 > swedish-pii 55.3% / 0.3% / 82.7% / 77.3% and 7.0%; OpenAI Privacy Filter
 > 52.2% / 10.3% / 33.5% / 63.3% and 3.5%). Machine results live in
-> [`docs/benchmark-independent-v25.json`](../docs/benchmark-independent-v25.json);
+> [`docs/benchmark-independent-v28.json`](../docs/benchmark-independent-v28.json);
 > per-corpus tables live in [docs/BENCHMARKS.md](../docs/BENCHMARKS.md).
 
 > **Historical snapshot:** the tables below describe published v18. On
@@ -26,24 +26,24 @@ safety-critical number for redaction.
 > comparable to the table below. `export-corpora.mjs` now exports only the
 > synthetic curated and ADR sets.
 
-> **Published v25 snapshot (2026-12-04):** the attested privacy-clean release
+> **Published v28 snapshot (2026-12-09):** the attested privacy-clean release
 > passed every defined gate. On the revised synthetic ADR
 > corpus its current q4 pipeline reaches 100.0% span precision,
 > 100.0% recall, 100.0% span F1 and labeled F1 with 0/57 leaks; all 35 marked addresses are
 > exact and labeled ADDRESS (35/35 ADDRESS-only precision).
-> Curated span F1 is 100.0% with 0/205 leaks; LinkedIn-style span F1 is 99.1% with 0/53 leaks. This
+> Curated span F1 is 99.8% with 0/205 leaks; LinkedIn-style span F1 is 99.1% with 0/53 leaks. This
 > is not a competitor re-run; the full release snapshot and caveats are in
 > [docs/BENCHMARKS.md](../docs/BENCHMARKS.md).
 
-> **Current v25 KBLab comparison (2026-12-04):** on 121 hand-authored
+> **Current v28 KBLab comparison (2026-12-09):** on 121 hand-authored
 > synthetic Swedish texts with 211 comparable PER/LOC/ORG entities, Maskera q4
-> masked 211/211 with original casing and 209/211 lowercased. KBLab lowermix
-> fp32 masked 205/211 and 187/211. Typed F1 was 92.5% vs 89.4% original and
-> 92.4% vs 83.2% lowercased. This uses overlap matching and is author-coupled,
+> masked 211/211 with original casing and 211/211 lowercased. KBLab lowermix
+> fp32 masked 205/211 and 187/211. Typed F1 was 92.7% vs 89.4% original and
+> 92.9% vs 83.2% lowercased. This uses overlap matching and is author-coupled,
 > not an independent ranking. Reproduce with `pnpm eval:kblab`; see
-> [`docs/benchmark-kblab-v25.json`](../docs/benchmark-kblab-v25.json).
+> [`docs/benchmark-kblab-v28.json`](../docs/benchmark-kblab-v28.json).
 
-> **Current v25 LogosGuard comparison (2026-12-04):** on 258 synthetic
+> **Current v28 LogosGuard comparison (2026-12-09):** on 258 synthetic
 > Swedish domain texts with 952 annotated PII strings, the same strict scorer
 > counted 939/952 (98.6%) fully removed for Maskera q4 and 606/952 (63.7%) for
 > LogosGuard 2.4.4 in Chrome, Free/`Balanced`. Partial/clear-text leaks were

@@ -1,5 +1,12 @@
 # maskera
 
+## 0.17.0
+
+### Minor Changes
+
+- Upgrade the pinned Swedish NER model (`joelhagvall/maskera-sv-ner`) from v25 to v28 (`1cadac20252626c5b1f786b84c2f5cdb624de5ba`, 12-layer 32k-vocab vocab-aligned 18-student cross-recipe Model Soup distilled from KB-BERT, RoBERTa-large-1160k, ModernBERT-large, and scandmmBERT-base-scandinavian over up to 268,100 attested synthetic rows, 68 MB q4 / 100 MB q8). On the 23,980-sentence independent Swedish benchmark, v28 lifts name recall to 97.4% (+0.3 pp), lowercase names to 94.9% (+1.3 pp), places to 98.3% (+0.7 pp), and SIC2 blog recall across PER/LOC/ORG (+4.7 pp / +10.6 pp / +9.6 pp), with 4.5% pooled entity-free over-masking (2.2% on SIC2).
+- Fix unbound `tokenizer.decode` in `enrichWithOffsets` and add Byte-BPE offset support.
+
 ## 0.16.0
 
 ### Minor Changes

@@ -12,16 +12,16 @@ rule layer can't catch: **PER** (person), **LOC** (place), **ORG**
 phone, IBAN…) stays with `@maskera/core`'s deterministic detectors.
 
 > **Numbers note.** This file is the training *journal*: the tables below are
-> round-by-round history (v1 -> v25), measured with the Python harness
+> round-by-round history (v1 -> v28), measured with the Python harness
 > (overlap matching), kept for the lessons they carry. The canonical, dated
 > numbers for the **published** artifact live in
 > [`docs/BENCHMARKS.md`](../docs/BENCHMARKS.md), measured with the stricter
 > exact-span JS harness CI gates on. When the two disagree, BENCHMARKS.md wins.
-> Naming: the published Hub artifact is the **v25** privacy-clean round and is
-> byte-identical to the demo's `maskera-sv-ner-v25` folder. v1-v24 remain
+> Naming: the published Hub artifact is the **v28** privacy-clean round and is
+> byte-identical to the demo's `maskera-sv-ner-v28` folder. v1-v27 remain
 > historical journal entries.
 
-> **Current end-product comparison.** On 2026-12-04 the complete v25 hybrid
+> **Current end-product comparison.** On 2026-12-09 the complete v28 hybrid
 > fully removed 939/952 (98.6%) annotated values across 258 synthetic Swedish
 > domain texts; LogosGuard 2.4.4 in Chrome, Free/`Balanced`, removed 606/952
 > (63.7%). Partial/clear-text leaks were 7/6 and 49/297. This is
@@ -1630,8 +1630,47 @@ overlap matching), Maskera masked 211/211 (100.0%) with original casing and
 vs 89.4% with original casing and 92.4% vs 83.2% lowercased
 (`docs/benchmark-kblab-v25.json`).
 
+**Release state (v25, superseded by v28):** published on the Hub at revision
+`1ad153734ed977da054f06dfb063cfe99b08e2ff`.
+
+### v28 vocab-aligned cross-recipe 18-student Model Soup round (PUBLISHED 2026-12-09)
+
+Rebuilt from the pinned KB-BERT revision using only `training/generate_data.mjs`
+(SHA-256 `56c3e083ad0136fe78c5f5765b2b355a376e4b5afc22c915fadda549f841d40c`)
+across up to 268,100 attested synthetic train / 19,020 disjoint val rows,
+combining multi-sentence paragraphs, structured forms, precision/homograph/medical/encyclopedic
+contrasts, an audited 4-family multi-LLM Swedish prose pool, and 24,000
+slot-free consensual natural Swedish rows across 15 genres. Three distilled
+12-layer rank-384 KB-BERT student soups (`35% v28h`, `35% v28f`, `30% v26bc`;
+18 students total, distilled from KB-BERT CC0, `AI-Sweden-Models/roberta-large-1160k`
+MIT, `AI-Sweden-Models/ModernBERT-large` Apache-2.0, and
+`jonasaise/scandmmBERT-base-scandinavian` Apache-2.0) were combined via
+vocab-aligned fp64 Model Soup (`student-v28hf-v26bc-35-35-30-onnx`, q4
+67,764,132 bytes, q8 99,698,446 bytes, fp32 392,372,414 bytes).
+
+| Gate | Result |
+| --- | --- |
+| synthetic gold | type F1 98.53%; type recall 99.15%; masked recall 99.58% |
+| rare surnames | 99.66% masked (293/294), 98.30% PER-typed, 1 leak |
+| curated | 99.5% precision, 100.0% recall, 99.8% span F1, 99.8% labeled F1, 0/205 leaks |
+| revised synthetic ADR | 100.0% precision, 100.0% recall, 100.0% span F1, 100.0% labeled F1, 0/57 leaks; all 35 addresses exact |
+| LinkedIn-style | 98.1% precision, 100.0% recall, 99.1% span F1, 99.1% labeled F1, 0/53 leaks |
+
+On the 23,980-text independent Swedish benchmark (SUC 3.0, SIC2, MultiCoNER v2,
+ai4privacy; 0 rows in training), v28 lifted name coverage from 97.1% to 97.4%,
+lowercase name coverage from 93.6% to 94.9%, place coverage from 97.6% to 98.3%,
+and SIC2 blog recall across PER/LOC/ORG (+4.7pp / +10.6pp / +9.6pp) with 2.2%
+SIC2 over-masking (4.5% pooled entity-free over-masking). A one-shot virgin
+blind holdout of 23,500 unique previously unused Swedish texts (33,500
+evaluations including lowercased SUC 3.0, 0.00% overlap) confirmed the gains
+generalize across entity classes. On the 2026-12-09 KBLab lowermix comparison
+(121 texts, 211 PER/LOC/ORG entities, overlap matching), Maskera masked 211/211
+(100.0%) with original casing and 211/211 (100.0%) lowercased; KBLab masked
+205/211 and 187/211. Typed F1 was 92.7% vs 89.4% with original casing and 92.9%
+vs 83.2% lowercased (`docs/benchmark-kblab-v28.json`).
+
 **Release state:** published on the Hub at revision
-`1ad153734ed977da054f06dfb063cfe99b08e2ff`; the npm source pin, demo hashes
+`1cadac20252626c5b1f786b84c2f5cdb624de5ba`; the npm source pin, demo hashes
 and versioned demo folder all target the same artifact.
 
 ## Publish to Hugging Face (single hosted source)

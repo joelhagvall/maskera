@@ -8,11 +8,11 @@
 
 ## Latest audit run
 
-- **Run:** 2026-12-04 (`full` lane, `--release` gate: every gate must PASS), commit `f5d21528e3b2`
-- **Package:** `@maskera/mcp@0.5.4`
-- **Model:** `joelhagvall/maskera-sv-ner` (v25, pinned revision `1ad153734ed977da054f06dfb063cfe99b08e2ff`)
+- **Run:** 2026-12-09 (`full` lane, `--release` gate: every gate must PASS), commit `dbc07ef8400b`
+- **Package:** `@maskera/mcp@0.5.5`
+- **Model:** `joelhagvall/maskera-sv-ner` (v28, pinned revision `1cadac20252626c5b1f786b84c2f5cdb624de5ba`)
 - **Test machine:** Apple M4 Pro (12 cores), 24 GiB RAM, `darwin/arm64`, Node `v24.22.1`
-- **Checks:** PASS 31, FAIL 0, BLOCKED 0, NOT TESTED 3
+- **Checks:** PASS 35, FAIL 0, BLOCKED 0, NOT TESTED 3
 - **Release gates:** 10/10 PASS, verdict **CONDITIONALLY READY**
 
 | Gate | Category | Status | Evidence |
@@ -21,12 +21,12 @@
 | `security-invariants` | deterministic-security | **PASS** | crossSessionLeaks=0, failOpenIncidents=0, failedChecks=0 |
 | `mutation-detection` | deterministic-security | **PASS** | Killed 4/4 planted security mutations (max surviving 0) |
 | `protocol-conformance` | deterministic-correctness | **PASS** | MCP protocol checks: 3/3 passed |
-| `adversarial-regression` | deterministic-security | **PASS** | Adversarial & fuzz checks: 8/8 passed |
+| `adversarial-regression` | deterministic-security | **PASS** | Adversarial & fuzz checks: 11/11 passed |
 | `clean-package-install` | supply-chain | **PASS** | Packed tarball install & contents check: 2/2 passed |
 | `offline-operation` | privacy-egress | **PASS** | Offline egress attempts blocked: 0 unexpected outbound connections |
 | `real-client-e2e` | integration | **PASS** | Real-client harnesses: 2 passed, 0 failed, 3 not tested; real CLI agents: PASS (claude, codex, opencode) |
 | `production-pipeline-quality` | probabilistic-ner-baseline | **PASS** | structuredRecall=100.0%, overallRecall=100.0%, roundtrip=100.0%, nonPiiRetention=95.0% |
-| `performance-and-soak` | reliability | **PASS** | coldStart=113.52ms, proxyP95=4.69ms, soakHeapDelta=19.08MB |
+| `performance-and-soak` | reliability | **PASS** | coldStart=139.42ms, streaming10k=3.2ms, proxyP95=2.68ms, soakHeapDelta=11.4MB, onnxSoakHeapDelta=0MB |
 
 **Checks not tested in this run:**
 
@@ -34,18 +34,18 @@
 - `clients/cursor-ide-gui` (NOT_TESTED): Cursor.app installed, but IDE GUI session requires interactive sign-in; .cursor/mcp.json & beforeSubmitPrompt hook verified in unit/E2E tests
 - `clients/cloud-llm-live-opt-in` (NOT_TESTED): Opt-in only (zero paid API calls by default); run with `pnpm audit:clients -- --live --max-usd 0.25` to execute against live subscriptions
 
-**Real clients over the installed tarball:** 2.1.336 (Claude Code), codex-cli 0.174.0, opencode v2.4.4: claude/rules:pass(3152ms,redactions=7), claude/auto:pass(1363ms,redactions=15), codex/rules:pass(410ms,redactions=3), codex/auto:pass(781ms,redactions=37), opencode/rules:pass(1568ms,redactions=4), opencode/auto:pass(1602ms,redactions=14)
+**Real clients over the installed tarball:** 2.1.337 (Claude Code), codex-cli 0.174.0, opencode v2.4.5: claude/rules:pass(3573ms,redactions=7), claude/auto:pass(1370ms,redactions=20), codex/rules:pass(542ms,redactions=3), codex/auto:pass(766ms,redactions=28), opencode/rules:pass(1475ms,redactions=4), opencode/auto:pass(1693ms,redactions=16)
 
 ### Production-pipeline quality (12 unseen documents, `auto` mode)
 
-Measured through the live MCP server and HTTP proxy. The standalone column is the v25 release contract (`docs/benchmark-release.json`, reported in `docs/BENCHMARKS.md`) on its own, larger corpora, so the two columns are not the same test set.
+Measured through the live MCP server and HTTP proxy. The standalone column is the v28 release contract (`docs/benchmark-release.json`, reported in `docs/BENCHMARKS.md`) on its own, larger corpora, so the two columns are not the same test set.
 
-| Metric | Pipeline (`@maskera/mcp@0.5.4`) | Standalone v25 |
+| Metric | Pipeline (`@maskera/mcp@0.5.5`) | Standalone v28 |
 | --- | ---: | ---: |
 | Structured PII recall | 100.0% | 99.1% (structured regression) |
 | Overall entity recall | 100.0% | 100.0% (curated) |
-| Span precision | 96.3% | 100.0% (curated) |
-| Span F1 | 98.1% | 100.0% (curated) |
+| Span precision | 96.3% | 99.5% (curated) |
+| Span F1 | 98.1% | 99.8% (curated) |
 | Document leakage rate | 0.0% | 0 leaks / 149 documents (curated) |
 | Protected non-PII retention | 95.0% | not measured |
 | Round-trip restoration | 100.0% | not measured |
@@ -72,21 +72,21 @@ Measured through the live MCP server and HTTP proxy. The standalone column is th
 
 One run on the machine above; latencies move with machine load, so compare against the gate ceilings in RELEASE_GATES.md, not run to run.
 
-- **CLI cold start (`--version`):** 113.52 ms
-- **Local ONNX model load:** 84 ms
-- **ONNX inference (cache disabled):** p50 16.84 ms, p95 22.46 ms, p99 22.46 ms
-- **HTTP proxy round trip:** p50 1.08 ms, p95 4.69 ms, p99 4.69 ms (median proxy overhead 0 ms)
-- **StreamingRestorer:** 10,000 chunks in 1.76 ms
-- **Concurrent burst:** 2348.89 req/s
-- **Soak:** 500 operations, heap delta 19.08 MB, `SessionVault` bounded: yes
+- **CLI cold start (`--version`):** 139.42 ms
+- **Local ONNX model load:** 123 ms
+- **ONNX inference (cache disabled):** p50 16.68 ms, p95 30.36 ms, p99 30.36 ms
+- **HTTP proxy round trip:** p50 1.15 ms, p95 2.68 ms, p99 2.68 ms (median proxy overhead 0 ms)
+- **StreamingRestorer:** 10,000 chunks in 3.2 ms
+- **Concurrent burst:** 1920.51 req/s
+- **Soak:** 500 operations, heap delta 11.4 MB, `SessionVault` bounded: yes
 
 ### Packed tarballs
 
 | Package | Bytes | SHA-256 |
 | --- | ---: | --- |
 | `@maskera/core` | 96651 | `3caa753b1283d87efb340cafb15e16a2136d167730bb7d96b126a6b11d046d53` |
-| `maskera` | 147118 | `ad93bccaccf52cb7e1bf7d240edcf1c13a00726f0f43f4296eb1444105b769dd` |
-| `@maskera/mcp` | 524960 | `a2b58cdf08c40900cb479830ff939aa6680f214c84176d19aa2fa7a6a7f2d6a0` |
+| `maskera` | 151490 | `1de1105203ba1e01a5fc2d2e7944c086439006660912dc85f25eec3753bc77c0` |
+| `@maskera/mcp` | 641405 | `d72596e727685b6d4731dc3c1452e8b7d533ca0ed2ec311a054357558f54b27e` |
 
 <!-- audit-results:end -->
 

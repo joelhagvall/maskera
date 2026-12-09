@@ -57,8 +57,8 @@ export const CODE_SCENE = {
  * model by `pnpm check:claims`.
  */
 export const OG_SAMPLE = {
-  prompt: "Korsläs 4 års journaler för Bo Ek (781101-2397, Boden): vad missar vi?",
-  masked: "Korsläs 4 års journaler för [NAMN_1] ([PERSONNUMMER_1], [PLATS_1]): vad missar vi?",
+  prompt: "Granska 4 års journaler för Bo Ek (781101-2397, Boden): vad missar vi?",
+  masked: "Granska 4 års journaler för [NAMN_1] ([PERSONNUMMER_1], [PLATS_1]): vad missar vi?",
 } as const
 
 /**

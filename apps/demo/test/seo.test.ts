@@ -2,7 +2,7 @@ import { createHash } from "node:crypto"
 import { existsSync, readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { describe, expect, it } from "vitest"
-import benchmarkIndependent from "../../../docs/benchmark-independent-v25.json"
+import benchmarkIndependent from "../../../docs/benchmark-independent-v28.json"
 import benchmarkRelease from "../../../docs/benchmark-release.json"
 import productContract from "../../../docs/product-contract.json"
 import {

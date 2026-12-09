@@ -52,11 +52,11 @@ await redactWithNer(journalText, { recognizer, profile: "clinical" })
 
 ### Self-hosting the model
 
-Host the static model files from [`joelhagvall/maskera-sv-ner`](https://huggingface.co/joelhagvall/maskera-sv-ner) under a versioned same-origin path (e.g. `/models/maskera-sv-ner-v25/`) to remove the Hugging Face runtime dependency:
+Host the static model files from [`joelhagvall/maskera-sv-ner`](https://huggingface.co/joelhagvall/maskera-sv-ner) under a versioned same-origin path (e.g. `/models/maskera-sv-ner-v28/`) to remove the Hugging Face runtime dependency:
 
 ```ts
 createNerRecognizer({
-  model: "maskera-sv-ner-v25",
+  model: "maskera-sv-ner-v28",
   localModelPath: "/models/",
   allowLocalModels: true,
   allowRemoteModels: false,
@@ -99,9 +99,9 @@ For hardening, CSP headers, self-hosting caveats and custom `labelMap` compositi
 
 Default model: [`maskera-sv-ner`](https://huggingface.co/joelhagvall/maskera-sv-ner) (MIT, 68 MB q4, `PER`/`LOC`/`ORG`/`ADR`).
 
-**Independent Swedish benchmark (v25 q4, measured 2026-12-04, 23,980 texts, 0 rows in training):**
+**Independent Swedish benchmark (v28 q4, measured 2026-12-09, 23,980 texts, 0 rows in training):**
 
-- 97.1% names (12,208/12,570), 93.6% lowercase names, 97.6% places, 95.6% street addresses + postcodes, 4.3% over-masking on entity-free SUC + SIC2 sentences.
+- 97.4% names (12,245/12,570), 94.9% lowercase names, 98.3% places, 95.2% street addresses + postcodes, 4.5% over-masking on entity-free SUC + SIC2 sentences.
 
 Full report and internal release gates: [`docs/BENCHMARKS.md`](https://github.com/joelhagvall/maskera/blob/main/docs/BENCHMARKS.md). Training-data attestation: [`docs/TRAINING_DATA_PROTECTION.md`](https://github.com/joelhagvall/maskera/blob/main/docs/TRAINING_DATA_PROTECTION.md).
 

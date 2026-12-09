@@ -2,34 +2,34 @@
   "$schema": "https://maskera.dev/benchmark-release.schema.json",
   "schemaVersion": 5,
   "status": "published",
-  "release": "v25",
-  "publishedAt": "2026-12-04",
-  "lastMeasuredAt": "2026-12-04",
+  "release": "v28",
+  "publishedAt": "2026-12-09",
+  "lastMeasuredAt": "2026-12-09",
   "scope": "Synthetic or author-coupled release gates, not an independent universal quality estimate.",
   "packages": {
-    "maskera": "0.16.0",
+    "maskera": "0.17.0",
     "core": "0.9.3"
   },
   "artifact": {
-    "model": "maskera-sv-ner-v25",
+    "model": "maskera-sv-ner-v28",
     "hubRepo": "joelhagvall/maskera-sv-ner",
-    "revision": "1ad153734ed977da054f06dfb063cfe99b08e2ff",
+    "revision": "1cadac20252626c5b1f786b84c2f5cdb624de5ba",
     "dtype": "q4",
     "path": "onnx/model_q4.onnx",
-    "sha256": "f9ffa54a0927f12e85de1c210ba906a18d7b7e46b3f118485fd225353c5b2837",
+    "sha256": "d26cd5eb2bce5e0386c78f4c1dff222380778dab9fd1c4a084683ac9b1443634",
     "bytes": 67764132,
-    "modelCardSha256": "e3e27361649188488aa555928ba04d9dff07f62115fbb6b557219f6ee2c6fd73"
+    "modelCardSha256": "6400af2d4ec693520fbb86ff14d1dc6cb51de8d557e8e93d39474ba68937eda4"
   },
   "whitepaper": {
-    "version": "1.28",
+    "version": "1.29",
     "source": "docs/whitepaper/whitepaper.tex",
-    "sourceSha256": "b68d7a1b042865995df95c5803657feaf7791478c2858d38f2dcd0579b2ddc8c",
+    "sourceSha256": "a4df9b99762fbf5e22788520a06a8c0388919aa1573ba302f1d983af92931b0c",
     "pdf": "apps/demo/public/whitepaper.pdf",
-    "pdfSha256": "b171fe33d41a158e8203c6aa2b656d3d1962dc9245719fae13acb60bb6c11ea1"
+    "pdfSha256": "c33bfdda80fee1092b0cbddca3fdd48b19e8c354b70b147413e24089119c74d6"
   },
   "evaluation": {
     "command": "pnpm eval:release",
-    "suiteSha256": "c2cdcfd9855e217be73e32cfbd07e57fe9e63327cba69985a6aea6214bdfd296",
+    "suiteSha256": "25d211be6ea82e9ad4018db0a54912e4aa04a93d4a0f6b0a88c0c49e72604307",
     "files": [
       "apps/demo/scripts/evaluate-candidate-gates.mjs",
       "apps/demo/scripts/fetch-model.mjs",
@@ -86,13 +86,13 @@
     }
   },
   "comparison": {
-    "status": "current-v25-directional",
-    "measuredAt": "2026-12-04",
+    "status": "current-v28-directional",
+    "measuredAt": "2026-12-09",
     "scope": "Synthetic, author-coupled PER/LOC/ORG comparison. Address labels and Maskera product post-processing are excluded; this is not an independent universal quality estimate.",
     "command": "pnpm eval:kblab",
-    "resultFile": "docs/benchmark-kblab-v25.json",
-    "resultSha256": "f29e1329e11c17d9372319aa369bcadac99115bad3fd362093ad62d015ae6ceb",
-    "suiteSha256": "74316aecec80a4f0331849e8e032acec71f4f20e0b96b7ffd716bf72959084da",
+    "resultFile": "docs/benchmark-kblab-v28.json",
+    "resultSha256": "61daa6f2d53b6e74a8681a6e4c01b9c9106e143735dbf8f1f09cfd879349db8f",
+    "suiteSha256": "e446cdd6ae2f161d631a685643574aac6e1cd4d4384842a3925a25201c736e58",
     "files": [
       "training/benchmark_competitors.py",
       "training/benchmark-requirements.txt",
@@ -113,10 +113,10 @@
     "models": {
       "maskera": {
         "id": "joelhagvall/maskera-sv-ner",
-        "revision": "1ad153734ed977da054f06dfb063cfe99b08e2ff",
+        "revision": "1cadac20252626c5b1f786b84c2f5cdb624de5ba",
         "dtype": "q4",
         "path": "onnx/model_q4.onnx",
-        "sha256": "f9ffa54a0927f12e85de1c210ba906a18d7b7e46b3f118485fd225353c5b2837",
+        "sha256": "d26cd5eb2bce5e0386c78f4c1dff222380778dab9fd1c4a084683ac9b1443634",
         "bytes": 67764132
       },
       "kblab": {
@@ -132,7 +132,7 @@
       "maskera": {
         "masked": 211,
         "maskedRecallPct": "100.0",
-        "typedF1Pct": "92.5"
+        "typedF1Pct": "92.7"
       },
       "kblab": {
         "masked": 205,
@@ -142,9 +142,9 @@
     },
     "lowercase": {
       "maskera": {
-        "masked": 209,
-        "maskedRecallPct": "99.1",
-        "typedF1Pct": "92.4"
+        "masked": 211,
+        "maskedRecallPct": "100.0",
+        "typedF1Pct": "92.9"
       },
       "kblab": {
         "masked": 187,
@@ -154,8 +154,8 @@
     }
   },
   "redactionComparison": {
-    "status": "current-v25-directional",
-    "measuredAt": "2026-12-04",
+    "status": "current-v28-directional",
+    "measuredAt": "2026-12-09",
     "scope": "Synthetic, author-coupled Swedish end-product redaction comparison. It is not an independent universal quality estimate, and precision is not reported because every defensible entity is not exhaustively annotated.",
     "commands": {
       "export": "pnpm eval:logosguard:export",
@@ -164,8 +164,8 @@
     },
     "manualStep": "Redact both exported text chunks with LogosGuard 2.4.4 in Chrome, Free plan, Balanced accuracy, and save the two returned files under tmp before scoring.",
     "resultFile": "docs/benchmark-logosguard-2.4.4.json",
-    "resultSha256": "2b7f36d09ace063db765869119c7a50fc267fbe2085d565b01aaffdeb20ec393",
-    "suiteSha256": "8e9dc9777e9256d7f9b6ab7a1cc4af0cdae251a60794f2fe6e9b5c892df2a63b",
+    "resultSha256": "0faef79c7936d1ad86f48291b94c1ab98a1679740f479dbdd983caa2aefa44c3",
+    "suiteSha256": "a3852cb49cfc7ccce25b7c202781834b6bd5ed09c7a0d289d170a202bfa9de8b",
     "files": [
       "apps/demo/scripts/fetch-model.mjs",
       "apps/demo/src/model-meta.json",
@@ -220,12 +220,12 @@
     "scoring": "material-character-survival",
     "systems": {
       "maskera": {
-        "version": "0.16.0 / maskera-sv-ner-v25",
+        "version": "0.17.0 / maskera-sv-ner-v28",
         "fullHits": 939,
         "partialLeaks": 7,
         "misses": 6,
         "fullHitRatePct": "98.6",
-        "redactions": 1265
+        "redactions": 1263
       },
       "logosguard": {
         "version": "2.4.4",
@@ -242,8 +242,8 @@
     }
   },
   "independentComparison": {
-    "status": "current-v25-independent",
-    "measuredAt": "2026-12-04",
+    "status": "current-v28-independent",
+    "measuredAt": "2026-12-09",
     "scope": "Independent Swedish end-product comparison: text neither Maskera nor its developer wrote and none of it in Maskera's training. Masked share (any label) and typed F1 for names, places, organisations, addresses, postcodes and e-mail; over-masking on entity-free SUC 3.0 and SIC2 sentences. This is the only benchmark maskera.dev shows.",
     "commands": {
       "build": "pnpm eval:independent:build",
@@ -252,9 +252,9 @@
       "python": "pnpm eval:independent:python",
       "score": "pnpm eval:independent:score"
     },
-    "resultFile": "docs/benchmark-independent-v25.json",
-    "resultSha256": "289b4d848d538a6ac4f61f305bfd3f02f39bac56b150c62c64cd5abebe106309",
-    "suiteSha256": "7dacf40b8207557b2d6b916bf82e3883a9a2d5fd6997a19c6dd6072af6297ae2",
+    "resultFile": "docs/benchmark-independent-v28.json",
+    "resultSha256": "b432d52943a79e1534a98c022c27f7c78ceef15f838794933525f82805db9b84",
+    "suiteSha256": "c353e2ed107cc6f9ea18b1647a4524eb4a57a9c326ba1d4c3868022f411f8733",
     "files": [
       "bench/independent/build_corpora.py",
       "bench/independent/render-markdown.mjs",
@@ -319,10 +319,10 @@
     "curated": {
       "documents": 149,
       "entities": 205,
-      "precisionPct": "100.0",
+      "precisionPct": "99.5",
       "recallPct": "100.0",
-      "spanF1Pct": "100.0",
-      "labeledF1Pct": "100.0",
+      "spanF1Pct": "99.8",
+      "labeledF1Pct": "99.8",
       "leaks": 0
     },
     "syntheticAdr": {
@@ -342,12 +342,12 @@
       "precisionPct": "98.1",
       "recallPct": "100.0",
       "spanF1Pct": "99.1",
-      "labeledF1Pct": "97.2",
+      "labeledF1Pct": "99.1",
       "leaks": 0,
-      "measuredAt": "2026-12-04"
+      "measuredAt": "2026-12-09"
     },
     "syntheticGold": {
-      "typeF1Pct": "98.11",
+      "typeF1Pct": "98.53",
       "typeRecallPct": "99.15",
       "maskedRecallPct": "99.58",
       "typeF1FloorPct": "90.0",
@@ -356,10 +356,10 @@
     },
     "rareSurnames": {
       "entities": 294,
-      "masked": 291,
-      "maskedRecallPct": "98.98",
-      "personTypedRecallPct": "98.98",
-      "leaks": 3
+      "masked": 293,
+      "maskedRecallPct": "99.66",
+      "personTypedRecallPct": "98.30",
+      "leaks": 1
     },
     "structuredRegression": {
       "documents": 258,
@@ -368,8 +368,8 @@
       "partialLeaks": 3,
       "misses": 6,
       "hitRatePct": "99.1",
-      "redactions": 1265,
-      "classifiedJunk": 60
+      "redactions": 1263,
+      "classifiedJunk": 59
     },
     "clinicalCareSubset": {
       "entities": 165,
@@ -383,7 +383,7 @@
     "release": "v18",
     "measuredAt": "2026-07-19",
     "packageVersion": "0.6.4",
-    "status": "historical-only-not-a-v25-result",
+    "status": "historical-only-not-a-v28-result",
     "curated": {
       "documents": 149,
       "entities": 205,
@@ -405,7 +405,7 @@
     },
     "modelComparison": {
       "status": "historical-v18-aggregate",
-      "scope": "Dated comparison on independent Swedish encyclopedic prose. It is retained for transparency and must not be attributed to v25.",
+      "scope": "Dated comparison on independent Swedish encyclopedic prose. It is retained for transparency and must not be attributed to v28.",
       "corpus": {
         "name": "gold-real",
         "documents": 22,

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
-import benchmarkIndependent from "../../../docs/benchmark-independent-v25.json"
+import benchmarkIndependent from "../../../docs/benchmark-independent-v28.json"
 import benchmarkRelease from "../../../docs/benchmark-release.json"
 import productContract from "../../../docs/product-contract.json"
 import { buildLlmsFullSvHeader } from "../scripts/html-to-markdown.mjs"
@@ -38,7 +38,11 @@ const copies = Object.entries(i18n.copies)
 describe("training data size", () => {
   // The model card states the attested row counts of the published model.
   const card = repo("training/maskera-sv-ner-card/README.md")
-  const rows = Number(card.match(/uses ([\d,]+) generated training rows/)?.[1].replace(/,/g, ""))
+  const rows = Number(
+    card
+      .match(/(?:uses|combining up to) ([\d,]+) (?:generated )?training rows/)?.[1]
+      .replace(/,/g, ""),
+  )
 
   it("is read from the model card", () => {
     expect(rows).toBeGreaterThan(100_000)

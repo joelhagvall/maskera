@@ -9,12 +9,12 @@
     "source": "github",
     "subfolder": "packages/mcp"
   },
-  "version": "0.5.4",
+  "version": "0.5.5",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "@maskera/mcp",
-      "version": "0.5.4",
+      "version": "0.5.5",
       "runtimeHint": "npx",
       "transport": {
         "type": "stdio"

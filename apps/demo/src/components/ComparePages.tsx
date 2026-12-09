@@ -11,7 +11,7 @@ import { TopBar } from "./TopBar"
 /**
  * Fair, benchmark-backed comparison between Maskera and Microsoft Presidio on
  * Swedish text. Every accuracy and size number comes straight from
- * independentBench.ts (docs/benchmark-independent-v25.json) so it cannot drift.
+ * independentBench.ts (docs/benchmark-independent-v28.json) so it cannot drift.
  */
 export function VsPresidio({
   go,
@@ -186,7 +186,7 @@ export function VsPresidio({
               </li>
               <li>
                 <a
-                  href={`${GITHUB}/blob/main/docs/benchmark-independent-v25.json`}
+                  href={`${GITHUB}/blob/main/docs/benchmark-independent-v28.json`}
                   target="_blank"
                   rel="noreferrer"
                 >

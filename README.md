@@ -5,7 +5,7 @@
 > **Pasting Swedish customer, patient, or employee text into an LLM leaks personal data, and generic PII tools miss Swedish personnummer, addresses, and lowercase names.** Maskera masks them locally on your device before text leaves, then restores the original values in the reply.
 
 - **On-device, zero telemetry:** text, model weights, and restore maps stay in your browser or Node process.
-- **Rules + 68 MB Swedish AI model:** catches personnummer, bankgiro, IBAN, phone numbers, plus free-text names (97.1% recall, 93.6% lowercase), places (97.6%), and addresses (95.6%).
+- **Rules + 68 MB Swedish AI model:** catches personnummer, bankgiro, IBAN, phone numbers, plus free-text names (97.4% recall, 94.9% lowercase), places (98.3%), and addresses (95.2%).
 - **Reversible placeholders:** swaps PII for stable tokens like `[NAMN_1]` and restores them in the model's answer.
 - **Three ways to run:** TypeScript/JS packages (`maskera`, `@maskera/core`), local MCP server & HTTP proxy (`@maskera/mcp` with PDF, DOCX, and XLSX redaction), and Chrome/Edge/Firefox extension.
 - **Tunable for real workflows:** opt into `profile: "clinical"` for medical text or extend with custom `regexDetector` rules.
@@ -54,11 +54,11 @@ Placeholders are stable within a call. For clinical text, pass `profile: "clinic
 
 ## Benchmarks
 
-Share of values hidden across four public Swedish corpora (measured 2026-12-04): the SUC 3.0 test split (National Library of Sweden), SIC2 Swedish blogs (Språkbanken Text), the MultiCoNER v2 Swedish test split (persons) and the Swedish rows of ai4privacy openpii. Raw results: [`docs/benchmark-independent-v25.json`](docs/benchmark-independent-v25.json).
+Share of values hidden across four public Swedish corpora (measured 2026-12-09): the SUC 3.0 test split (National Library of Sweden), SIC2 Swedish blogs (Språkbanken Text), the MultiCoNER v2 Swedish test split (persons) and the Swedish rows of ai4privacy openpii. Raw results: [`docs/benchmark-independent-v28.json`](docs/benchmark-independent-v28.json).
 
 | System | Names | Lowercase names | Places | Addresses + postcodes | Entity-free sentences with a hit (lower is better) |
 | --- | --- | --- | --- | --- | --- |
-| **Maskera v25 q4 (68 MB)** | **97.1%** | **93.6%** | **97.6%** | **95.6%** | 4.3% |
+| **Maskera v28 q4 (68 MB)** | **97.4%** | **94.9%** | **98.3%** | **95.2%** | 4.5% |
 | Microsoft Presidio + sv spaCy | 72.3% | 71.4% | 97.1% | 47.0% | **2.5%** |
 | swedish-pii 1.2.0 | 55.3% | 0.3% | 82.7% | 77.3% | 7.0% |
 | OpenAI Privacy Filter q4 | 52.2% | 10.3% | 33.5% | 63.3% | 3.5% |

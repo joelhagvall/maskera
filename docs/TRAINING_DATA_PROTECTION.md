@@ -80,24 +80,27 @@ node verify_attestation.mjs data/privacy-attestation.json
 node --test privacy_guard.test.mjs privacy_attestation.test.mjs
 ```
 
-The published 2026-12-04 v25 artifact therefore contains 253,600 training
-rows and 18,820 disjoint validation rows. Its train, validation, prose-pool
-and generator SHA-256 values and those row counts are bound in the artifact's
-schema-2 `privacy-attestation.json`, published with the weights at the pinned
-Hub revision. The published weights carry that attestation unchanged.
+The published 2026-12-09 v28 artifact combines three privacy-audited synthetic
+student soups (`35% v28h`, `35% v28f`, `30% v26bc`; 18 distilled students total)
+trained on up to 268,100 generated training rows and 19,020 disjoint validation
+rows. Its train, validation, prose-pool and generator SHA-256 values and row
+counts are bound in the artifact's schema-2 `privacy-attestation.json` and
+`soup-manifest.json`, published with the weights at the pinned Hub revision. The
+published weights carry that attestation unchanged.
 
 ## Base-model boundary
 
 The attestation covers Maskera's task-specific data. It does not claim that
-the third-party KB-BERT base checkpoint or the MIT-licensed
-`AI-Sweden-Models/roberta-large-1160k` distillation teacher were pretrained on
-synthetic-only data.
+the third-party KB-BERT base checkpoint or the MIT/Apache-2.0 distillation
+teachers (`AI-Sweden-Models/roberta-large-1160k`,
+`AI-Sweden-Models/ModernBERT-large`, `jonasaise/scandmmBERT-base-scandinavian`)
+were pretrained on synthetic-only data.
 KB-BERT was published by the National Library of Sweden under CC0, but a
 copyright licence is not a GDPR determination and does not waive rights held
 by other people. Creative Commons itself notes that CC0 does not affect third
 parties' privacy or publicity rights.
 
-For that reason the accurate statement is: **the privacy-clean Maskera v25
+For that reason the accurate statement is: **the privacy-clean Maskera v28
 release adds no sourced real records, plausible real street/number pairs, or
 structured identifiers during fine-tuning or distillation.** An absolute
 claim about all information ever seen during KB-BERT pretraining would require

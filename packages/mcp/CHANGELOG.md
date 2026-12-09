@@ -1,5 +1,15 @@
 # @maskera/mcp
 
+## 0.5.5
+
+### Patch Changes
+
+- Upgrade dependency to `maskera@0.17.0` with the attested privacy-clean `maskera-sv-ner` v28 model (`1cadac20252626c5b1f786b84c2f5cdb624de5ba`, 68 MB q4 / 100 MB q8).
+- Add local image/screenshot OCR redaction and scanned-PDF OCR support across CLI, MCP tools, and HTTP proxy, including tiled tall-scroll OCR, merged redaction boxes, ancillary PNG metadata stripping, and fail-closed handling for disguised images and binary containers.
+- Harden MCP vault error scrubbing, proxy text encodings, and messy municipal PDF, DOCX, and XLSX redaction.
+- Updated dependencies
+  - maskera@0.17.0
+
 ## 0.5.4
 
 ### Patch Changes

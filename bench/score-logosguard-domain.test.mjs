@@ -31,14 +31,14 @@ test("the published product comparison has internally consistent totals", () => 
   }
 })
 
-test("the frozen comparison matches the measured v25 and LogosGuard totals", () => {
+test("the frozen comparison matches the measured v28 and LogosGuard totals", () => {
   assert.deepEqual(result.systems.maskera.totals, {
     texts: 258,
     annotations: 952,
     hits: 939,
     partials: 7,
     misses: 6,
-    redactions: 1265,
+    redactions: 1263,
     fullHitRatePct: "98.6",
     leakRatePct: "1.4",
   })

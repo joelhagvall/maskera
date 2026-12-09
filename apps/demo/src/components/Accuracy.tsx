@@ -52,7 +52,7 @@ function ComparisonBars({
 
 /**
  * The accuracy page. Every number comes from the independent benchmark result
- * (docs/benchmark-independent-v25.json via independentBench.ts); the copy
+ * (docs/benchmark-independent-v28.json via independentBench.ts); the copy
  * only names and explains them.
  */
 export function Accuracy({
