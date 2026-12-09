@@ -490,49 +490,74 @@ export function createNerRecognizer(options: NerOptions = {}): NerRecognizer {
    * transit (the pin fixes which URL is fetched; the network path itself is
    * only TLS-grade) are caught before the first inference.
    */
+  const DTYPE_ONNX_FILE: Readonly<Record<string, string>> = {
+    q4: "onnx/model_q4.onnx",
+    q8: "onnx/model_quantized.onnx",
+    fp32: "onnx/model.onnx",
+  }
+  const activeOnnxFile = DTYPE_ONNX_FILE[dtype]
+  const verifiedFileStats = new Map<string, { size: number; mtimeMs: number }>()
+  let nodeSha256: ((input: string) => string) | null = null
+
   const verifyCachedModelFiles = async (
     transformersEnv: Record<string, unknown>,
-  ): Promise<void> => {
-    if (!integrityApplies) return
-    if (typeof runtimeProcess?.versions?.node !== "string") return
+  ): Promise<string | null> => {
+    if (!integrityApplies) return null
+    if (typeof runtimeProcess?.versions?.node !== "string") return null
     const base = typeof cacheDir === "string" ? cacheDir : transformersEnv.cacheDir
-    if (typeof base !== "string" || base === "") return
+    if (typeof base !== "string" || base === "") return null
 
-    // Dynamic imports with @vite-ignore on purpose: this module is also
-    // bundled for the browser (the demo builds it with Vite), and a static
-    // "node:fs" import would make those builds resolve Node builtins that can
-    // never execute here anyway — the guard above has already returned in a
-    // browser, so these imports only ever run under Node.
     const [path, fs, { createHash }] = await Promise.all([
       import(/* @vite-ignore */ "node:path"),
       import(/* @vite-ignore */ "node:fs/promises"),
       import(/* @vite-ignore */ "node:crypto"),
     ])
-
-    // Mirrors buildResourcePaths in transformers.js 4.2: the FileCache key is
-    // "<model>/<revision>/<file>" for a pinned revision. integrityApplies has
-    // already pinned revision to MASKERA_SV_NER_REVISION, so the "main"
-    // short-form key ("<model>/<file>") is unreachable here.
-    const revisionPath = `${model}/${revision}`
-    for (const [file, expected] of Object.entries(MASKERA_SV_NER_SHA256)) {
-      const fullPath = path.join(base, revisionPath, ...file.split("/"))
-      let content: Buffer
-      try {
-        content = await fs.readFile(fullPath)
-      } catch {
-        continue // not downloaded (yet); nothing to verify
-      }
-      const actual = createHash("sha256").update(content).digest("hex")
-      if (actual !== expected) {
-        throw new Error(
-          `maskera: model integrity check failed for "${file}" of ${model}@${revision}.\n` +
-            `Expected sha256 ${expected}, got ${actual}. The cached file at "${fullPath}" does ` +
-            `not match the weights this release pins — delete the cache directory and let it ` +
-            `re-download, and keep it writable only by this process's user. ` +
-            `Set verifyModelIntegrity: false to bypass this check (not recommended).`,
-        )
-      }
+    if (!nodeSha256) {
+      nodeSha256 = (s: string) => createHash("sha256").update(s).digest("hex")
     }
+
+    const revisionDir = path.resolve(base, model, revision)
+    const requiredFiles = activeOnnxFile
+      ? new Set(["config.json", "tokenizer.json", "tokenizer_config.json", activeOnnxFile])
+      : null
+    const entries = Object.entries(MASKERA_SV_NER_SHA256).filter(
+      ([file]) => !activeOnnxFile || !file.startsWith("onnx/") || file === activeOnnxFile,
+    )
+    const verifiedPresent = new Set<string>()
+    await Promise.all(
+      entries.map(async ([file, expected]) => {
+        const fullPath = path.join(revisionDir, ...file.split("/"))
+        let st: { size: number; mtimeMs: number }
+        try {
+          st = await fs.stat(fullPath)
+        } catch {
+          return // not downloaded (yet); nothing to verify
+        }
+        const prev = verifiedFileStats.get(fullPath)
+        if (prev && prev.size === st.size && prev.mtimeMs === st.mtimeMs) {
+          verifiedPresent.add(file)
+          return
+        }
+        const content = await fs.readFile(fullPath)
+        const actual = createHash("sha256").update(content).digest("hex")
+        if (actual !== expected) {
+          throw new Error(
+            `maskera: model integrity check failed for "${file}" of ${model}@${revision}.\n` +
+              `Expected sha256 ${expected}, got ${actual}. The cached file at "${fullPath}" does ` +
+              `not match the weights this release pins — delete the cache directory and let it ` +
+              `re-download, and keep it writable only by this process's user. ` +
+              `Set verifyModelIntegrity: false to bypass this check (not recommended).`,
+          )
+        }
+        verifiedFileStats.set(fullPath, { size: st.size, mtimeMs: st.mtimeMs })
+        verifiedPresent.add(file)
+      }),
+    )
+    if (!requiredFiles) return null
+    for (const req of requiredFiles) {
+      if (!verifiedPresent.has(req)) return null
+    }
+    return revisionDir
   }
 
   const load = () => {
@@ -561,15 +586,31 @@ export function createNerRecognizer(options: NerOptions = {}): NerRecognizer {
           // Pre-load integrity check: a tampered cache must be rejected BEFORE
           // its bytes reach onnxruntime's native parser. First run finds no
           // files and is a no-op; the post-load check below covers that case.
-          await verifyCachedModelFiles(t.env)
+          const cachedRevisionDir = await verifyCachedModelFiles(t.env)
 
           try {
             const isNode = typeof runtimeProcess?.versions?.node === "string"
+            if (isNode && !nodeSha256) {
+              try {
+                const { createHash } = await import(/* @vite-ignore */ "node:crypto")
+                nodeSha256 = (s: string) => createHash("sha256").update(s).digest("hex")
+              } catch {
+                // Keep pure-JS sha256Hex fallback if node:crypto is unavailable.
+              }
+            }
+            // When all pinned files are already SHA-256 verified in the local
+            // cache and local models are permitted, load directly from the
+            // revision directory with local_files_only. This avoids
+            // Transformers.js 4.2's un-revisioned tokenizer_config.json Hub
+            // probe on every warm start and keeps cached loads 100% offline.
+            const useCachedDir = cachedRevisionDir !== null && t.env.allowLocalModels !== false
+            const loadTarget = useCachedDir ? cachedRevisionDir : model
             const pipelineOptions = (targetDevice: "wasm" | "webgpu" | "cpu" | "auto") => ({
               dtype,
               device: targetDevice,
               cache_dir: cacheDir,
               revision,
+              ...(useCachedDir ? { local_files_only: true } : {}),
               // Transformers.js 4.2 implements progress totals by probing
               // every local file with a full GET. Its 43 MB ONNX probe is not
               // consumed or cancelled in the published package and can race
@@ -583,14 +624,14 @@ export function createNerRecognizer(options: NerOptions = {}): NerRecognizer {
             let pipe: import("@huggingface/transformers").TokenClassificationPipeline
             if (!isNode && device === "auto") {
               try {
-                pipe = await t.pipeline("token-classification", model, pipelineOptions("auto"))
+                pipe = await t.pipeline("token-classification", loadTarget, pipelineOptions("auto"))
               } catch {
                 // Fall back cleanly to WASM if WebGPU adapter/session init
                 // fails on an unsupported or flaky browser GPU driver.
-                pipe = await t.pipeline("token-classification", model, pipelineOptions("wasm"))
+                pipe = await t.pipeline("token-classification", loadTarget, pipelineOptions("wasm"))
               }
             } else {
-              pipe = await t.pipeline("token-classification", model, pipelineOptions(device))
+              pipe = await t.pipeline("token-classification", loadTarget, pipelineOptions(device))
             }
             if (coarseLocalProgress) {
               onProgress({ status: "ready", name: model, progress: 100 })
@@ -642,7 +683,7 @@ export function createNerRecognizer(options: NerOptions = {}): NerRecognizer {
 
     let cacheKey: string | null = null
     if (cacheLimit > 0) {
-      cacheKey = sha256Hex(chunk)
+      cacheKey = nodeSha256 ? nodeSha256(chunk) : sha256Hex(chunk)
       const cached = chunkCache.get(cacheKey)
       if (cached) {
         chunkCache.delete(cacheKey)
@@ -788,35 +829,60 @@ export function createNerRecognizer(options: NerOptions = {}): NerRecognizer {
     if (paragraphs.length > 1) {
       let groupStart = -1
       let groupEnd = -1
+      let groupTokens = 0
       let groupIds: ArrayLike<number> | undefined
       const flushGroup = async () => {
         if (groupStart < 0) return
-        const slice = chunk.slice(groupStart, groupEnd)
-        await runLeafChunk(pipe, encTok, slice, groupIds, offset + groupStart, out)
+        const start = groupStart
+        const slice = chunk.slice(start, groupEnd)
+        const ids = groupIds ?? encTok.encode(slice)
         groupStart = -1
         groupEnd = -1
+        groupTokens = 0
         groupIds = undefined
+        if (ids.length <= MAX_TOKENS) {
+          await runLeafChunk(pipe, encTok, slice, ids, offset + start, out)
+        } else {
+          await runOverLimitBlock(pipe, encTok, slice, offset + start, out)
+        }
       }
       for (const para of paragraphs) {
-        if (groupStart >= 0) {
-          const merged = chunk.slice(groupStart, para.end)
-          const mergedIds = encTok.encode(merged)
-          if (mergedIds.length <= MAX_TOKENS) {
-            groupEnd = para.end
-            groupIds = mergedIds
-            continue
-          }
-          await flushGroup()
-        }
         const paraSlice = chunk.slice(para.start, para.end)
         const paraIds = paraSlice.length <= MAX_TOKENS * 5 ? encTok.encode(paraSlice) : undefined
-        if (paraIds && paraIds.length <= MAX_TOKENS) {
+        if (!paraIds || paraIds.length > MAX_TOKENS) {
+          await flushGroup()
+          await runOverLimitBlock(pipe, encTok, paraSlice, offset + para.start, out)
+          continue
+        }
+        if (groupStart < 0) {
           groupStart = para.start
           groupEnd = para.end
+          groupTokens = paraIds.length
           groupIds = paraIds
-        } else {
-          await runOverLimitBlock(pipe, encTok, paraSlice, offset + para.start, out)
+          continue
         }
+        // Estimate merged token length in O(1) first; only re-encode the merged
+        // group when approaching MAX_TOKENS so packing stays O(N) instead of O(K^2).
+        const paraBodyTokens = Math.max(0, paraIds.length - 2)
+        if (groupTokens + paraBodyTokens + 4 <= MAX_TOKENS) {
+          groupEnd = para.end
+          groupTokens += paraBodyTokens
+          groupIds = undefined
+          continue
+        }
+        const merged = chunk.slice(groupStart, para.end)
+        const mergedIds = encTok.encode(merged)
+        if (mergedIds.length <= MAX_TOKENS) {
+          groupEnd = para.end
+          groupTokens = mergedIds.length
+          groupIds = mergedIds
+          continue
+        }
+        await flushGroup()
+        groupStart = para.start
+        groupEnd = para.end
+        groupTokens = paraIds.length
+        groupIds = paraIds
       }
       await flushGroup()
       return

@@ -3,20 +3,22 @@
  * and organisationsnummer. Operates on the digits only.
  */
 export function luhnValid(digits: string): boolean {
-  const only = digits.replace(/\D/g, "")
-  if (only.length === 0) return false
   let sum = 0
   let double = false
-  for (let i = only.length - 1; i >= 0; i--) {
-    let d = only.charCodeAt(i) - 48
+  let count = 0
+  for (let i = digits.length - 1; i >= 0; i--) {
+    const code = digits.charCodeAt(i)
+    if (code < 48 || code > 57) continue
+    let d = code - 48
     if (double) {
       d *= 2
       if (d > 9) d -= 9
     }
     sum += d
     double = !double
+    count++
   }
-  return sum % 10 === 0
+  return count > 0 && sum % 10 === 0
 }
 
 /**
@@ -49,74 +51,34 @@ function allDigits(value: string, start: number, end: number): boolean {
  * identifier (optional `-`/`+` before the last 4 digits) without regex
  * allocations, since `checksumWindowDetector` invokes this per window step.
  */
-function parsePnrShape(value: string): { year: number; month: number; day: number } | null {
+function checkPnrDateShape(value: string, dayOffset: number): boolean {
   const len = value.length
-  let sepIdx = -1
-  let hasCentury = false
-  if (len === 10) {
-    if (!allDigits(value, 0, 10)) return null
-  } else if (len === 11) {
-    sepIdx = 6
-  } else if (len === 12) {
-    hasCentury = true
-    if (!allDigits(value, 0, 12)) return null
-  } else if (len === 13) {
-    hasCentury = true
-    sepIdx = 8
-  } else {
-    return null
-  }
-
+  const hasCentury = len === 12 || len === 13
+  const sepIdx = len === 11 ? 6 : len === 13 ? 8 : -1
+  if (len < 10 || len > 13) return false
   if (sepIdx !== -1) {
     const sep = value.charCodeAt(sepIdx)
-    if (sep !== 45 && sep !== 43) return null // '-' or '+'
-    if (!allDigits(value, 0, sepIdx) || !allDigits(value, sepIdx + 1, len)) return null
+    if (sep !== 45 && sep !== 43) return false
+    if (!allDigits(value, 0, sepIdx) || !allDigits(value, sepIdx + 1, len)) return false
+  } else if (!allDigits(value, 0, len)) {
+    return false
   }
-
   const d = (i: number) => value.charCodeAt(i) - 48
-  if (hasCentury) {
-    return {
-      year: d(0) * 1000 + d(1) * 100 + d(2) * 10 + d(3),
-      month: d(4) * 10 + d(5),
-      day: d(6) * 10 + d(7),
-    }
-  }
-  return {
-    year: d(0) * 10 + d(1),
-    month: d(2) * 10 + d(3),
-    day: d(4) * 10 + d(5),
-  }
+  const off = hasCentury ? 4 : 2
+  const year = hasCentury ? d(0) * 1000 + d(1) * 100 + d(2) * 10 + d(3) : d(0) * 10 + d(1)
+  const month = d(off) * 10 + d(off + 1)
+  if (month < 1 || month > 12) return false
+  const day = d(off + 2) * 10 + d(off + 3) - dayOffset
+  return day >= 1 && day <= daysInMonth(year, month)
 }
 
-/**
- * Personnummer shape: 10 or 12 digit form with optional `-`/`+` separator and
- * a real calendar date, but NO Luhn check. The date check is a real calendar
- * check: a flat day <= 31 would accept "850230-…" (Feb 30) and non-leap
- * Feb 29, spending the false-positive budget on dates that can never be
- * issued.
- *
- * This — not the strict validator — is what the personnummer detector runs
- * on. In real customer data people routinely mistype their own personnummer,
- * and a typo lands in the control digit as often as anywhere else; rejecting
- * on Luhn then leaks the single most sensitive identifier Sweden has. With
- * the checksum gone the date check carries the precision burden: it rejects
- * ~96% of arbitrary digit runs on its own (month 1-12, day valid in that
- * month), which is what keeps order ids and account numbers from masking.
- */
 export function isPersonnummerShape(value: string): boolean {
-  const parsed = parsePnrShape(value)
-  if (!parsed) return false
-  // Day can be 1-31 (personnummer); samordningsnummer adds 60, handled separately.
-  if (parsed.month < 1 || parsed.month > 12) return false
-  return parsed.day >= 1 && parsed.day <= daysInMonth(parsed.year, parsed.month)
+  return checkPnrDateShape(value, 0)
 }
 
 /** Samordningsnummer shape: like `isPersonnummerShape` but day has +60. */
 export function isSamordningsnummerShape(value: string): boolean {
-  const parsed = parsePnrShape(value)
-  if (!parsed) return false
-  if (parsed.month < 1 || parsed.month > 12) return false
-  return parsed.day >= 61 && parsed.day - 60 <= daysInMonth(parsed.year, parsed.month)
+  return checkPnrDateShape(value, 60)
 }
 
 /**

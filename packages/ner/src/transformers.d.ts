@@ -28,6 +28,7 @@ declare module "@huggingface/transformers" {
     device?: "wasm" | "webgpu" | "cpu" | "auto"
     cache_dir?: string
     revision?: string
+    local_files_only?: boolean
     progress_callback?: (progress: unknown) => void
   }
 

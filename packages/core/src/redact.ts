@@ -207,6 +207,9 @@ export function redactFromDetections(
   detections: Detection[],
   options: Pick<RedactOptions, "placeholder" | "canonicalKey" | "canonicalValue"> = {},
 ): RedactResult {
+  if (detections.length === 0) {
+    return { text: input, redactions: [], map: {}, restore: (s: string) => s }
+  }
   const placeholder = options.placeholder ?? defaultPlaceholder
   const ownPlaceholder = options.placeholder === undefined
   const canonicalKey = options.canonicalKey
@@ -240,7 +243,7 @@ export function redactFromDetections(
     // The message deliberately reports lengths, not content: `input.slice()`
     // here IS the PII someone is redacting, and an Error message is exactly
     // the kind of string that ends up in crash reporting and log aggregation.
-    if (d.value !== input.slice(d.start, d.end)) {
+    if (d.value.length !== d.end - d.start || !input.startsWith(d.value, d.start)) {
       throw new Error(
         `maskera: detection value for "${d.label}" does not match its span [${d.start}, ${d.end}): ` +
           `span length is ${d.end - d.start}, value length is ${d.value.length}, and the content differs`,
@@ -353,28 +356,17 @@ export function restore(text: string, map: Record<string, string>): string {
   const tokens = Object.keys(map).filter((t) => t.length > 0)
   if (tokens.length === 0) return text
 
-  // One left-to-right pass over a trie of the tokens, rather than a
-  // split/join per token. Two reasons, and the first one is correctness:
-  // replacing token by token re-scans text that was already restored, so a
-  // value that happens to contain another token ("Anna [EPOST_1]" as a NAMN
-  // value handed in via redactFromDetections) got substituted a second time
-  // and the output was neither the placeholder nor the original. A single pass
-  // never revisits what it wrote. The second is cost: split/join is O(tokens ×
-  // text), which is the same product that made redaction slow on large logs.
-  // Matching the deepest node at each position keeps the old longest-first
-  // rule, so `[X_10]` still wins over `[X_1]`.
   const root: TrieNode = { next: new Map() }
+  let sharedLead: string | null = tokens[0]?.[0] ?? null
   for (const token of tokens) {
+    if (sharedLead !== null && token[0] !== sharedLead) sharedLead = null
     let node = root
-    // Indexed by UTF-16 unit, the same way the scan below reads the text: a
-    // code-point walk here would key a surrogate pair as one two-unit string
-    // and never match.
     for (let k = 0; k < token.length; k++) {
-      const ch = token[k] as string
-      let child = node.next.get(ch)
+      const code = token.charCodeAt(k)
+      let child = node.next.get(code)
       if (!child) {
         child = { next: new Map() }
-        node.next.set(ch, child)
+        node.next.set(code, child)
       }
       node = child
     }
@@ -384,8 +376,14 @@ export function restore(text: string, map: Record<string, string>): string {
   let out = ""
   let last = 0
   let i = 0
-  while (i < text.length) {
-    let node = root.next.get(text[i] as string)
+  const len = text.length
+  while (i < len) {
+    if (sharedLead !== null) {
+      const nextPos = text.indexOf(sharedLead, i)
+      if (nextPos < 0) break
+      i = nextPos
+    }
+    let node = root.next.get(text.charCodeAt(i))
     let matchEnd = -1
     let matchValue: string | undefined
     let j = i
@@ -395,7 +393,7 @@ export function restore(text: string, map: Record<string, string>): string {
         matchEnd = j
         matchValue = node.value
       }
-      node = j < text.length ? node.next.get(text[j] as string) : undefined
+      node = j < len ? node.next.get(text.charCodeAt(j)) : undefined
     }
     if (matchValue === undefined) {
       i++
@@ -405,7 +403,7 @@ export function restore(text: string, map: Record<string, string>): string {
     i = matchEnd
     last = i
   }
-  return out + text.slice(last)
+  return last === 0 ? text : out + text.slice(last)
 }
 
-type TrieNode = { value?: string; next: Map<string, TrieNode> }
+type TrieNode = { value?: string; next: Map<number, TrieNode> }

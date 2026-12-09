@@ -13,6 +13,7 @@ interface MockPipelineOptions {
   cache_dir?: string
   device?: string
   revision?: string
+  local_files_only?: boolean
   progress_callback?: (progress: unknown) => void
 }
 
@@ -306,5 +307,38 @@ describe("Transformers runtime integration", () => {
     const recognizer = createNerRecognizer()
     const hits = await recognizer.detect("Ring Anna. Anna är sjuk.")
     expect(hits).toEqual([{ start: 11, end: 15, value: "Anna", label: "NAMN" }])
+  })
+
+  it("hashes only the active dtype ONNX file and honours allowLocalModels=false", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "maskera-dtype-scope-"))
+    try {
+      const modelDir = join(dir, MASKERA_SV_NER_MODEL, MASKERA_SV_NER_REVISION, "onnx")
+      await mkdir(modelDir, { recursive: true })
+      // Tamper an unused dtype file (q8) while loading q4: only the active
+      // dtype's ONNX artifact is hashed, avoiding 100+ MB of redundant I/O.
+      await writeFile(join(modelDir, "model_quantized.onnx"), "not the q8 weights")
+
+      await createNerRecognizer({ cacheDir: dir, dtype: "q4" }).ready
+      expect(transformers.pipeline).toHaveBeenCalledTimes(1)
+      expect(transformers.pipeline.mock.calls[0]?.[1]).toBe(MASKERA_SV_NER_MODEL)
+      expect(transformers.pipeline.mock.calls[0]?.[2]?.local_files_only).toBeUndefined()
+
+      // Loading q8 against the same tampered file must still fail closed.
+      await expect(createNerRecognizer({ cacheDir: dir, dtype: "q8" }).ready).rejects.toThrow(
+        /model integrity check failed/,
+      )
+
+      // allowLocalModels: false must never force local_files_only: true.
+      transformers.pipeline.mockClear()
+      await createNerRecognizer({
+        cacheDir: dir,
+        dtype: "q4",
+        allowLocalModels: false,
+        allowRemoteModels: true,
+      }).ready
+      expect(transformers.pipeline.mock.calls[0]?.[2]?.local_files_only).toBeUndefined()
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 })

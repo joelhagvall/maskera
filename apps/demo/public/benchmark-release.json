@@ -29,7 +29,7 @@
   },
   "evaluation": {
     "command": "pnpm eval:release",
-    "suiteSha256": "25d211be6ea82e9ad4018db0a54912e4aa04a93d4a0f6b0a88c0c49e72604307",
+    "suiteSha256": "69154b3b33b3e14f17f3f0ea5dbbc1ba0bc063d64dd7598db3fd05a363bfdad5",
     "files": [
       "apps/demo/scripts/evaluate-candidate-gates.mjs",
       "apps/demo/scripts/fetch-model.mjs",
@@ -165,7 +165,7 @@
     "manualStep": "Redact both exported text chunks with LogosGuard 2.4.4 in Chrome, Free plan, Balanced accuracy, and save the two returned files under tmp before scoring.",
     "resultFile": "docs/benchmark-logosguard-2.4.4.json",
     "resultSha256": "0faef79c7936d1ad86f48291b94c1ab98a1679740f479dbdd983caa2aefa44c3",
-    "suiteSha256": "a3852cb49cfc7ccce25b7c202781834b6bd5ed09c7a0d289d170a202bfa9de8b",
+    "suiteSha256": "dcb33420b66f65d02d7188b3c5d74b92a339779ff479ea48c465ab2f3f113ef7",
     "files": [
       "apps/demo/scripts/fetch-model.mjs",
       "apps/demo/src/model-meta.json",
@@ -254,7 +254,7 @@
     },
     "resultFile": "docs/benchmark-independent-v28.json",
     "resultSha256": "b432d52943a79e1534a98c022c27f7c78ceef15f838794933525f82805db9b84",
-    "suiteSha256": "c353e2ed107cc6f9ea18b1647a4524eb4a57a9c326ba1d4c3868022f411f8733",
+    "suiteSha256": "2a9eb64a9535f0f7bf5c475e7497dbedc6e895be5254acb45e09160e84098897",
     "files": [
       "bench/independent/build_corpora.py",
       "bench/independent/render-markdown.mjs",

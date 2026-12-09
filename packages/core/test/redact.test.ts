@@ -375,4 +375,22 @@ describe("crafted placeholder collisions stay linear", () => {
       expect(result.map[`[PERSONNUMMER_${n + 1}]`]).toBe("900101-2385")
     }
   })
+
+  it("restores overlapping-prefix and mixed-lead custom tokens accurately", () => {
+    const sharedMap = {
+      "[A_1]": "ett",
+      "[A_10]": "tio",
+      "[A_100]": "hundra",
+    }
+    expect(restore("x [A_100] [A_10] [A_1] [A_2] y", sharedMap)).toBe("x hundra tio ett [A_2] y")
+
+    const mixedMap = {
+      "<NAMN:1>": "Anna",
+      "{EPOST:1}": "anna@example.com",
+      "<NAMN:10>": "Anders",
+    }
+    expect(restore("Hej <NAMN:10> och <NAMN:1> ({EPOST:1})!", mixedMap)).toBe(
+      "Hej Anders och Anna (anna@example.com)!",
+    )
+  })
 })

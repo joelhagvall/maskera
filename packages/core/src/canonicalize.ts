@@ -114,8 +114,15 @@ function clampSpan(start: number, end: number, length: number): [number, number]
  * itself with an identity map and costs one regex scan plus one `normalize`
  * quick check, so ordinary Swedish prose pays almost nothing.
  */
+const UNSAFE_CANONICAL = /[^\t\n\f\r\x20-\x7e\xc0-\xff]/
+
 export function canonicalize(input: string): CanonicalText {
-  if (!INVISIBLE.test(input) && input.normalize("NFKC") === input) return identityView(input)
+  if (
+    !UNSAFE_CANONICAL.test(input) ||
+    (!INVISIBLE.test(input) && input.normalize("NFKC") === input)
+  ) {
+    return identityView(input)
+  }
 
   const segments: Segment[] = []
   // Folding one code point at a time is only equivalent to folding the whole

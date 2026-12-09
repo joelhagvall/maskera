@@ -295,6 +295,13 @@ describe("email detector", () => {
     expectHit(email, hostile, "kontakt@example.com")
     expect(performance.now() - started).toBeLessThan(2000)
   })
+
+  it("handles Unicode letters, multiple @ signs, and bare @ cleanly", () => {
+    expectHit(email, "Mejla åke.öberg@fågel.example.com idag.", "åke.öberg@fågel.example.com")
+    expectHit(email, "Två adresser a@example.com och b@example.org.", "a@example.com")
+    expectHit(email, "Två adresser a@example.com och b@example.org.", "b@example.org")
+    expectMiss(email, "Ingen domän: @example.com, anna@, user@localhost, @@")
+  })
 })
 
 // --- Phone ----------------------------------------------------------------
