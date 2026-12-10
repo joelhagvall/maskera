@@ -1,5 +1,11 @@
 # @maskera/mcp
 
+## 0.6.0
+
+### Minor Changes
+
+- Add Swedish fictional surrogates (`applySurrogates`), Ed25519-signed C-413/23 hash-chained masking proofs (`C413ReceiptLedger`, `verifyC413Receipt`, `verifyC413Ledger`, `GET /_maskera/receipts`, and `--audit-log` proof entries), and `AntiSmugglingGuard` for 8 obfuscated exfiltration channels.
+
 ## 0.5.7
 
 ### Patch Changes

@@ -949,6 +949,7 @@
     "auditOpenChecks": {
       "claude-desktop-gui": "Claude Desktop as an app. The protocol path is tested, but the app's interface cannot be driven automatically.",
       "cursor-ide-gui": "Cursor as an app. The configuration and hook are tested, but the app needs an interactive sign-in.",
+      "local-llm-ollama": "Local Ollama model. No local model was installed on the audit machine during this run.",
       "cloud-llm-live-opt-in": "Paid cloud models. The audit makes no paid calls; they run only when you choose to."
     },
     "auditLimits": "The requirements cover the code's security boundaries, not the AI model's accuracy. The MCP server protects only what passes through Maskera's own tools; to protect all traffic to the model, run the proxy. Measured accuracy is on",

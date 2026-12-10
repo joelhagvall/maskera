@@ -10,7 +10,7 @@
  */
 import assert from "node:assert/strict"
 import { spawn, spawnSync } from "node:child_process"
-import { existsSync } from "node:fs"
+import { existsSync, readdirSync } from "node:fs"
 import { mkdtemp, rm } from "node:fs/promises"
 import { createServer } from "node:http"
 import { createServer as createNetServer } from "node:net"
@@ -51,6 +51,15 @@ async function listOllamaModels(baseUrl) {
   } catch {
     return null
   }
+}
+
+function hasAnyFile(dir) {
+  if (!existsSync(dir)) return false
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.isFile()) return true
+    if (entry.isDirectory() && hasAnyFile(join(dir, entry.name))) return true
+  }
+  return false
 }
 
 function detectBinary(name) {
@@ -163,7 +172,7 @@ export async function runClientsAudit(options = {}) {
     )
 
     // Local model inference via Ollama OpenAI-compatible proxy
-    const hasOllamaModelsDir = existsSync(join(homedir(), ".ollama", "models", "manifests"))
+    const hasOllamaModelsDir = hasAnyFile(join(homedir(), ".ollama", "models", "manifests"))
     const existingOllamaModels = ollamaBin ? await listOllamaModels("http://127.0.0.1:11434") : null
     if (ollamaBin && (existingOllamaModels?.length || hasOllamaModelsDir)) {
       await suite.check(

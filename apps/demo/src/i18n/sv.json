@@ -949,6 +949,7 @@
     "auditOpenChecks": {
       "claude-desktop-gui": "Claude Desktop som app. Protokollvägen är testad, men appens gränssnitt går inte att styra automatiskt.",
       "cursor-ide-gui": "Cursor som app. Konfigurationen och kroken är testade, men appen kräver interaktiv inloggning.",
+      "local-llm-ollama": "Lokal Ollama-modell. Ingen lokal modell var installerad på maskinen vid granskningen.",
       "cloud-llm-live-opt-in": "Betalda molnmodeller. Granskningen gör inga betalda anrop; de körs bara när man själv väljer det."
     },
     "auditLimits": "Kraven gäller kodens säkerhetsgränser, inte AI-modellens träffsäkerhet. MCP-servern skyddar bara det som går genom Maskeras egna verktyg; för att skydda all trafik till modellen kör du proxyn. Uppmätt träffsäkerhet finns på",
