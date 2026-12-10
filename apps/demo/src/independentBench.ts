@@ -2,6 +2,7 @@
 // bench scripts write (bench/independent/score.mjs), so no number on the site
 // is typed by hand. docs/benchmark-release.json pins that file's checksum.
 
+import extendedBench from "../../../docs/benchmark-extended-v28.json"
 import bench from "../../../docs/benchmark-independent-v28.json"
 import release from "../../../docs/benchmark-release.json"
 import products from "../../../docs/benchmark-swedish-products-v20.json"
@@ -12,10 +13,15 @@ export const SYSTEMS = [
   "presidio-c-kb-bert-hbg",
   "presidio-d-combined",
   "presidio-b-spacy-se",
+  "gliner-nvidia-pii",
+  "gliner-multi-pii",
   "swedish-pii",
   "openai-privacy-filter",
 ] as const
 export type SystemId = (typeof SYSTEMS)[number]
+
+export const CLOUD_SYSTEMS = ["maskera", "azure-pii-ner", "azure-pii"] as const
+export type CloudSystemId = (typeof CLOUD_SYSTEMS)[number]
 
 export const PRESIDIO_SYSTEMS = [
   "maskera",
@@ -84,14 +90,48 @@ export type SystemSummary = Record<CoverageCell, Coverage | null> & {
   byEntity?: Record<string, Coverage | null>
 }
 
-export const summary = bench.summary as unknown as Record<AnySystemId, SystemSummary>
+export const summary = {
+  ...bench.summary,
+  "gliner-nvidia-pii": extendedBench.full["gliner-nvidia-pii"],
+  "gliner-multi-pii": extendedBench.full["gliner-multi-pii"],
+} as unknown as Record<AnySystemId, SystemSummary>
+export const cloudSummary = extendedBench.matched as unknown as Record<CloudSystemId, SystemSummary>
 export const suc3 = bench.suc3 as unknown as Record<
   AnySystemId,
   { cased: Suc3Run | null; lower: Suc3Run | null }
 >
-export const systemMeta = (bench.systemMeta ?? {}) as unknown as Partial<
-  Record<AnySystemId, SystemMeta>
+const extendedMetas = extendedBench.metas as Record<
+  string,
+  {
+    modelDiskMb?: number
+    cpuLatency?: { meanMs: number; p50Ms: number; p95Ms: number; sampleSize: number }
+  }
 >
+export const systemMeta = {
+  ...(bench.systemMeta ?? {}),
+  "gliner-nvidia-pii": {
+    modelSize: { bytes: 0, sizeMb: extendedMetas["gliner-nvidia-pii"]?.modelDiskMb ?? 0 },
+    latency: {
+      sampleTexts: extendedMetas["gliner-nvidia-pii"]?.cpuLatency?.sampleSize ?? 400,
+      sampleSeed: "seed42",
+      meanMs: extendedMetas["gliner-nvidia-pii"]?.cpuLatency?.meanMs ?? null,
+      medianMs: extendedMetas["gliner-nvidia-pii"]?.cpuLatency?.p50Ms ?? null,
+      p95Ms: extendedMetas["gliner-nvidia-pii"]?.cpuLatency?.p95Ms ?? null,
+      textsPerSec: null,
+    },
+  },
+  "gliner-multi-pii": {
+    modelSize: { bytes: 0, sizeMb: extendedMetas["gliner-multi-pii"]?.modelDiskMb ?? 0 },
+    latency: {
+      sampleTexts: extendedMetas["gliner-multi-pii"]?.cpuLatency?.sampleSize ?? 400,
+      sampleSeed: "seed42",
+      meanMs: extendedMetas["gliner-multi-pii"]?.cpuLatency?.meanMs ?? null,
+      medianMs: extendedMetas["gliner-multi-pii"]?.cpuLatency?.p50Ms ?? null,
+      p95Ms: extendedMetas["gliner-multi-pii"]?.cpuLatency?.p95Ms ?? null,
+      textsPerSec: null,
+    },
+  },
+} as unknown as Partial<Record<AnySystemId, SystemMeta>>
 
 /** Download/disk size per system: measured meta first, then legacy product table. */
 const LEGACY_PRODUCT_IDS: Partial<Record<AnySystemId, string>> = {

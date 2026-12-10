@@ -5,7 +5,14 @@ import { Accuracy } from "../src/components/Accuracy"
 import { restoreMap } from "../src/heroScenes"
 import en from "../src/i18n/en.json"
 import copy from "../src/i18n/sv.json"
-import { COVERAGE_CELLS, formatPct, SYSTEMS, summary } from "../src/independentBench"
+import {
+  CLOUD_SYSTEMS,
+  COVERAGE_CELLS,
+  cloudSummary,
+  formatPct,
+  SYSTEMS,
+  summary,
+} from "../src/independentBench"
 
 afterEach(cleanup)
 
@@ -15,8 +22,9 @@ describe("Accuracy", () => {
 
     expect(screen.getByRole("heading", { name: copy.accuracy.title })).toBeTruthy()
     expect(screen.getByRole("heading", { name: copy.accuracy.comparisonTitle })).toBeTruthy()
+    expect(screen.getByRole("heading", { name: copy.accuracy.cloudComparisonTitle })).toBeTruthy()
     expect(screen.getByRole("heading", { name: copy.accuracy.testsTitle })).toBeTruthy()
-    expect(screen.getAllByRole("table")).toHaveLength(1)
+    expect(screen.getAllByRole("table")).toHaveLength(2)
 
     const text = document.body.textContent ?? ""
     for (const cell of COVERAGE_CELLS) {
@@ -26,6 +34,9 @@ describe("Accuracy", () => {
     }
     for (const system of SYSTEMS) {
       expect(screen.getAllByText(copy.accuracy.systems[system].name).length).toBeGreaterThan(0)
+    }
+    for (const system of CLOUD_SYSTEMS) {
+      expect(screen.getAllByText(copy.accuracy.cloudSystems[system].name).length).toBeGreaterThan(0)
     }
     for (const item of copy.accuracy.toc) {
       expect(document.querySelector(item.href), item.href).toBeTruthy()
@@ -71,6 +82,22 @@ describe("Accuracy", () => {
     for (const system of SYSTEMS.filter((s) => s !== "maskera")) {
       expect(over("maskera"), `SIC2 overMasking vs ${system}`).toBeLessThan(over(system))
     }
+    // On the exact 2,809-text matched cloud subset, Maskera hides more names, lowercase names
+    // and addresses than both Azure AI Language configurations, and over-masks less than Azure PII+NER.
+    const cloudPct = (
+      system: (typeof CLOUD_SYSTEMS)[number],
+      cell: (typeof COVERAGE_CELLS)[number],
+    ) => cloudSummary[system]?.[cell]?.maskedPct ?? -1
+    for (const cell of ["names", "namesLowercase", "addresses"] as const) {
+      for (const system of ["azure-pii-ner", "azure-pii"] as const) {
+        expect(cloudPct("maskera", cell), `cloud ${cell} vs ${system}`).toBeGreaterThan(
+          cloudPct(system, cell),
+        )
+      }
+    }
+    expect(cloudSummary.maskera.overMasking?.pct ?? 100).toBeLessThan(
+      cloudSummary["azure-pii-ner"].overMasking?.pct ?? 0,
+    )
   })
 
   it("derives the over-masking limit note from the measured result instead of hardcoding it", () => {

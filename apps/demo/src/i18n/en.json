@@ -670,6 +670,7 @@
       "caption": "Share of values hidden per tool in independent Swedish text",
       "system": "Tool",
       "size": "Size",
+      "runs": "Runs",
       "notMeasured": "Not measured",
       "names": "Names",
       "namesLowercase": "Lowercase names",
@@ -698,6 +699,14 @@
         "name": "Presidio D (combined)",
         "description": "KB-BERT + spaCy lg + built-in SE IDs, SE phone and postal code"
       },
+      "gliner-nvidia-pii": {
+        "name": "NVIDIA GLiNER-PII",
+        "description": "DeBERTa-v3-large, fp32, local"
+      },
+      "gliner-multi-pii": {
+        "name": "GLiNER-Multi-PII",
+        "description": "Multilingual DeBERTa-v3-base (urchade), local"
+      },
       "swedish-pii": {
         "name": "swedish-pii 1.2",
         "description": "Regular expressions and Swedish name lists"
@@ -708,6 +717,28 @@
       }
     },
     "comparisonSummary": "SUC 3.0 (12,923 sentences) is excluded from the headline table above because both spaCy sv_core_news_lg and KB-BERT NER are trained on SUC 3.0. See docs/BENCHMARKS.md and /en/vs-presidio for separate SUC tables.",
+    "cloudComparisonTitle": "Compared with cloud API (Microsoft Azure AI Language)",
+    "cloudComparisonBody": "2,809 matched texts from the same corpora (all 809 SIC2, 1,000 MultiCoNER and 1,000 ai4privacy-sv, seed42) against Azure AI Language 2026-05-01 with Swedish (sv).",
+    "cloudTableCaption": "Maskera v28 locally compared with Microsoft Azure AI Language on 2,809 matched Swedish texts",
+    "cloudRunsLocal": "Local, {size}",
+    "cloudSystems": {
+      "maskera": {
+        "name": "Maskera v28",
+        "description": "Swedish q4 ONNX model and format rules, local",
+        "runs": "Local"
+      },
+      "azure-pii-ner": {
+        "name": "Azure AI Language (PII + NER)",
+        "description": "PiiEntityRecognition + EntityRecognition (sv), 2026-05-01",
+        "runs": "Cloud API (2 calls)"
+      },
+      "azure-pii": {
+        "name": "Azure AI Language (PII)",
+        "description": "PiiEntityRecognition only (sv), 2026-05-01",
+        "runs": "Cloud API (1 call)"
+      }
+    },
+    "cloudComparisonSummary": "Azure leads typed name F1 ({azureNameF1} vs {maskeraNameF1}), while Maskera hides more names and addresses locally with no cloud transfer.",
     "testsTitle": "The tests",
     "tests": [
       {
@@ -754,7 +785,7 @@
       "Personal identity numbers, organisation numbers, bankgiro and IBAN have no independent Swedish test text with valid values. They are found with format rules and check digits and are covered by the project's own tests on GitHub.",
       "No automatic masking is error-free. Review the text yourself when a mistake could have serious consequences."
     ],
-    "provenance": "Measured on CPU (Apple M4 Pro) on 2026-12-09: Maskera v28 (q4), Microsoft Presidio 2.2.366 in four configurations (spaCy sv_core_news_lg and KB/bert-base-swedish-cased-ner matching helsingborg-stad/presidio-config), swedish-pii 1.2.0 and OpenAI Privacy Filter (q4 ONNX). Reproduce with pnpm bench:presidio.",
+    "provenance": "Measured on Apple M4 Pro on 2026-12-09 and 2026-12-10: Maskera v28 (q4), Microsoft Presidio 2.2.366 in four configurations (spaCy sv_core_news_lg and KB/bert-base-swedish-cased-ner matching helsingborg-stad/presidio-config), NVIDIA GLiNER-PII, GLiNER-Multi-PII, swedish-pii 1.2.0, OpenAI Privacy Filter (q4 ONNX) and Microsoft Azure AI Language 2026-05-01 (F0). Reproduce with pnpm bench:presidio and the scripts in bench/independent/.",
     "demoCta": "Try the browser demo",
     "benchmarksCta": "Full report and scripts on GitHub"
   },

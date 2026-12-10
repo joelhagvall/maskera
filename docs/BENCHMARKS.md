@@ -254,6 +254,32 @@ Notes:
 
 <!-- independent-benchmark:end -->
 
+## Extended independent comparison: GLiNER-PII and Microsoft Azure AI Language (2026-12-10)
+
+Measured 2026-12-10 with the unmodified scorer from [`bench/independent/score.mjs`](../bench/independent/score.mjs) (`node bench/independent/score-extended.mjs`), machine JSON in [`docs/benchmark-extended-v28.json`](benchmark-extended-v28.json).
+
+### Full leak-free headline (11,057 non-SUC Swedish texts): GLiNER-PII vs Maskera v28
+
+Both GLiNER-PII checkpoints ran locally with `threshold=0.5` across all 11,057 texts (`ai4privacy-sv`, `multiconer-sv`, `sic2-sv`) and single-thread CPU latency on the same 400-text `seed42` sample (Apple M4 Pro, `torch.set_num_threads(1)`). Reproduce with `bench/.venv-gliner/bin/python bench/independent/run_gliner_pii.py`.
+
+| System | Model size | CPU latency (mean / p50) | Names (hidden / F1) | Lowercase names (hidden / F1) | Places (hidden / F1) | Street addresses + postcodes (hidden / F1) | Entity-free SIC2 sentences with a hit |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| **Maskera v28 (q4)** | 67.8 MB | 14.6 ms (10.3 ms p50) | 98.2% (91.7 F1) | 97.9% (90.5 F1) | 99.4% (93.2 F1) | 95.2% (95.9 F1) | 2.2% (14/639) |
+| **NVIDIA GLiNER-PII** (`nvidia/gliner-PII`) | 1,793.1 MB | 109.4 ms (93.6 ms p50) | 85.2% (83.2 F1) | 87.0% (80.4 F1) | 96.8% (89.0 F1) | 93.2% (89.2 F1) | 35.5% (227/639) |
+| **GLiNER-Multi-PII** (`urchade/gliner_multi_pii-v1`) | 1,155.9 MB | 34.8 ms (29.3 ms p50) | 96.3% (87.4 F1) | 94.8% (87.2 F1) | 75.3% (74.2 F1) | 46.7% (59.1 F1) | 65.9% (421/639) |
+
+### Cloud API comparison: Microsoft Azure AI Language (2,809 matched texts)
+
+Measured on 2,809 matched texts from the same leak-free corpora (all 809 `sic2-sv`, 1,000 `seed42` `multiconer-sv`, 1,000 `seed42` `ai4privacy-sv`; 4,666 free F0 text records) against Azure AI Language GA API `2024-11-01` (`modelVersion=2026-05-01`, `language="sv"`, `loggingOptOut=true`, excluding `DateTime`/`PersonType`/`Quantity`/`Age`). Reproduce with `node bench/independent/run-azure-independent.mjs`.
+
+| System | Runs | Latency (mean) | Names (hidden / F1) | Lowercase names (hidden / F1) | Places (hidden / F1) | Street addresses + postcodes (hidden / F1) | Entity-free SIC2 sentences with a hit |
+|---|---|---:|---:|---:|---:|---:|---:|
+| **Maskera v28 (q4)** | Local (67.8 MB) | 14.6 ms (CPU) | 96.0% (89.8 F1) | 97.6% (90.1 F1) | 97.1% (92.4 F1) | 94.5% (94.8 F1) | 2.2% (14/639) |
+| **Azure AI Language (PII + NER)** | Cloud API (2 calls) | 49.6 ms (API) | 95.7% (92.2 F1) | 96.7% (92.3 F1) | 97.4% (80.3 F1) | 80.3% (83.4 F1) | 9.4% (60/639) |
+| **Azure AI Language (PII)** | Cloud API (1 call) | 29.7 ms (API) | 95.3% (92.3 F1) | 96.7% (92.3 F1) | 29.5% (39.8 F1) | 79.2% (82.7 F1) | 2.0% (13/639) |
+
+Azure leads typed person-name F1 (+2.2 to +2.5 pp on this slice), while Maskera v28 hides more names, lowercase names and +14.2 pp more street addresses and postcodes (98.4% vs 64.6% postcode recall) locally with 4.3x fewer SIC2 false positives than Azure PII+NER and no cloud data transfer.
+
 ## Published privacy-clean v28 release
 
 - **Measured:** 2026-12-09 from a clean build of the current packaged pipeline.

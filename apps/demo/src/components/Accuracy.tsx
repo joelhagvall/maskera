@@ -3,7 +3,9 @@ import { restoreMap } from "../heroScenes"
 import copy, { fill } from "../i18n"
 import { ArrowUpRightIcon } from "../icons"
 import {
+  CLOUD_SYSTEMS,
   COVERAGE_CELLS,
+  cloudSummary,
   formatCount,
   formatMb,
   formatPct,
@@ -192,6 +194,63 @@ export function Accuracy({
             </div>
 
             <p className="comparison-summary">{a.comparisonSummary}</p>
+
+            <div className="comparison-case comparison-unified model-comparison" id="moln">
+              <h3>{a.cloudComparisonTitle}</h3>
+              <p className="prose-body">{a.cloudComparisonBody}</p>
+              <table className="data-table">
+                <caption className="sr-only">{a.cloudTableCaption}</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">{a.table.system}</th>
+                    <th scope="col">{a.table.runs}</th>
+                    {COVERAGE_CELLS.map((cell) => (
+                      <th scope="col" key={cell}>
+                        {a.table[cell]}
+                      </th>
+                    ))}
+                    <th scope="col">{a.table.overMasking}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {CLOUD_SYSTEMS.map((system) => {
+                    const row = cloudSummary[system]
+                    const runsLabel =
+                      system === "maskera"
+                        ? fill(a.cloudRunsLocal, { size: formatMb(sizeMb("maskera")) })
+                        : a.cloudSystems[system].runs
+                    return (
+                      <tr
+                        className={system === "maskera" ? "comparison-own" : undefined}
+                        key={system}
+                      >
+                        <th scope="row">
+                          <span translate="no">{a.cloudSystems[system].name}</span>
+                          <span className="model-description">
+                            {a.cloudSystems[system].description}
+                          </span>
+                        </th>
+                        <td data-label={a.table.runs}>{runsLabel}</td>
+                        {COVERAGE_CELLS.map((cell) => (
+                          <td data-label={a.table[cell]} key={cell}>
+                            {row?.[cell] ? formatPct(row[cell].maskedPct) : a.table.notMeasured}
+                          </td>
+                        ))}
+                        <td data-label={a.table.overMasking}>
+                          {row?.overMasking ? formatPct(row.overMasking.pct) : a.table.notMeasured}
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+              <p className="comparison-summary">
+                {fill(a.cloudComparisonSummary, {
+                  azureNameF1: formatPct(cloudSummary["azure-pii-ner"]?.names?.f1Pct ?? 0),
+                  maskeraNameF1: formatPct(cloudSummary.maskera?.names?.f1Pct ?? 0),
+                })}
+              </p>
+            </div>
           </section>
 
           <section className="benchmark-section" id="testerna" aria-labelledby="testerna-heading">
