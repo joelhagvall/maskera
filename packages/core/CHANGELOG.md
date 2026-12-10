@@ -1,5 +1,11 @@
 # @maskera/core
 
+## 0.9.5
+
+### Patch Changes
+
+- Cut redundant captions and defensive reassurances across CLI help, doctor/wrap output, inspector UI, tool descriptions, and READMEs.
+
 ## 0.9.4
 
 ### Patch Changes

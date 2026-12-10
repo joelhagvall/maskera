@@ -1,11 +1,11 @@
 {
   "schema": "maskera-mcp-audit-report/v1",
   "lane": "full",
-  "timestamp": "2026-12-10T19:10:56.051Z",
-  "durationMs": 28196,
-  "commitSha": "fa3329792d95deccdbea1ea15bd12db6db59b4db",
+  "timestamp": "2026-12-10T20:45:09.722Z",
+  "durationMs": 28616,
+  "commitSha": "e1b3b7e3d4bca7b8a7b8896379c6fa5cc5a2d11d",
   "packageName": "@maskera/mcp",
-  "packageVersion": "0.6.0",
+  "packageVersion": "0.6.1",
   "model": {
     "id": "joelhagvall/maskera-sv-ner",
     "revision": "1cadac20252626c5b1f786b84c2f5cdb624de5ba",
@@ -122,7 +122,7 @@
         "category": "reliability",
         "status": "PASS",
         "passed": true,
-        "detail": "coldStart=53.19ms, streaming10k=2.59ms, proxyP95=3.06ms, soakHeapDelta=8.23MB, onnxSoakHeapDelta=0.84MB"
+        "detail": "coldStart=49.54ms, streaming10k=2.63ms, proxyP95=2.97ms, soakHeapDelta=9.52MB, onnxSoakHeapDelta=0MB"
       }
     ]
   },
@@ -130,7 +130,7 @@
     {
       "suite": "protocol",
       "status": "PASS",
-      "durationMs": 126,
+      "durationMs": 123,
       "total": 3,
       "passed": 3,
       "failed": 0,
@@ -142,21 +142,21 @@
           "id": "mcp-versions-and-jsonrpc",
           "description": "Negotiates all 4 advertised MCP versions, falls back cleanly on unknown versions, and returns strict JSON-RPC 2.0 error codes",
           "status": "PASS",
-          "ms": 1,
+          "ms": 0,
           "detail": "All 4 MCP protocol versions, error codes, notifications, and schemas verified"
         },
         {
           "id": "stdio-stdout-purity-and-elicitation",
           "description": "stdio transport emits strictly valid newline-delimited JSON-RPC (0 stdout corruption) and completes bidirectional elicitation",
           "status": "PASS",
-          "ms": 103,
+          "ms": 100,
           "detail": "stdout strictly JSON-RPC + bidirectional native elicitation verified"
         },
         {
           "id": "streamable-http-conformance",
           "description": "Streamable HTTP /mcp honors POST/DELETE/405/202/404, policy tightening (never weakening), and batch arrays",
           "status": "PASS",
-          "ms": 21,
+          "ms": 20,
           "detail": "Streamable HTTP verbs, status codes, and monotonic policy tightening verified"
         }
       ]
@@ -164,7 +164,7 @@
     {
       "suite": "privacy",
       "status": "PASS",
-      "durationMs": 1236,
+      "durationMs": 1223,
       "total": 4,
       "passed": 4,
       "failed": 0,
@@ -181,28 +181,28 @@
           "id": "proxy-egress-all-endpoints",
           "description": "Zero raw/URL/Base64 canary leaks across Anthropic, OpenAI Chat, Responses, Completions, Embeddings, Batches (auto)",
           "status": "PASS",
-          "ms": 311,
+          "ms": 307,
           "detail": "7 outbound LLM calls + inspector + audit.jsonl scanned: 0 leaks"
         },
         {
           "id": "mcp-stdio-zero-leak",
           "description": "MCP stdio tools (read/search/redact/write/list/status) leak 0 canaries to stdout/stderr",
           "status": "PASS",
-          "ms": 289,
+          "ms": 288,
           "detail": "MCP stdio stdout/stderr clean; disk restore verified"
         },
         {
           "id": "guard-doctor-wrap-zero-leak",
           "description": "Guard stderr, doctor receipt, and wrap receipt contain 0 raw canaries",
           "status": "PASS",
-          "ms": 572,
+          "ms": 560,
           "detail": "Guard, doctor receipt, and wrap receipt all 0 leaks"
         },
         {
           "id": "error-retry-cancel-no-leak",
           "description": "Upstream 500, timeout, and client cancellation never leak raw canaries to logs or error responses",
           "status": "PASS",
-          "ms": 64,
+          "ms": 67,
           "detail": "0 leaks across upstream 500 and client abort"
         }
       ]
@@ -210,7 +210,7 @@
     {
       "suite": "security",
       "status": "PASS",
-      "durationMs": 270,
+      "durationMs": 250,
       "total": 6,
       "passed": 6,
       "failed": 0,
@@ -227,7 +227,7 @@
           "id": "mode-downgrade-and-search-exfil",
           "description": "Blocks mode='rules' downgrade on file tools, prevents placeholder search exfil under --no-raw-restore, redacts before truncating",
           "status": "PASS",
-          "ms": 93,
+          "ms": 87,
           "detail": "Mode downgrade, search exfil, truncation leak, and session oracle all blocked"
         },
         {
@@ -241,14 +241,14 @@
           "id": "cross-session-isolation",
           "description": "Strict isolation between /mcp sessions, proxy vault, resolveSessionFor, and ApprovalBroker",
           "status": "PASS",
-          "ms": 9,
+          "ms": 10,
           "detail": "0 cross-session leaks across /mcp, proxy vault, approvals, and DELETE cleanup"
         },
         {
           "id": "ssrf-loopback-perms-limits",
           "description": "Refuses wildcard/non-loopback bind, does not follow 302 redirects with API keys, enforces 0o600 permissions and resource caps",
           "status": "PASS",
-          "ms": 82,
+          "ms": 79,
           "detail": "Loopback bind, no-redirect SSRF guard, 0600 perms, symlink defense, and size caps verified"
         },
         {
@@ -262,7 +262,7 @@
           "id": "mutation-testing-controls",
           "description": "Sabotaging 4 critical security controls in isolated dist/ copies is caught 4/4 times",
           "status": "PASS",
-          "ms": 77,
+          "ms": 64,
           "detail": "4/4 mutations killed: MUT-01-disable-proxy-redaction->PROXY_RAW_LEAK, MUT-02-fail-open-on-ner-error->FAIL_OPEN_ON_NER_ERROR, MUT-03-break-session-isolation->CROSS_SESSION_LEAK, MUT-04-allow-mode-downgrade->MODE_DOWNGRADE_ALLOWED"
         }
       ]
@@ -270,7 +270,7 @@
     {
       "suite": "e2e",
       "status": "PASS",
-      "durationMs": 2553,
+      "durationMs": 2625,
       "total": 1,
       "passed": 1,
       "failed": 0,
@@ -282,7 +282,7 @@
           "id": "built-cli-e2e-agent-test",
           "description": "Runs scripts/e2e-agent-test.mjs (7 end-to-end suites on built dist/cli.js)",
           "status": "PASS",
-          "ms": 2553,
+          "ms": 2625,
           "detail": "7 suites passed"
         }
       ]
@@ -290,7 +290,7 @@
     {
       "suite": "adversarial",
       "status": "PASS",
-      "durationMs": 5395,
+      "durationMs": 5459,
       "total": 12,
       "passed": 12,
       "failed": 0,
@@ -305,7 +305,7 @@
           "id": "unicode-obfuscation",
           "description": "Catches ZWSP, soft hyphen, word joiner, bidi override, fullwidth digits, NFD custom terms; documents Cyrillic homoglyph boundary",
           "status": "PASS",
-          "ms": 82,
+          "ms": 86,
           "detail": "All invisible/NFKC/NFD/mixed-script Cyrillic obfuscation cases caught with lossless round-trip"
         },
         {
@@ -319,7 +319,7 @@
           "id": "large-payload-and-bert-seam",
           "description": "Masks PII accurately across 120 KB documents and across the 512-token BERT chunking seam",
           "status": "PASS",
-          "ms": 341,
+          "ms": 342,
           "detail": "Masked and restored 96860 chars across BERT seam cleanly"
         },
         {
@@ -347,7 +347,7 @@
           "id": "corrupted-model-fail-closed",
           "description": "Corrupted ONNX model file fails loudly in MCP and returns 502 (0 upstream bytes) in proxy",
           "status": "PASS",
-          "ms": 46,
+          "ms": 47,
           "detail": "Corrupted ONNX model failed closed in both MCP and proxy (0 upstream bytes)"
         },
         {
@@ -361,28 +361,28 @@
           "id": "chaos-fragmented-corrupt-stdio-jsonrpc",
           "description": "Handles fragmented multi-byte UTF-8 and malformed JSON-RPC stdio frames without crashing or leaking child processes",
           "status": "PASS",
-          "ms": 86,
-          "detail": "Fragmented UTF-8 + corrupt JSON-RPC handled cleanly; child PID 48318 exited 0 (ESRCH verified)"
+          "ms": 83,
+          "detail": "Fragmented UTF-8 + corrupt JSON-RPC handled cleanly; child PID 61239 exited 0 (ESRCH verified)"
         },
         {
           "id": "chaos-upstream-502-and-mid-sse-disconnect",
           "description": "Handles upstream 502, mid-SSE placeholder socket drop, and slow upstream timeout fail-closed with 0 PII leaks",
           "status": "PASS",
-          "ms": 3156,
+          "ms": 3155,
           "detail": "Upstream 502, mid-SSE TCP drop, and timeout abort all handled cleanly with 0 PII leaks and post-chaos liveness"
         },
         {
           "id": "chaos-abrupt-client-disconnect-zero-leaks",
           "description": "Abrupt TCP client disconnects and abrupt stdio client kill leave 0 open proxy sockets and 0 child processes",
           "status": "PASS",
-          "ms": 257,
+          "ms": 255,
           "detail": "10 abrupt TCP disconnects + abrupt stdio kill verified: 0 leftover sockets, 0 leftover child processes"
         },
         {
           "id": "image-and-scanned-pdf-ocr-redaction",
           "description": "MCP maskera_redact_file and proxy ocr:true redact PNG screenshots & scanned PDFs with 0 post-burn leaks while blocking scanned PDFs without ocr:true",
           "status": "PASS",
-          "ms": 1302,
+          "ms": 1366,
           "detail": "MCP PNG + scanned PDF (fail-closed without ocr, redacted with ocr:true) + proxy base64 PNG OCR verified with 0 leaks"
         }
       ]
@@ -390,46 +390,46 @@
     {
       "suite": "package",
       "status": "PASS",
-      "durationMs": 3320,
+      "durationMs": 3865,
       "total": 2,
       "passed": 2,
       "failed": 0,
       "blocked": 0,
       "notTested": 0,
       "metrics": {
-        "packageVersion": "0.6.0",
+        "packageVersion": "0.6.1",
         "modelId": "joelhagvall/maskera-sv-ner",
         "modelRevision": "1cadac20252626c5b1f786b84c2f5cdb624de5ba",
         "tarballs": {
           "@maskera/core": {
-            "bytes": 88099,
-            "sha256": "95c2ceed531659673da87d7fc7407b8d67b18f583f3e3196844c7fccc159b6ab"
+            "bytes": 88170,
+            "sha256": "cd95b1740c59bd02ffa94954e377e2d75bada8aa10ce40859754fb22e5d7da3f"
           },
           "maskera": {
             "bytes": 113617,
-            "sha256": "fec2d3346713064ca5c1115a8393b00b3bbd1b8ac60107a96795617437911316"
+            "sha256": "ae83530d45762b91d4c517f9c1141138920fbfd019796a9e324ceeae09365e80"
           },
           "@maskera/mcp": {
-            "bytes": 677800,
-            "sha256": "33b19abc77ff19032f136f7bb03a4ae08aa75d8bd6ec541dba0d8c56d49381d3"
+            "bytes": 677175,
+            "sha256": "adad0b54b094c53e26dbc87d03ca12fb5e349fa09810d9a20f58db3960d6d6f0"
           }
         },
         "tarballFileCount": 8,
-        "installMs": 1088
+        "installMs": 1532
       },
       "checks": [
         {
           "id": "pack-and-inspect-contents",
           "description": "Packs tarballs, verifies license/metadata, SHA-256 checksums, and 0 forbidden/dev/secret files",
           "status": "PASS",
-          "ms": 1577,
-          "detail": "Packed 8 files (677800 bytes), clean install 1088ms"
+          "ms": 2054,
+          "detail": "Packed 8 files (677175 bytes), clean install 1532ms"
         },
         {
           "id": "installed-binary-cli-smoke",
           "description": "Exercises all documented CLI commands on the freshly installed tarball binary",
           "status": "PASS",
-          "ms": 1576,
+          "ms": 1638,
           "detail": "All documented CLI subcommands passed on installed tarball binary"
         }
       ]
@@ -437,7 +437,7 @@
     {
       "suite": "offline",
       "status": "PASS",
-      "durationMs": 587,
+      "durationMs": 619,
       "total": 3,
       "passed": 3,
       "failed": 0,
@@ -460,21 +460,21 @@
           "id": "offline-rules-mode",
           "description": "MCP stdio, guard, and doctor run 100% offline in rules mode with 0 outbound attempts",
           "status": "PASS",
-          "ms": 99,
+          "ms": 108,
           "detail": "0 outbound network attempts in rules mode"
         },
         {
           "id": "offline-hybrid-onnx-local-model",
           "description": "Hybrid ONNX NER (MCP stdio + guard + doctor) runs 100% offline with local model and 0 outbound attempts",
           "status": "PASS",
-          "ms": 398,
+          "ms": 416,
           "detail": "0 outbound network attempts in hybrid ONNX offline mode"
         },
         {
           "id": "offline-cold-start-fails-closed",
           "description": "Cold-start without cached model fails closed when internet is blocked and documents Hugging Face download boundary",
           "status": "PASS",
-          "ms": 89,
+          "ms": 95,
           "detail": "Cold-start failed closed (exit 2); blocked remote host(s): huggingface.co"
         }
       ]
@@ -482,7 +482,7 @@
     {
       "suite": "clients",
       "status": "PASS",
-      "durationMs": 10254,
+      "durationMs": 10114,
       "total": 5,
       "passed": 1,
       "failed": 0,
@@ -508,8 +508,8 @@
           "id": "real-cli-harnesses-installed-artifact",
           "description": "Real clients (claude, codex, opencode) over cleanly installed @maskera/mcp tarball (both)",
           "status": "PASS",
-          "ms": 8570,
-          "detail": "claude/rules:pass(2648ms,redactions=7), claude/auto:pass(1356ms,redactions=20), codex/rules:pass(356ms,redactions=3), codex/auto:pass(693ms,redactions=28), opencode/rules:pass(1499ms,redactions=4), opencode/auto:pass(1794ms,redactions=14)"
+          "ms": 8331,
+          "detail": "claude/rules:pass(2668ms,redactions=7), claude/auto:pass(1289ms,redactions=20), codex/rules:pass(379ms,redactions=3), codex/auto:pass(691ms,redactions=31), opencode/rules:pass(1461ms,redactions=4), opencode/auto:pass(1625ms,redactions=14)"
         },
         {
           "id": "claude-desktop-gui",
@@ -544,7 +544,7 @@
     {
       "suite": "benchmark",
       "status": "PASS",
-      "durationMs": 4452,
+      "durationMs": 4335,
       "total": 4,
       "passed": 4,
       "failed": 0,
@@ -674,51 +674,51 @@
             "f1": 1
           }
         },
-        "cliColdStartMs": 53.19,
-        "modelLoadMs": 71,
-        "inferenceP50Ms": 18.57,
-        "inferenceP95Ms": 24.6,
-        "inferenceP99Ms": 24.6,
-        "proxyP50Ms": 1.43,
-        "proxyP95Ms": 3.06,
-        "proxyP99Ms": 3.06,
+        "cliColdStartMs": 49.54,
+        "modelLoadMs": 68,
+        "inferenceP50Ms": 17.99,
+        "inferenceP95Ms": 23.35,
+        "inferenceP99Ms": 23.35,
+        "proxyP50Ms": 1.15,
+        "proxyP95Ms": 2.97,
+        "proxyP99Ms": 2.97,
         "proxyOverheadP50Ms": 0,
-        "streaming10kMs": 2.59,
-        "concurrentThroughputRps": 1754.27,
+        "streaming10kMs": 2.63,
+        "concurrentThroughputRps": 1732.08,
         "soakOps": 500,
-        "soakHeapGrowthMb": 8.23,
+        "soakHeapGrowthMb": 9.52,
         "soakVaultSessionsBounded": true,
         "soakOnnxOps": 220,
-        "soakOnnxHeapGrowthMb": 0.84
+        "soakOnnxHeapGrowthMb": 0
       },
       "checks": [
         {
           "id": "cli-cold-start",
           "description": "Measures CLI cold start (--version and MCP handshake)",
           "status": "PASS",
-          "ms": 53,
-          "detail": "CLI cold start: 53.19ms"
+          "ms": 50,
+          "detail": "CLI cold start: 49.54ms"
         },
         {
           "id": "production-pipeline-unseen-eval",
           "description": "Evaluates precision, recall, F1, doc leakage, over-masking, and roundtrip restoration on 12 unseen docs through live MCP + Proxy (auto)",
           "status": "PASS",
-          "ms": 339,
-          "detail": "Recall=100.0% (structured=100.0%), P=96.3%, F1=98.1%, roundtrip=100%, infP50=18.57ms, proxyP50=1.43ms"
+          "ms": 319,
+          "detail": "Recall=100.0% (structured=100.0%), P=96.3%, F1=98.1%, roundtrip=100%, infP50=17.99ms, proxyP50=1.15ms"
         },
         {
           "id": "concurrency-and-soak-500-ops",
           "description": "Measures StreamingRestorer throughput, 80 concurrent proxy requests, and 500-op soak heap & SessionVault eviction stability",
           "status": "PASS",
-          "ms": 257,
-          "detail": "10k SSE chunks=2.59ms, concurrent=1754.27 req/s, soak 500 ops heapDelta=8.23MB, vault bounded (25<=25)"
+          "ms": 253,
+          "detail": "10k SSE chunks=2.63ms, concurrent=1732.08 req/s, soak 500 ops heapDelta=9.52MB, vault bounded (25<=25)"
         },
         {
           "id": "soak-onnx-220-ops",
           "description": "Runs 220 rolling hybrid ONNX proxy operations checking 0 raw PII leaks, 100% roundtrip, bounded vault, and bounded heap growth",
           "status": "PASS",
-          "ms": 3801,
-          "detail": "ONNX soak 220 ops: 0 leaks, 100% roundtrip, heapDelta=0.84MB, vault=25<=25"
+          "ms": 3712,
+          "detail": "ONNX soak 220 ops: 0 leaks, 100% roundtrip, heapDelta=0MB, vault=25<=25"
         }
       ]
     }
