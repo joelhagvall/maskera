@@ -91,11 +91,11 @@ export function HomeTrust({ go }: { go: (view: View) => void }) {
         <a href={viewPaths.security} onClick={navClick(() => go("security"))}>
           {trust.securityCta} →
         </a>
-        <a href={viewPaths.docs} onClick={navClick(() => go("docs"))}>
-          {copy.navigation.docs} →
+        <a href={viewPaths.industries} onClick={navClick(() => go("industries"))}>
+          {copy.navigation.industries} →
         </a>
-        <a href={viewPaths.accuracy} onClick={navClick(() => go("accuracy"))}>
-          {copy.navigation.accuracy} →
+        <a href={viewPaths.faq} onClick={navClick(() => go("faq"))}>
+          {trust.faqCta} →
         </a>
       </p>
     </section>

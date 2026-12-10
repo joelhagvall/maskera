@@ -161,24 +161,24 @@ describe("View chunk loader state machine", () => {
     ) as unknown as Parameters<typeof createViewRegistry>[0]
 
     const registry = createViewRegistry(importers)
-    expect(registry.getState("security")).toEqual({ status: "unloaded" })
+    expect(registry.getState("about")).toEqual({ status: "unloaded" })
 
-    await expect(registry.load("security")).rejects.toThrow("chunk 503")
-    expect(registry.getState("security").status).toBe("failed")
-    expect(registry.getLoaded("security")).toBeUndefined()
+    await expect(registry.load("about")).rejects.toThrow("chunk 503")
+    expect(registry.getState("about").status).toBe("failed")
+    expect(registry.getLoaded("about")).toBeUndefined()
 
-    const loaded = await registry.load("security")
+    const loaded = await registry.load("about")
     expect(loaded).toBe(FakeView)
-    expect(registry.getState("security")).toEqual({ status: "loaded", component: FakeView })
+    expect(registry.getState("about")).toEqual({ status: "loaded", component: FakeView })
     expect(attempts).toBe(2)
   })
 
   it("prevents a stale slow route chunk from hijacking a newer navigation", async () => {
     vi.spyOn(window, "scrollTo").mockImplementation(() => {})
     const viewsMod = await import("../src/views")
-    const SecurityStub = () => <main>Security stub</main>
+    const AboutStub = () => <main>About stub</main>
     const PrivacyStub = () => <main>Privacy stub</main>
-    registerViews({ services: Services, security: SecurityStub as ViewComponents["security"] })
+    registerViews({ services: Services, about: AboutStub as ViewComponents["about"] })
     window.history.replaceState(null, "", "/tjanster")
 
     let resolveSlowPrivacy: ((v: ViewComponents["privacy"]) => void) | null = null
@@ -187,11 +187,11 @@ describe("View chunk loader state machine", () => {
     })
     const loadSpy = vi.spyOn(viewsMod, "loadView").mockImplementation((view) => {
       if (view === "privacy") return slowPrivacyPromise
-      return Promise.resolve(SecurityStub as ViewComponents[typeof view])
+      return Promise.resolve(AboutStub as ViewComponents[typeof view])
     })
     const getLoadedSpy = vi.spyOn(viewsMod, "getLoadedView").mockImplementation((view) => {
       if (view === "services") return Services as ViewComponents[typeof view]
-      if (view === "security") return SecurityStub as ViewComponents[typeof view]
+      if (view === "about") return AboutStub as ViewComponents[typeof view]
       return undefined
     })
 
@@ -199,16 +199,16 @@ describe("View chunk loader state machine", () => {
       render(<App />)
       // Click unloaded slow route first ("Integritetspolicy")
       fireEvent.click(screen.getByRole("link", { name: copy.navigation.privacyPolicy }))
-      // Before it resolves, click already-loaded route ("Säkerhet")
-      fireEvent.click(screen.getAllByRole("link", { name: copy.navigation.security })[0])
-      expect(window.location.pathname).toBe("/sakerhet")
+      // Before it resolves, click already-loaded route ("Om Maskera")
+      fireEvent.click(screen.getAllByRole("link", { name: copy.navigation.about })[0])
+      expect(window.location.pathname).toBe("/om")
 
       // Now the slow chunk finally resolves: it must NOT hijack the URL back to /integritetspolicy
       await act(async () => {
         resolveSlowPrivacy?.(PrivacyStub as ViewComponents["privacy"])
         await slowPrivacyPromise
       })
-      expect(window.location.pathname).toBe("/sakerhet")
+      expect(window.location.pathname).toBe("/om")
     } finally {
       loadSpy.mockRestore()
       getLoadedSpy.mockRestore()

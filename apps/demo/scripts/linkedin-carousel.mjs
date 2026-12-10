@@ -68,18 +68,14 @@ export function loadCarouselInputs(repoRoot = REPO_ROOT) {
 }
 
 export function buildCarouselSlides(inputs = loadCarouselInputs()) {
-  const { contract, release, independent } = inputs
+  const { contract, release, independent, sv } = inputs
   const m = independent.summary.maskera
   const presidio = independent.summary.presidio
   const swedishPii = independent.summary["swedish-pii"]
   const openai = independent.summary["openai-privacy-filter"]
   const sizeMb = Math.round(release.artifact.bytes / 1e6)
-  const juridik = {
-    exampleInput:
-      "Klient Bo Ek (19900101-2385) i Boden begär omprövning av uppsägning enligt 7 § LAS.",
-    exampleMasked:
-      "Klient [NAMN_1] ([PERSONNUMMER_1]) i [PLATS_1] begär omprövning av uppsägning enligt 7 § LAS.",
-  }
+  const juridik = sv.industries.sections.find((s) => s.id === "juridik")
+  if (!juridik) throw new Error("missing juridik industry example in sv.json")
 
   const totalTexts = 23980
   const formattedTexts = totalTexts.toLocaleString("sv-SE")

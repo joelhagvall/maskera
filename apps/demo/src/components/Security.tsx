@@ -1,4 +1,4 @@
-import { DEMO_ANCHOR, GITHUB, HF_MODEL } from "../constants"
+import { GITHUB } from "../constants"
 import copy, { fill } from "../i18n"
 import { ArrowUpRightIcon } from "../icons"
 import { formatCount } from "../independentBench"
@@ -14,7 +14,6 @@ import {
 import { portalUrl } from "../portal"
 import { navClick, type View, viewPaths } from "../routing"
 import { Code } from "./CodeSnippet"
-import { Coverage } from "./Coverage"
 import { SERVICES_SECTIONS } from "./ExtensionInstall"
 import { PageToc } from "./PageToc"
 import { TopBar } from "./TopBar"
@@ -33,7 +32,6 @@ export function Security({
   goSection?: (view: View, id: string) => void
 }) {
   const jump = (view: View, id: string) => (goSection ? goSection(view, id) : go(view))
-  const s = copy.security
 
   return (
     <>
@@ -43,29 +41,29 @@ export function Security({
 
       <main id="main-content">
         <article className="prose prose-with-toc security-page">
-          <h1>{s.title}</h1>
-          <p className="prose-lede">{s.lede}</p>
+          <h1>{copy.security.title}</h1>
+          <p className="prose-lede">{copy.security.lede}</p>
 
-          <PageToc items={s.toc} />
+          <PageToc items={copy.security.toc} />
 
-          <TextSection id="dataflode" title={s.dataFlowTitle}>
-            {s.dataFlow}
+          <TextSection id="dataflode" title={copy.security.dataFlowTitle}>
+            {copy.security.dataFlow}
           </TextSection>
 
           <section id="dpo" aria-labelledby="dpo-heading" className="dpo-section">
-            <h2 id="dpo-heading">{s.dpoTitle}</h2>
-            <p className="prose-body">{s.dpoIntro}</p>
+            <h2 id="dpo-heading">{copy.security.dpoTitle}</h2>
+            <p className="prose-body">{copy.security.dpoIntro}</p>
             <div className="dpo-table-wrap">
               <table className="data-table">
-                <caption className="sr-only">{s.dpoTable.caption}</caption>
+                <caption className="sr-only">{copy.security.dpoTable.caption}</caption>
                 <thead>
                   <tr>
-                    <th scope="col">{s.dpoTable.question}</th>
-                    <th scope="col">{s.dpoTable.answer}</th>
+                    <th scope="col">{copy.security.dpoTable.question}</th>
+                    <th scope="col">{copy.security.dpoTable.answer}</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {s.dpoRows.map((row) => (
+                  {copy.security.dpoRows.map((row) => (
                     <tr key={row.question}>
                       <th scope="row">{row.question}</th>
                       <td>{linkify(row.answer, { go })}</td>
@@ -82,133 +80,79 @@ export function Security({
                   window.print()
                 }}
               >
-                {s.dpoPrintCta}
+                {copy.security.dpoPrintCta}
               </button>
               <a
                 href={`${viewPaths.services}#${SERVICES_SECTIONS.compare}`}
                 onClick={navClick(() => jump("services", SERVICES_SECTIONS.compare))}
               >
-                {s.dpoTeamCta}
+                {copy.security.dpoTeamCta}
               </a>
             </div>
           </section>
 
-          <Coverage />
+          <TextSection id="artefakter" title={copy.security.artifactsTitle}>
+            {copy.security.artifacts}
+          </TextSection>
 
-          <section id="artefakter" aria-labelledby="artefakter-heading">
-            <h2 id="artefakter-heading">{s.artifactsTitle}</h2>
-            {s.artifacts.map((paragraph) => (
-              <p className="prose-body" key={paragraph}>
-                {paragraph}
-              </p>
-            ))}
-            <ul>
-              <li>
-                <strong>{s.training.syntheticTitle}</strong> {s.training.syntheticBody}{" "}
-                <a
-                  href={`${GITHUB}/blob/main/docs/TRAINING_DATA_PROTECTION.md`}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  {s.training.policyCta}
-                </a>
-                . {s.training.attestationBody}{" "}
-                <a href={HF_MODEL} target="_blank" rel="noreferrer">
-                  {s.training.modelCardCta}
-                </a>
-                .
-              </li>
-              <li>
-                <strong>{s.training.baseTitle}</strong> {s.training.baseBody}{" "}
-                <a
-                  href="https://huggingface.co/KBLab/bert-base-swedish-cased"
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  {s.training.baseCta}
-                </a>
-                .
-              </li>
-            </ul>
-          </section>
-
-          <TextSection id="aterstallning" title={s.restoreTitle}>
-            {s.restore}
+          <TextSection id="aterstallning" title={copy.security.restoreTitle}>
+            {copy.security.restore}
           </TextSection>
 
           <AuditSection go={go} />
 
-          <h2 id="omfattning">{s.scopeTitle}</h2>
-          <p className="prose-body">{s.scopeIntro}</p>
+          <h2 id="omfattning">{copy.security.scopeTitle}</h2>
+          <p className="prose-body">{copy.security.scopeIntro}</p>
           <ul>
-            {s.inScope.map((item) => (
+            {copy.security.inScope.map((item) => (
               <li key={item}>{linkify(item, { go })}</li>
             ))}
           </ul>
-          <p className="prose-body">{s.qualityBody}</p>
+          <p className="prose-body">{copy.security.qualityBody}</p>
 
-          <h2 id="rapportera">{s.reportTitle}</h2>
-          <p className="prose-body">{s.reportBody}</p>
+          <h2 id="rapportera">{copy.security.reportTitle}</h2>
+          <p className="prose-body">{copy.security.reportBody}</p>
           <div className="security-actions">
             <a href={ADVISORY_URL} target="_blank" rel="noreferrer">
-              {s.advisoryCta}
+              {copy.security.advisoryCta}
               <ArrowUpRightIcon size={13} />
             </a>
             <a href={ISSUES_URL} target="_blank" rel="noreferrer">
-              {s.issuesCta}
+              {copy.security.issuesCta}
               <ArrowUpRightIcon size={13} />
             </a>
           </div>
 
-          <h2 id="produktion">{s.productionTitle}</h2>
-          <p className="prose-body">{s.productionBody}</p>
+          <h2 id="produktion">{copy.security.productionTitle}</h2>
+          <p className="prose-body">{copy.security.productionBody}</p>
           <p className="prose-body">
             <a href={PRODUCTION_URL} target="_blank" rel="noreferrer">
-              {s.productionCta}
+              {copy.security.productionCta}
               <ArrowUpRightIcon size={13} />
             </a>
           </p>
 
-          <section id="kontakt" aria-labelledby="kontakt-heading">
-            <h2 id="kontakt-heading">{s.contactTitle}</h2>
-            <p className="prose-body">{linkify(s.who, { go })}</p>
-            <ul>
-              {s.contact.map((item) => (
-                <li key={item.title}>
-                  <strong>{item.title}:</strong> {linkify(item.body, { go })}
-                </li>
-              ))}
-            </ul>
-          </section>
-
           <p className="prose-foot">
-            {s.extensionBody}{" "}
+            {copy.security.extensionBody}{" "}
             <a
               href={portalUrl("/extension/privacy", "security_extension_privacy")}
               target="_blank"
               rel="noreferrer"
             >
-              {s.extensionCta}
+              {copy.security.extensionCta}
               <ArrowUpRightIcon size={13} />
             </a>{" "}
             ·{" "}
-            <a
-              href={`${viewPaths.demo}#${DEMO_ANCHOR}`}
-              onClick={navClick(() => jump("demo", DEMO_ANCHOR))}
-            >
-              {copy.accuracy.demoCta}
+            <a href={viewPaths.industries} onClick={navClick(() => go("industries"))}>
+              {copy.navigation.industries}
             </a>{" "}
             ·{" "}
-            <a href={viewPaths.docs} onClick={navClick(() => go("docs"))}>
-              {copy.navigation.docs}
+            <a href={viewPaths.faq} onClick={navClick(() => go("faq"))}>
+              {copy.navigation.faq}
             </a>{" "}
             ·{" "}
-            <a href={viewPaths.vsPresidio} onClick={navClick(() => go("vsPresidio"))}>
-              {copy.navigation.vsPresidio}
-            </a>{" "}
-            ·{" "}
-            <a href={viewPaths.privacy} onClick={navClick(() => go("privacy"))}>
-              {copy.navigation.privacyPolicy}
+            <a href={viewPaths.about} onClick={navClick(() => go("about"))}>
+              {copy.navigation.about}
             </a>
           </p>
         </article>

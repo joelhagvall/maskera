@@ -20,8 +20,11 @@ import {
   normalizeMixedScriptHomoglyphs,
   runDoctor,
   runInstall,
+  runService,
+  runWrap,
   SERVER_VERSION,
   SessionVault,
+  startMaskeraProxy,
   writeDoctorReceipt,
 } from "../src/index"
 
@@ -829,6 +832,130 @@ describe("MaskeraMcpServer JSON-RPC protocol and tools", () => {
     ).toBe("Hej 070-174 06 58")
   })
 
+  it("serves Streamable HTTP /mcp on startMaskeraProxy with shared vault, scoped URLs, and browser approvals", async () => {
+    const root = await makeTempDir()
+    await writeFile(join(root, "doc.txt"), "Kontakt 070-174 06 58", "utf8")
+    const running = await startMaskeraProxy({
+      port: 0,
+      defaultMode: "rules",
+      mcpRoots: [root],
+    })
+    try {
+      const getRes = await fetch(running.mcpUrl)
+      expect(getRes.status).toBe(405)
+
+      const crossOrigin = await fetch(running.mcpUrl, {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: "http://evil.test" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
+      })
+      expect(crossOrigin.status).toBe(403)
+
+      // Initialize scoped HTTP MCP session with browser approval mode
+      const initRes = await fetch(`${running.mcpUrl}?approval_mode=browser`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: { protocolVersion: "2025-11-25" },
+        }),
+      })
+      expect(initRes.status).toBe(200)
+      const sessionId = initRes.headers.get("mcp-session-id")
+      expect(sessionId).toBeTruthy()
+
+      // Notification returns 202 Accepted
+      const notifRes = await fetch(running.mcpUrl, {
+        method: "POST",
+        headers: { "content-type": "application/json", "mcp-session-id": sessionId ?? "" },
+        body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }),
+      })
+      expect(notifRes.status).toBe(202)
+
+      // Read file over HTTP MCP, then request restore (pauses for browser approval)
+      const readRes = await fetch(running.mcpUrl, {
+        method: "POST",
+        headers: { "content-type": "application/json", "mcp-session-id": sessionId ?? "" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 2,
+          method: "tools/call",
+          params: {
+            name: "maskera_read_file",
+            arguments: { path: "doc.txt", session_id: "http1" },
+          },
+        }),
+      })
+      const readBody = (await readRes.json()) as {
+        result: { structuredContent: { redacted: string } }
+      }
+      expect(readBody.result.structuredContent.redacted).toBe("Kontakt [TELEFON_1]")
+
+      const restorePaused = await fetch(running.mcpUrl, {
+        method: "POST",
+        headers: { "content-type": "application/json", "mcp-session-id": sessionId ?? "" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 3,
+          method: "tools/call",
+          params: {
+            name: "maskera_restore",
+            arguments: { text: "Ring [TELEFON_1]", session_id: "http1" },
+          },
+        }),
+      })
+      const pausedJson = (await restorePaused.json()) as {
+        result: { structuredContent: { status: string; request_id: string } }
+      }
+      expect(pausedJson.result.structuredContent.status).toBe("approval_required")
+
+      // Approve through inspector HTTP endpoint (requires x-maskera-action: decide)
+      const reqId = pausedJson.result.structuredContent.request_id
+      const badApprove = await fetch(`${running.url}/_maskera/approvals/${reqId}/approve`, {
+        method: "POST",
+      })
+      expect(badApprove.status).toBe(403)
+
+      const goodApprove = await fetch(`${running.url}/_maskera/approvals/${reqId}/approve`, {
+        method: "POST",
+        headers: { "x-maskera-action": "decide" },
+      })
+      expect(goodApprove.status).toBe(200)
+
+      const resumedRes = await fetch(running.mcpUrl, {
+        method: "POST",
+        headers: { "content-type": "application/json", "mcp-session-id": sessionId ?? "" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 4,
+          method: "tools/call",
+          params: { name: "maskera_resume", arguments: { request_id: reqId } },
+        }),
+      })
+      const resumedJson = (await resumedRes.json()) as {
+        result: { structuredContent: { restored: string } }
+      }
+      expect(resumedJson.result.structuredContent.restored).toBe("Ring 070-174 06 58")
+
+      // DELETE /mcp closes session; subsequent reuse returns 404
+      const delRes = await fetch(running.mcpUrl, {
+        method: "DELETE",
+        headers: { "mcp-session-id": sessionId ?? "" },
+      })
+      expect(delRes.status).toBe(204)
+      const afterDel = await fetch(running.mcpUrl, {
+        method: "POST",
+        headers: { "content-type": "application/json", "mcp-session-id": sessionId ?? "" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 5, method: "ping" }),
+      })
+      expect(afterDel.status).toBe(404)
+    } finally {
+      await running.close()
+    }
+  })
+
   it("runInstall merges client configs safely and runDoctor verifies Swedish redaction roundtrip", async () => {
     const dir = await makeTempDir()
     const cursorCfg = join(dir, ".cursor", "mcp.json")
@@ -845,9 +972,21 @@ describe("MaskeraMcpServer JSON-RPC protocol and tools", () => {
     expect(parsedCursor.mcpServers.maskera.command).toBe("npx")
     expect(parsedCursor.mcpServers.maskera.args).toContain("--no-raw-restore")
 
+    const claudeHttp = await runInstall({
+      client: "claude-code",
+      transport: "http",
+      noRawRestore: true,
+      approvalMode: "browser",
+    })
+    expect(claudeHttp.written).toBe(false)
+    expect(claudeHttp.command).toContain("claude mcp add --transport http maskera")
+    expect(claudeHttp.command).toContain("no_raw_restore=1")
+    expect(claudeHttp.command).toContain("approval_mode=browser")
+
     const report = await runDoctor({
       engine: createMaskeraEngine({ defaultMode: "rules" }),
       roots: [dir],
+      proxyUrl: "http://127.0.0.1:1",
       client: "cursor",
       transport: "stdio",
       configPath: cursorCfg,
@@ -870,9 +1009,27 @@ describe("MaskeraMcpServer JSON-RPC protocol and tools", () => {
     expect(savedRaw).not.toContain("19900101-2385")
     expect(savedRaw).not.toContain("provnamn.maskera@example.com")
     expect(JSON.parse(savedRaw).schema).toBe("maskera-setup-receipt/v1")
+
+    const liveProxy = await startMaskeraProxy({
+      port: 0,
+      defaultMode: "rules",
+      mcpRoots: [dir],
+    })
+    try {
+      const liveReport = await runDoctor({
+        engine: createMaskeraEngine({ defaultMode: "rules" }),
+        roots: [dir],
+        proxyUrl: liveProxy.url,
+      })
+      expect(liveReport.ok).toBe(true)
+      expect(liveReport.checks.find((c) => c.name === "proxy")?.status).toBe("ok")
+      expect(liveReport.checks.find((c) => c.name === "mcp-http")?.status).toBe("ok")
+    } finally {
+      await liveProxy.close()
+    }
   })
 
-  it("auto-detects clients, applies CLI installs, and installs guard hooks idempotently", async () => {
+  it("auto-detects clients, applies CLI installs, installs guard hooks idempotently, and manages launchd/systemd services", async () => {
     const dir = await makeTempDir()
     const fakeHome = await makeTempDir()
     await mkdir(join(dir, ".cursor"), { recursive: true })
@@ -886,6 +1043,7 @@ describe("MaskeraMcpServer JSON-RPC protocol and tools", () => {
     })
     expect(detected).toEqual(["claude-code", "cursor"])
 
+    // Claude Code --project + --with-hook writes .mcp.json and .claude/settings.json idempotently
     const ccProject = await runInstall({
       client: "claude-code",
       cwd: dir,
@@ -899,6 +1057,7 @@ describe("MaskeraMcpServer JSON-RPC protocol and tools", () => {
     expect(ccProject.hookWritten).toBe(true)
     expect(ccProject.hookPath).toBe(join(dir, ".claude", "settings.json"))
 
+    // Second run must not duplicate the hook entry
     await runInstall({
       client: "claude-code",
       cwd: dir,
@@ -911,11 +1070,13 @@ describe("MaskeraMcpServer JSON-RPC protocol and tools", () => {
     ) as { hooks: { UserPromptSubmit: unknown[] } }
     expect(settingsJson.hooks.UserPromptSubmit).toHaveLength(1)
 
+    // Claude Code --apply runs `claude mcp add` via injectable runner
     const ranCommands: Array<{ cmd: string; args: readonly string[] }> = []
     const ccApplied = await runInstall({
       client: "claude-code",
       cwd: dir,
       roots: [dir],
+      transport: "http",
       noRawRestore: true,
       apply: true,
       execCommand: (cmd, args) => {
@@ -925,7 +1086,9 @@ describe("MaskeraMcpServer JSON-RPC protocol and tools", () => {
     })
     expect(ccApplied.applied).toBe(true)
     expect(ranCommands[0]?.cmd).toBe("claude")
+    expect(ranCommands[0]?.args).toContain("--transport")
 
+    // Cursor --with-hook writes .cursor/hooks.json
     const cursorHook = await runInstall({
       client: "cursor",
       cwd: dir,
@@ -939,6 +1102,93 @@ describe("MaskeraMcpServer JSON-RPC protocol and tools", () => {
     }
     expect(cursorHooks.version).toBe(1)
     expect(cursorHooks.hooks.beforeSubmitPrompt[0]?.command).toContain("@maskera/mcp guard")
+
+    // Service dry-run on macOS and Linux
+    const macDry = await runService({
+      action: "install",
+      platform: "darwin",
+      homeDir: fakeHome,
+      roots: [dir],
+      noRawRestore: true,
+      nodePath: "/usr/local/bin/node",
+      cliPath: "/opt/maskera/cli.js",
+      dryRun: true,
+    })
+    expect(macDry.manager).toBe("launchd")
+    expect(macDry.snippet).toContain("dev.maskera.proxy")
+    expect(macDry.snippet).toContain("--no-raw-restore")
+
+    const linuxDry = await runService({
+      action: "install",
+      platform: "linux",
+      homeDir: fakeHome,
+      roots: [dir],
+      rulesOnly: true,
+      nodePath: "/usr/bin/node",
+      cliPath: "/opt/maskera/cli.js",
+      dryRun: true,
+    })
+    expect(linuxDry.manager).toBe("systemd")
+    expect(linuxDry.snippet).toContain("ExecStart=")
+    expect(linuxDry.snippet).toContain("--rules-only")
+
+    // Service install + uninstall with mocked launchctl (touches only fakeHome)
+    const svcCalls: string[] = []
+    const macInst = await runService({
+      action: "install",
+      platform: "darwin",
+      homeDir: fakeHome,
+      port: 1,
+      roots: [dir],
+      nodePath: "/usr/local/bin/node",
+      cliPath: "/opt/maskera/cli.js",
+      execCommand: (cmd, args) => {
+        svcCalls.push(`${cmd} ${args[0]}`)
+        return { status: 0, stdout: "", stderr: "" }
+      },
+    })
+    expect(macInst.installed).toBe(true)
+    expect(macInst.serviceFile).toBeTruthy()
+    expect(existsSync(macInst.serviceFile ?? "")).toBe(true)
+    expect(svcCalls).toContain("launchctl bootstrap")
+
+    const macUninst = await runService({
+      action: "uninstall",
+      platform: "darwin",
+      homeDir: fakeHome,
+      port: 1,
+      execCommand: (cmd, args) => {
+        svcCalls.push(`${cmd} ${args[0]}`)
+        return { status: 0, stdout: "", stderr: "" }
+      },
+    })
+    expect(macUninst.installed).toBe(false)
+    expect(existsSync(macInst.serviceFile ?? "")).toBe(false)
+  })
+
+  it("runWrap injects proxy env vars, verifies startup, preserves exit code, and writes zero-PII receipt", async () => {
+    const dir = await makeTempDir()
+    const receiptPath = join(dir, "wrap-receipt.json")
+    const logs: string[] = []
+    const res = await runWrap({
+      command: process.execPath,
+      args: [
+        "-e",
+        "if (!process.env.ANTHROPIC_BASE_URL || !process.env.OPENAI_BASE_URL?.endsWith('/v1') || !process.env.MASKERA_MCP_URL?.endsWith('/mcp')) process.exit(42);",
+      ],
+      engine: createMaskeraEngine({ defaultMode: "rules" }),
+      roots: [dir],
+      receiptPath,
+      onStderr: (line) => logs.push(line),
+    })
+    expect(res.exitCode).toBe(0)
+    expect(res.startupReceipt?.ok).toBe(true)
+    expect(res.session.requests).toBe(0)
+    expect(logs.some((l) => l.includes("0 leaks verified"))).toBe(true)
+    expect(logs.some((l) => l.includes("session done:"))).toBe(true)
+    const receiptRaw = await readFile(receiptPath, "utf8")
+    expect(receiptRaw).not.toContain("19900101-2385")
+    expect(JSON.parse(receiptRaw).schema).toBe("maskera-wrap-receipt/v1")
   })
 
   it("createModelProgressLogger stays silent for fast loads and reports slow first-run loads", async () => {

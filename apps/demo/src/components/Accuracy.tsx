@@ -57,16 +57,13 @@ function ComparisonBars({
  */
 export function Accuracy({
   go,
-  goSection,
   onTryContext,
   onTryDemo,
 }: {
   go: (view: View) => void
-  goSection?: (view: View, id: string) => void
   onTryContext?: () => void
   onTryDemo?: () => void
 }) {
-  const jump = (view: View, id: string) => (goSection ? goSection(view, id) : go(view))
   const a = copy.accuracy
   const own = summary.maskera
   const contextExamples = a.contextExamples as ContextExample[]
@@ -272,18 +269,23 @@ export function Accuracy({
                 </a>
               </li>
               <li>
-                <a href={`${viewPaths.docs}#sdk`} onClick={navClick(() => jump("docs", "sdk"))}>
-                  {copy.navigation.docs}
+                <a href={viewPaths.docsSdk} onClick={navClick(() => go("docsSdk"))}>
+                  {copy.docs.nav.sdk}
                 </a>
               </li>
               <li>
-                <a href={viewPaths.security} onClick={navClick(() => go("security"))}>
-                  {copy.navigation.security}
+                <a href={viewPaths.industries} onClick={navClick(() => go("industries"))}>
+                  {copy.navigation.industries}
                 </a>
               </li>
               <li>
                 <a href={viewPaths.vsPresidio} onClick={navClick(() => go("vsPresidio"))}>
                   {copy.navigation.vsPresidio}
+                </a>
+              </li>
+              <li>
+                <a href={viewPaths.vsAvidentifiera} onClick={navClick(() => go("vsAvidentifiera"))}>
+                  {copy.navigation.vsAvidentifiera}
                 </a>
               </li>
               <li>

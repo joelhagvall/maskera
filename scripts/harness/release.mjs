@@ -46,8 +46,12 @@ const PACKAGES = [
   { name: "maskera", dir: "packages/ner", key: "maskera" },
   { name: "@maskera/mcp", dir: "packages/mcp", key: "mcp" },
 ]
-const CLOUD_DEPENDENCY_FILES = []
-const CLOUD_MODEL_FILES = []
+const CLOUD_DEPENDENCY_FILES = ["apps/gateway/package.json", "packages/runtime/package.json"]
+const CLOUD_MODEL_FILES = [
+  "apps/gateway/model-manifest.json",
+  "apps/gateway/Dockerfile",
+  "docs/gateway/benchmark.md",
+]
 const EXTENSION_SYNC_FILES = [
   "package.json",
   "bun.lock",
@@ -593,7 +597,9 @@ async function main() {
         )
         writeFileSync(path, updated)
       }
+      run("bun", ["install"], cwd)
       run("bun", ["run", "sync:benchmarks"], cwd)
+      run("bun", ["run", "sync:model"], cwd)
       run("bun", ["run", "check:benchmarks"], cwd)
       run("bun", ["run", "check:product"], cwd)
     }

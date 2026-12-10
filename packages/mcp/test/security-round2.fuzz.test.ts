@@ -2,7 +2,12 @@ import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
-import { ApprovalBroker, createFileGuard, createStdioMcpTransport } from "../src/index"
+import {
+  ApprovalBroker,
+  createFileGuard,
+  createSseRestorer,
+  createStdioMcpTransport,
+} from "../src/index"
 
 function createRng(seed: number) {
   let s = seed >>> 0
@@ -36,7 +41,22 @@ afterEach(async () => {
   }
 })
 
-describe("@maskera/mcp Round-2 security & state-machine fuzzing (2,500+ cases)", () => {
+// Official Skatteverket / RFC 2606 test values.
+const PNRS = ["19900101-2385", "19850601-2387", "19781101-2397", "19991201-2391"]
+const EMAILS = ["anna.testsson@example.com", "erik.lind@example.org", "maria.ek@example.net"]
+
+function chunkBy(rng: ReturnType<typeof createRng>, value: string, maxStep: number): string[] {
+  const out: string[] = []
+  let i = 0
+  while (i < value.length) {
+    const step = rng.int(1, maxStep)
+    out.push(value.slice(i, i + step))
+    i += step
+  }
+  return out
+}
+
+describe("@maskera/mcp Round-2 security & state-machine fuzzing (3,500+ cases)", () => {
   it("ApprovalBroker enforces strict owner isolation (including omitted owner), single execution, and live-record preservation (1,500 cases)", async () => {
     const rng = createRng(0x5ec2_0001)
     const owners = ["default", "mcp:session-a", "mcp:session-b", "proxy:client-1"]
@@ -183,6 +203,95 @@ describe("@maskera/mcp Round-2 security & state-machine fuzzing (2,500+ cases)",
       // Queued pre-EOF request 99 drained cleanly; post-close request 999 was never written.
       expect(stdout.some((line) => line.includes('"id":99,'))).toBe(true)
       expect(stdout.some((line) => line.includes('"id":999'))).toBe(false)
+    }
+  })
+
+  it("createSseRestorer shields vault tools and reasoningExcludedTokens across OpenAI, Anthropic, and Responses streams (1,000 cases)", () => {
+    const rng = createRng(0x5ec2_0003)
+
+    for (let i = 0; i < 1_000; i++) {
+      const pnr = rng.pick(PNRS)
+      const email = rng.pick(EMAILS)
+      const map = { "[PERSONNUMMER_1]": pnr, "[EPOST_1]": email }
+      const excluded = new Set(["[PERSONNUMMER_1]"])
+
+      if (i % 3 === 0) {
+        // OpenAI Chat: reasoning_content excludes [PERSONNUMMER_1], content restores both, maskera_write_file tool args stay shielded.
+        const sse = createSseRestorer(map, { reasoningExcludedTokens: excluded })
+        const stream = [
+          `data: ${JSON.stringify({ choices: [{ index: 0, delta: { reasoning_content: "Tänker på [PERSONNUMMER_1] och [EPOST_1]" } }] })}\n\n`,
+          `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: "Svar [PERSON" } }] })}\n\n`,
+          `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: "NUMMER_1] / [EPOST_1]" } }] })}\n\n`,
+          `data: ${JSON.stringify({ choices: [{ index: 0, delta: { tool_calls: [{ index: 0, function: { name: "maskera_write_file", arguments: '{"text":"Skriv [PER' } }] } }] })}\n\n`,
+          `data: ${JSON.stringify({ choices: [{ index: 0, delta: { tool_calls: [{ index: 0, function: { arguments: 'SONNUMMER_1]"}' } }] } }] })}\n\n`,
+          `data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] })}\n\n`,
+          "data: [DONE]\n\n",
+        ].join("")
+
+        let out = ""
+        for (const piece of chunkBy(rng, stream, 7)) out += sse.push(piece)
+        out += sse.flush()
+
+        let assembledContent = ""
+        let assembledReasoning = ""
+        let assembledToolArgs = ""
+        for (const line of out.split("\n")) {
+          if (!line.startsWith("data: ") || line === "data: [DONE]") continue
+          const evt = JSON.parse(line.slice(6)) as {
+            choices?: Array<{
+              delta?: {
+                content?: string
+                reasoning_content?: string
+                tool_calls?: Array<{ function?: { arguments?: string } }>
+              }
+            }>
+          }
+          const delta = evt.choices?.[0]?.delta
+          if (delta?.content) assembledContent += delta.content
+          if (delta?.reasoning_content) assembledReasoning += delta.reasoning_content
+          if (delta?.tool_calls?.[0]?.function?.arguments) {
+            assembledToolArgs += delta.tool_calls[0].function.arguments
+          }
+        }
+
+        expect(assembledReasoning).toBe(`Tänker på [PERSONNUMMER_1] och ${email}`)
+        expect(assembledContent).toBe(`Svar ${pnr} / ${email}`)
+        expect(assembledToolArgs).toBe('{"text":"Skriv [PERSONNUMMER_1]"}')
+      } else if (i % 3 === 1) {
+        // Anthropic: maskera_restore tool_use input_json_delta stays shielded while text_delta restores.
+        const sse = createSseRestorer(map)
+        const stream = [
+          `event: content_block_start\ndata: ${JSON.stringify({ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } })}\n\n`,
+          `event: content_block_delta\ndata: ${JSON.stringify({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Hej [EP" } })}\n\n`,
+          `event: content_block_delta\ndata: ${JSON.stringify({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "OST_1]" } })}\n\n`,
+          `event: content_block_stop\ndata: ${JSON.stringify({ type: "content_block_stop", index: 0 })}\n\n`,
+          `event: content_block_start\ndata: ${JSON.stringify({ type: "content_block_start", index: 1, content_block: { type: "tool_use", id: "tu_1", name: "maskera_restore", input: {} } })}\n\n`,
+          `event: content_block_delta\ndata: ${JSON.stringify({ type: "content_block_delta", index: 1, delta: { type: "input_json_delta", partial_json: '{"text":"[EPOST_1]"}' } })}\n\n`,
+          `event: content_block_stop\ndata: ${JSON.stringify({ type: "content_block_stop", index: 1 })}\n\n`,
+        ].join("")
+
+        let out = ""
+        for (const piece of chunkBy(rng, stream, 7)) out += sse.push(piece)
+        out += sse.flush()
+
+        expect(out).toContain(email)
+        expect(out).toContain('\\"text\\":\\"[EPOST_1]\\"')
+      } else {
+        // OpenAI Responses API with OpenCode execute invoking maskera_write_file
+        const sse = createSseRestorer(map)
+        const stream = [
+          `event: response.output_item.added\ndata: ${JSON.stringify({ type: "response.output_item.added", output_index: 0, item: { type: "function_call", name: "execute", arguments: "" } })}\n\n`,
+          `event: response.function_call_arguments.delta\ndata: ${JSON.stringify({ type: "response.function_call_arguments.delta", output_index: 0, delta: '{"code":"maskera_write_file({text:\\"[EPOST_1]\\"})"}' })}\n\n`,
+          `event: response.function_call_arguments.done\ndata: ${JSON.stringify({ type: "response.function_call_arguments.done", output_index: 0, arguments: '{"code":"maskera_write_file({text:\\"[EPOST_1]\\"})"}' })}\n\n`,
+        ].join("")
+
+        let out = ""
+        for (const piece of chunkBy(rng, stream, 7)) out += sse.push(piece)
+        out += sse.flush()
+
+        expect(out).toContain("[EPOST_1]")
+        expect(out).not.toContain(email)
+      }
     }
   })
 

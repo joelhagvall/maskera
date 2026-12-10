@@ -253,8 +253,8 @@ export function Services({
               <div className="services-cta-row">
                 <a
                   className="ext-trial-cta"
-                  href={`${viewPaths.docs}#mcp`}
-                  onClick={navClick(() => jump("docs", "mcp"))}
+                  href={viewPaths.docsMcp}
+                  onClick={navClick(() => go("docsMcp"))}
                 >
                   {services.agents.setupCta}
                 </a>
@@ -298,8 +298,8 @@ export function Services({
               <div className="services-cta-row">
                 <a
                   className="ext-trial-cta"
-                  href={`${viewPaths.docs}#sdk`}
-                  onClick={navClick(() => jump("docs", "sdk"))}
+                  href={viewPaths.docsSdk}
+                  onClick={navClick(() => go("docsSdk"))}
                 >
                   {services.sdk.cta}
                 </a>
@@ -312,7 +312,7 @@ export function Services({
           </div>
 
           <p className="coverage-link">
-            <a href={`${viewPaths.security}#vad-maskeras`} onClick={navClick(onCoverage)}>
+            <a href={`${viewPaths.transparency}#vad-maskeras`} onClick={navClick(onCoverage)}>
               {copy.coverage.linkCta}
             </a>
             <span aria-hidden="true"> · </span>
@@ -320,12 +320,28 @@ export function Services({
               {copy.accuracy.servicesCta}
             </a>
             <span aria-hidden="true"> · </span>
-            <a href={viewPaths.security} onClick={navClick(() => go("security"))}>
-              {copy.navigation.security}
+            <a href={viewPaths.industries} onClick={navClick(() => go("industries"))}>
+              {copy.navigation.industries}
+            </a>
+            <span aria-hidden="true"> · </span>
+            <a href={viewPaths.faq} onClick={navClick(() => go("faq"))}>
+              {copy.navigation.faq}
+            </a>
+            <span aria-hidden="true"> · </span>
+            <a href={viewPaths.about} onClick={navClick(() => go("about"))}>
+              {copy.navigation.about}
             </a>
             <span aria-hidden="true"> · </span>
             <a href={viewPaths.vsPresidio} onClick={navClick(() => go("vsPresidio"))}>
               {copy.navigation.vsPresidio}
+            </a>
+            <span aria-hidden="true"> · </span>
+            <a href={viewPaths.vsAvidentifiera} onClick={navClick(() => go("vsAvidentifiera"))}>
+              {copy.navigation.vsAvidentifiera}
+            </a>
+            <span aria-hidden="true"> · </span>
+            <a href={viewPaths.guideChatgptGdpr} onClick={navClick(() => go("guideChatgptGdpr"))}>
+              {copy.navigation.guideChatgptGdpr}
             </a>
           </p>
         </article>

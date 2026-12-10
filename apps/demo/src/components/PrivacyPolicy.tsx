@@ -5,14 +5,7 @@ import { portalUrl } from "../portal"
 import { navClick, type View, viewPaths } from "../routing"
 import { TopBar } from "./TopBar"
 
-export function PrivacyPolicy({
-  go,
-  goSection,
-}: {
-  go: (view: View) => void
-  goSection?: (view: View, id: string) => void
-}) {
-  const jump = (view: View, id: string) => (goSection ? goSection(view, id) : go(view))
+export function PrivacyPolicy({ go }: { go: (view: View) => void }) {
   return (
     <>
       <header>
@@ -42,11 +35,8 @@ export function PrivacyPolicy({
             .
           </p>
           <p className="prose-body">
-            <a
-              href={`${viewPaths.security}#kontakt`}
-              onClick={navClick(() => jump("security", "kontakt"))}
-            >
-              {copy.security.contactTitle}
+            <a href={viewPaths.about} onClick={navClick(() => go("about"))}>
+              {copy.navigation.about}
             </a>{" "}
             ·{" "}
             <a href="https://hagvall-labs.com" target="_blank" rel="noreferrer">

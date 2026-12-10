@@ -14,8 +14,7 @@ afterEach(() => {
 describe("Services", () => {
   it("shows every track on one page, without Gateway references", () => {
     const go = vi.fn()
-    const goSection = vi.fn()
-    const { container } = render(<Services go={go} goSection={goSection} onCoverage={vi.fn()} />)
+    const { container } = render(<Services go={go} onCoverage={vi.fn()} />)
 
     expect(screen.getByRole("banner")).toBeTruthy()
     expect(screen.getByText(copy.services.lede)).toBeTruthy()
@@ -85,13 +84,13 @@ describe("Services", () => {
     // Setup lives in the docs only: no second copy of the agent card here.
     expect(agents.queryByRole("button", { name: copy.agentSetup.copyPromptCta })).toBeNull()
     fireEvent.click(agents.getByRole("link", { name: copy.services.agents.setupCta }))
-    expect(goSection).toHaveBeenCalledWith("docs", "mcp")
+    expect(go).toHaveBeenCalledWith("docsMcp")
 
     // Own code
     const code = within(container.querySelector("#kod") as HTMLElement)
     expect(code.getByRole("heading", { level: 2 }).textContent).toBe(copy.services.tracks[2].title)
     fireEvent.click(code.getByRole("link", { name: copy.services.sdk.cta }))
-    expect(goSection).toHaveBeenCalledWith("docs", "sdk")
+    expect(go).toHaveBeenCalledWith("docsSdk")
   })
 })
 

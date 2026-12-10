@@ -40,9 +40,9 @@ describe("renderRouteHtml", () => {
     })
   }
 
-  it("escapes ampersands in page titles", () => {
-    expect(renderRouteHtml("services")).toContain(
-      "<title>Webbläsartillägg, MCP &amp; priser · Maskera</title>",
+  it("escapes the ampersand in the transparency title", () => {
+    expect(renderRouteHtml("transparency")).toContain(
+      "<title>Integritet &amp; transparens · Maskera</title>",
     )
   })
 
@@ -160,19 +160,23 @@ describe("renderRouteHtml", () => {
     })
   })
 
-  it("links the operator's security contact anchor in JSON-LD", () => {
+  it("marks the about page as AboutPage and ContactPage with the operator as main entity", () => {
     for (const locale of ["sv", "en"] as const) {
-      const html = renderRouteHtml("security", locale)
+      const html = renderRouteHtml("about", locale)
       const match = html.match(/<script type="application\/ld\+json">\s*([\s\S]*?)\s*<\/script>/)
       const data = JSON.parse(match?.[1] ?? "") as { "@graph": Record<string, unknown>[] }
+      const page = data["@graph"].find(
+        (node) => Array.isArray(node["@type"]) && node["@type"].includes("AboutPage"),
+      ) as { "@type": string[]; mainEntity: { "@id": string } }
       const org = data["@graph"].find((node) => node["@type"] === "Organization") as {
         "@id": string
         name: string
-        contactPoint: { email: string; url: string }[]
+        contactPoint: { email: string }[]
       }
+      expect(page["@type"]).toEqual(["AboutPage", "ContactPage"])
+      expect(page.mainEntity["@id"]).toBe(org["@id"])
       expect(org.name).toBe("Hägvall Labs AB")
       expect(org.contactPoint[0].email).toBe("hej@maskera.dev")
-      expect(org.contactPoint[0].url).toContain("#kontakt")
     }
   })
 
@@ -207,12 +211,14 @@ describe("renderRouteHtml", () => {
     }
   })
 
-  it("only the docs page preloads the mono font its code needs", () => {
-    expect(renderRouteHtml("docs")).toContain("geist-mono-latin.woff2")
+  it("only the docs pages preload the mono font their code needs", () => {
+    expect(renderRouteHtml("docsSdk")).toContain("geist-mono-latin.woff2")
     expect(renderRouteHtml("demo", "en")).not.toContain("geist-mono-latin.woff2")
     expect(readFileSync(resolve(__dirname, "..", "index.html"), "utf8")).not.toContain(
       "geist-mono-latin.woff2",
     )
+    expect(renderRouteHtml("transparency")).not.toContain("geist-mono-latin.woff2")
+    expect(renderRouteHtml("testdata")).not.toContain("geist-mono-latin.woff2")
     expect(renderRouteHtml("privacy")).not.toContain("geist-mono-latin.woff2")
     expect(renderRouteHtml("services")).not.toContain("geist-mono-latin.woff2")
     expect(renderRouteHtml("accuracy")).not.toContain("geist-mono-latin.woff2")
@@ -220,15 +226,17 @@ describe("renderRouteHtml", () => {
   })
 
   it("renders English shells with matching paths, metadata and locale alternates", () => {
-    const html = renderRouteHtml("docs", "en")
-    const meta = getViewMeta("en").docs
+    const html = renderRouteHtml("docsSdk", "en")
+    const meta = getViewMeta("en").docsSdk
 
     expect(html).toContain('<html lang="en">')
     expect(html).toContain(`<title>${meta.title.replace(/&/g, "&amp;")}</title>`)
-    expect(html).toContain('<link rel="canonical" href="https://maskera.dev/en/docs" />')
-    expect(html).toContain('<link rel="alternate" hreflang="sv" href="https://maskera.dev/docs" />')
+    expect(html).toContain('<link rel="canonical" href="https://maskera.dev/en/docs/sdk" />')
     expect(html).toContain(
-      '<link rel="alternate" hreflang="en" href="https://maskera.dev/en/docs" />',
+      '<link rel="alternate" hreflang="sv" href="https://maskera.dev/docs/sdk" />',
+    )
+    expect(html).toContain(
+      '<link rel="alternate" hreflang="en" href="https://maskera.dev/en/docs/sdk" />',
     )
   })
 })

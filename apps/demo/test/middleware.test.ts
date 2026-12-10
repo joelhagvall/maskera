@@ -107,9 +107,9 @@ describe("Markdown content negotiation (acceptmarkdown.com)", () => {
   })
 
   it("permanently redirects trailing slashes on known page paths to the canonical URL", async () => {
-    const { response, fetched } = await call("/en/docs/", { accept: "text/markdown" })
+    const { response, fetched } = await call("/en/docs/sdk/", { accept: "text/markdown" })
     expect(response.status).toBe(308)
-    expect(response.headers.get("location")).toBe("/en/docs")
+    expect(response.headers.get("location")).toBe("/en/docs/sdk")
     expect(fetched).toEqual([])
   })
 
@@ -168,7 +168,7 @@ describe("agent-friendly 404s", () => {
         "https://maskera.dev/sitemap.xml",
         "https://maskera.dev/en/services",
         "https://maskera.dev/en/docs",
-        "https://maskera.dev/en/security#kontakt",
+        "https://maskera.dev/en/about",
         "Accept: text/markdown",
       ]) {
         expect(body).toContain(link)
@@ -203,13 +203,13 @@ describe("agent-friendly 404s", () => {
     const svBody = await sv.text()
     expect(svBody).toContain('<html lang="sv">')
     expect(svBody).toContain("Sidan finns inte")
-    expect(svBody).toContain('href="/sakerhet#kontakt"')
+    expect(svBody).toContain('href="/om"')
 
     const { response: en } = await call("/en/does-not-exist", { accept: BROWSER })
     const enBody = await en.text()
     expect(enBody).toContain('<html lang="en">')
     expect(enBody).toContain("Page not found")
-    expect(enBody).toContain('href="/en/security#kontakt"')
+    expect(enBody).toContain('href="/en/about"')
   })
 
   it("escapes the requested path before echoing it", async () => {

@@ -65,7 +65,7 @@ function serviceCount(text: string): number {
  * several places. Marketing copy names two examples ("AI-chattar som ChatGPT
  * och Claude"); the full list lives only where the reader asked for it.
  */
-const FULL_SERVICE_LISTS = new Set(["docs.overview.sections[4].code"])
+const FULL_SERVICE_LISTS = new Set(["faq.groups[1].items[1].a", "guides.metaDescription"])
 
 describe("localized copy", () => {
   it("keeps the English and Swedish copy trees in lockstep", () => {

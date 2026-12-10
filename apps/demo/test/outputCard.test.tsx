@@ -22,7 +22,7 @@ describe("OutputCard coverage link", () => {
       />,
     )
     const link = getByText(copy.outputCard.coverageLink) as HTMLAnchorElement
-    expect(link.getAttribute("href")).toBe("/sakerhet#vad-maskeras")
+    expect(link.getAttribute("href")).toBe("/integritet#vad-maskeras")
     fireEvent.click(link)
     expect(onCoverage).toHaveBeenCalledTimes(1)
   })

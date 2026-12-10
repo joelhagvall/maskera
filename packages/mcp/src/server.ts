@@ -603,7 +603,8 @@ const TOOLS: readonly ToolDefinition[] = [
   },
   {
     name: "maskera_resume",
-    description: "Resume a paused Maskera approval request after the user approves or declines it.",
+    description:
+      "Resume a paused Maskera approval request after the user approves or declines it in the local browser inspector.",
     annotations: {
       title: "Resume pending Maskera approval",
       readOnlyHint: true,
@@ -1120,7 +1121,9 @@ export function createMaskeraMcpServer(options: MaskeraMcpOptions = {}): Maskera
     }
 
     if (!approvals) {
-      return toolError(`Approval mode "browser" requires an external HTTP approval handler.`)
+      return toolError(
+        `Approval mode "browser" requires the local HTTP inspector/approval server (start "maskera-mcp proxy" and connect to /mcp?approval_mode=browser).`,
+      )
     }
 
     const summary = approvals.create({
@@ -1796,7 +1799,7 @@ export function createMaskeraMcpServer(options: MaskeraMcpOptions = {}): Maskera
                 name: "maskera-skill",
                 title: "Maskera agent workflow skill",
                 description:
-                  "Complete local Swedish PII redaction operating guide for AI agents (MCP tools, guard, clinical profile).",
+                  "Complete local Swedish PII redaction operating guide for AI agents (proxy, MCP tools, guard, clinical profile).",
                 mimeType: "text/markdown",
               },
               {

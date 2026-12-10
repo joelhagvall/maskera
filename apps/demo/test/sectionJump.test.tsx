@@ -28,6 +28,6 @@ describe("jumping to a section on another page", () => {
     fireEvent.click(screen.getByRole("link", { name: copy.coverage.linkCta }))
 
     await waitFor(() => expect(jumps).toEqual(["vad-maskeras"]))
-    expect(window.location.pathname).toBe("/sakerhet")
+    expect(window.location.pathname).toBe("/integritet")
   })
 })

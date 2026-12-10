@@ -25,7 +25,7 @@ jobs:
       - name: Install Playwright Chromium and WebKit
         run: pnpm --filter @maskera/demo exec playwright install --with-deps chromium webkit
       - name: Security & privacy verification
-        run: pnpm qa -- --mode=security
+        run: pnpm test:security
       - name: Performance & bundle-size baselines
         run: pnpm test:performance
       - name: Stress, image/OCR, mutation & deep-fuzz gates
@@ -35,7 +35,7 @@ jobs:
           node scripts/qa/check-mutations.mjs
           node scripts/qa/deep-fuzz.mjs --runs=10000
       - name: Compatibility (packed tarballs & browser engines)
-        run: pnpm qa -- --mode=compatibility
+        run: pnpm test:compatibility
       - name: Real-browser demo privacy E2E
         run: pnpm --filter @maskera/demo test:e2e
       - name: Read-only live production health & header audit

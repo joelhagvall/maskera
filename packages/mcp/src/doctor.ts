@@ -45,12 +45,95 @@ const SYNTHETIC_SECRETS = [
   "070-174 06 58",
 ] as const
 
+async function probeLiveHttpMcp(mcpUrl: string): Promise<DoctorCheck> {
+  const startedAt = Date.now()
+  try {
+    const initRes = await fetch(mcpUrl, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: { protocolVersion: "2025-11-25" },
+      }),
+      signal: AbortSignal.timeout(1_500),
+    })
+    if (!initRes.ok) {
+      return {
+        name: "mcp-http",
+        status: "fail",
+        detail: `${mcpUrl} initialize returned HTTP ${initRes.status}`,
+      }
+    }
+    const sessionId = initRes.headers.get("mcp-session-id")
+    const callHeaders: Record<string, string> = { "content-type": "application/json" }
+    if (sessionId) callHeaders["mcp-session-id"] = sessionId
+
+    const redactRes = await fetch(mcpUrl, {
+      method: "POST",
+      headers: callHeaders,
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/call",
+        params: {
+          name: "maskera_redact",
+          arguments: {
+            text: "Test provnamn.maskera@example.com 19900101-2385",
+            session_id: "doctor-http-probe",
+          },
+        },
+      }),
+      signal: AbortSignal.timeout(5_000),
+    })
+    const bodyText = await redactRes.text()
+    if (sessionId) {
+      await fetch(mcpUrl, {
+        method: "DELETE",
+        headers: { "mcp-session-id": sessionId },
+        signal: AbortSignal.timeout(800),
+      }).catch(() => {})
+    }
+    if (!redactRes.ok) {
+      return {
+        name: "mcp-http",
+        status: "fail",
+        detail: `${mcpUrl} tools/call returned HTTP ${redactRes.status}`,
+      }
+    }
+    const leaked =
+      bodyText.includes("provnamn.maskera@example.com") || bodyText.includes("19900101-2385")
+    const hasPlaceholders = bodyText.includes("[EPOST_1]") && bodyText.includes("[PERSONNUMMER_1]")
+    if (leaked || !hasPlaceholders) {
+      return {
+        name: "mcp-http",
+        status: "fail",
+        detail: `Live /mcp probe failed (leaked=${leaked}, placeholders=${hasPlaceholders})`,
+      }
+    }
+    return {
+      name: "mcp-http",
+      status: "ok",
+      detail: `Live ${mcpUrl} masked synthetic PII (0 leaks, ${Date.now() - startedAt}ms)`,
+    }
+  } catch (err) {
+    return {
+      name: "mcp-http",
+      status: "fail",
+      detail: `Live /mcp probe error: ${err instanceof Error ? err.message : String(err)}`,
+    }
+  }
+}
+
 export async function runDoctor(options: {
   engine: MaskeraEngine
   roots: readonly string[]
   mode?: MaskMode
   profile?: RedactionProfile
   customTerms?: readonly string[]
+  proxyUrl?: string
+  mcpUrl?: string
   client?: string
   transport?: string
   configPath?: string | null
@@ -129,6 +212,52 @@ export async function runDoctor(options: {
       status: "fail",
       detail: err instanceof Error ? err.message : String(err),
     })
+  }
+
+  // 4. Optional live proxy + Streamable HTTP /mcp probe
+  let proxyBase = (options.proxyUrl ?? "http://127.0.0.1:8787").replace(/\/$/, "")
+  if (!options.proxyUrl && options.mcpUrl) {
+    try {
+      const parsed = new URL(options.mcpUrl)
+      proxyBase = parsed.origin
+    } catch {
+      // Keep default proxyBase
+    }
+  }
+  let liveMcpUrl: string | null = null
+  try {
+    const res = await fetch(`${proxyBase}/_maskera/status`, {
+      signal: AbortSignal.timeout(800),
+    })
+    if (res.ok) {
+      const data = (await res.json()) as {
+        mcp_url?: string
+        requests_proxied?: number
+        total_redactions?: number
+      }
+      liveMcpUrl = options.mcpUrl ?? data.mcp_url ?? `${proxyBase}/mcp`
+      checks.push({
+        name: "proxy",
+        status: "ok",
+        detail: `Running at ${proxyBase} (mcp=${liveMcpUrl}, requests=${data.requests_proxied ?? 0}, redacted=${data.total_redactions ?? 0})`,
+      })
+    } else {
+      checks.push({
+        name: "proxy",
+        status: "warn",
+        detail: `${proxyBase}/_maskera/status returned HTTP ${res.status}`,
+      })
+    }
+  } catch {
+    checks.push({
+      name: "proxy",
+      status: "warn",
+      detail: `Not running on ${proxyBase} (start with "npx -y @maskera/mcp proxy" if needed)`,
+    })
+  }
+
+  if (liveMcpUrl) {
+    checks.push(await probeLiveHttpMcp(liveMcpUrl))
   }
 
   return {

@@ -27,7 +27,13 @@ export {
   type RedactInputOptions,
 } from "./engine"
 export { createFileGuard, type FileGuard, type ListedFile, type SearchMatch } from "./files"
-export { extractGuardText, type GuardResult, runGuard } from "./guard"
+export {
+  extractGuardText,
+  type GuardResult,
+  runGuard,
+  runGuardViaWarmProxy,
+} from "./guard"
+export { type InspectedRequest, ProxyInspector, renderInspectorHtml } from "./inspector"
 export {
   type CommandRunner,
   detectInstalledClients,
@@ -39,7 +45,19 @@ export {
   runInstall,
   SUPPORTED_CLIENTS,
 } from "./install"
-export { StreamingRestorer } from "./restorer"
+export {
+  createSseRestorer,
+  deriveProxySessionId,
+  isLikelyEnglishSystemPrompt,
+  type ProxyOptions,
+  type ProxyStats,
+  type RedactFieldKind,
+  type RunningMaskeraProxy,
+  redactLlmRequestBody,
+  restoreLlmResponseBody,
+  StreamingRestorer,
+  startMaskeraProxy,
+} from "./proxy"
 export {
   type ClientHandshakeState,
   createMaskeraMcpServer,
@@ -53,6 +71,16 @@ export {
   SERVER_VERSION,
   type ToolCallTelemetry,
 } from "./server"
+export {
+  LAUNCHD_LABEL,
+  renderLaunchdPlist,
+  renderSystemdUnit,
+  runService,
+  type ServiceAction,
+  type ServiceOptions,
+  type ServiceResult,
+  SYSTEMD_UNIT,
+} from "./service"
 export {
   MASKERA_PROMPTS,
   MASKERA_SKILL_MARKDOWN,
@@ -68,3 +96,10 @@ export {
   type StdioTransportPhase,
 } from "./stdio"
 export { type SessionSummary, SessionVault } from "./vault"
+export {
+  openUrlInBrowser,
+  runWrap,
+  type WrapOptions,
+  type WrapReceipt,
+  type WrapResult,
+} from "./wrap"

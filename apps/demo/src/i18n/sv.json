@@ -43,6 +43,7 @@
   },
   "demo": {
     "testDataNote": "Påhittade personer och officiella testvärden.",
+    "testDataCta": "Om testdatan",
     "tryTitle": "Testa själv",
     "languageNote": "Maskera stöder endast svensk text och översätter inte andra språk, så exemplen är på svenska.",
     "skipLink": "Hoppa till huvudinnehållet"
@@ -123,10 +124,183 @@
         "body": "Träffsäkerheten är mätt och publicerad, med kända svagheter. Testskripten ligger öppet på GitHub."
       }
     ],
-    "securityCta": "Säkerhet och dataflöde"
+    "securityCta": "Säkerhet och dataflöde",
+    "faqCta": "Frågor och svar"
   },
   "homeClosing": {
     "title": "Börja med det du redan använder"
+  },
+  "faq": {
+    "metaTitle": "Frågor och svar: GDPR, AI & pris",
+    "metaDescription": "Svar om Maskera: skickas texten någonstans, behövs PUB-avtal, vad kostar Pro och Team, vilka AI-tjänster fungerar och hur rullar man ut det?",
+    "title": "Frågor och svar",
+    "groups": [
+      {
+        "id": "data",
+        "title": "Data och dataskydd",
+        "items": [
+          {
+            "id": "skickas-texten",
+            "q": "Skickas min text till Maskera?",
+            "a": "Nej. Maskeringen sker lokalt i webbläsaren, i tillägget eller i din egen Node-process. Maskera tar aldrig emot texten eller nyckeln som återställer den."
+          },
+          {
+            "id": "avtal",
+            "q": "Behöver vi ett personuppgiftsbiträdesavtal?",
+            "a": "Inte för texten, eftersom Maskera aldrig tar emot den. Konto- och betaluppgifter i kundportalen behandlar Hägvall Labs AB enligt integritetspolicyn för tillägget."
+          },
+          {
+            "id": "anonym",
+            "q": "Är maskerad text anonym?",
+            "a": "Nej. Maskering är pseudonymisering: namn och nummer byts mot platshållare, men sammanhanget kan fortfarande peka ut en person, och modellen kan missa något. Behandla därför AI-tjänsten som mottagare av personuppgifter och ha avtal med den som vanligt."
+          },
+          {
+            "id": "nyckeln",
+            "q": "Var finns nyckeln som återställer texten?",
+            "a": "Bara på din enhet. I tillägget ligger den i webbläsarens sessionsminne och rensas när fliken eller webbläsaren stängs."
+          },
+          {
+            "id": "lagras",
+            "q": "Sparar Maskera något om mig?",
+            "a": "maskera.dev räknar sidvisningar anonymt utan kakor. Kundportalen sparar konto- och betaluppgifter för den som köper Pro eller Team. Texten du maskerar sparas aldrig hos oss."
+          },
+          {
+            "id": "gdpr-chatgpt",
+            "q": "Hjälper Maskera oss att följa GDPR med Copilot och ChatGPT?",
+            "a": "Maskera är ett tekniskt stöd för dataminimering (GDPR art. 5.1 c) och inbyggt dataskydd (art. 25): svenska namn, personnummer, adresser och andra uppgifter maskeras lokalt innan text skickas till Copilot, ChatGPT, Claude eller en AI-agent. Det ersätter inte ert eget avtal eller er riskbedömning för AI-tjänsten, men minskar mängden personuppgifter som lämnar enheten."
+          }
+        ]
+      },
+      {
+        "id": "funktion",
+        "title": "Hur det fungerar",
+        "items": [
+          {
+            "id": "missar",
+            "q": "Vad händer om Maskera missar något?",
+            "a": "Det kan hända, särskilt med ovanliga namn eller slarvigt skannad text. Granska själv när ett misstag kan få stora följder, och rapportera missar så att de blir testfall. Siffrorna finns på sidan om träffsäkerhet."
+          },
+          {
+            "id": "ai-tjanster",
+            "q": "Vilka AI-tjänster fungerar tillägget med?",
+            "a": "Copilot, ChatGPT, Claude, Gemini, Perplexity och Mistral, plus egna interna AI-sidor som du slår på själv."
+          },
+          {
+            "id": "filer",
+            "q": "Kan Maskera maskera PDF-, Word- och Excel-filer och bilder?",
+            "a": "Ja, lokalt på din enhet i webbläsartillägget, i demon på maskera.dev och i @maskera/mcp (CLI, MCP-server och proxy). I PDF-filer ersätts träffar permanent i sidbilden och metadata rensas; i Word och Excel maskeras text, länkar och fliknamn. Bilder och skärmdumpar läses med OCR på enheten. Skannade PDF-filer läses med OCR i demon och i @maskera/mcp med --ocr; tillägget stoppar dem i stället för att skicka dem omaskerade."
+          },
+          {
+            "id": "webblasare",
+            "q": "Vilka webbläsare stöds?",
+            "a": "Chrome och Edge via Chrome Web Store samt Firefox via Firefox Add-ons på dator. Pro och Team kräver Chrome/Edge 137 eller Firefox 129 eller senare."
+          },
+          {
+            "id": "offline",
+            "q": "Fungerar det utan internet?",
+            "a": "Själva maskeringen behöver inget nät. AI-modellen hämtas en gång när du börjar och sparas sedan på enheten."
+          },
+          {
+            "id": "sprak",
+            "q": "Fungerar det på andra språk än svenska?",
+            "a": "Maskera är byggt för svensk text. Regler som e-post och kortnummer fungerar oavsett språk, men modellen är tränad för svenska namn och platser."
+          },
+          {
+            "id": "agenter",
+            "q": "Kan AI-agenter använda Maskera?",
+            "a": "Ja. Den lokala proxyn maskerar det du skriver i chatten, MCP-servern maskerar filer som agenten läser och guard stoppar prompter med personuppgifter. Se guiderna på /docs/klienter för Claude, Codex och Cursor."
+          },
+          {
+            "id": "jamforelse",
+            "q": "Hur står sig Maskera mot Microsoft Presidio på svenska?",
+            "a": "På oberoende svensk text som Maskera aldrig tränats på döljer den klart fler svenska namn, namn i gemener och gatuadresser än Microsoft Presidio, swedish-pii och OpenAI Privacy Filter, med en mindre modell som körs lokalt. Se fullständiga siffror och metod på /traffsakerhet."
+          }
+        ]
+      },
+      {
+        "id": "pris",
+        "title": "Pris och köp",
+        "items": [
+          {
+            "id": "kostar",
+            "q": "Vad kostar det?",
+            "a": "Gratis maskerar personnummer, telefonnummer och andra fasta format utan gräns, och namn och adresser med AI-modellen 20 gånger i månaden. Pro kostar 149 kr i månaden inklusive moms, med 7 dagar gratis. Team kostar 249 kr per användare och månad exklusive moms, från 5 användare, med 30 dagar gratis. Agentverktygen och npm-paketen är gratis och öppen källkod."
+          },
+          {
+            "id": "pro-team",
+            "q": "Vad är skillnaden mellan Pro och Team?",
+            "a": "Pro är för en person: obegränsad AI-maskering och egna skyddade ord. Team lägger till en delad ordlista för hela organisationen, central utrullning och stöd vid införandet."
+          },
+          {
+            "id": "avsluta",
+            "q": "Hur avslutar jag Pro?",
+            "a": "Säg upp i kundportalen före nästa debitering. Det finns ingen bindningstid."
+          },
+          {
+            "id": "faktura",
+            "q": "Kan vi betala med faktura?",
+            "a": "Ja, Team kan betalas med årsfaktura. Mejla hej@maskera.dev så skickar vi en."
+          },
+          {
+            "id": "utrullning",
+            "q": "Hur rullar vi ut tillägget i hela organisationen?",
+            "a": "Med Team rullar ni ut tillägget i Chrome och Edge via Intune, Jamf eller Google Workspace, tillsammans med licensen och den delade ordlistan. Vi skickar en färdig mall."
+          }
+        ]
+      }
+    ],
+    "contactLead": "Fler frågor?",
+    "contactCta": "Mejla hej@maskera.dev"
+  },
+  "industries": {
+    "metaTitle": "Branscher: HR, vård, juridik, kommun",
+    "metaDescription": "Så används Maskera i HR, vård, juridik, kommun och kundsupport: vilka personuppgifter som byts ut och vad som står kvar för AI:n.",
+    "title": "Branscher",
+    "sections": [
+      {
+        "id": "hr",
+        "scenario": "hr",
+        "title": "HR och rekrytering",
+        "body": "CV, löneunderlag och referenser kan granskas av AI utan kandidatens namn, personnummer och kontaktuppgifter.",
+        "exampleInput": "Lönekartläggning enligt diskrimineringslagen (84 anställda): Sara Lindgren (991201-2391, sara.lindgren@example.com, tel 070-174 06 05), projektledare, 51 800 kr/mån (median för lika arbete 47 000 kr). Chef: Per Holmberg, 08-465 004 12. Flagga osakliga skillnader över 3 % och skriv förhandlingsunderlag.",
+        "exampleMasked": "Lönekartläggning enligt diskrimineringslagen (84 anställda): [NAMN_1] ([PERSONNUMMER_1], [EPOST_1], tel [TELEFON_1]), projektledare, 51 800 kr/mån (median för lika arbete 47 000 kr). Chef: [NAMN_2], [TELEFON_2]. Flagga osakliga skillnader över 3 % och skriv förhandlingsunderlag."
+      },
+      {
+        "id": "vard",
+        "scenario": "vard",
+        "title": "Vård och omsorg",
+        "body": "Journalanteckningar och remisser. Med vårdprofilen i npm-paketet och MCP-servern står diagnoser, doser och mätvärden kvar medan patienten maskeras.",
+        "exampleInput": "Tre läkare hittar ingen orsak till tröttheten och fallen hos Anna Karlsson (850601-2387, Påhittsgatan 12B, Stockholm). 4 års provsvar: metformin sedan 2022, B12 290 → 220 → 165 → 145 (gräns 140). Vad missar vi? Anhörig: Lars Eriksson (070-174 06 71), anna.karlsson@example.com.",
+        "exampleMasked": "Tre läkare hittar ingen orsak till tröttheten och fallen hos [NAMN_1] ([PERSONNUMMER_1], [ADRESS_1], [PLATS_1]). 4 års provsvar: metformin sedan 2022, B12 290 → 220 → 165 → 145 (gräns 140). Vad missar vi? Anhörig: [NAMN_2] ([TELEFON_1]), [EPOST_1]."
+      },
+      {
+        "id": "juridik",
+        "scenario": "juridik",
+        "title": "Juridik",
+        "body": "Klientärenden, motparter och betalningsuppgifter sammanfattas utan att klient eller konto följer med till AI:n.",
+        "exampleInput": "Granska uppsägningen av Johan Andersson (781101-2397) hos Kommun A, org.nr 202100-4748. Anställning 9 år, muntlig varning i mars, uppsagd i november utan omplaceringsutredning. Vilka brott mot LAS riskerar skadestånd? Ombud: advokat Leila Ahmadi, utbetalning bankgiro 991-2346.",
+        "exampleMasked": "Granska uppsägningen av [NAMN_1] ([PERSONNUMMER_1]) hos [ORGANISATION_1], org.nr [ORGANISATIONSNUMMER_1]. Anställning 9 år, muntlig varning i mars, uppsagd i november utan omplaceringsutredning. Vilka brott mot LAS riskerar skadestånd? Ombud: advokat [NAMN_2], utbetalning bankgiro [BANKGIRO_1]."
+      },
+      {
+        "id": "kommun",
+        "scenario": "kommun",
+        "title": "Kommun och myndighet",
+        "body": "Ansökningar och handläggning. Egna format, som diarienummer, kan läggas till som egna regler.",
+        "exampleInput": "Jonas Wikström (20020301 2398, Påhittsvägen 21 i Stockholm, jonas.wikstrom@example.com) fick avslag på bostadsanpassning enligt 8 §. Sambo Elin Bergman intygar fallrisk i trappan. Jämför mot kammarrättsdomar sedan 2020, hitta eventuella brister i avslaget och skriv förslag till omprövning.",
+        "exampleMasked": "[NAMN_1] ([PERSONNUMMER_1], [ADRESS_1] i [PLATS_1], [EPOST_1]) fick avslag på bostadsanpassning enligt 8 §. Sambo [NAMN_2] intygar fallrisk i trappan. Jämför mot kammarrättsdomar sedan 2020, hitta eventuella brister i avslaget och skriv förslag till omprövning."
+      },
+      {
+        "id": "kundsupport",
+        "scenario": "support",
+        "title": "Kundsupport",
+        "body": "Ärenden och klagomål sammanfattas utan kundens kontakt- eller betalningsuppgifter, medan belopp och tidslinje står kvar.",
+        "exampleInput": "Kund Amir Haddad (070-174 06 58): Dubbeldragning 4 900 kr, kortnummer 4242 4242 4242 4242, återbetalningskonto IBAN SE42 8000 0890 1191 4616 8423. Säger upp företagsavtalet i dag om det inte löses före kl 15. Bedöm uppsägningsrisken, prioritera ärendet och skriv svarsutkast.",
+        "exampleMasked": "Kund [NAMN_1] ([TELEFON_1]): Dubbeldragning 4 900 kr, kortnummer [KORTNUMMER_1], återbetalningskonto IBAN [IBAN_1]. Säger upp företagsavtalet i dag om det inte löses före kl 15. Bedöm uppsägningsrisken, prioritera ärendet och skriv svarsutkast."
+      }
+    ],
+    "tryCta": "Testa exemplet",
+    "dpoCta": "Underlag för IT och dataskyddsombud",
+    "teamCta": "Se Team-planen"
   },
   "restoreDemo": {
     "stepTitle": "Svaret tillbaka hos dig",
@@ -423,12 +597,19 @@
   },
   "navigation": {
     "services": "Produkter",
-    "docs": "Dokumentation",
     "accuracy": "Träffsäkerhet",
     "security": "Säkerhet",
-    "vsPresidio": "Maskera mot Presidio",
+    "transparency": "Integritet & transparens",
+    "testData": "Testdata",
     "privacyPolicy": "Integritetspolicy",
-    "github": "GitHub"
+    "about": "Om & kontakt",
+    "github": "GitHub",
+    "faq": "Frågor och svar",
+    "industries": "Branscher",
+    "docs": "Dokumentation",
+    "vsPresidio": "Maskera mot Presidio",
+    "vsAvidentifiera": "Maskera mot Avidentifiera.se",
+    "guideChatgptGdpr": "Guide: AI och GDPR"
   },
   "footer": {
     "openSource": "Öppen källkod",
@@ -592,10 +773,6 @@
         "label": "Underlag för IT och DPO"
       },
       {
-        "href": "#vad-maskeras",
-        "label": "Vad maskeras?"
-      },
-      {
         "href": "#artefakter",
         "label": "Verifierade modellfiler"
       },
@@ -618,10 +795,6 @@
       {
         "href": "#produktion",
         "label": "Drift i produktion"
-      },
-      {
-        "href": "#kontakt",
-        "label": "Kontakt"
       }
     ],
     "dataFlowTitle": "Dataflöde och nätverk",
@@ -727,7 +900,7 @@
       "cursor-ide-gui": "Cursor som app. Konfigurationen och kroken är testade, men appen kräver interaktiv inloggning.",
       "cloud-llm-live-opt-in": "Betalda molnmodeller. Granskningen gör inga betalda anrop; de körs bara när man själv väljer det."
     },
-    "auditLimits": "Kraven gäller kodens säkerhetsgränser, inte AI-modellens träffsäkerhet. MCP-servern skyddar det som går genom Maskeras egna verktyg och guard-hooks. Uppmätt träffsäkerhet finns på",
+    "auditLimits": "Kraven gäller kodens säkerhetsgränser, inte AI-modellens träffsäkerhet. MCP-servern skyddar bara det som går genom Maskeras egna verktyg; för att skydda all trafik till modellen kör du proxyn. Uppmätt träffsäkerhet finns på",
     "auditAccuracyCta": "sidan om träffsäkerhet",
     "auditReproduce": "Kör granskningen själv. Klienter som inte finns installerade redovisas som inte testade.",
     "auditCodeLabel": "Terminal",
@@ -752,7 +925,57 @@
     "productionBody": "Produktionsguiden går igenom säker inkoppling, fallback till regler, loggning, egen hosting, domänspecifika testkorpusar och checklistan för drift.",
     "productionCta": "Läs produktionsguiden",
     "extensionBody": "Webbläsartilläggets lokala databehandling och licensmodell dokumenteras i kundportalen.",
-    "extensionCta": "Läs om webbläsartilläggets integritet",
+    "extensionCta": "Läs om webbläsartilläggets integritet"
+  },
+  "transparency": {
+    "metaTitle": "Integritet & transparens",
+    "metaDescription": "Se vad Maskera gör, vad som lämnar enheten, hur den svenska AI-modellen har tränats och vilka personuppgifter den kan missa.",
+    "title": "Integritet & transparens",
+    "toc": [
+      {
+        "href": "#hur-fungerar",
+        "label": "Hur fungerar det?"
+      },
+      {
+        "href": "#vad-maskeras",
+        "label": "Vad maskeras?"
+      },
+      {
+        "href": "#dataflode",
+        "label": "Så behandlas din text"
+      },
+      {
+        "href": "#modelltraning",
+        "label": "Hur modellen tränats"
+      },
+      {
+        "href": "#begransningar",
+        "label": "Begränsningar"
+      }
+    ],
+    "howTitle": "Hur fungerar det?",
+    "how": [
+      "Du skriver: ”Bo Ek bor i Boden.” Maskera hittar namnet och platsen.",
+      "Innan texten skickas byts de mot platshållare: ”[NAMN_1] bor i [PLATS_1].” Det är allt AI-tjänsten ser.",
+      "AI-tjänsten svarar med samma platshållare. Maskera byter tillbaka dem på din enhet, med en nyckel som aldrig lämnar den.",
+      "Två saker hittar uppgifterna. Regler tar fasta format som personnummer, telefonnummer och e-post. En liten svensk AI-modell tar namn, platser, organisationer och adresser i vanlig text."
+    ],
+    "dataTitle": "Så behandlas din text",
+    "data": [
+      "All maskering sker lokalt på din enhet (webbläsare, tillägg eller egen Node-process). Texten och återställningsnyckeln skickas aldrig till Maskera.",
+      "Webbplatsens egen statistik och hosting beskrivs i integritetspolicyn. Texten i verktyget ingår aldrig.",
+      "Regeldelen saknar nätverksberoenden. Paketet maskera hämtar modell och körmiljö en gång som statiska filer, som du också kan lägga på egen server (detaljer på säkerhetssidan)."
+    ],
+    "trainingTitle": "Hur modellen tränats",
+    "limitsTitle": "Begränsningar",
+    "limits": [
+      "Kända svaga punkter är tabellartade dumpar, OCR-brus och uppgifter skrivna med bokstäver, som ‘noll sju noll’. Versaler, felstavningar och slarviga nummerformat ingår däremot i testerna.",
+      "Maskering är ett extra skyddslager, inte en garanti. Namn och platser hittas sannolikhetsbaserat och kan missas. Behåll övriga kontroller när fel kan få stora konsekvenser.",
+      "Maskera stödjer dataminimering men garanterar inte regelefterlevnad. Den som använder verktyget är fortsatt personuppgiftsansvarig."
+    ],
+    "accuracyCta": "Se testresultat, metod och begränsningar",
+    "fullDocsPrefix": "Den fullständiga tekniska redovisningen och all källkod finns på GitHub.",
+    "fullDocsCta": "Läs hela dokumentet",
     "training": {
       "syntheticTitle": "Tränad på 100 % påhittad svensk text (v28).",
       "syntheticBody": "Modellen är tränad på upp till 268 100 genererade svenska texter, helt utan kunddata eller riktiga personuppgifter. Ett automatiskt filter stoppar personnummer, kontonummer, e-post, telefonnummer och riktiga gatuadresser innan träningen startar.",
@@ -761,28 +984,49 @@
       "modelCardCta": "modellkortet",
       "baseTitle": "Basmodell:",
       "baseBody": "KB-BERT från Kungliga biblioteket (CC0), förtränad på öppna svenska texter.",
-      "baseCta": "Se KB-BERT"
-    },
-    "who": "Maskera utvecklas och drivs av Hägvall Labs AB (org.nr 559598-0110), ett svenskt aktiebolag i Stockholm grundat av Joel Hägvall. Bolaget är personuppgiftsansvarigt för maskera.dev. Källkoden, träningspipelinen och benchmarken ligger öppet på GitHub så att resultaten kan granskas och återskapas.",
-    "contactTitle": "Kontakt",
-    "contact": [
+      "baseCta": "Se KB-BERT",
+      "reproTitle": "Hela kedjan går att granska och köra om.",
+      "reproBody": "Alla skript för datagenerering, träning och test ligger öppet på GitHub. Ändras en enda rad i träningsdatan stoppar kontrollen bygget."
+    }
+  },
+  "testData": {
+    "metaTitle": "Svensk testdata i demon",
+    "metaDescription": "Kontrollera ursprunget för personnummer, telefonnummer, konton och andra testvärden i Maskeras webbläsardemo. Inga verkliga personers uppgifter används.",
+    "title": "Testdata i demon",
+    "lede": "Alla personer är påhittade. Uppgifter med verkliga format kommer från officiellt reserverade testvärden.",
+    "items": [
       {
-        "title": "E-post",
-        "body": "hej@maskera.dev för frågor om webbläsartillägget, licenser, press och allt annat. Vi svarar på svenska och engelska."
+        "title": "Personnummer",
+        "body": "19900101-2385, 991201-2391, 850601-2387, 781101-2397, 020301-2398 och 640823-3234 kommer från Skatteverkets öppna testpersonnummer.",
+        "cta": "Kontrollera hos Skatteverket",
+        "href": "https://www.skatteverket.se/omoss/digitalasamarbeten/omvaraoppnadata/testpersonnummersomoppendata.4.5b35a6251761e6914202df9.html"
       },
       {
-        "title": "Buggar och förslag",
-        "body": "Öppna ett ärende i källkodsförrådet på GitHub: https://github.com/joelhagvall/maskera/issues"
+        "title": "Organisationsnummer",
+        "body": "202100-4748 tillhör den fiktiva Kommun A i Skatteverkets testdokumentation för Navet.",
+        "cta": "Öppna testdokumentationen",
+        "href": "https://www7.skatteverket.se/portal-wapi/open/apier-och-oppna-data/utvecklarportalen/v1/getFile/tjanstebeskrivning-folkbokforingsuppgifter-for-offentliga-aktorer-v3/pdf/1.0.3/tjanstebeskrivning-folkbokforingsuppgift-offentliga-aktorer-v3.pdf"
       },
       {
-        "title": "Sårbarheter",
-        "body": "Rapportera privat via GitHubs sårbarhetsrapportering. Omfattning och process beskrivs på säkerhetssidan."
+        "title": "Telefonnummer",
+        "body": "070-174 06 05, 070-174 06 32, 070-174 06 58, 070-174 06 71 och 08-465 004 12 ligger i PTS nummerserier för böcker och film.",
+        "cta": "Kontrollera hos PTS",
+        "href": "https://pts.se/internet-och-telefoni/telefonnummer-och-adressering/telefonnummer-till-bocker-och-filmer/"
       },
       {
-        "title": "Företagsuppgifter",
-        "body": "Hägvall Labs AB, org.nr 559598-0110, Stockholm. Fler kontaktuppgifter finns på hagvall-labs.com."
+        "title": "Kort, konto och giro",
+        "body": "4242 4242 4242 4242 är Stripes testkort, SE42 8000 0890 1191 4616 8423 är Swedbanks testkonto och 991-2346 är Bankgirots exempelvärde.",
+        "cta": "Se samtliga källor i repot",
+        "href": "https://github.com/joelhagvall/maskera/blob/main/docs/TEST_DATA.md#approved-sources"
+      },
+      {
+        "title": "E-post och adresser",
+        "body": "Alla e-postadresser använder IANA:s reserverade example.com. Påhittsgatan och Påhittsvägen är fiktiva.",
+        "cta": "Kontrollera exempeldomänerna hos IANA",
+        "href": "https://www.iana.org/help/example-domains"
       }
-    ]
+    ],
+    "demoCta": "Prova testvärdena i demon"
   },
   "privacy": {
     "metaTitle": "Integritetspolicy",
@@ -825,7 +1069,7 @@
     "copyPromptCta": "Kopiera prompt till din agent",
     "copiedPromptCta": "Prompt kopierad",
     "llmsLinkCta": "Öppna llms.txt",
-    "promptText": "Läs https://maskera.dev/llms.txt och hjälp mig koppla in Maskera (@maskera/mcp) lokalt i min miljö (MCP-server för lokala filer och guard-hook) och testa först med påhittade uppgifter så svenska personuppgifter aldrig lämnar min dator."
+    "promptText": "Läs https://maskera.dev/llms.txt och hjälp mig koppla in Maskera (@maskera/mcp) lokalt i min miljö (lokal LLM-proxy för text jag skriver i chatten, eller MCP-server för filer som agenten läser) och testa först med påhittade uppgifter så svenska personuppgifter aldrig lämnar min dator."
   },
   "services": {
     "title": "Ett skyddslager, tre sätt att använda det",
@@ -867,7 +1111,7 @@
           "label": "Körs i",
           "values": [
             "Chrome, Edge och Firefox",
-            "MCP-server (stdio), guard och CLI",
+            "Lokal proxy, MCP-server och hooks",
             "Webbläsaren eller Node 18+"
           ]
         },
@@ -895,9 +1139,9 @@
       },
       {
         "id": "agents",
-        "title": "AI-agenter (MCP & CLI)",
+        "title": "AI-agenter (Proxy & MCP)",
         "badge": "MIT · 0 kr",
-        "summary": "Lokal MCP-server, guard och filredigering för AI-agenter som Claude Code och Codex.",
+        "summary": "Lokal proxy, MCP-server och guard för AI-agenter som Claude Code och Codex.",
         "cta": "Sätt upp"
       },
       {
@@ -911,9 +1155,9 @@
     "agents": {
       "body": "Maskera kopplas in framför AI-agenter som Claude Code och Codex.",
       "points": [
-        "MCP-server (stdio): agenten läser, söker och maskerar text-, PDF-, Word-, Excel- och bildfiler lokalt utan att se rådata.",
-        "Säker återställning på disk: maskera_write_file skriver tillbaka originaluppgifterna direkt till fil utan att visa dem i chatten.",
-        "Guard och CLI: stoppar prompter och filer med personuppgifter (exit 2), eller skapar en maskerad kopia med maskera-mcp redact."
+        "Proxy: maskerar allt du skriver i chatten och bifogade PDF-, Word- och Excel-dokument, i klienter där du kan ange egen API-adress.",
+        "MCP-server: agenten läser, söker och maskerar text-, PDF-, Word- och Excel-filer lokalt utan att se rådata.",
+        "Guard och CLI: stoppar prompter och filer med personuppgifter, eller skapar en maskerad kopia med maskera-mcp redact."
       ],
       "setupCta": "Kom igång i dokumentationen",
       "npmCta": "@maskera/mcp på npm"
@@ -1051,20 +1295,77 @@
     "demoTitle": "Använd AI utan att dela personuppgifter",
     "demoDescription": "Maskera är det lokala skyddslagret framför alla AI-modeller: i webbläsaren, med tillägget, via @maskera/mcp och npm. Endast maskerad text går vidare.",
     "servicesTitle": "Webbläsartillägg, MCP & priser",
-    "servicesDescription": "Välj hur du maskerar personuppgifter lokalt: webbläsartillägg (Gratis, Pro, Team), lokal MCP-server för AI-agenter eller npm-SDK i egen kod.",
+    "servicesDescription": "Välj hur du maskerar personuppgifter lokalt: webbläsartillägg (Gratis, Pro, Team), lokal proxy och MCP för AI-agenter eller npm-SDK i egen kod.",
     "siteName": "maskera",
-    "servicesSchemaName": "Maskera webbläsartillägg, MCP-server för AI-agenter och öppen källkod",
+    "servicesSchemaName": "Maskera webbläsartillägg, AI-agent-proxy/MCP och öppen källkod",
     "ogImageAlt": "Maskera: Använd AI utan att dela personuppgifter. En mening där namn, personnummer och ort byts mot platshållare innan AI:n ser den."
   },
+  "about": {
+    "metaTitle": "Om Maskera och kontakt",
+    "metaDescription": "Om Maskera: vad verktyget gör, vem som står bakom det (Hägvall Labs AB i Stockholm) och hur du kontaktar oss på hej@maskera.dev.",
+    "title": "Om Maskera",
+    "lede": "Maskera döljer svenska personuppgifter lokalt innan text når en AI-tjänst, logg eller analys.",
+    "toc": [
+      {
+        "href": "#vad",
+        "label": "Vad Maskera är"
+      },
+      {
+        "href": "#bakom",
+        "label": "Vem som står bakom"
+      },
+      {
+        "href": "#kontakt",
+        "label": "Kontakt"
+      }
+    ],
+    "whatTitle": "Vad Maskera är",
+    "what": ["Det finns som webbläsartillägg, för AI-agenter och som npm-paket."],
+    "howCta": "Så fungerar det",
+    "productsCta": "Produkter och priser",
+    "whoTitle": "Vem som står bakom",
+    "who": "Maskera utvecklas och drivs av Hägvall Labs AB (org.nr 559598-0110), ett svenskt aktiebolag i Stockholm grundat av Joel Hägvall. Bolaget är personuppgiftsansvarigt för maskera.dev. Källkoden, träningspipelinen och benchmarken ligger öppet på GitHub så att resultaten kan granskas och återskapas.",
+    "contactTitle": "Kontakt",
+    "contact": [
+      {
+        "title": "E-post",
+        "body": "hej@maskera.dev för frågor om webbläsartillägget, licenser, press och allt annat. Vi svarar på svenska och engelska."
+      },
+      {
+        "title": "Buggar och förslag",
+        "body": "Öppna ett ärende i källkodsförrådet på GitHub: https://github.com/joelhagvall/maskera/issues"
+      },
+      {
+        "title": "Sårbarheter",
+        "body": "Rapportera privat via GitHubs sårbarhetsrapportering. Omfattning och process beskrivs på säkerhetssidan."
+      },
+      {
+        "title": "Företagsuppgifter",
+        "body": "Hägvall Labs AB, org.nr 559598-0110, Stockholm. Fler kontaktuppgifter finns på hagvall-labs.com."
+      }
+    ],
+    "securityCta": "Säkerhetssidan",
+    "privacyCta": "Integritetspolicy"
+  },
   "docs": {
+    "navLabel": "Dokumentationsavsnitt",
     "resourcesLabel": "Resurser",
+    "nextLabel": "Läs vidare",
     "setupPromptCta": "Agent-prompt (setup-prompt.md)",
     "llmsCta": "Maskinläsbart index (llms.txt)",
+    "nav": {
+      "overview": "Översikt",
+      "mcp": "@maskera/mcp",
+      "clients": "Klientguider",
+      "sdk": "SDK och drift",
+      "troubleshooting": "Felsökning"
+    },
     "overview": {
       "metaTitle": "Dokumentation: tillägg, MCP & SDK",
-      "metaDescription": "Kom igång med lokal maskering av svenska personuppgifter: webbläsartillägg, stdio MCP-server, guard-hooks, klientguider och npm-SDK.",
+      "metaDescription": "Kom igång med lokal maskering av svenska personuppgifter: webbläsartillägg, lokal LLM-proxy, Streamable HTTP eller stdio MCP, guard-hooks och npm-SDK.",
       "title": "Dokumentation",
       "lede": "All maskering i Maskera körs lokalt på din enhet. Välj läge efter var texten uppstår och verifiera med påhittade uppgifter.",
+      "summary": "Välj läge och kontrollera att maskeringen fungerar.",
       "verifyTitle": "Du vet att det funkar när",
       "verifyBody": "Kör npx -y @maskera/mcp doctor. Svaret ska börja med OK och sluta med en provmaskering som visar 0 läckor.",
       "doctorRoot": "/Users/du/projekt",
@@ -1082,13 +1383,18 @@
                 "maskera.dev/tjanster"
               ],
               [
-                "MCP-server (stdio)",
-                "Din AI-agent läser, söker och skriver lokala svenska filer utan att rådata når chatten.",
+                "Lokal proxy med MCP",
+                "Allt agenten skickar och alla verktygssvar ska maskeras, och flera klienter ska dela samma modell och sessioner.",
+                "npx -y @maskera/mcp proxy --root ."
+              ],
+              [
+                "MCP via stdio",
+                "Klienten saknar egen API-adress och agenten läser och skriver lokala filer.",
                 "npx -y @maskera/mcp --root . --no-raw-restore"
               ],
               [
-                "Guard och filredigering",
-                "Du vill stoppa PII i agent-hooks (exit 2), maskera pipes eller skapa en maskerad PDF/DOCX/bild.",
+                "Guard (hooks och pipes)",
+                "Du vill stoppa PII i agent-hooks (exit 2) eller maskera Unix-pipes.",
                 "npx -y @maskera/mcp guard"
               ],
               [
@@ -1100,44 +1406,42 @@
           }
         },
         {
-          "id": "mcp",
-          "title": "@maskera/mcp: kommandon och policy",
-          "body": "Kör som stdio MCP-server för lokala filer, guard för hooks/pipes eller redact för filer på disk.",
+          "id": "snabbstart",
+          "title": "Snabbstart",
+          "body": "Ett kommando startar en lokal proxy, kontrollerar att inget läcker och kör din agent genom den. Bakgrundstjänst och klientinstallation finns i referensen för @maskera/mcp.",
           "codeLabel": "Terminal",
-          "code": "# Konfigurera klient + prompt-hook + spara kvitto (maskera-setup-receipt/v1)\nnpx -y @maskera/mcp install claude-code --root . --no-raw-restore \\\n  --apply --with-hook --receipt ./maskera-receipt.json\n\n# Maskera en PDF-, Word-, Excel-, bild- eller textfil lokalt på disk\nnpx -y @maskera/mcp redact journal.pdf -o journal.masked.pdf\nnpx -y @maskera/mcp guard --file journal.pdf\n\n# Blockera PII i hooks (exit 2 vid träff, loggar bara antal)\necho '{\"prompt\":\"Ring 070-174 06 58\"}' | npx -y @maskera/mcp guard\n\n# Självtesta lokal motor och rötter\nnpx -y @maskera/mcp doctor --root . --json",
-          "table": {
-            "headers": ["Miljövariabel", "Standard", "Funktion"],
-            "rows": [
-              [
-                "MASKERA_MCP_ROOTS",
-                "Aktuell katalog",
-                "Sökvägsseparerade tillåtna kataloger för filverktygen."
-              ],
-              ["MASKERA_MCP_MODE", "auto", "auto (AI + regler) eller rules (endast regler)."],
-              [
-                "MASKERA_MCP_NO_RAW_RESTORE",
-                "0",
-                "Sätt till 1 för att spärra all rå PII-export in i chatten."
-              ],
-              ["MASKERA_MCP_READ_ONLY", "0", "Sätt till 1 för enbart läsverktyg."],
-              ["MASKERA_MCP_APPROVAL_MODE", "automatic", "automatic eller native."],
-              [
-                "MASKERA_OCR",
-                "0",
-                "Sätt till 1 (eller --ocr) för lokal OCR av skannade PDF-sidor. Bildfiler läses alltid med lokal OCR."
-              ],
-              [
-                "MASKERA_MODEL_PATH + MASKERA_ALLOW_REMOTE_MODELS=0",
-                "Hugging Face cache",
-                "Ladda en lokal ONNX-modell helt offline utan nätverksanrop."
-              ]
-            ]
-          }
+          "code": "npx -y @maskera/mcp wrap -- claude"
+        },
+        {
+          "id": "for-agenter",
+          "title": "Markdown, llms.txt och inbyggd skill",
+          "body": "Varje sida på maskera.dev har en ren Markdown-version via Accept: text/markdown eller .md-ändelse (till exempel /docs.md och /docs/mcp.md). För en färdig startprompt till din kodagent finns /setup-prompt.md och det samlade indexet på /llms.txt.",
+          "bullets": [
+            "MCP-servern levererar även arbetsflödesguiden direkt som resursen maskera://skills/maskera/SKILL.md och prompten maskera-workflow."
+          ]
+        }
+      ]
+    },
+    "mcp": {
+      "metaTitle": "@maskera/mcp: lokal proxy & MCP",
+      "metaDescription": "Referens för @maskera/mcp: lokal LLM-proxy, MCP-verktyg för PDF/Word/Excel, Streamable HTTP /mcp, policyflaggor, guard-hooks, install och doctor.",
+      "title": "Referens för @maskera/mcp",
+      "lede": "Ett npm-paket som maskerar det din AI-agent skickar och läser, lokalt på din dator. Det körs som proxy, MCP-server eller hook.",
+      "summary": "Proxy, MCP-server och hook för AI-agenter.",
+      "verifyTitle": "Du vet att det funkar när",
+      "verifyBody": "Be agenten anropa maskera_status. Svaret visar dina tillåtna mappar och vilken policy som gäller.",
+      "sections": [
+        {
+          "id": "transport",
+          "title": "Streamable HTTP (/mcp) och stdio",
+          "body": "Startar du maskera-mcp proxy får du både LLM-proxyn och en Streamable HTTP MCP-slutpunkt på http://127.0.0.1:8787/mcp. Alla anslutna klienter delar samma redan laddade AI-modell, samma sessionsvalv i lokalt RAM och samma live-inspektör på /_maskera. För klienter som bara pratar stdio fungerar npx -y @maskera/mcp utan bakgrundsprocess.",
+          "codeLabel": "Terminal",
+          "code": "# Varm lokal tjänst: LLM-proxy + Streamable HTTP MCP + live-inspektör\nnpx -y @maskera/mcp proxy --root /sokvag/till/arbetsyta\n\n# Skärp policyn per MCP-anslutning via query-parametrar\n# http://127.0.0.1:8787/mcp?no_raw_restore=1\n# http://127.0.0.1:8787/mcp?read_only=1&no_raw_restore=1\n# http://127.0.0.1:8787/mcp?approval_mode=browser"
         },
         {
           "id": "exempel",
           "title": "Exempel i chatten",
-          "body": "Med MCP-servern anger du vilka lokala filer agenten ska arbeta med. Originalvärden stannar i lokalt RAM och återställs på disk.",
+          "body": "Med maskera-mcp wrap eller proxy chattar du som vanligt. Med MCP-servern anger du vilka lokala filer agenten ska arbeta med.",
           "table": {
             "headers": ["Uppgift", "Exempelprompt", "Vad som händer lokalt"],
             "rows": [
@@ -1198,7 +1502,7 @@
               [
                 "maskera_restore",
                 "Återställer platshållare i text från session_id eller explicit karta.",
-                "Döljs av --no-raw-restore; pausas i godkännandeläget native."
+                "Döljs av --no-raw-restore; pausas i godkännandeläget browser eller native."
               ],
               [
                 "maskera_list_sessions",
@@ -1214,24 +1518,162 @@
                 "maskera_status",
                 "Rapporterar modellstatus, cache, aktiva sessioner, rötter och policy.",
                 "Skrivskyddat statusanrop."
+              ],
+              [
+                "maskera_resume",
+                "Slutför en pausad godkännandeförfrågan efter beslut i /_maskera.",
+                "Visas endast i --approval-mode browser."
               ]
             ]
-          },
+          }
+        },
+        {
+          "id": "policy-godkannande",
+          "title": "Begränsade anslutningar och godkännandelägen",
+          "body": "URL-parametrar på /mcp kan bara skärpa serverns grundpolicy, aldrig försvaga den.",
+          "table": {
+            "headers": ["Flagga / parameter", "Effekt", "Rekommenderas för"],
+            "rows": [
+              [
+                "--no-raw-restore / ?no_raw_restore=1",
+                "Döljer och spärrar maskera_restore och include_map: true. Agenten kan fortfarande skriva återställda filer via maskera_write_file.",
+                "Standard för agenter som arbetar med känsliga filer."
+              ],
+              [
+                "--read-only / ?read_only=1",
+                "Döljer och spärrar maskera_write_file och maskera_clear_session.",
+                "Analys- och läsagenter."
+              ],
+              [
+                "--approval-mode browser / ?approval_mode=browser",
+                "Pausar maskera_restore och include_map: true och visar Godkänn / Neka i http://127.0.0.1:8787/_maskera.",
+                "När en människa ska godkänna varje export av rå PII."
+              ],
+              [
+                "--approval-mode native",
+                "Frågar användaren i klienten via MCP-elicitation. Nekar om klienten saknar stöd.",
+                "Klienter med inbyggd MCP-elicitation."
+              ]
+            ]
+          }
+        },
+        {
+          "id": "prompts-resources",
+          "title": "Inbyggda prompts, resurser och skill",
+          "body": "MCP-servern skickar med Maskeras arbetsflödesguide direkt över protokollet så klienten inte behöver installera något separat paket.",
           "bullets": [
-            "Resurs maskera://skills/maskera/SKILL.md ger hela arbetsflödesguiden direkt över MCP.",
-            "Prompt maskera-workflow (med profile och custom_terms) samt maskera-redact-file följer med inbyggt."
+            "Resurs maskera://skills/maskera/SKILL.md ger hela guiden som text/markdown.",
+            "Resurs maskera://status ger aktuell motor-, policy- och sessionsstatus som JSON.",
+            "Prompt maskera-workflow tar valfri profile (general eller clinical) och custom_terms.",
+            "Prompt maskera-redact-file ger steg-för-steg för säker filredigering med maskera_read_file och maskera_write_file."
           ]
         },
         {
-          "id": "klienter",
-          "title": "Klientguider",
-          "body": "Kör npx -y @maskera/mcp install <klient> --root . --no-raw-restore eller använd kommandot för din klient nedan.",
+          "id": "guard-install-doctor",
+          "title": "Wrap, service, guard, install och doctor",
+          "body": "Bakgrundstjänsten använder launchd på macOS och systemd på Linux.",
           "codeLabel": "Terminal",
-          "code": "# Claude Code\nclaude mcp add maskera -- npx -y @maskera/mcp --root . --no-raw-restore\n\n# Codex CLI\ncodex mcp add maskera -- npx -y @maskera/mcp --root . --no-raw-restore\n\n# Cursor (.cursor/mcp.json)\nnpx -y @maskera/mcp install cursor --root . --no-raw-restore\n\n# OpenCode och T3 Code\nnpx -y @maskera/mcp install opencode --root . --no-raw-restore\nnpx -y @maskera/mcp install t3-code --root . --no-raw-restore"
+          "code": "# Starta lokal proxy + verifiera + kör agent i samma terminal\nnpx -y @maskera/mcp wrap --open -- claude\n\n# Installera eller kontrollera lokal bakgrundstjänst (127.0.0.1:8787)\nnpx -y @maskera/mcp service install --root . --no-raw-restore\nnpx -y @maskera/mcp service status\n\n# Konfigurera klient + prompt-hook + spara kvitto (maskera-setup-receipt/v1)\nnpx -y @maskera/mcp install claude-code --root . --no-raw-restore \\\n  --apply --with-hook --receipt ./maskera-receipt.json\n\n# Maskera en PDF-, Word-, Excel- eller textfil lokalt på disk\nnpx -y @maskera/mcp redact journal.pdf -o journal.masked.pdf\nnpx -y @maskera/mcp guard --file journal.pdf\n\n# Blockera PII i hooks (exit 2 vid träff, loggar bara antal)\necho '{\"prompt\":\"Ring 070-174 06 58\"}' | npx -y @maskera/mcp guard\n\n# Självtesta lokal motor, rötter, proxy och live /mcp\nnpx -y @maskera/mcp doctor --root . --json",
+          "table": {
+            "headers": ["Miljövariabel", "Standard", "Funktion"],
+            "rows": [
+              [
+                "MASKERA_MCP_ROOTS",
+                "Aktuell katalog",
+                "Sökvägsseparerade tillåtna kataloger för filverktygen."
+              ],
+              ["MASKERA_MCP_MODE", "auto", "auto (AI + regler) eller rules (endast regler)."],
+              [
+                "MASKERA_MCP_NO_RAW_RESTORE",
+                "0",
+                "Sätt till 1 för att spärra all rå PII-export in i chatten."
+              ],
+              ["MASKERA_MCP_READ_ONLY", "0", "Sätt till 1 för enbart läsverktyg."],
+              ["MASKERA_MCP_APPROVAL_MODE", "automatic", "automatic, browser eller native."],
+              [
+                "MASKERA_OCR",
+                "0",
+                "Sätt till 1 (eller --ocr) för lokal OCR av skannade PDF-sidor, och av bilder i proxyn."
+              ],
+              [
+                "MASKERA_MODEL_PATH + MASKERA_ALLOW_REMOTE_MODELS=0",
+                "Hugging Face cache",
+                "Ladda en lokal ONNX-modell helt offline utan nätverksanrop."
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    "clients": {
+      "metaTitle": "Klientguider: Claude Code & Codex",
+      "metaDescription": "Steg för steg för att koppla Maskera lokalt till Claude Code, Codex och Cursor, med verifiering på påhittad svensk data.",
+      "title": "Klientguider",
+      "lede": "Exakta steg och färdiga kommandon per klient. Alla konfigurationer kan också skrivas eller förhandsgranskas med npx -y @maskera/mcp install <klient>.",
+      "summary": "Färdiga steg för Claude, Codex, Cursor och fler.",
+      "verifyTitle": "Du vet att det funkar när",
+      "verifyBody": "Skriv en påhittad adress som provnamn.maskera@example.com. Inspektören på http://127.0.0.1:8787/_maskera ska visa [EPOST_1] i det som skickades.",
+      "sections": [
+        {
+          "id": "claude-desktop",
+          "title": "Claude Desktop (lokal proxy)",
+          "body": "Starta proxyn först och låt den vara igång. Öppna sedan Help -> Troubleshooting -> Enable Developer Mode och därefter Developer -> Configure Third-Party Inference. Välj tredjepartsinferens med Static API key, ange bas-URL http://127.0.0.1:8787 (utan /v1), klistra in din Anthropic API-nyckel och ändra auth-schemat till x-api-key (standardläget Bearer avvisas av Anthropic). Klicka Apply Changes och sedan Save & Restart.",
+          "bullets": [
+            "Trafiken faktureras på din Anthropic API-nyckel i stället för ett Claude-abonnemang.",
+            "Stannar du proxyn stoppas chatten i stället för att skicka omaskerad text.",
+            "För att byta tillbaka väljer du Anthropic-inloggningen på inloggningsskärmen."
+          ],
+          "codeLabel": "Terminal",
+          "code": "npx -y @maskera/mcp proxy --root /sokvag/till/dina-filer"
         },
         {
-          "id": "sdk",
-          "title": "SDK (TypeScript och Node.js)",
+          "id": "claude-code",
+          "title": "Claude Code (proxy eller MCP)",
+          "body": "Med proxyn maskeras allt du skriver och alla verktygssvar automatiskt. För lokala filer via MCP kan du koppla antingen mot den varma HTTP-slutpunkten /mcp eller direkt via stdio.",
+          "codeLabel": "Terminal",
+          "code": "# Proxy (maskerar hela chatten + verktygssvar)\nnpx -y @maskera/mcp proxy --root .\nANTHROPIC_BASE_URL=http://127.0.0.1:8787 claude\n\n# Eller varm Streamable HTTP MCP med spärr mot rå PII i chatten\nclaude mcp add --transport http maskera 'http://127.0.0.1:8787/mcp?no_raw_restore=1'\n\n# Eller fristående stdio MCP\nclaude mcp add maskera -- npx -y @maskera/mcp --root . --no-raw-restore"
+        },
+        {
+          "id": "codex",
+          "title": "Codex (API-nyckel eller ChatGPT-konto)",
+          "body": "Med en OpenAI API-nyckel fungerar den lokala proxyn direkt. Är du inloggad med ett ChatGPT-konto kräver Codex HTTPS på sin egen bas-URL, så använd MCP-servern i stället.",
+          "codeLabel": "Terminal",
+          "code": "# Med OpenAI API-nyckel (proxy)\nnpx -y @maskera/mcp proxy --root .\nOPENAI_BASE_URL=http://127.0.0.1:8787/v1 codex\n\n# Inloggad med ChatGPT-konto (MCP stdio)\ncodex mcp add maskera -- npx -y @maskera/mcp --root . --no-raw-restore\n\n# Eller mot redan startad proxy via Streamable HTTP\ncodex mcp add maskera --url 'http://127.0.0.1:8787/mcp?no_raw_restore=1'"
+        },
+        {
+          "id": "cursor",
+          "title": "Cursor",
+          "body": "Kör installeraren i projektmappen så uppdateras .cursor/mcp.json utan att skriva över dina andra servrar.",
+          "codeLabel": "Terminal",
+          "code": "# Skriv .cursor/mcp.json automatiskt (stdio)\nnpx -y @maskera/mcp install cursor --root . --no-raw-restore\n\n# Eller koppla mot redan startad varm proxy (/mcp)\nnpx -y @maskera/mcp install cursor --transport http --no-raw-restore"
+        },
+        {
+          "id": "opencode-t3",
+          "title": "OpenCode och T3 Code",
+          "body": "OpenCode (opencode.json under mcp.servers) och T3 Code stöder både stdio och Streamable HTTP via samma installerare.",
+          "codeLabel": "Terminal",
+          "code": "# OpenCode (uppdaterar opencode.json)\nnpx -y @maskera/mcp install opencode --root . --no-raw-restore\n\n# T3 Code (skriver ut färdig JSON-konfiguration)\nnpx -y @maskera/mcp install t3-code --root . --no-raw-restore"
+        },
+        {
+          "id": "verifiera",
+          "title": "Testa med påhittade uppgifter",
+          "codeLabel": "Terminal",
+          "code": "# Kör automatisk diagnostik\nnpx -y @maskera/mcp doctor --root .\n\n# Öppna lokal live-inspektör och godkännandevy\nopen http://127.0.0.1:8787/_maskera"
+        }
+      ]
+    },
+    "sdk": {
+      "metaTitle": "TypeScript/Node SDK för svensk PII",
+      "metaDescription": "Bygg in svensk PII-maskering i webbläsare och Node.js med maskera och @maskera/core: klinisk profil, egna regler, self-hosting av ONNX och driftschecklista.",
+      "title": "SDK och drift",
+      "lede": "Använd maskera (regler + 68 MB svensk AI-modell) eller @maskera/core (endast regler, noll beroenden) direkt i egen TypeScript- eller JavaScript-kod.",
+      "summary": "Maskering i egen TypeScript- och JavaScript-kod.",
+      "verifyTitle": "Du vet att det funkar när",
+      "verifyBody": "Exemplet nedan skickar text utan namn och personnummer till modellen, och restore(answer) ger tillbaka exakt originalet.",
+      "sections": [
+        {
+          "id": "paket",
+          "title": "Välj paket",
           "body": "Båda paketen kör synkront på regler och har samma återställningskarta. maskera återexporterar hela @maskera/core. Båda körs i webbläsaren (WASM eller WebGPU) och i Node 18+.",
           "table": {
             "headers": ["Paket", "Innehåll", "När du väljer det"],
@@ -1264,12 +1706,53 @@
           "code": "// Hämta modellen en gång, låst till den publicerade versionen:\n// hf download joelhagvall/maskera-sv-ner onnx/model_quantized.onnx config.json \\\n//   tokenizer.json tokenizer_config.json special_tokens_map.json \\\n//   --revision 1cadac20252626c5b1f786b84c2f5cdb624de5ba \\\n//   --local-dir /opt/models/maskera-sv-ner-v28\n\n// q8 är snabbast på Node CPU; använd q4 i webbläsare\nconst recognizer = createNerRecognizer({\n  localModelPath: \"/opt/models\",\n  model: \"maskera-sv-ner-v28\",\n  allowRemoteModels: false,\n  dtype: \"q8\",\n})"
         },
         {
-          "id": "felsokning",
-          "title": "Felsökning och begränsningar",
-          "body": "Kör npx -y @maskera/mcp doctor --root . för att kontrollera Node-version, katalogrättigheter och ONNX-modell.",
+          "id": "driftchecklista",
+          "title": "Driftchecklista i produktion",
+          "body": "Maskera är ett lokalt skyddslager, inte en noll-läckagegaranti.",
+          "bullets": [
+            "Återanvänd en enda createNerRecognizer()-instans per process så modellen inte laddas om vid varje anrop.",
+            "Spara aldrig återställningskartan i samma logg, databas eller trace som den maskerade texten.",
+            "Fail-closed vid modellfel: låt inte ett undantag från NER leda till att omaskerad text skickas vidare.",
+            "Kör ett syntetiskt röktest vid deploy med påhittade svenska uppgifter innan verklig trafik släpps på."
+          ]
+        }
+      ]
+    },
+    "troubleshooting": {
+      "metaTitle": "Felsökning för @maskera/mcp",
+      "metaDescription": "Lös vanliga problem med @maskera/mcp och maskera: 502 fail-closed, Codex med ChatGPT-konto, offline-modeller, loopback-skydd och kända begränsningar.",
+      "title": "Felsökning och begränsningar",
+      "lede": "De vanligaste felen, hur du löser dem och var verktygets gränser går.",
+      "summary": "Vanliga fel och vad lokal maskering inte täcker.",
+      "verifyTitle": "Första steget vid problem",
+      "verifyBody": "Kör npx -y @maskera/mcp doctor --root . för att se exakt vilken del som fallerar (Node-version, katalogrättigheter, ONNX-modell eller lokal proxy).",
+      "sections": [
+        {
+          "id": "vanliga-fel",
+          "title": "Vanliga fel och lösningar",
           "table": {
             "headers": ["Symptom", "Orsak", "Åtgärd"],
             "rows": [
+              [
+                "Proxyn svarar 502",
+                "Lokal NER misslyckades eller uppströms API nås inte.",
+                "Kontrollera stderr eller kör doctor. Behöver du bara formatregler, starta med --rules-only."
+              ],
+              [
+                "Codex med ChatGPT-konto nekar http://127.0.0.1:8787",
+                "ChatGPT-inloggningen kräver HTTPS för egen bas-URL.",
+                "Använd MCP-servern (codex mcp add maskera -- npx -y @maskera/mcp --root .) i stället för proxyn."
+              ],
+              [
+                "Claude Desktop får 401 från Anthropic",
+                "Auth-schemat står kvar på Bearer.",
+                "Byt auth-schema till x-api-key och kontrollera att bas-URL är http://127.0.0.1:8787 utan /v1."
+              ],
+              [
+                "HTTP 403 på /_maskera eller /mcp",
+                "Host- eller Origin-headern är inte samma loopback-adress.",
+                "Öppna alltid exakt http://127.0.0.1:8787/_maskera och anropa /mcp utan främmande Origin-header."
+              ],
               [
                 "Access denied på maskera_read_file",
                 "Sökvägen eller en symlänk pekar utanför --root.",
@@ -1277,28 +1760,28 @@
               ],
               [
                 "maskera_restore saknas eller ger fel",
-                "Servern körs med --no-raw-restore.",
-                "Använd maskera_write_file för att återställa direkt till disk, eller --approval-mode native."
-              ],
-              [
-                "Skannad PDF stoppas",
-                "Sidan saknar textlager och ocr är avstängt.",
-                "Passera ocr: true i verktygsanropet eller sätt MASKERA_OCR=1 / --ocr."
+                "Servern körs med --no-raw-restore eller ?no_raw_restore=1.",
+                "Använd maskera_write_file för att återställa direkt till disk, eller --approval-mode browser."
               ]
             ]
-          },
-          "bullets": [
-            "Återanvänd en enda createNerRecognizer()-instans per process så modellen inte laddas om vid varje anrop.",
-            "Spara aldrig återställningskartan i samma logg, databas eller trace som den maskerade texten.",
-            "Fail-closed vid modellfel: låt inte ett undantag från NER leda till att omaskerad text skickas vidare.",
-            "Kör ett syntetiskt röktest vid deploy med påhittade svenska uppgifter innan verklig trafik släpps på.",
-            "Maskera är byggt för svensk (och blandad svensk/engelsk) text. En AI-modell kan missa ovanliga namn eller stavfel (se uppmätta siffror på /traffsakerhet). Lägg till kända klientnamn och ärendekoder med --custom-term."
-          ]
+          }
         },
         {
-          "id": "for-agenter",
-          "title": "Markdown och llms.txt",
-          "body": "Varje sida på maskera.dev har en ren Markdown-version via Accept: text/markdown eller .md-ändelse (till exempel /docs.md och /sakerhet.md). För en färdig startprompt till din kodagent finns /setup-prompt.md och det samlade indexet på /llms.txt."
+          "id": "offline",
+          "title": "Köra helt utan internetåtkomst",
+          "body": "Om din arbetsstation eller server blockerar Hugging Face kan du förladda modellfilerna i en lokal mapp och stänga av fjärrhämtning helt.",
+          "codeLabel": "Terminal",
+          "code": "# Installera paketet och hämta modellen en gång, låst till den publicerade versionen\nnpm install -g @maskera/mcp\nhf download joelhagvall/maskera-sv-ner onnx/model_q4.onnx config.json \\\n  tokenizer.json tokenizer_config.json special_tokens_map.json \\\n  --revision 1cadac20252626c5b1f786b84c2f5cdb624de5ba \\\n  --local-dir /opt/models/maskera-sv-ner-v28\n\n# Kör sedan helt utan nätverk\nMASKERA_MODEL_PATH=/opt/models \\\nMASKERA_MODEL_ID=maskera-sv-ner-v28 \\\nMASKERA_ALLOW_REMOTE_MODELS=0 \\\nmaskera-mcp doctor --root ."
+        },
+        {
+          "id": "begransningar",
+          "title": "Begränsningar",
+          "bullets": [
+            "Maskera är byggt för svensk (och blandad svensk/engelsk) text. Ren text på andra språk täcks bara delvis.",
+            "Bilder läses med lokal OCR. Skannade PDF-sidor kräver ocr: true eller --ocr, och maskera_search_files söker inte i bilder.",
+            "En AI-modell kan missa ovanliga namn eller stavfel (se uppmätta siffror på /traffsakerhet). Lägg till kända klientnamn och ärendekoder med --custom-term.",
+            "En skill styr agentens beteende men kan kringgås om agenten har fria skalverktyg. För teknisk spärr krävs lokal proxy eller att filåtkomst begränsas till Maskera MCP."
+          ]
         }
       ]
     }
@@ -1394,5 +1877,146 @@
     "presidioSnippet": "from presidio_analyzer import AnalyzerEngine, RecognizerRegistry\nfrom presidio_analyzer.nlp_engine import NlpEngineProvider\nfrom presidio_analyzer.predefined_recognizers import (\n    SeOrganisationsnummerRecognizer, SePersonnummerRecognizer,\n)\n\nnlp_engine = NlpEngineProvider(nlp_configuration={\n    \"nlp_engine_name\": \"transformers\",\n    \"models\": [{\"lang_code\": \"sv\", \"model_name\": {\n        \"spacy\": \"sv_core_news_sm\",\n        \"transformers\": \"KB/bert-base-swedish-cased-ner\",\n    }}],\n}).create_engine()\nregistry = RecognizerRegistry(supported_languages=[\"sv\"])\nregistry.load_predefined_recognizers(nlp_engine=nlp_engine, languages=[\"sv\"])\nregistry.add_recognizer(SePersonnummerRecognizer(supported_language=\"sv\"))\nregistry.add_recognizer(SeOrganisationsnummerRecognizer(supported_language=\"sv\"))\nanalyzer = AnalyzerEngine(nlp_engine=nlp_engine, registry=registry, supported_languages=[\"sv\"])",
     "asOf": "Uppgifter och mätningar kontrollerade 2026-12-09 mot Maskera v28 och Microsoft Presidio 2.2.366 (reproduceras med pnpm bench:presidio).",
     "rawJsonCta": "Rådata för mätningen på GitHub"
+  },
+  "compareAvidentifiera": {
+    "metaTitle": "Maskera mot Avidentifiera.se",
+    "metaDescription": "Jämförelse mellan Maskera och Avidentifiera.se: lokal maskering i webbläsare, MCP och SDK utan molnuppladdning mot molntjänst med OCR och REST-API.",
+    "title": "Maskera mot Avidentifiera.se för svensk GDPR-maskering",
+    "lede": "Maskera kör all maskering lokalt på användarens enhet (webbläsartillägg, @maskera/mcp och öppen MIT-kod) så kundtext aldrig lämnar datorn och inget PUB-avtal krävs med Maskera. Avidentifiera.se är en svensk molntjänst med inbyggd OCR för skannade bilder och dokument samt REST/gRPC-API.",
+    "toc": [
+      {
+        "href": "#oversikt",
+        "label": "Sid-vid-sida-jämförelse"
+      },
+      {
+        "href": "#val",
+        "label": "När du ska välja vilket"
+      },
+      {
+        "href": "#gdpr",
+        "label": "GDPR och PUB-avtal"
+      }
+    ],
+    "tableTitle": "Sid-vid-sida-jämförelse",
+    "tableCaption": "Jämförelse mellan Maskera och Avidentifiera.se",
+    "cols": {
+      "area": "Område",
+      "maskera": "Maskera",
+      "avidentifiera": "Avidentifiera.se"
+    },
+    "rows": [
+      {
+        "area": "Var texten behandlas",
+        "maskera": "100% lokalt i webbläsaren eller den egna processen",
+        "avidentifiera": "Svensk webbtjänst/API (on-premise erbjuds i Enterprise-plan)"
+      },
+      {
+        "area": "PUB-avtal (DPA)",
+        "maskera": "Krävs inte för maskerad text eftersom texten aldrig skickas till Hägvall Labs AB",
+        "avidentifiera": "Relevant vid molnbehandling via webbgränssnitt eller API"
+      },
+      {
+        "area": "Skannade bilder och OCR",
+        "maskera": "Lokal OCR för bilder och skärmdumpar (PNG, JPG, WebP, GIF, BMP); skannade PDF-filer i demon och i @maskera/mcp med --ocr",
+        "avidentifiera": "Inbyggd OCR för PDF, Word och bildfiler (JPG, PNG, TIFF m.fl.)"
+      },
+      {
+        "area": "AI-chattar och agenter",
+        "maskera": "Tillägg för Chrome, Edge och Firefox med direktåterställning samt lokal MCP-server/proxy för AI-agenter",
+        "avidentifiera": "Webbuppladdning av filer samt REST/gRPC-API för systemintegration"
+      },
+      {
+        "area": "Prismodell",
+        "maskera": "Gratis (20 AI-maskeringar/mån + fria regler), Pro 149 kr/mån inkl. moms, Team 249 kr/anv/mån exkl. moms (min 5). Öppen SDK/MCP (MIT)",
+        "avidentifiera": "Kostnadsfri (50 sidor/dag, 1 anv), Standard (1 000 sidor/dag), Avancerad (2 500 sidor/dag + API), Enterprise på offert"
+      },
+      {
+        "area": "Öppen källkod och benchmark",
+        "maskera": "MIT-licensierad kärna, NER-modell och reproducerbar benchmark på 23 980 svenska texter",
+        "avidentifiera": "Sluten kommersiell tjänst (DevNordic AB)"
+      }
+    ],
+    "sourceNote": "Uppgifter om Avidentifiera.se kontrollerade på avidentifiera.se 2026-12-01.",
+    "chooseTitle": "När du ska välja vilket verktyg",
+    "chooseMaskeraTitle": "Välj Maskera när",
+    "chooseMaskera": [
+      "Känslig text aldrig får lämna datorn till en tredjepartsserver för att maskeras.",
+      "Medarbetare använder ChatGPT, Copilot eller Claude varje dag och behöver automatisk lokal maskering och återställning direkt i chattfältet.",
+      "Utvecklare vill köra ett öppet TypeScript/Node-SDK eller lokal MCP-server/proxy framför kodningsagenter."
+    ],
+    "chooseAvidentifieraTitle": "Välj Avidentifiera.se när",
+    "chooseAvidentifiera": [
+      "Du behöver OCR på TIFF-filer eller stora mängder skannade dokument på serversidan.",
+      "Du vill hantera hög volym dokument via ett färdigt webbgränssnitt eller anropa ett REST/gRPC-API från ärendesystem."
+    ],
+    "gdprTitle": "Varför datagränsen spelar roll enligt GDPR",
+    "gdprBody": [
+      "Ett molnbaserat maskeringsverktyg skapar en extra tredjepartsöverföring av omaskerade personuppgifter redan innan AI-tjänsten får texten, vilket kräver riskbedömning och biträdesavtal. Lokal körning på enheten tar bort det ledet."
+    ]
+  },
+  "gdprAiGuide": {
+    "metaTitle": "Anonymisera text för AI och GDPR",
+    "metaDescription": "Så maskerar du svenska personuppgifter före ChatGPT och Copilot enligt GDPR: dataminimering, pseudonymisering och lokal maskering utan PUB-avtal.",
+    "title": "Anonymisera och maskera text för ChatGPT och Copilot enligt GDPR",
+    "lede": "Du kan använda ChatGPT, Microsoft Copilot och Claude i vardagen utan att exponera personuppgifter genom att byta ut namn, personnummer, adresser och kontaktuppgifter lokalt innan texten skickas. Med lokal maskering lämnar originaluppgifterna aldrig datorn och AI:n ser bara platshållare som [NAMN_1].",
+    "toc": [
+      {
+        "href": "#gdpr",
+        "label": "Varför GDPR sätter stopp"
+      },
+      {
+        "href": "#pseudonymisering",
+        "label": "Pseudonymisering och anonymisering"
+      },
+      {
+        "href": "#steg",
+        "label": "Tre steg i praktiken"
+      },
+      {
+        "href": "#pub-avtal",
+        "label": "PUB-avtal vid lokal maskering"
+      },
+      {
+        "href": "#checklista",
+        "label": "Checklista för team och kommun"
+      }
+    ],
+    "whyTitle": "Varför inklistrade personuppgifter i AI-chattar bryter mot GDPR",
+    "whyBody": [
+      "Så fort du klistrar in ett namn, personnummer, e-postadress eller en unik kombination av detaljer i en extern AI-chatt sker en personuppgiftsbehandling. Privata konton saknar personuppgiftsbiträdesavtal (PUB-avtal), och även med företagslicens gäller GDPR:s princip om dataminimering (artikel 5.1 c): skicka inte fler personuppgifter än uppgiften kräver.",
+      "För att sammanfatta ett mejl, formulera ett svar eller granska ett ärende behöver språkmodellen sällan veta vem kunden, patienten eller kandidaten är."
+    ],
+    "pseudoTitle": "Pseudonymisering eller anonymisering i praktiken",
+    "pseudoBody": [
+      "Maskering med återställningsnyckel är pseudonymisering: \"Anna\" blir [NAMN_1] i texten som AI:n får, medan din enhet håller nyckeln för att återställa svaret efteråt. Eftersom AI-leverantören aldrig får nyckeln minskar exponeringen kraftigt.",
+      "Tänk ändå på indirekta identifierare: en unik kombination av yrkestitel, liten ort och datum kan peka ut en person även utan namn. Lägg till egna skyddade ord för klientnamn och ärendekoder som inte ska lämna datorn."
+    ],
+    "stepsTitle": "Tre steg för säker AI-användning i webbläsaren",
+    "steps": [
+      {
+        "title": "Maskera texten eller filen lokalt",
+        "body": "Klistra in text i Maskeras webbläsardemo eller installera tillägget för Chrome, Edge eller Firefox. Regler och en lokal svensk AI-modell maskerar text, bilder samt PDF-, Word- och Excel-filer direkt på enheten."
+      },
+      {
+        "title": "Skicka bara platshållare till AI-chatten",
+        "body": "Granska markeringarna och skicka prompten till ChatGPT, Copilot eller Claude. Återställningsnyckeln stannar i webbläsarens minne."
+      },
+      {
+        "title": "Återställ svaret lokalt",
+        "body": "Tillägget byter tillbaka [NAMN_1] och övriga platshållare direkt i din vy när svaret kommer tillbaka."
+      }
+    ],
+    "dpaTitle": "Behövs PUB-avtal med Maskera?",
+    "dpaBody": [
+      "Nej, inte för texten du maskerar. Hägvall Labs AB tar aldrig emot, lagrar eller behandlar din text eller dina dokument eftersom all maskering körs lokalt på din enhet (artikel 25, inbyggt dataskydd).",
+      "För Team-kunder som hanterar delade ordlistor och licenser finns underlag för IT och dataskyddsombud på säkerhetssidan."
+    ],
+    "checklistTitle": "Checklista för företag och offentlig sektor",
+    "checklist": [
+      "Skriv en tydlig AI-policy som skiljer på privata konton och godkända företagsverktyg.",
+      "Kräv att maskering sker lokalt på enheten så att skyddsverktyget inte blir en ny molnöverföring.",
+      "Rulla ut webbläsartillägget centralt via MDM (Intune, Jamf eller Google Workspace) i Team-planen för att stoppa skugg-AI.",
+      "Inom svensk offentlig sektor: pröva alltid offentlighets- och sekretesslagen (OSL) separat."
+    ]
   }
 }

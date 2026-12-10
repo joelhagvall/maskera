@@ -5,12 +5,15 @@ import copy from "../i18n"
 import { ArrowUpRightIcon } from "../icons"
 import { linkify } from "../linkify"
 import { navClick, type View, viewPaths } from "../routing"
+import { loadView } from "../views"
 import { AgentPromptCard } from "./AgentPromptCard"
 import { ArchitectureFigure } from "./ArchitectureFigure"
 import { Code } from "./CodeSnippet"
 import { InstallTabs } from "./InstallTabs"
 import { PageToc } from "./PageToc"
 import { TopBar } from "./TopBar"
+
+export type DocsView = "docs" | "docsMcp" | "docsClients" | "docsSdk" | "docsTroubleshooting"
 
 interface DocsTable {
   headers: readonly string[]
@@ -32,9 +35,16 @@ interface DocsPageData {
   lede: string
   verifyTitle: string
   verifyBody: string
-  doctorRoot: string
   sections: readonly DocsSection[]
 }
+
+const DOCS_NAV_VIEWS: readonly { view: DocsView; key: keyof typeof copy.docs.nav }[] = [
+  { view: "docs", key: "overview" },
+  { view: "docsMcp", key: "mcp" },
+  { view: "docsClients", key: "clients" },
+  { view: "docsSdk", key: "sdk" },
+  { view: "docsTroubleshooting", key: "troubleshooting" },
+]
 
 // CLI flags and URL query parameters (--no-raw-restore, ?read_only=1) must not
 // break at their inner hyphen or after the "?", or a reader copies half a flag.
@@ -57,38 +67,98 @@ export function keepFlagsWhole(text: string): ReactNode[] {
   return nodes
 }
 
+/**
+ * On a phone the subnav is one sideways-scrolling row; scroll it so the
+ * current page's tab is in view instead of cut off at the right edge.
+ */
+function scrollCurrentIntoNav(link: HTMLAnchorElement | null) {
+  const nav = link?.parentElement
+  if (!link || !nav || nav.scrollWidth <= nav.clientWidth) return
+  const overflow = link.getBoundingClientRect().right - nav.getBoundingClientRect().right
+  if (overflow > 0) nav.scrollLeft += overflow
+}
+
+function DocsSubNav({ current, go }: { current: DocsView; go: (view: View) => void }) {
+  return (
+    <nav className="docs-subnav" aria-label={copy.docs.navLabel}>
+      {DOCS_NAV_VIEWS.map((item) => (
+        <a
+          key={item.view}
+          href={viewPaths[item.view]}
+          ref={item.view === current ? scrollCurrentIntoNav : undefined}
+          aria-current={item.view === current ? "page" : undefined}
+          className={item.view === current ? "on" : undefined}
+          onMouseEnter={() => void loadView(item.view)}
+          onFocus={() => void loadView(item.view)}
+          onClick={navClick(() => go(item.view))}
+        >
+          {copy.docs.nav[item.key]}
+        </a>
+      ))}
+    </nav>
+  )
+}
+
+/**
+ * The other docs pages as cards at the end of each page: title and a one-line
+ * summary (the full lede would be cut mid-sentence), so
+ * a reader who finished one page sees where to go next without the subnav.
+ */
+function DocsNext({ current, go }: { current: DocsView; go: (view: View) => void }) {
+  const next = DOCS_NAV_VIEWS.filter((item) => item.view !== current)
+  return (
+    <nav className="docs-next" aria-labelledby="docs-next-title">
+      <h2 id="docs-next-title">{copy.docs.nextLabel}</h2>
+      <ul>
+        {next.map((item) => (
+          <li key={item.view}>
+            <a
+              href={viewPaths[item.view]}
+              onMouseEnter={() => void loadView(item.view)}
+              onFocus={() => void loadView(item.view)}
+              onClick={navClick(() => go(item.view))}
+            >
+              <span className="docs-next-title">{copy.docs.nav[item.key]} →</span>
+              <span className="docs-next-lede">{copy.docs[item.key].summary}</span>
+            </a>
+          </li>
+        ))}
+      </ul>
+    </nav>
+  )
+}
+
 function formatDocsText(text: string, go: (view: View) => void): ReactNode[] {
   return linkify(text, { go, formatText: keepFlagsWhole })
 }
 
-export function DocsOverview({
+function DocsPage({
+  current,
+  data,
   go,
-  onCoverage,
+  beforeVerify,
+  verifyExtra,
+  afterSection,
 }: {
+  current: DocsView
+  data: DocsPageData
   go: (view: View) => void
-  onCoverage: () => void
+  /** Shown directly under the docs subnav, before the verification box. */
+  beforeVerify?: ReactNode
+  /** Shown inside the "you know it works when" box, under its text. */
+  verifyExtra?: ReactNode
+  /** A figure or block placed at the end of the section with that id. */
+  afterSection?: Partial<Record<string, ReactNode>>
 }) {
-  const data = copy.docs.overview as DocsPageData
   const tocItems = data.sections.map((section) => ({
     href: `#${section.id}`,
     label: section.title,
   }))
-  const afterSection: Partial<Record<string, ReactNode>> = {
-    "valj-lage": <ArchitectureFigure onCoverage={onCoverage} />,
-    sdk: (
-      <>
-        <InstallTabs />
-        <Code languageLabel={copy.developerApi.sharedLanguageLabel}>
-          {copy.developerApi.codeExample}
-        </Code>
-      </>
-    ),
-  }
 
   return (
     <>
       <header>
-        <TopBar current="docs" go={go} />
+        <TopBar current={current} go={go} />
       </header>
 
       <main id="main-content">
@@ -96,18 +166,18 @@ export function DocsOverview({
           <h1>{data.title}</h1>
           <p className="prose-lede">{formatDocsText(data.lede, go)}</p>
 
+          <DocsSubNav current={current} go={go} />
+
           <PageToc items={tocItems} />
 
-          <AgentPromptCard />
+          {beforeVerify}
 
           <aside className="docs-verify" aria-labelledby="docs-verify-title">
             <p id="docs-verify-title" className="docs-verify-title">
               {data.verifyTitle}
             </p>
             <p>{formatDocsText(data.verifyBody, go)}</p>
-            <Code languageLabel="Terminal" output={doctorSample(data.doctorRoot)}>
-              {DOCTOR_COMMAND}
-            </Code>
+            {verifyExtra}
           </aside>
 
           {data.sections.map((section) => (
@@ -155,32 +225,14 @@ export function DocsOverview({
               {section.code ? (
                 <Code languageLabel={section.codeLabel ?? "Terminal"}>{section.code}</Code>
               ) : null}
-              {afterSection[section.id]}
+              {afterSection?.[section.id]}
             </section>
           ))}
 
+          <DocsNext current={current} go={go} />
+
           <nav className="prose-foot foot-links" aria-label={copy.docs.resourcesLabel}>
             <ul>
-              <li>
-                <a href={viewPaths.demo} onClick={navClick(() => go("demo"))}>
-                  {copy.accuracy.demoCta}
-                </a>
-              </li>
-              <li>
-                <a href={viewPaths.services} onClick={navClick(() => go("services"))}>
-                  {copy.navigation.services}
-                </a>
-              </li>
-              <li>
-                <a href={viewPaths.accuracy} onClick={navClick(() => go("accuracy"))}>
-                  {copy.navigation.accuracy}
-                </a>
-              </li>
-              <li>
-                <a href={viewPaths.vsPresidio} onClick={navClick(() => go("vsPresidio"))}>
-                  {copy.navigation.vsPresidio}
-                </a>
-              </li>
               <li>
                 <a href="/setup-prompt.md" target="_blank" rel="noreferrer">
                   {copy.docs.setupPromptCta}
@@ -223,4 +275,67 @@ export function DocsOverview({
       </main>
     </>
   )
+}
+
+export function DocsOverview({
+  go,
+  onCoverage,
+}: {
+  go: (view: View) => void
+  onCoverage: () => void
+}) {
+  const overview = copy.docs.overview
+  return (
+    <DocsPage
+      current="docs"
+      data={overview}
+      go={go}
+      beforeVerify={<AgentPromptCard />}
+      verifyExtra={
+        <Code languageLabel="Terminal" output={doctorSample(overview.doctorRoot)}>
+          {DOCTOR_COMMAND}
+        </Code>
+      }
+      afterSection={{ "valj-lage": <ArchitectureFigure onCoverage={onCoverage} /> }}
+    />
+  )
+}
+
+export function DocsMcp({ go }: { go: (view: View) => void }) {
+  return <DocsPage current="docsMcp" data={copy.docs.mcp} go={go} />
+}
+
+export function DocsClients({ go }: { go: (view: View) => void }) {
+  return (
+    <DocsPage
+      current="docsClients"
+      data={copy.docs.clients}
+      go={go}
+      beforeVerify={<AgentPromptCard />}
+    />
+  )
+}
+
+export function DocsSdk({ go }: { go: (view: View) => void }) {
+  return (
+    <DocsPage
+      current="docsSdk"
+      data={copy.docs.sdk}
+      go={go}
+      afterSection={{
+        paket: (
+          <>
+            <InstallTabs />
+            <Code languageLabel={copy.developerApi.sharedLanguageLabel}>
+              {copy.developerApi.codeExample}
+            </Code>
+          </>
+        ),
+      }}
+    />
+  )
+}
+
+export function DocsTroubleshooting({ go }: { go: (view: View) => void }) {
+  return <DocsPage current="docsTroubleshooting" data={copy.docs.troubleshooting} go={go} />
 }

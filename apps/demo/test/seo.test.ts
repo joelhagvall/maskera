@@ -191,7 +191,12 @@ describe("SEO & AI SEO invariants", () => {
             | { itemListElement: { position: number; item: string }[] }
             | undefined
           expect(breadcrumb, where).toBeTruthy()
-          expect(breadcrumb?.itemListElement.length, where).toBe(2)
+          const isDocsSub =
+            view === "docsMcp" ||
+            view === "docsClients" ||
+            view === "docsSdk" ||
+            view === "docsTroubleshooting"
+          expect(breadcrumb?.itemListElement.length, where).toBe(isDocsSub ? 3 : 2)
           expect(breadcrumb?.itemListElement.at(-1)?.item, where).toBe(url)
         }
       }
@@ -246,16 +251,32 @@ describe("SEO & AI SEO invariants", () => {
         `<meta property="article:modified_time" content="${benchmarkRelease.publishedAt}" />`,
       )
 
-      const docsGraph = jsonLdFor("docs", locale)["@graph"] as Record<string, unknown>[]
-      const mcpApp = docsGraph.find((n) => n["@type"] === "SoftwareApplication") as
+      const mcpGraph = jsonLdFor("docsMcp", locale)["@graph"] as Record<string, unknown>[]
+      const mcpApp = mcpGraph.find((n) => n["@type"] === "SoftwareApplication") as
         | { softwareVersion: string }
         | undefined
       expect(mcpApp?.softwareVersion).toBe(productContract.packages.mcp)
 
-      const sdkCode = docsGraph.find((n) => n["@type"] === "SoftwareSourceCode") as
+      const sdkGraph = jsonLdFor("docsSdk", locale)["@graph"] as Record<string, unknown>[]
+      const sdkCode = sdkGraph.find((n) => n["@type"] === "SoftwareSourceCode") as
         | { version: string }
         | undefined
       expect(sdkCode?.version).toBe(productContract.packages.maskera)
+
+      const clientsGraph = jsonLdFor("docsClients", locale)["@graph"] as Record<string, unknown>[]
+      const howTo = clientsGraph.find((n) => n["@type"] === "HowTo") as
+        | { step: unknown[] }
+        | undefined
+      expect(howTo?.step.length).toBeGreaterThanOrEqual(3)
+
+      const faqGraph = jsonLdFor("faq", locale)["@graph"] as Record<string, unknown>[]
+      expect(faqGraph.some((n) => n["@type"] === "FAQPage")).toBe(true)
+
+      const industriesGraph = jsonLdFor("industries", locale)["@graph"] as Record<string, unknown>[]
+      const collection = industriesGraph.find((n) => n["@type"] === "CollectionPage") as
+        | { mainEntity: { itemListElement: unknown[] } }
+        | undefined
+      expect(collection?.mainEntity.itemListElement.length).toBe(5)
     }
   })
 
@@ -279,13 +300,13 @@ describe("SEO & AI SEO invariants", () => {
     }
   })
 
-  it("renders clickable Home breadcrumbs on every sub-page", () => {
+  it("renders clickable parent Documentation breadcrumbs on every nested docs page", () => {
     for (const locale of ["sv", "en"] as const) {
-      const homePath = pathsByLocale[locale].demo
-      for (const view of routeHtmlViews) {
+      const docsPath = pathsByLocale[locale].docs
+      for (const view of ["docsMcp", "docsClients", "docsSdk", "docsTroubleshooting"] as const) {
         const markup = renderRoute(pathsByLocale[locale][view])
         const crumbs = markup.match(/<nav class="crumbs"[\s\S]*?<\/nav>/)?.[0] ?? ""
-        expect(crumbs, `${locale}/${view}`).toContain(`href="${homePath}"`)
+        expect(crumbs, `${locale}/${view}`).toContain(`href="${docsPath}"`)
       }
     }
   })
@@ -445,10 +466,20 @@ describe("SEO & AI SEO invariants", () => {
     const coreViews: readonly View[] = [
       "demo",
       "services",
-      "docs",
+      "industries",
       "accuracy",
       "security",
+      "faq",
+      "transparency",
+      "about",
+      "docs",
+      "docsMcp",
+      "docsClients",
+      "docsSdk",
+      "docsTroubleshooting",
       "vsPresidio",
+      "vsAvidentifiera",
+      "guideChatgptGdpr",
     ]
     for (const locale of ["sv", "en"] as const) {
       for (const view of coreViews) {
