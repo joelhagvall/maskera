@@ -1,4 +1,9 @@
 export {
+  AntiSmugglingGuard,
+  type SmugglingChannel,
+  type SmugglingCheckResult,
+} from "./antismuggle"
+export {
   ApprovalBroker,
   type ApprovalMode,
   type ApprovalResumeResult,
@@ -59,6 +64,18 @@ export {
   startMaskeraProxy,
 } from "./proxy"
 export {
+  type C413DomainStatus,
+  type C413EgressReceipt,
+  type C413LedgerOptions,
+  type C413ReceiptBody,
+  C413ReceiptLedger,
+  type C413ReceiptProof,
+  canonicalJson,
+  type IssueC413ReceiptInput,
+  verifyC413Ledger,
+  verifyC413Receipt,
+} from "./receipts"
+export {
   type ClientHandshakeState,
   createMaskeraMcpServer,
   type ElicitationRequest,
@@ -95,6 +112,12 @@ export {
   type StdioMcpTransportOptions,
   type StdioTransportPhase,
 } from "./stdio"
+export {
+  applySurrogates,
+  type SurrogateOptions,
+  type SurrogateReplacement,
+  type SurrogateResult,
+} from "./surrogates"
 export { type SessionSummary, SessionVault } from "./vault"
 export {
   openUrlInBrowser,

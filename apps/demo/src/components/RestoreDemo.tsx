@@ -1,7 +1,13 @@
 import type { RedactResult } from "@maskera/core"
 import { useMemo, useReducer } from "react"
 import copy from "../i18n"
-import { RestoredText, TokenHighlight } from "../segments"
+import type { SurrogateResult } from "../privacyLab"
+import {
+  RestoredText,
+  SurrogateHighlight,
+  SurrogateRestoredText,
+  TokenHighlight,
+} from "../segments"
 import { OverlayEditor } from "./OverlayEditor"
 import { TryStep } from "./TryStep"
 
@@ -248,9 +254,25 @@ export function reduceRestoreDemo(
  * AI's own reply with placeholders, which the visitor can edit. Only rendered
  * when there is something to restore.
  */
-export function RestoreDemo({ result, scenarioId }: { result: RedactResult; scenarioId?: string }) {
+export function RestoreDemo({
+  result,
+  scenarioId,
+  surrogateResult = null,
+}: {
+  result: RedactResult
+  scenarioId?: string
+  surrogateResult?: SurrogateResult | null
+}) {
   const { map } = result
-  const auto = useMemo(() => sampleAiReply(map, scenarioId), [map, scenarioId])
+  const autoPlaceholderReply = useMemo(() => sampleAiReply(map, scenarioId), [map, scenarioId])
+  const auto = useMemo(() => {
+    if (!surrogateResult) return autoPlaceholderReply
+    let swapped = autoPlaceholderReply
+    for (const [token, sur] of Object.entries(surrogateResult.tokenToSurrogate)) {
+      swapped = swapped.replaceAll(token, sur)
+    }
+    return swapped
+  }, [autoPlaceholderReply, surrogateResult])
   const [state, dispatch] = useReducer(reduceRestoreDemo, INITIAL_RESTORE_DEMO_STATE)
   const reply = state.draft.kind === "custom" ? state.draft.text : auto
   const showingReply = state.view === "reply"
@@ -299,11 +321,28 @@ export function RestoreDemo({ result, scenarioId }: { result: RedactResult; scen
           ariaLabel={copy.restoreDemo.replyAria}
           className="editor reply-editor"
           language="sv"
-          highlight={<TokenHighlight text={reply} />}
+          highlight={
+            surrogateResult ? (
+              <SurrogateHighlight
+                text={reply}
+                tokenToSurrogate={surrogateResult.tokenToSurrogate}
+              />
+            ) : (
+              <TokenHighlight text={reply} />
+            )
+          }
         />
       ) : (
         <div className="output restored" lang="sv" translate="no">
-          <RestoredText text={reply} map={map} />
+          {surrogateResult ? (
+            <SurrogateRestoredText
+              text={reply}
+              tokenToSurrogate={surrogateResult.tokenToSurrogate}
+              map={map}
+            />
+          ) : (
+            <RestoredText text={reply} map={map} />
+          )}
         </div>
       )}
     </TryStep>

@@ -34,6 +34,8 @@
     "filesImageOcrHeapGrowthMaxMb": 120,
     "nerParallel16MaxMs": 5000,
     "nerParallel16HeapGrowthMaxMb": 100,
+    "mcpPrivacyBurstMaxMs": 2500,
+    "mcpPrivacyBurstHeapGrowthMaxMb": 50,
     "demo50RedactionsHeapGrowthMaxMb": 40
   },
   "lighthouse": {

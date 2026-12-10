@@ -179,6 +179,33 @@ export const KeyIcon = (p: IconProps) => (
   </Svg>
 )
 
+export const ReceiptIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M5 3v18l2.5-1.5L10 21l2-1.5L14 21l2.5-1.5L19 21V3H5Z" />
+    <path d="M8.5 8h7M8.5 12h7M8.5 16h4" />
+  </Svg>
+)
+
+export const BrowserWindowIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <rect x="3" y="4" width="18" height="16" rx="2" />
+    <path d="M3 9h18M7 6.5h.01M10 6.5h.01" />
+  </Svg>
+)
+
+export const TerminalIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <rect x="3" y="4" width="18" height="16" rx="2" />
+    <path d="m8 10 3 2.5L8 15M13 15h4" />
+  </Svg>
+)
+
+export const CodeBracesIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="m8 7-4 5 4 5M16 7l4 5-4 5M13.5 5l-3 14" />
+  </Svg>
+)
+
 /* Theme toggle pair: the moon shows in light mode (click for dark), the sun
    in dark mode (click for light). Same paths as app.maskera.dev's toggle. */
 export const MoonIcon = (p: IconProps) => (
@@ -253,4 +280,10 @@ export const DOMAIN_ICONS: Record<string, (p: IconProps) => ReactElement> = {
   klagomal: MailAlertIcon,
   kommun: LandmarkIcon,
   fritext: PencilIcon,
+}
+
+export const TRACK_ICONS: Record<string, (p: IconProps) => ReactElement> = {
+  extension: BrowserWindowIcon,
+  agents: TerminalIcon,
+  sdk: CodeBracesIcon,
 }

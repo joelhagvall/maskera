@@ -1,6 +1,7 @@
 import type { Redaction } from "@maskera/core"
 import type { ReactNode } from "react"
 import { hlStyle, type LabelMeta, labelMeta, pillStyle } from "./labels"
+import type { SurrogateReplacement } from "./privacyLab"
 
 interface Range {
   start: number
@@ -120,6 +121,115 @@ export function RestoredText({ text, map }: { text: string; map: Record<string, 
       </mark>,
     )
     last = start + token.length
+  }
+  if (last < text.length) nodes.push(text.slice(last))
+  return <>{nodes}</>
+}
+
+/**
+ * Redacted text rendered in Ghost Twins mode: each Swedish surrogate span is
+ * styled in the exact WCAG category colour of the PII it replaced.
+ */
+export function SurrogateText({
+  text,
+  replacements,
+  tokenToSurrogate,
+}: {
+  text: string
+  replacements?: readonly SurrogateReplacement[]
+  tokenToSurrogate?: Readonly<Record<string, string>>
+}) {
+  const ranges: Range[] =
+    replacements && replacements.length > 0
+      ? replacements
+          .filter((r) => r.start >= 0 && r.end <= text.length && r.end > r.start)
+          .map((r) => ({
+            start: r.start,
+            end: r.end,
+            key: `${r.start}-${r.placeholder}`,
+            meta: labelMeta(r.label),
+          }))
+      : tokenToSurrogate
+        ? surrogateReplyRanges(text, tokenToSurrogate)
+        : []
+  return (
+    <>
+      {weave(text, ranges, (slice, r) => (
+        <span key={r.key} className="token" style={pillStyle(r.meta)}>
+          {slice}
+        </span>
+      ))}
+    </>
+  )
+}
+
+/** Find non-overlapping ranges of known Ghost Twin surrogates inside an AI reply. */
+function surrogateReplyRanges(
+  text: string,
+  tokenToSurrogate: Readonly<Record<string, string>>,
+): Array<Range & { token: string }> {
+  const entries = Object.entries(tokenToSurrogate)
+    .filter(([, sur]) => sur.length > 0)
+    .sort(([, a], [, b]) => b.length - a.length)
+  if (entries.length === 0) return []
+
+  const hits: Array<Range & { token: string }> = []
+  for (const [token, sur] of entries) {
+    const labelMatch = token.match(/^\[([A-ZÅÄÖ_]+)_\d+\]$/)
+    const meta = labelMeta(labelMatch?.[1] ?? "NAMN")
+    let pos = 0
+    while (pos < text.length) {
+      const idx = text.indexOf(sur, pos)
+      if (idx < 0) break
+      const end = idx + sur.length
+      if (!hits.some((h) => idx < h.end && h.start < end)) {
+        hits.push({ start: idx, end, key: `${idx}-${token}`, meta, token })
+      }
+      pos = end
+    }
+  }
+  hits.sort((a, b) => a.start - b.start)
+  return hits
+}
+
+/** Underline-highlight Ghost Twin surrogates inside the editable Step 3 reply box. */
+export function SurrogateHighlight({
+  text,
+  tokenToSurrogate,
+}: {
+  text: string
+  tokenToSurrogate: Readonly<Record<string, string>>
+}) {
+  return <MarkedText text={text} ranges={surrogateReplyRanges(text, tokenToSurrogate)} />
+}
+
+/**
+ * Restore an AI reply written with Ghost Twins back to original values,
+ * underlining each restored value in its category colour.
+ */
+export function SurrogateRestoredText({
+  text,
+  tokenToSurrogate,
+  map,
+}: {
+  text: string
+  tokenToSurrogate: Readonly<Record<string, string>>
+  map: Readonly<Record<string, string>>
+}) {
+  const ranges = surrogateReplyRanges(text, tokenToSurrogate)
+  const nodes: ReactNode[] = []
+  let last = 0
+  let i = 0
+  for (const r of ranges) {
+    const original = map[r.token]
+    if (original == null) continue
+    if (r.start > last) nodes.push(text.slice(last, r.start))
+    nodes.push(
+      <mark key={`${r.start}-${r.token}-${i++}`} className="hl" style={hlStyle(r.meta)}>
+        {original}
+      </mark>,
+    )
+    last = r.end
   }
   if (last < text.length) nodes.push(text.slice(last))
   return <>{nodes}</>

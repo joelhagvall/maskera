@@ -8,12 +8,18 @@
  * `dist/` to prove the audit suite actually catches sabotaged security controls.
  */
 import assert from "node:assert/strict"
+import { createPublicKey } from "node:crypto"
 import { cp, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises"
 import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
-import { createMaskeraEngine, createMaskeraMcpServer, startMaskeraProxy } from "../../dist/index.js"
+import {
+  createMaskeraEngine,
+  createMaskeraMcpServer,
+  startMaskeraProxy,
+  verifyC413Ledger,
+} from "../../dist/index.js"
 import { startEgressAuditor } from "../lib/canary.mjs"
 import {
   createSuiteCollector,
@@ -672,6 +678,63 @@ export async function runSecurityAudit() {
         )
 
         return "Loopback bind, no-redirect SSRF guard, 0600 perms, symlink defense, and size caps verified"
+      },
+    )
+
+    // 4b. C-413/23 receipts endpoint: same-origin loopback only, Ed25519 chain valid, 0 raw PII
+    await suite.check(
+      "c413-receipts-endpoint",
+      "GET /_maskera/receipts rejects cross-origin requests with 403, verifies Ed25519 chain, and emits zero raw PII",
+      async () => {
+        const egress = await startEgressAuditor()
+        const auditPath = join(dir, "c413-audit.jsonl")
+        const proxy = await startMaskeraProxy({
+          port: 0,
+          upstream: egress.url,
+          defaultMode: "rules",
+          auditLogPath: auditPath,
+        })
+        const secretPnr = "19900101-2385"
+        try {
+          const postRes = await fetch(`${proxy.url}/v1/messages`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              messages: [{ role: "user", content: `Pnr ${secretPnr}` }],
+            }),
+          })
+          assert.equal(postRes.status, 200)
+
+          // Cross-origin browser request must be rejected fail-closed with 403
+          const crossOrigin = await fetch(`${proxy.url}/_maskera/receipts`, {
+            headers: { origin: "https://evil.example" },
+          })
+          assert.equal(crossOrigin.status, 403, "Cross-origin GET /_maskera/receipts must be 403")
+
+          // Same-origin loopback request returns valid signed ledger with 0 raw PII
+          const localRes = await fetch(`${proxy.url}/_maskera/receipts`)
+          assert.equal(localRes.status, 200)
+          const rawJson = await localRes.text()
+          assert.equal(
+            rawJson.includes(secretPnr),
+            false,
+            "Raw PNR leaked inside /_maskera/receipts payload",
+          )
+          const body = JSON.parse(rawJson)
+          assert.ok(Array.isArray(body.receipts) && body.receipts.length >= 1)
+          const verified = verifyC413Ledger(body.receipts, createPublicKey(body.publicKeyPem))
+          assert.equal(verified.ok, true, `C-413/23 ledger failed verification: ${verified.reason}`)
+        } finally {
+          await proxy.close()
+          await egress.close()
+        }
+
+        // Audit JSONL (flushed on proxy.close) also carries the signed c413Receipt with 0 raw PII
+        const auditRaw = await readFile(auditPath, "utf8")
+        assert.equal(auditRaw.includes(secretPnr), false, "Raw PNR leaked inside audit JSONL")
+        const firstRow = JSON.parse(auditRaw.trim().split("\n")[0])
+        assert.ok(firstRow.c413Receipt?.proof?.signature, "Audit row missing signed c413Receipt")
+        return "Cross-origin 403, Ed25519 chain verification, and zero raw PII in /_maskera/receipts + audit JSONL verified"
       },
     )
 

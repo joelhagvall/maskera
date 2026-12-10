@@ -126,6 +126,18 @@ export const METRIC_MAP = {
     minFloor: 200,
     margin: TIMING_HEAP_MARGIN,
   },
+  "stress.mcpPrivacyBurst.elapsed": {
+    section: "stress",
+    key: "mcpPrivacyBurstMaxMs",
+    minFloor: 150,
+    margin: TIMING_HEAP_MARGIN,
+  },
+  "stress.mcpPrivacyBurst.heapDelta": {
+    section: "stress",
+    key: "mcpPrivacyBurstHeapGrowthMaxMb",
+    minFloor: 25,
+    margin: TIMING_HEAP_MARGIN,
+  },
   "bundle.packages/core/dist/index.js": {
     section: "bundleBudgetsKb",
     key: "packages/core/dist/index.js",

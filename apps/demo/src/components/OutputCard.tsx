@@ -1,11 +1,16 @@
 import type { RedactResult } from "@maskera/core"
 import type { ImageRedactionBoxInfo, ManualRedactionBox } from "@maskera/files"
+import { useEffect, useState } from "react"
 import copy from "../i18n"
+import { ArrowUpRightIcon, KeyIcon, ReceiptIcon } from "../icons"
+import { C413_MODEL_SHA256, type SurrogateResult, sha256HexLocal } from "../privacyLab"
 import { navClick, viewPaths } from "../routing"
-import { RedactedText } from "../segments"
+import { RedactedText, SurrogateText } from "../segments"
 import { CopyButton } from "./CopyButton"
 import { ImageRedactionPreview } from "./ImageRedactionPreview"
 import { TryStep } from "./TryStep"
+
+export type OutputMode = "placeholders" | "surrogates"
 
 function RestoreMap({ map }: { map: Record<string, string> }) {
   return (
@@ -26,6 +31,54 @@ function RestoreMap({ map }: { map: Record<string, string> }) {
   )
 }
 
+function C413ReceiptPanel({
+  redactedCount,
+  payloadHash,
+}: {
+  redactedCount: number
+  payloadHash: string
+}) {
+  const shortModel = `${C413_MODEL_SHA256.slice(0, 12)}…${C413_MODEL_SHA256.slice(-8)}`
+  const shortPayload = payloadHash ? `${payloadHash.slice(0, 12)}…${payloadHash.slice(-8)}` : "…"
+
+  return (
+    <div className="map receipt-panel" id="c413-receipt">
+      <p className="map-note">
+        {copy.outputCard.receiptNotePrefix} (
+        <a href={copy.outputCard.receiptRulingUrl} target="_blank" rel="noreferrer">
+          {copy.outputCard.receiptRulingLabel}
+          <ArrowUpRightIcon size={12} className="map-note-icon" />
+        </a>
+        ). {copy.outputCard.receiptNoteSuffix}
+      </p>
+      <table>
+        <tbody>
+          <tr>
+            <td className="map-token">{copy.outputCard.receiptStatusLabel}</td>
+            <td>{copy.outputCard.receiptStatusOk}</td>
+          </tr>
+          <tr>
+            <td className="map-token">{copy.outputCard.receiptKeyLabel}</td>
+            <td>{copy.outputCard.receiptKeyValue}</td>
+          </tr>
+          <tr>
+            <td className="map-token">{copy.outputCard.receiptDirectLabel}</td>
+            <td>{redactedCount}</td>
+          </tr>
+          <tr>
+            <td className="map-token">{copy.outputCard.receiptPayloadLabel}</td>
+            <td translate="no">{shortPayload}</td>
+          </tr>
+          <tr>
+            <td className="map-token">{copy.outputCard.receiptModelLabel}</td>
+            <td translate="no">{shortModel}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
 export function OutputCard({
   result,
   analyzing,
@@ -33,6 +86,9 @@ export function OutputCard({
   showMap,
   onToggleMap,
   onCoverage,
+  outputMode = "placeholders",
+  onChangeOutputMode,
+  surrogateResult = null,
   canDownloadFile,
   downloadingFile,
   waitingForModel,
@@ -49,6 +105,9 @@ export function OutputCard({
   onToggleMap: () => void
   /** Client-side navigation to the "Vad maskeras?" section on the transparency page. */
   onCoverage: () => void
+  outputMode?: OutputMode
+  onChangeOutputMode?: (mode: OutputMode) => void
+  surrogateResult?: SurrogateResult | null
   canDownloadFile?: boolean
   downloadingFile?: boolean
   waitingForModel?: boolean
@@ -65,13 +124,52 @@ export function OutputCard({
     onClearManualBoxes: () => void
   } | null
 }) {
-  const unique = Object.keys(result.map).length
+  const [showReceipt, setShowReceipt] = useState(false)
+  const [payloadHash, setPayloadHash] = useState("")
+
+  const useSurrogates = outputMode === "surrogates" && surrogateResult !== null
+  const displayText = useSurrogates ? surrogateResult.text : result.text
+  const activeMap = useSurrogates ? surrogateResult.map : result.map
+
+  useEffect(() => {
+    if (!showReceipt || !displayText) return
+    let cancelled = false
+    void sha256HexLocal(displayText).then((hash) => {
+      if (!cancelled) setPayloadHash(hash)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [showReceipt, displayText])
+
+  const unique = Object.keys(activeMap).length
   const count = result.redactions.length + (imagePreview?.manualBoxes.length ?? 0)
   const downloadLabel = downloadingFile
     ? copy.outputCard.downloadingFile
     : waitingForModel
       ? copy.outputCard.waitingForModel
       : copy.outputCard.downloadFile
+
+  const showModeToggle = Boolean(onChangeOutputMode && unique > 0)
+  const modeToggle = showModeToggle ? (
+    <fieldset className="try-toggle">
+      <legend className="sr-only">{copy.outputCard.modeLabel}</legend>
+      <button
+        type="button"
+        aria-pressed={outputMode === "placeholders"}
+        onClick={() => onChangeOutputMode?.("placeholders")}
+      >
+        {copy.outputCard.modePlaceholders}
+      </button>
+      <button
+        type="button"
+        aria-pressed={outputMode === "surrogates"}
+        onClick={() => onChangeOutputMode?.("surrogates")}
+      >
+        {copy.outputCard.modeSurrogates}
+      </button>
+    </fieldset>
+  ) : null
 
   return (
     <TryStep
@@ -80,11 +178,12 @@ export function OutputCard({
         <>
           {copy.outputCard.title} · {count}{" "}
           {count === 1 ? copy.outputCard.singularCount : copy.outputCard.pluralCount}
-          {analyzing ? <span className="try-busy"> · {copy.outputCard.analyzing}</span> : null}
+          {analyzing ? <span className="try-busy"> · {copy.outputCard.analyzing}</span> : null}{" "}
+          {modeToggle}
         </>
       }
       action={
-        result.text || canDownloadFile ? (
+        displayText || canDownloadFile ? (
           <span className="try-actions">
             {canDownloadFile && onDownloadFile ? (
               <button
@@ -96,7 +195,7 @@ export function OutputCard({
                 {downloadLabel}
               </button>
             ) : null}
-            {result.text ? <CopyButton text={result.text} className="clear copy" /> : null}
+            {displayText ? <CopyButton text={displayText} className="clear copy" /> : null}
           </span>
         ) : null
       }
@@ -114,7 +213,15 @@ export function OutputCard({
       ) : null}
 
       <div className={`output ${analyzing ? "analyzing" : ""}`} lang="sv" translate="no">
-        <RedactedText text={result.text} />
+        {useSurrogates ? (
+          <SurrogateText
+            text={displayText}
+            replacements={surrogateResult.replacements}
+            tokenToSurrogate={surrogateResult.tokenToSurrogate}
+          />
+        ) : (
+          <RedactedText text={displayText} />
+        )}
       </div>
 
       {canDownloadFile && !downloadBlocked ? (
@@ -151,9 +258,22 @@ export function OutputCard({
             aria-controls="restore-map"
             onClick={onToggleMap}
           >
+            <KeyIcon size={13} />
             {showMap ? copy.outputCard.hideKey : copy.outputCard.showKey} ({unique})
           </button>
         )}
+        {displayText ? (
+          <button
+            type="button"
+            className="link"
+            aria-expanded={showReceipt}
+            aria-controls="c413-receipt"
+            onClick={() => setShowReceipt((v) => !v)}
+          >
+            <ReceiptIcon size={13} />
+            {showReceipt ? copy.outputCard.hideReceipt : copy.outputCard.showReceipt}
+          </button>
+        ) : null}
         <a
           className="link"
           href={`${viewPaths.transparency}#vad-maskeras`}
@@ -162,7 +282,13 @@ export function OutputCard({
           {copy.outputCard.coverageLink}
         </a>
       </div>
-      {unique > 0 && (showMap ? <RestoreMap map={result.map} /> : <div id="restore-map" hidden />)}
+      {unique > 0 && (showMap ? <RestoreMap map={activeMap} /> : <div id="restore-map" hidden />)}
+      {displayText &&
+        (showReceipt ? (
+          <C413ReceiptPanel redactedCount={count} payloadHash={payloadHash} />
+        ) : (
+          <div id="c413-receipt" hidden />
+        ))}
     </TryStep>
   )
 }

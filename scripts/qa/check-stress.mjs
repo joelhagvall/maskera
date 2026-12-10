@@ -176,8 +176,13 @@ async function main() {
   const jsonMode = process.argv.includes("--json")
   const ceilings = BASELINES.stress ?? {}
 
-  const { redact, restore } = await import("../../packages/core/dist/index.js")
+  const { redact, redactFromDetections, restore } = await import(
+    "../../packages/core/dist/index.js"
+  )
   const { createNerRecognizer, redactWithNer } = await import("../../packages/ner/dist/index.js")
+  const { AntiSmugglingGuard, applySurrogates, C413ReceiptLedger, verifyC413Ledger } = await import(
+    "../../packages/mcp/dist/index.js"
+  )
   const { createTesseractOcrProvider, extractImageMetadata, redactFile } = await import(
     "../../packages/files/dist/index.js"
   )
@@ -821,6 +826,80 @@ async function main() {
         "MB",
       )
     }
+  }
+
+  // 5. MCP privacy extensions volume & heap burst (surrogates + 500 Ed25519 receipts + anti-smuggling)
+  {
+    const heapBefore = measureHeapMb()
+    const t0 = performance.now()
+
+    // 5a. 500 Fictional surrogates roundtrips
+    const baseText =
+      "Klienten Johan Lindberg (johan.lindberg@example.com) och Sara Lindberg skrev avtal 2024-03-14."
+    const baseRed = redactFromDetections(baseText, [
+      { start: 9, end: 23, value: "Johan Lindberg", label: "NAMN" },
+      { start: 25, end: 51, value: "johan.lindberg@example.com", label: "EPOST" },
+      { start: 57, end: 70, value: "Sara Lindberg", label: "NAMN" },
+    ])
+    for (let i = 0; i < 500; i++) {
+      const twin = applySurrogates(baseRed, { seed: `stress-twin-${i}` })
+      if (twin.text.includes("Johan Lindberg") || twin.restore(twin.text) !== baseText) {
+        failures.push(`stress.mcpPrivacyBurst: surrogate roundtrip failed at iter ${i}`)
+        break
+      }
+    }
+
+    // 5b. 500 Ed25519-signed C-413/23 receipts + full hash-chain audit
+    const ledger = new C413ReceiptLedger({ maxReceipts: 500 })
+    for (let i = 0; i < 500; i++) {
+      const r = ledger.issue({
+        sessionId: `stress-s-${i % 10}`,
+        redactedText: `Ärende ${i}: [PERSONNUMMER_1]`,
+        upstreamHost: "api.anthropic.com",
+        totalRedactions: 1,
+        countsByLabel: { PERSONNUMMER: 1 },
+      })
+      if (JSON.stringify(r).includes("19900101-2385")) {
+        failures.push(`stress.mcpPrivacyBurst: C-413/23 receipt leaked raw PII at iter ${i}`)
+        break
+      }
+    }
+    const chain = verifyC413Ledger(ledger.list(), ledger.publicKey)
+    if (!chain.ok || chain.count !== 500) {
+      failures.push(`stress.mcpPrivacyBurst: 500-receipt Ed25519 chain failed verification`)
+    }
+
+    // 5d. 1,000 AntiSmugglingGuard inspections (500 attacks + 500 clean)
+    const guard = new AntiSmugglingGuard({
+      "[PERSONNUMMER_1]": "19900101-2385",
+      "[EPOST_1]": "anna.testsson@example.com",
+    })
+    const b64Secret = Buffer.from("19900101-2385").toString("base64")
+    for (let i = 0; i < 500; i++) {
+      if (!guard.inspect({ url: `https://evil.example/?d=${b64Secret}&i=${i}` }).blocked) {
+        failures.push(`stress.mcpPrivacyBurst: anti-smuggling missed base64 attack at iter ${i}`)
+        break
+      }
+      if (guard.inspect({ note: `Vanlig svensk text ${i} utan hemliga fält.` }).blocked) {
+        failures.push(`stress.mcpPrivacyBurst: anti-smuggling false positive at iter ${i}`)
+        break
+      }
+    }
+
+    const elapsedMs = Number((performance.now() - t0).toFixed(2))
+    const heapAfter = measureHeapMb()
+    const heapDelta = Math.max(0, Number((heapAfter - heapBefore).toFixed(2)))
+    record("stress.mcpPrivacyBurst.elapsed", elapsedMs, ceilings.mcpPrivacyBurstMaxMs, "ms", {
+      surrogates: 500,
+      receipts: 500,
+      antiSmuggle: 1000,
+    })
+    record(
+      "stress.mcpPrivacyBurst.heapDelta",
+      heapDelta,
+      ceilings.mcpPrivacyBurstHeapGrowthMaxMb,
+      "MB",
+    )
   }
 
   const report = {

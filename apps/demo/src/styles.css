@@ -1528,6 +1528,16 @@ html[data-theme="dark"] .tag {
   background: var(--pii-dark-bg);
 }
 
+.home-track-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.home-track-title svg {
+  flex: none;
+  color: var(--muted);
+}
+
 /* ---- restore map ---- */
 .card-links {
   display: flex;
@@ -1538,6 +1548,7 @@ html[data-theme="dark"] .tag {
 .link {
   display: inline-flex;
   align-items: center;
+  gap: 5px;
   background: none;
   border: none;
   padding: 0;
@@ -1561,6 +1572,17 @@ html[data-theme="dark"] .tag {
   font-size: 12.5px;
   line-height: 1.55;
   color: var(--muted);
+}
+.map-note a {
+  color: var(--ink);
+  text-underline-offset: 2px;
+}
+.map-note-icon {
+  vertical-align: -1px;
+  margin-left: 1px;
+}
+.map-note a:hover {
+  color: var(--fg);
 }
 .map table {
   width: 100%;

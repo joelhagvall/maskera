@@ -56,4 +56,17 @@ describe("MCP docs stay in sync with @maskera/mcp source", () => {
     expect(cli).toContain("process.env.MASKERA_OCR")
     expect(JSON.stringify(strings)).toContain("MASKERA_OCR")
   })
+
+  it.each([
+    ["sv", sv],
+    ["en", en],
+  ] as const)(
+    "documents surrogates, /_maskera/receipts, and AntiSmugglingGuard (%s)",
+    (_, strings) => {
+      const json = JSON.stringify(strings)
+      expect(json).toContain("applySurrogates")
+      expect(json).toContain("/_maskera/receipts")
+      expect(json).toContain("AntiSmugglingGuard")
+    },
+  )
 })

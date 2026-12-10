@@ -10,6 +10,7 @@ import { brotliCompressSync } from "node:zlib"
 import type { NerRecognizer } from "maskera"
 import { afterEach, describe, expect, it } from "vitest"
 import {
+  type C413EgressReceipt,
   createMaskeraEngine,
   createSseRestorer,
   deriveProxySessionId,
@@ -19,6 +20,7 @@ import {
   runGuard,
   StreamingRestorer,
   startMaskeraProxy,
+  verifyC413Ledger,
 } from "../src/index"
 
 const pkgRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..")
@@ -1270,5 +1272,54 @@ describe("guard (harness-agnostic pre-prompt / pre-tool / pipe check)", () => {
     })
     expect(blockedRes.status).toBe(415)
     expect(upstream.seen).toHaveLength(1)
+  })
+
+  it("exposes verifiable zero-PII Ed25519 receipts at GET /_maskera/receipts and blocks cross-origin", async () => {
+    const upstream = await startMockUpstream(() => ({
+      body: JSON.stringify({
+        id: "msg_c413",
+        type: "message",
+        role: "assistant",
+        content: [{ type: "text", text: "Mottaget för [PERSONNUMMER_1]." }],
+      }),
+    }))
+    const proxy = await startMaskeraProxy({
+      port: 0,
+      upstream: upstream.url,
+      defaultMode: "rules",
+    })
+    cleanups.push(() => proxy.close())
+
+    const r1 = await fetch(`${proxy.url}/v1/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-maskera-session": "c413-http-s1" },
+      body: JSON.stringify({
+        model: "claude-sonnet-4-6",
+        messages: [{ role: "user", content: "Pnr 19900101-2385, tel 070-174 06 58." }],
+      }),
+    })
+    expect(r1.status).toBe(200)
+
+    const crossOrigin = await fetch(`${proxy.url}/_maskera/receipts`, {
+      headers: { origin: "https://evil.example" },
+    })
+    expect(crossOrigin.status).toBe(403)
+
+    const okRes = await fetch(`${proxy.url}/_maskera/receipts`, {
+      headers: { origin: proxy.url },
+    })
+    expect(okRes.status).toBe(200)
+    const rawJson = await okRes.text()
+    expect(rawJson).not.toContain("19900101-2385")
+    expect(rawJson).not.toContain("070-174 06 58")
+
+    const data = JSON.parse(rawJson) as {
+      keyId: string
+      publicKeyPem: string
+      receipts: C413EgressReceipt[]
+    }
+    expect(data.receipts.length).toBeGreaterThanOrEqual(1)
+    expect(data.publicKeyPem).toContain("BEGIN PUBLIC KEY")
+    expect(verifyC413Ledger(data.receipts, proxy.receiptLedger.publicKey).ok).toBe(true)
   })
 })

@@ -38,6 +38,7 @@ This document maps all data flows, trust boundaries, storage locations, bypass p
 | `SessionVault` (`vault.ts`) | Yes (placeholder -> raw map) | RAM only (cleared on exit, `DELETE /mcp`, `/_maskera/clear`, or LRU cap) | Owner-partitioned (`proxy`, `mcp:<id>`, `mcp:stateless`, `default`) |
 | `ApprovalBroker` (`approvals.ts`) | Holds closure referencing restore data until decided/expired | RAM only (5 min TTL, max 50 records) | Owner-bound; summaries contain counts/IDs only, never raw PII |
 | `ProxyInspector` (`inspector.ts`) | **No** (stores redacted previews + counts only; `/_maskera/vault` reads `SessionVault` on explicit local toggle) | RAM ring buffer (max 100 entries) | Loopback socket + `Host` + `Origin` + `Sec-Fetch-Site` + custom header + `X-Frame-Options: DENY` + CSP |
+| `C413ReceiptLedger` (`receipts.ts`, `/_maskera/receipts`) | **No** (SHA-256 commitments, model hash, key boundary, and label counts only; zero raw text) | RAM ring buffer (max 500 receipts) + optional `--audit-log` JSONL | Ed25519 signature + SHA-256 hash chain; loopback same-origin only (`403` cross-origin) |
 | JSONL audit log (`--audit-log`) | **No** | Disk (`0o600`) | Strictly metadata & label counts; zero raw text or previews |
 | Setup / wrap receipts (`--receipt`) | **No** | Disk (user-chosen path) | Synthetic self-test proof with verified 0 leaks; never real user data |
 | `stdout` / `stderr` | **No** (unless user explicitly passes `guard --redact` on stdout, which outputs redacted text) | Ephemeral streams | `console.log/warn/info/debug` redirected to `stderr`; guard/proxy errors report counts/codes only |
@@ -76,6 +77,7 @@ Do NOT conflate the security guarantees of the two modes:
   - Mode downgrade to `"rules"` is rejected on `maskera_read_file` and `maskera_search_files` when server runs in `"auto"` mode.
   - `maskera_search_files` scrubs all known session secrets from matched lines before truncation and return.
   - Literal placeholders injected into user/file text (`[PERSONNUMMER_1]`) are skipped during token assignment to prevent collision attacks on restore.
+  - `AntiSmugglingGuard` (`antismuggle.ts`) inspects outbound payloads for obfuscated exfiltration of active vault secrets (base64/base64url, hex, URL encoding, delimiter/JSON field splitting, reversal, ROT13) without logging raw values.
 
 ### Malicious Local Website / Browser CSRF / DNS Rebinding
 - **Attack:** A malicious web page attempts to fetch `http://127.0.0.1:8787/_maskera/vault` or `POST /_maskera/clear` or `POST /mcp` or rebind a domain to `127.0.0.1`.

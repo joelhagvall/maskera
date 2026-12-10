@@ -1,6 +1,6 @@
 import { DEMO_ANCHOR, GITHUB } from "../constants"
 import copy from "../i18n"
-import { ArrowUpRightIcon } from "../icons"
+import { ArrowUpRightIcon, TRACK_ICONS } from "../icons"
 import { formatMb, formatPct, sizeMb, summary } from "../independentBench"
 import { navClick, type View, viewPaths } from "../routing"
 import { ExtensionHeroActions, SERVICES_SECTIONS } from "./ExtensionInstall"
@@ -22,9 +22,13 @@ export function HomeTracks({ goSection }: { goSection: (view: View, anchor: stri
       {copy.services.tracks.map((track) => {
         const anchor = TRACK_SECTIONS[track.id]
         if (!anchor) throw new Error(`services.tracks has no section for ${track.id}`)
+        const Icon = TRACK_ICONS[track.id]
         return (
           <div key={track.id} className="home-track">
-            <h2>{track.title}</h2>
+            <h2 className="home-track-title">
+              {Icon ? <Icon size={16} /> : null}
+              {track.title}
+            </h2>
             <p className="home-track-meta">{track.badge}</p>
             <p>{track.summary}</p>
             <a

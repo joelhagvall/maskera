@@ -11,6 +11,7 @@ import { createMaskeraEngine, type MaskeraEngine, type MaskMode } from "./engine
 import { runGuard } from "./guard"
 import { type InspectedRequest, ProxyInspector, renderInspectorHtml } from "./inspector"
 import { getSharedOcrProvider, terminateSharedOcrProvider } from "./ocr.js"
+import { C413ReceiptLedger } from "./receipts"
 import { createMaskeraMcpServer, type MaskeraMcpPolicy } from "./server"
 import { SessionVault } from "./vault"
 
@@ -76,6 +77,7 @@ export interface RunningMaskeraProxy {
   readonly vault: SessionVault
   readonly inspector: ProxyInspector
   readonly approvals: ApprovalBroker
+  readonly receiptLedger: C413ReceiptLedger
   stats(): ProxyStats
   close(): Promise<void>
 }
@@ -2566,6 +2568,7 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
     approvals.clearOwner(owner)
     mcpServerInstance?.clearOwner(owner)
   })
+  const receiptLedger = new C413ReceiptLedger()
   const messageTokensBySession = new Map<string, Set<string>>()
   const externalToolTokensBySession = new Map<string, Set<string>>()
 
@@ -2624,8 +2627,15 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
     totalRedactions += entry.redactions
     mergeCounts(totalCounts, entry.counts)
     inspector.record(entry)
+    const receipt = receiptLedger.issue({
+      sessionId: entry.sessionId || "proxy",
+      redactedText: entry.redactedPreview.join("\n"),
+      upstreamHost: entry.upstream,
+      totalRedactions: entry.redactions,
+      countsByLabel: entry.counts,
+    })
     if (auditLogPath) {
-      // Strictly metadata and entity counts on disk (never raw text or previews).
+      // Strictly metadata, counts, and zero-PII signed receipt on disk (never raw text).
       const auditLine = JSON.stringify({
         timestamp: entry.timestamp,
         method: entry.method,
@@ -2636,6 +2646,7 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
         durationMs: entry.durationMs,
         redactions: entry.redactions,
         counts: entry.counts,
+        c413Receipt: receipt,
       })
       auditChain = auditChain.then(() =>
         appendFile(auditLogPath, `${auditLine}\n`, { encoding: "utf8", mode: 0o600 }).catch(
@@ -2701,6 +2712,29 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
         return
       }
       inspector.subscribe(res, INSPECTOR_SECURITY_HEADERS)
+      return
+    }
+
+    if (method === "GET" && pathname === "/_maskera/receipts") {
+      if (!isSameOriginLoopbackRequest(req, host, boundPort)) {
+        res.writeHead(403, {
+          ...INSPECTOR_SECURITY_HEADERS,
+          "content-type": "application/json; charset=utf-8",
+        })
+        res.end(JSON.stringify({ error: "Cross-origin inspector receipts read is forbidden." }))
+        return
+      }
+      res.writeHead(200, {
+        ...INSPECTOR_SECURITY_HEADERS,
+        "content-type": "application/json; charset=utf-8",
+      })
+      res.end(
+        JSON.stringify({
+          keyId: receiptLedger.keyId,
+          publicKeyPem: receiptLedger.publicKeyPem,
+          receipts: receiptLedger.list(),
+        }),
+      )
       return
     }
 
@@ -3648,6 +3682,7 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
     vault,
     inspector,
     approvals,
+    receiptLedger,
     stats: () => ({
       requests: totalRequests,
       redactions: totalRedactions,

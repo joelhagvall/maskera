@@ -380,6 +380,56 @@ async function runBrowserSuite(browserName, origin, tmpDir, fixtures) {
       throw new Error(`[${browserName}] Local restore map did not display masked entries`)
     }
 
+    // 2b. Fictional ("Påhittade") surrogates & C-413/23 zero-PII masking proof
+    currentStep = "fictional-proof"
+    await editor.fill(
+      `${SYNTHETIC_NAME} (${SYNTHETIC_PNR}) bokade tid 2025-03-14. Kontakt: ${SYNTHETIC_EMAIL}, ${SYNTHETIC_PHONE}.`,
+    )
+    await page.waitForFunction(
+      ({ pnr, name }) => {
+        const txt = document.querySelector(".output")?.textContent ?? ""
+        return txt.includes("[PERSONNUMMER_1]") && !txt.includes(pnr) && !txt.includes(name)
+      },
+      { pnr: SYNTHETIC_PNR, name: SYNTHETIC_NAME },
+      { timeout: 30_000 },
+    )
+    await page.getByRole("button", { name: sv.outputCard.modeSurrogates, exact: true }).click()
+    await page.waitForFunction(
+      () => {
+        const txt = document.querySelector(".output")?.textContent ?? ""
+        return txt.includes("@surrogat.example") && !txt.includes("[PERSONNUMMER_1]")
+      },
+      null,
+      { timeout: 10_000 },
+    )
+    const fictionalOutput = (await outputBox.textContent()) ?? ""
+    for (const canary of [
+      SYNTHETIC_NAME,
+      SYNTHETIC_PNR,
+      SYNTHETIC_PHONE,
+      SYNTHETIC_EMAIL,
+      "2025-03-14",
+    ]) {
+      if (fictionalOutput.includes(canary)) {
+        throw new Error(`[${browserName}] Fictional output leaked raw PII or date: ${canary}`)
+      }
+    }
+
+    const receiptBtn = page.getByRole("button", { name: sv.outputCard.showReceipt, exact: true })
+    await receiptBtn.click()
+    await page.locator("#c413-receipt").waitFor({ state: "visible", timeout: 5_000 })
+    const receiptText = (await page.locator("#c413-receipt").textContent()) ?? ""
+    if (!receiptText.includes(sv.outputCard.receiptStatusOk)) {
+      throw new Error(`[${browserName}] C-413/23 proof panel did not show ready status`)
+    }
+    for (const canary of [SYNTHETIC_NAME, SYNTHETIC_PNR, SYNTHETIC_PHONE, SYNTHETIC_EMAIL]) {
+      if (receiptText.includes(canary)) {
+        throw new Error(`[${browserName}] C-413/23 proof leaked raw PII: ${canary}`)
+      }
+    }
+    await page.getByRole("button", { name: sv.outputCard.modePlaceholders, exact: true }).click()
+    currentStep = "worker-race"
+
     // 3. Rapid overlapping inputs (Web Worker race test: 15 rapid bursts)
     for (let i = 0; i < 14; i += 1) {
       await editor.fill(

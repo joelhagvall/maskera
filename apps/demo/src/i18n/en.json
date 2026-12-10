@@ -94,7 +94,23 @@
     "imagePaintHint": "Drag on the image to cover faces, logos or missed areas.",
     "imageUndoBox": "Undo box",
     "imageClearBoxes": "Clear manual",
-    "imagePreviewAria": "Preview of masked image. Drag to add manual redaction boxes."
+    "imagePreviewAria": "Preview of masked image. Drag to add manual redaction boxes.",
+    "modeLabel": "Masking mode",
+    "modePlaceholders": "Placeholders",
+    "modeSurrogates": "Fictional",
+    "showReceipt": "Show proof",
+    "hideReceipt": "Hide proof",
+    "receiptNotePrefix": "Preview of the masking proof",
+    "receiptRulingLabel": "EU ruling C-413/23",
+    "receiptRulingUrl": "https://curia.europa.eu/juris/liste.jsf?num=C-413/23&language=en",
+    "receiptNoteSuffix": "The @maskera/mcp proxy signs every request.",
+    "receiptStatusLabel": "Status",
+    "receiptStatusOk": "Ready to share",
+    "receiptKeyLabel": "Restore key",
+    "receiptKeyValue": "Stays on device",
+    "receiptDirectLabel": "Masked items",
+    "receiptPayloadLabel": "Text fingerprint",
+    "receiptModelLabel": "AI model fingerprint"
   },
   "copyButton": {
     "copy": "Copy",
@@ -113,7 +129,7 @@
       },
       {
         "title": "Open and auditable",
-        "body": "The engine and the model are open source (MIT). Every model file is checked with SHA-256 before it is used."
+        "body": "The engine and the model are open source (MIT). Every model file is checked with SHA-256, and @maskera/mcp creates signed masking proofs with no personal data."
       },
       {
         "title": "Central deployment",
@@ -862,6 +878,10 @@
         "answer": "Team costs SEK 249/user/month excl. VAT (minimum 5 users). Pay by card or annual invoice through Hägvall Labs AB (org. no. 559598-0110)."
       },
       {
+        "question": "How do masking proofs and smuggling defense work?",
+        "answer": "In case C-413/23 (2025), the CJEU ruled that pseudonymised data is not personal data for the recipient when the restoration key stays with you. The @maskera/mcp proxy creates Ed25519-signed, hash-chained masking proofs with no personal data at /_maskera/receipts and in --audit-log, and exports AntiSmugglingGuard to block encoded leaks of masked secrets."
+      },
+      {
         "question": "Contact and verification",
         "answer": "Send questions and invoice requests to hej@maskera.dev. Audit results and independent benchmarks are published openly on GitHub."
       }
@@ -1172,7 +1192,7 @@
         "id": "agents",
         "title": "AI agents (Proxy & MCP)",
         "badge": "MIT · Free",
-        "summary": "Local proxy, MCP server and guard for AI agents such as Claude Code and Codex.",
+        "summary": "Local proxy, MCP server and guard for Claude Code and Codex, with fictional details and masking proofs.",
         "cta": "Set up"
       },
       {
@@ -1188,7 +1208,8 @@
       "points": [
         "Proxy: masks everything you type in the chat and attached PDF, Word and Excel documents, in clients that accept a custom API URL.",
         "MCP server: the agent reads, searches and redacts text, PDF, Word and Excel files locally without seeing raw data.",
-        "Guard and CLI: stops prompts and files with personal data, or writes a redacted copy with maskera-mcp redact."
+        "Guard and CLI: stops prompts and files with personal data, or writes a redacted copy with maskera-mcp redact.",
+        "Extra protection in @maskera/mcp: fictional Swedish details, smuggling defense and signed masking proofs (C-413/23)."
       ],
       "setupCta": "Get started in the docs",
       "npmCta": "@maskera/mcp on npm"
@@ -1598,6 +1619,18 @@
             "Prompt maskera-workflow accepts optional profile (general or clinical) and custom_terms.",
             "Prompt maskera-redact-file guides a safe read, draft, and local restore file roundtrip."
           ]
+        },
+        {
+          "id": "surrogates-receipts-antismuggle",
+          "title": "Fictional details, masking proofs and smuggling defense",
+          "body": "Beyond placeholders, @maskera/mcp exports three local modules for better AI answers, auditability and leak defense.",
+          "bullets": [
+            "applySurrogates swaps placeholders for coherent fictional Swedish details (shared surnames, matching emails, genitive forms and shifted dates with preserved intervals) and restores AI replies locally.",
+            "C413ReceiptLedger creates Ed25519-signed, hash-chained masking proofs with no personal data per proxy request (readable locally at GET /_maskera/receipts and in --audit-log).",
+            "AntiSmugglingGuard catches SessionVault secrets smuggled out via base64, hex, URL encoding, delimiter splitting, reversal, ROT13 or split JSON fields."
+          ],
+          "codeLabel": "Terminal",
+          "code": "# Start the proxy with a local audit log (each request gets a signed proof)\nnpx -y @maskera/mcp proxy --port 8787 --audit-log audit.jsonl\n\n# Read signed proofs locally (cross-origin requests are blocked with 403)\ncurl -s http://127.0.0.1:8787/_maskera/receipts | jq\n\n# Verify Ed25519 signatures and hash-chain integrity\ncurl -s http://127.0.0.1:8787/_maskera/receipts | node --input-type=module -e '\nimport { createPublicKey } from \"node:crypto\";\nimport { verifyC413Ledger } from \"@maskera/mcp\";\nconst d = JSON.parse(await new Response(process.stdin).text());\nconsole.log(verifyC413Ledger(d.receipts, createPublicKey(d.publicKeyPem)));\n'"
         },
         {
           "id": "guard-install-doctor",

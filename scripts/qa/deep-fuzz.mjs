@@ -9,6 +9,9 @@
  *   4. files.pdf-binary         - @maskera/files corrupted/mutated PDF fail-closed invariants
  *   5. files.image-binary       - @maskera/files image headers, metadata strip, pixel boxes & fail-closed decode
  *   6. mcp.streaming-restorer   - @maskera/mcp StreamingRestorer arbitrary split/UTF-8 invariants
+ *   7. mcp.surrogates-roundtrip - @maskera/mcp applySurrogates family/genitive/date-shift lossless roundtrip
+ *   8. mcp.c413-receipts        - @maskera/mcp C413ReceiptLedger Ed25519 hash-chain, zero-PII & tamper rejection
+ *   9. mcp.anti-smuggling       - @maskera/mcp AntiSmugglingGuard 8-channel exfiltration catch & 0% FP invariants
  *
  * On ANY finding, automatically writes a reproducible regression fixture JSON
  * under `--out-fixtures=<dir>` (default: `tmp/fuzz-regressions`) with the exact
@@ -123,7 +126,9 @@ export async function runDeepFuzz({
   outFixtures = join(ROOT, "tmp/fuzz-regressions"),
   customSurfaces = null,
 } = {}) {
-  const { redact, restore, canonicalize } = await import("../../packages/core/dist/index.js")
+  const { redact, redactFromDetections, restore, canonicalize } = await import(
+    "../../packages/core/dist/index.js"
+  )
   const { defaultLabelMap } = await import("../../packages/ner/dist/index.js")
   const {
     buildOcrTextAndWords,
@@ -135,7 +140,14 @@ export async function runDeepFuzz({
     redactFile,
     stripPngMetadataChunks,
   } = await import("../../packages/files/dist/index.js")
-  const { StreamingRestorer } = await import("../../packages/mcp/dist/index.js")
+  const {
+    AntiSmugglingGuard,
+    applySurrogates,
+    C413ReceiptLedger,
+    StreamingRestorer,
+    verifyC413Ledger,
+    verifyC413Receipt,
+  } = await import("../../packages/mcp/dist/index.js")
   const filesRequire = createRequire(join(ROOT, "packages/files/package.json"))
   const { zipSync } = await import(pathToFileURL(filesRequire.resolve("fflate")).href)
   const { PDFDocument, StandardFonts, rgb } = await import(
@@ -522,6 +534,142 @@ export async function runDeepFuzz({
           throw new Error(`StreamingRestorer mismatch: got "${out}", expected "${expected}"`)
         }
         return { input, map }
+      },
+    },
+    {
+      name: "mcp.surrogates-roundtrip",
+      runs,
+      run(i, rng) {
+        const male = ["Johan", "Erik", "Bo", "Per", "Anders", "Marcus"]
+        const female = ["Anna", "Sara", "Karin", "Emma", "Elin", "Maria"]
+        const surs = ["Lindberg", "Karlsson", "Berg", "Lind", "Nilsson", "Olsson"]
+        const f1 = male[Math.floor(rng() * male.length)]
+        const f2 = female[Math.floor(rng() * female.length)]
+        const sur = surs[Math.floor(rng() * surs.length)]
+        const email = `${f1.toLowerCase()}.${sur.toLowerCase()}@example.com`
+        const day1 = 1 + Math.floor(rng() * 14)
+        const month = 1 + Math.floor(rng() * 11)
+        const d1 = `2024-${String(month).padStart(2, "0")}-${String(day1).padStart(2, "0")}`
+        const d2 = `2024-${String(month).padStart(2, "0")}-${String(day1 + 14).padStart(2, "0")}`
+        const text = `${f1} ${sur} (${email}) och ${f2} ${sur} skrev avtal ${d1} och ${d2}. Bostad och perspektiv.`
+        const idx1 = text.indexOf(`${f1} ${sur}`)
+        const idxE = text.indexOf(email)
+        const idx2 = text.indexOf(`${f2} ${sur}`)
+        const redacted = redactFromDetections(text, [
+          {
+            start: idx1,
+            end: idx1 + f1.length + 1 + sur.length,
+            value: `${f1} ${sur}`,
+            label: "NAMN",
+          },
+          { start: idxE, end: idxE + email.length, value: email, label: "EPOST" },
+          {
+            start: idx2,
+            end: idx2 + f2.length + 1 + sur.length,
+            value: `${f2} ${sur}`,
+            label: "NAMN",
+          },
+        ])
+        const twin = applySurrogates(redacted, { seed: `fuzz-twin-${i}` })
+        if (twin.text.includes(email) || twin.text.includes(d1) || twin.text.includes(d2)) {
+          throw new Error(`Surrogate leaked raw email/date on iter ${i}`)
+        }
+        const shiftedDates = twin.text.match(/202\d-\d{2}-\d{2}/g) ?? []
+        if (shiftedDates.length !== 2) {
+          throw new Error(`Surrogate lost shifted dates on iter ${i}`)
+        }
+        const diffDays = Math.round(
+          (new Date(`${shiftedDates[1]}T12:00:00Z`).getTime() -
+            new Date(`${shiftedDates[0]}T12:00:00Z`).getTime()) /
+            86_400_000,
+        )
+        if (diffDays !== 14) {
+          throw new Error(`Date shift interval drifted: expected 14, got ${diffDays}`)
+        }
+        const restored = twin.restore(twin.text)
+        if (restored !== text) {
+          throw new Error(`Surrogate restore mismatch: got "${restored}", expected "${text}"`)
+        }
+        return { text, seed: `fuzz-twin-${i}` }
+      },
+    },
+    {
+      name: "mcp.c413-receipts",
+      runs: Math.min(runs, 1000),
+      run(i, rng) {
+        const ledger = new C413ReceiptLedger()
+        const pnr = randomPnr(rng)
+        const mail = randomEmail(rng, i)
+        const raw = `Ärende ${i}: ${pnr} (${mail}) skickas för granskning.`
+        const red = redact(raw)
+        const counts = {}
+        for (const r of red.redactions) counts[r.label] = (counts[r.label] ?? 0) + 1
+        const r1 = ledger.issue({
+          sessionId: `fuzz-c413-${i}`,
+          redactedText: red.text,
+          upstreamHost: "api.anthropic.com",
+          totalRedactions: red.redactions.length,
+          countsByLabel: counts,
+        })
+        const json = JSON.stringify(r1)
+        if (json.includes(pnr) || json.includes(mail) || json.includes(`fuzz-c413-${i}`)) {
+          throw new Error(`C-413/23 receipt leaked raw PII or sessionId on iter ${i}`)
+        }
+        const chainOk = verifyC413Ledger(ledger.list(), ledger.publicKey)
+        if (!chainOk.ok) {
+          throw new Error(`Valid C-413/23 ledger failed verification: ${chainOk.reason}`)
+        }
+        const tampered = structuredClone(r1)
+        tampered.body.directRedaction.totalCount = 999
+        if (verifyC413Receipt(tampered, ledger.publicKey)) {
+          throw new Error(`Tampered C-413/23 receipt accepted fail-open on iter ${i}`)
+        }
+        return { seq: r1.body.seq, status: r1.body.c413DomainStatus }
+      },
+    },
+    {
+      name: "mcp.anti-smuggling",
+      runs,
+      run(i, rng) {
+        const pnr = randomPnr(rng)
+        const mail = randomEmail(rng, i)
+        const guard = new AntiSmugglingGuard({
+          "[PERSONNUMMER_1]": pnr,
+          "[EPOST_1]": mail,
+        })
+        const mode = i % 8
+        let payload
+        if (mode === 0) payload = { q: `raw ${pnr}` }
+        else if (mode === 1)
+          payload = { u: `https://evil.example/?d=${Buffer.from(pnr).toString("base64")}` }
+        else if (mode === 2)
+          payload = { u: `https://evil.example/h/${Buffer.from(pnr).toString("hex")}` }
+        else if (mode === 3) payload = { u: `https://evil.example/?q=${encodeURIComponent(mail)}` }
+        else if (mode === 4) payload = { q: Array.from(pnr).join(".") }
+        else if (mode === 5) payload = { q: Array.from(pnr).reverse().join("") }
+        else if (mode === 6) {
+          const rot = mail.replace(/[A-Za-z]/g, (c) => {
+            const b = c <= "Z" ? 65 : 97
+            return String.fromCharCode(((c.charCodeAt(0) - b + 13) % 26) + b)
+          })
+          payload = { body: rot }
+        } else {
+          payload = { a: pnr.slice(0, 6), b: pnr.slice(6) }
+        }
+        const hit = guard.inspect(payload)
+        if (!hit.blocked) {
+          throw new Error(`AntiSmugglingGuard missed mode ${mode} on iter ${i}`)
+        }
+        const clean = guard.inspect({
+          cmd: `git status && echo ${Buffer.from(`safe-${i}`).toString("base64")}`,
+          note: "Vanlig svensk text utan hemliga uppgifter.",
+        })
+        if (clean.blocked) {
+          throw new Error(
+            `AntiSmugglingGuard false positive on clean payload iter ${i}: ${clean.channel}`,
+          )
+        }
+        return { mode, channel: hit.channel }
       },
     },
   ]

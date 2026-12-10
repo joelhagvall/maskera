@@ -211,13 +211,15 @@ test("deep-fuzz exercises built-in files.image-binary surface cleanly", async ()
   assert.equal(report.results[0].completedRuns, 60)
 })
 
-test("qa-baselines.json and ratchet METRIC_MAP include image/OCR stress ceilings", () => {
+test("qa-baselines.json and ratchet METRIC_MAP include image/OCR and MCP privacy stress ceilings", () => {
   const qa = JSON.parse(readFileSync(join(ROOT, "docs/qa-baselines.json"), "utf8"))
   for (const key of [
     "filesImage4kOcrMaxMs",
     "filesImageOcrBatch10MaxMs",
     "filesScannedPdfOcr3pMaxMs",
     "filesImageOcrHeapGrowthMaxMb",
+    "mcpPrivacyBurstMaxMs",
+    "mcpPrivacyBurstHeapGrowthMaxMb",
   ]) {
     assert.equal(typeof qa.stress[key], "number", `Missing stress baseline ${key}`)
   }
@@ -226,7 +228,22 @@ test("qa-baselines.json and ratchet METRIC_MAP include image/OCR stress ceilings
     "stress.filesImageOcrBatch10.elapsed",
     "stress.filesScannedPdfOcr3p.elapsed",
     "stress.filesImageOcr.heapDelta",
+    "stress.mcpPrivacyBurst.elapsed",
+    "stress.mcpPrivacyBurst.heapDelta",
   ]) {
     assert.ok(METRIC_MAP[metric], `Missing ratchet metric ${metric}`)
+  }
+})
+
+test("deep-fuzz exercises all 3 new MCP privacy surfaces cleanly", async () => {
+  for (const surface of ["mcp.surrogates-roundtrip", "mcp.c413-receipts", "mcp.anti-smuggling"]) {
+    const report = await runDeepFuzz({
+      seed: 0x20261210,
+      runs: 50,
+      surfaceFilter: surface,
+    })
+    assert.equal(report.ok, true, `Surface ${surface} failed deep-fuzz`)
+    assert.equal(report.results.length, 1)
+    assert.equal(report.results[0].completedRuns, 50)
   }
 })

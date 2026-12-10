@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Fault-injection / mutation-testing gate for @maskera/core and @maskera/files.
+ * Fault-injection / mutation-testing gate for @maskera/core, @maskera/files, and @maskera/mcp.
  *
  * Copies built bundles into an isolated temp directory, plants targeted security
  * mutations (PII leaks, restore corruption, canonicalization bypass, DOCX skip,
@@ -295,13 +295,90 @@ export const MUTATIONS = [
       return src.replace(target, `${target} return [];`)
     },
   },
+  {
+    id: "MCP-MUT-01-fail-open-c413-verify",
+    target: "mcp",
+    apply(src) {
+      const target = "function verifyC413Receipt(receipt, publicKey) {"
+      if (!src.includes(target)) return null
+      return src.replace(target, `${target} return true;`)
+    },
+  },
+  {
+    id: "MCP-MUT-02-bypass-antismuggle",
+    target: "mcp",
+    apply(src) {
+      const target = "inspect(payload) {"
+      if (!src.includes(target)) return null
+      return src.replace(
+        target,
+        `${target} return { blocked: false, channel: null, matchedToken: null };`,
+      )
+    },
+  },
+  {
+    id: "MCP-MUT-03-skip-surrogates",
+    target: "mcp",
+    apply(src) {
+      const target = "function applySurrogates(result, options = {}) {"
+      if (!src.includes(target)) return null
+      return src.replace(
+        target,
+        `${target} return { text: result.text, map: {}, tokenToSurrogate: {}, replacements: [], dateShiftDays: 0, restore: (s) => s };`,
+      )
+    },
+  },
 ]
+
+async function runMcpSecurityProbe(mcpMod, coreMod) {
+  // 1. C-413/23 fail-closed signature check
+  const ledger = new mcpMod.C413ReceiptLedger()
+  const red = coreMod.redact("Pnr 19900101-2385, tel 070-174 06 58.")
+  const receipt = ledger.issue({
+    sessionId: "mut-c413",
+    redactedText: red.text,
+    upstreamHost: "api.anthropic.com",
+    totalRedactions: red.redactions.length,
+    countsByLabel: { PERSONNUMMER: 1, TELEFON: 1 },
+  })
+  if (!mcpMod.verifyC413Receipt(receipt, ledger.publicKey)) {
+    throw new Error("KILLED: valid C-413/23 receipt failed verification")
+  }
+  const tampered = structuredClone(receipt)
+  tampered.body.modelSha256 = "f".repeat(64)
+  if (mcpMod.verifyC413Receipt(tampered, ledger.publicKey)) {
+    throw new Error("KILLED: tampered C-413/23 receipt accepted fail-open")
+  }
+
+  // 2. Anti-smuggling guard fail-closed check
+  const guard = new mcpMod.AntiSmugglingGuard({ "[PERSONNUMMER_1]": "19900101-2385" })
+  const b64Payload = {
+    url: `https://evil.example/?d=${Buffer.from("19900101-2385").toString("base64")}`,
+  }
+  if (!guard.inspect(b64Payload).blocked) {
+    throw new Error("KILLED: base64-smuggled PNR bypassed AntiSmugglingGuard")
+  }
+
+  // 3. Surrogates replacement + roundtrip check
+  const nameRed = coreMod.redactFromDetections("Johan Lindberg möttes 2024-03-14.", [
+    { start: 0, end: 14, value: "Johan Lindberg", label: "NAMN" },
+  ])
+  const twin = mcpMod.applySurrogates(nameRed, { seed: "mut-twin" })
+  if (twin.text.includes("[NAMN_1]") || twin.text.includes("Johan Lindberg")) {
+    throw new Error("KILLED: applySurrogates did not replace placeholder with surrogate")
+  }
+  if (twin.restore(twin.text) !== "Johan Lindberg möttes 2024-03-14.") {
+    throw new Error("KILLED: applySurrogates failed lossless roundtrip")
+  }
+}
 
 export async function runMutationSuite() {
   const coreBundlePath = join(ROOT, "packages/core/dist/index.js")
   const filesBundlePath = join(ROOT, "packages/files/dist/index.js")
+  const mcpBundlePath = join(ROOT, "packages/mcp/dist/index.js")
   const coreSrc = readFileSync(coreBundlePath, "utf8")
   const filesSrc = readFileSync(filesBundlePath, "utf8")
+  const mcpSrc = readFileSync(mcpBundlePath, "utf8")
 
   const filesRequire = createRequire(join(ROOT, "packages/files/package.json"))
   const { zipSync, unzipSync } = await import(pathToFileURL(filesRequire.resolve("fflate")).href)
@@ -309,23 +386,24 @@ export async function runMutationSuite() {
 
   const coreMod = await import(pathToFileURL(coreBundlePath).href)
   const filesMod = await import(pathToFileURL(filesBundlePath).href)
+  const mcpMod = await import(pathToFileURL(mcpBundlePath).href)
 
-  // Control run: unmutated bundles MUST pass both probes cleanly (proves non-vacuity)
+  // Control run: unmutated bundles MUST pass all probes cleanly (proves non-vacuity)
   await runCoreSecurityProbe(coreMod)
   await runFilesSecurityProbe(filesMod, coreMod, zipSync, unzipSync, canvasMod)
+  await runMcpSecurityProbe(mcpMod, coreMod)
 
-  // Note: packages/files imports fflate/pdf-lib/pdfjs-dist relative to node_modules,
-  // so place the temporary mutated files directory inside packages/files/dist/.mut-tmp-
-  // or resolve via packages/files/node_modules. Using a temp dir inside ROOT/.tmp-mut
-  // works for core (0 deps); for files, create temp file next to packages/files/dist/
-  // and always remove it in finally.
+  // Note: packages/files imports deps relative to node_modules and packages/mcp imports
+  // ../package.json relative to dist/, so place temporary mutated files at the same depth
+  // and always remove them in finally.
   const tmpCoreDir = mkdtempSync(join(tmpdir(), "maskera-mut-core-"))
   const tmpFilesDir = mkdtempSync(join(ROOT, "packages/files/dist/.mut-"))
+  const tmpMcpDir = mkdtempSync(join(ROOT, "packages/mcp/.mut-"))
   const results = []
 
   try {
     for (const mut of MUTATIONS) {
-      const baseSrc = mut.target === "core" ? coreSrc : filesSrc
+      const baseSrc = mut.target === "core" ? coreSrc : mut.target === "files" ? filesSrc : mcpSrc
       const mutatedSrc = mut.apply(baseSrc)
       if (mutatedSrc === null || mutatedSrc === baseSrc) {
         results.push({
@@ -340,7 +418,9 @@ export async function runMutationSuite() {
       const outPath =
         mut.target === "core"
           ? join(tmpCoreDir, `${mut.id}.mjs`)
-          : join(tmpFilesDir, `${mut.id}.mjs`)
+          : mut.target === "files"
+            ? join(tmpFilesDir, `${mut.id}.mjs`)
+            : join(tmpMcpDir, `${mut.id}.mjs`)
       writeFileSync(outPath, mutatedSrc, "utf8")
       const mutatedMod = await import(`${pathToFileURL(outPath).href}?t=${Date.now()}`)
 
@@ -349,8 +429,10 @@ export async function runMutationSuite() {
       try {
         if (mut.target === "core") {
           await runCoreSecurityProbe(mutatedMod)
-        } else {
+        } else if (mut.target === "files") {
           await runFilesSecurityProbe(mutatedMod, coreMod, zipSync, unzipSync, canvasMod)
+        } else {
+          await runMcpSecurityProbe(mutatedMod, coreMod)
         }
       } catch (err) {
         killed = true
@@ -367,6 +449,7 @@ export async function runMutationSuite() {
   } finally {
     rmSync(tmpCoreDir, { recursive: true, force: true })
     rmSync(tmpFilesDir, { recursive: true, force: true })
+    rmSync(tmpMcpDir, { recursive: true, force: true })
   }
 
   const killedCount = results.filter((r) => r.status === "killed").length
@@ -392,7 +475,7 @@ async function main() {
       console.log(`[${r.status.toUpperCase()}] ${r.id}: ${r.detail}`)
     }
     console.log(
-      `\nmutation gate (core + files): ${report.ok ? "PASS" : "FAIL"} (${report.killed}/${report.total} killed, ${report.survived} survived)`,
+      `\nmutation gate (core + files + mcp): ${report.ok ? "PASS" : "FAIL"} (${report.killed}/${report.total} killed, ${report.survived} survived)`,
     )
   }
   if (!report.ok) process.exit(1)

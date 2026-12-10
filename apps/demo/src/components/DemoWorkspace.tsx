@@ -5,6 +5,7 @@ import { DEMO_ANCHOR } from "../constants"
 import type { LoadedDemoFile } from "../fileRedaction"
 import { invalidPersonnummer } from "../hints"
 import copy, { activeLocale } from "../i18n"
+import { applySurrogates } from "../privacyLab"
 import { navClick, type View, viewPaths } from "../routing"
 import { getScenarios, OWN_TEXT_ID, type Scenario } from "../scenarios"
 import { type ModelActivation, useSwedishNer } from "../useSwedishNer"
@@ -13,7 +14,7 @@ import { Controls } from "./Controls"
 import { Header } from "./Header"
 import { HomeClosing, HomeProof, HomeTracks, HomeTrust } from "./HomeTracks"
 import { InputCard } from "./InputCard"
-import { OutputCard } from "./OutputCard"
+import { OutputCard, type OutputMode } from "./OutputCard"
 import { RestoreDemo } from "./RestoreDemo"
 
 export type RestoreVisibilityState = "hidden" | "visible" | "holding_visible"
@@ -69,6 +70,7 @@ export function DemoWorkspace({
   const active = scenarios.find((scenario) => scenario.id === activeId) ?? scenarios[0]
   const [text, setText] = useState<string>(active.text)
   const [mapOpen, setMapOpen] = useState(false)
+  const [outputMode, setOutputMode] = useState<OutputMode>("placeholders")
   const [loadedFile, setLoadedFile] = useState<LoadedDemoFile | null>(null)
   const [manualBoxes, setManualBoxes] = useState<ManualRedactionBox[]>([])
   const [fileLoading, setFileLoading] = useState(false)
@@ -115,6 +117,13 @@ export function DemoWorkspace({
   const invalidPnrs = useMemo(
     () => invalidPersonnummer(deferredText, ner.result.redactions),
     [deferredText, ner.result.redactions],
+  )
+  const surrogateResult = useMemo(
+    () =>
+      outputMode === "surrogates" && Object.keys(ner.result.map).length > 0
+        ? applySurrogates(ner.result, { seed: active.id })
+        : null,
+    [outputMode, ner.result, active.id],
   )
 
   const hasTokens = Object.keys(ner.result.map).length > 0
@@ -334,6 +343,9 @@ export function DemoWorkspace({
             showMap={mapOpen}
             onToggleMap={() => setMapOpen((v) => !v)}
             onCoverage={onCoverage}
+            outputMode={outputMode}
+            onChangeOutputMode={setOutputMode}
+            surrogateResult={surrogateResult}
             canDownloadFile={loadedFile !== null}
             downloadingFile={downloadingFile}
             waitingForModel={waitingForModel}
@@ -368,9 +380,10 @@ export function DemoWorkspace({
             // A file gets the generic reply, woven from its own placeholders;
             // the scenario replies only fit their own example texts.
             <RestoreDemo
-              key={loadedFile ? "file" : active.id}
+              key={`${loadedFile ? "file" : active.id}-${outputMode}`}
               result={ner.result}
               scenarioId={loadedFile ? undefined : active.id}
+              surrogateResult={surrogateResult}
             />
           )}
         </ol>

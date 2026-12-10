@@ -144,6 +144,27 @@ Install the skill directly in Claude Code, Codex, Cursor, or OpenCode:
 npx skills add joelhagvall/maskera
 ```
 
+## 5. Fictional details, masking proofs & smuggling defense
+
+Beyond `[NAMN_1]` placeholders, `@maskera/mcp` exports three local modules:
+
+- **Fictional Swedish details (`applySurrogates`):** swaps placeholders for coherent fictional names, emails, and shifted dates (preserving shared surnames, genitive `-s`, and exact day intervals) and restores AI replies locally.
+- **Signed C-413/23 masking proofs (`C413ReceiptLedger`, `verifyC413Receipt`, `verifyC413Ledger`):** every request through `maskera-mcp proxy` creates an Ed25519-signed, hash-chained proof with no personal data (attached to `--audit-log` JSONL and readable on loopback at `GET /_maskera/receipts`).
+- **Smuggling defense (`AntiSmugglingGuard`):** catches active `SessionVault` secrets smuggled out via raw text, base64/base64url, hex, URL encoding, delimiter splitting, reversal, ROT13, or split JSON fields.
+
+```bash
+# Start the local proxy with signed C-413/23 proofs in the audit log
+npx -y @maskera/mcp proxy --port 8787 --audit-log audit.jsonl
+
+# Read and verify the Ed25519 hash chain locally (cross-origin blocked with 403)
+curl -s http://127.0.0.1:8787/_maskera/receipts | node --input-type=module -e '
+import { createPublicKey } from "node:crypto";
+import { verifyC413Ledger } from "@maskera/mcp";
+const d = JSON.parse(await new Response(process.stdin).text());
+console.log(verifyC413Ledger(d.receipts, createPublicKey(d.publicKeyPem)));
+'
+```
+
 ## Options and environment
 
 Query parameters on `/mcp` (`?no_raw_restore=1`, `?read_only=1`, `?approval_mode=browser`) may only tighten server defaults, never weaken them.

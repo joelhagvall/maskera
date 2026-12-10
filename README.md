@@ -6,7 +6,8 @@
 
 - **On-device, zero telemetry:** text, model weights, and restore maps stay in your browser or Node process.
 - **Rules + 68 MB Swedish AI model:** catches personnummer, bankgiro, IBAN, phone numbers, plus free-text names (98.2% recall, 97.9% lowercase), places (99.4%), and addresses (95.2%).
-- **Reversible placeholders:** swaps PII for stable tokens like `[NAMN_1]` and restores them in the model's answer.
+- **Placeholders or fictional Swedish details:** swaps personal data for `[NAMN_1]` or coherent fictional details (shared surnames and preserved day intervals), and restores the original values in the AI's reply.
+- **Signed masking proofs & smuggling defense:** `@maskera/mcp` emits Ed25519-signed, hash-chained masking proofs with no personal data (`GET /_maskera/receipts`, aligned with CJEU C-413/23) and catches encoded secret leaks via `AntiSmugglingGuard`.
 - **Three ways to run:** TypeScript/JS packages (`maskera`, `@maskera/core`), local MCP server & HTTP proxy (`@maskera/mcp` with PDF, DOCX, XLSX, and image redaction), and Chrome/Edge/Firefox extension.
 - **Tunable for real workflows:** opt into `profile: "clinical"` for medical text or extend with custom `regexDetector` rules.
 
