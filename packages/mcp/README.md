@@ -48,7 +48,7 @@ claude mcp add --transport http maskera 'http://127.0.0.1:8787/mcp?approval_mode
 # Inspect live redactions and answer pending approvals (originals hidden until toggled)
 open http://127.0.0.1:8787/_maskera
 
-# Optional: write local metadata-only audit logs (counts only, never raw text)
+# Optional: write local metadata-only audit logs (counts only)
 npx -y @maskera/mcp proxy --audit-log ./maskera-audit.jsonl
 ```
 
@@ -114,7 +114,7 @@ Tools:
 - `maskera_write_file`: Restore placeholders from `session_id` and write directly to disk without exposing raw PII back to the LLM. Without `session_id` it uses the latest session that knows every placeholder in the text, and refuses when several sessions would restore it differently.
 - `maskera_redact`: Redact text locally (`mode: "auto"` or `"rules"`, `profile: "general" | "clinical"`, `custom_terms`).
 - `maskera_restore`: Restore placeholders using `session_id` or an explicit map (hidden and blocked under `--no-raw-restore`, or gated under `--approval-mode browser|native`).
-- `maskera_list_sessions` / `maskera_clear_session` / `maskera_status`: Inspect counts (never raw PII), clear memory, or check model and policy status.
+- `maskera_list_sessions` / `maskera_clear_session` / `maskera_status`: Inspect session counts, clear memory, or check model and policy status.
 - `maskera_resume`: Exposed in `--approval-mode browser` to resume a paused raw-PII export once approved in `http://127.0.0.1:8787/_maskera`.
 
 Built-in MCP `prompts` and `resources`:
@@ -156,7 +156,7 @@ Beyond `[NAMN_1]` placeholders, `@maskera/mcp` exports three local modules:
 # Start the local proxy with signed C-413/23 proofs in the audit log
 npx -y @maskera/mcp proxy --port 8787 --audit-log audit.jsonl
 
-# Read and verify the Ed25519 hash chain locally (cross-origin blocked with 403)
+# Read and verify the Ed25519 hash chain locally
 curl -s http://127.0.0.1:8787/_maskera/receipts | node --input-type=module -e '
 import { createPublicKey } from "node:crypto";
 import { verifyC413Ledger } from "@maskera/mcp";

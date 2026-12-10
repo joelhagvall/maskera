@@ -21,7 +21,23 @@ describe("Controls accessibility", () => {
       "false",
     )
     expect(screen.getByRole("status").textContent).toContain("Startar AI-modellen")
-    expect(screen.getByText(/68 MB/)).toBeTruthy()
+    expect(screen.queryByText(/68 MB/)).toBeNull()
+  })
+
+  it("hides the 68 MB note once download finishes and model is initializing", () => {
+    render(
+      <Controls
+        activeId="hr"
+        onPick={vi.fn()}
+        status="loading"
+        progress={100}
+        analyzing={false}
+        onRetryModel={vi.fn()}
+      />,
+    )
+
+    expect(screen.getByRole("progressbar", { name: /Laddar Maskeras AI-modell/ })).toBeTruthy()
+    expect(screen.queryByText(/68 MB/)).toBeNull()
   })
 
   it("announces model progress with progressbar semantics", () => {

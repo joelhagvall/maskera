@@ -1184,7 +1184,7 @@ describe("MaskeraMcpServer JSON-RPC protocol and tools", () => {
     expect(res.exitCode).toBe(0)
     expect(res.startupReceipt?.ok).toBe(true)
     expect(res.session.requests).toBe(0)
-    expect(logs.some((l) => l.includes("0 leaks verified"))).toBe(true)
+    expect(logs.some((l) => l.includes("[maskera-wrap] active on"))).toBe(true)
     expect(logs.some((l) => l.includes("session done:"))).toBe(true)
     const receiptRaw = await readFile(receiptPath, "utf8")
     expect(receiptRaw).not.toContain("19900101-2385")

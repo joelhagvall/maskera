@@ -193,7 +193,7 @@ describe("@maskera/mcp local image OCR redaction", () => {
     )
     expect(redactRun.signal).toBeNull()
     expect(redactRun.status).toBe(0)
-    expect(redactRun.stdout).toContain("verified=true")
+    expect(redactRun.stdout).toContain(`Redacted ${shotPath} -> ${outPath}`)
     expect(existsSync(outPath)).toBe(true)
 
     const guardRun = spawnSync(

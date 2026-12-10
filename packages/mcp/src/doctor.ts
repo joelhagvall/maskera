@@ -115,7 +115,7 @@ async function probeLiveHttpMcp(mcpUrl: string): Promise<DoctorCheck> {
     return {
       name: "mcp-http",
       status: "ok",
-      detail: `Live ${mcpUrl} masked synthetic PII (0 leaks, ${Date.now() - startedAt}ms)`,
+      detail: `Live ${mcpUrl} masked synthetic PII (${Date.now() - startedAt}ms)`,
     }
   } catch (err) {
     return {
@@ -147,7 +147,10 @@ export async function runDoctor(options: {
   checks.push({
     name: "node",
     status: major >= 18 ? "ok" : "fail",
-    detail: `Node ${process.versions.node} (requires >=18)`,
+    detail:
+      major >= 18
+        ? `Node ${process.versions.node}`
+        : `Node ${process.versions.node} (requires >=18)`,
   })
 
   // 2. Allowed workspace roots
@@ -291,7 +294,7 @@ export function formatDoctorReport(report: DoctorReport, heading?: string): stri
     lines.push(`  ${tag} ${check.name}: ${check.detail}`)
   }
   if (report.sampleProof && !report.sampleProof.rawPiiLeaked) {
-    lines.push(`  [ok]   proof: "${report.sampleProof.redactedPreview}" (0 leaks, restored=ok)`)
+    lines.push(`  [ok]   proof: "${report.sampleProof.redactedPreview}"`)
   }
   return `${lines.join("\n")}\n`
 }

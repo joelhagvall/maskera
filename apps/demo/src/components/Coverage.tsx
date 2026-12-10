@@ -4,7 +4,6 @@ export function Coverage() {
   return (
     <section className="coverage" id="vad-maskeras" aria-labelledby="vad-maskeras-heading">
       <h2 id="vad-maskeras-heading">{copy.coverage.heading}</h2>
-      <p className="coverage-lede">{copy.coverage.lede}</p>
 
       <div className="coverage-grid">
         {copy.coverage.groups.map((group) => (

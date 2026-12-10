@@ -39,12 +39,9 @@ function ModelStatus({
   switch (resolved.tag) {
     case "idle":
       return (
-        <div className="model-status-group">
-          <div className="status model-idle" role="status" aria-live="polite">
-            <span className="dot idle" aria-hidden="true" />
-            <span>{copy.controls.modelStarting}</span>
-          </div>
-          <p className="model-download-note">{copy.controls.modelDownloadNote}</p>
+        <div className="status model-idle" role="status" aria-live="polite">
+          <span className="dot idle" aria-hidden="true" />
+          <span>{copy.controls.modelStarting}</span>
         </div>
       )
 
@@ -76,7 +73,9 @@ function ModelStatus({
               </span>
             )}
           </div>
-          <p className="model-download-note">{copy.controls.modelDownloadNote}</p>
+          {!starting ? (
+            <p className="model-download-note">{copy.controls.modelDownloadNote}</p>
+          ) : null}
         </div>
       )
     }

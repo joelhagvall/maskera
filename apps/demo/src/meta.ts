@@ -590,7 +590,12 @@ export function jsonLdFor(view: View, locale: Locale): { "@context": string; "@g
     image: pageImage,
     speakable: {
       "@type": "SpeakableSpecification",
-      cssSelector: view === "transparency" ? ["h1", "#hur-fungerar"] : ["h1", ".prose-lede"],
+      cssSelector:
+        view === "transparency"
+          ? ["h1", "#hur-fungerar"]
+          : view === "docsTroubleshooting"
+            ? ["h1", ".docs-verify"]
+            : ["h1", ".prose-lede"],
     },
   }
 

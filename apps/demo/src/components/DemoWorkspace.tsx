@@ -316,7 +316,6 @@ export function DemoWorkspace({
         />
         <ol className="try-steps">
           <InputCard
-            tagline={active.tagline}
             text={text}
             redactions={ner.result.redactions}
             onChange={edit}
@@ -351,15 +350,7 @@ export function DemoWorkspace({
             waitingForModel={waitingForModel}
             downloadBlocked={fileDownloadBlocked}
             downloadError={
-              downloadError ??
-              (modelFailedForFile
-                ? copy.outputCard.downloadModelRequired
-                : scannedPagesForFile && loadedFile
-                  ? copy.inputCard.scannedWarning.replace(
-                      "{pages}",
-                      loadedFile.scannedPages.join(", "),
-                    )
-                  : null)
+              downloadError ?? (modelFailedForFile ? copy.outputCard.downloadModelRequired : null)
             }
             onDownloadFile={handleDownloadFile}
             imagePreview={

@@ -1008,7 +1008,7 @@ try {
         ])
         assert.equal(wrapped.code, 0, `wrap roundtrip failed: ${wrapped.stderr}`)
         assert.ok(wrapped.stdout.includes("wrapped-roundtrip-ok"))
-        assert.ok(wrapped.stderr.includes("0 leaks verified"))
+        assert.ok(wrapped.stderr.includes("[maskera-wrap] active on"))
         assert.ok(wrapped.stderr.includes("1 request(s)"))
         assert.ok(wrapped.stderr.includes("2 masked item(s)"))
         const wrapReceiptDisk = await readFile(wrapReceiptPath, "utf8")

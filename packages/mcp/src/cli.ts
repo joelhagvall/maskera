@@ -383,9 +383,9 @@ function printHelp(): void {
       "Subcommands:",
       "  mcp       (default) Start MCP stdio server (read/write/redact/list/search UTF-8/PDF/DOCX/XLSX files, restore, prompts, resources)",
       "  proxy     Start local Anthropic/OpenAI HTTP reverse proxy + Streamable HTTP /mcp + live inspector",
-      "  wrap      One-command launcher: starts ephemeral local proxy, verifies 0 leaks, runs any CLI with proxy env vars, prints session receipt on exit",
+      "  wrap      Start an ephemeral local proxy, run a CLI with proxy env vars, and print a session receipt on exit",
       "  guard     Check stdin or UTF-8/PDF/DOCX/XLSX file for PII (exits 2 if PII found, or outputs redacted text/file with --redact)",
-      "  redact    Redact a local PDF, DOCX, XLSX, or UTF-8 text file to a verified clean output file on disk",
+      "  redact    Redact a local PDF, DOCX, XLSX, or UTF-8 text file to an output file",
       `  install   Auto-detect or configure an MCP client (${SUPPORTED_CLIENTS.join(", ")}, or all) + optional guard hook (--with-hook) + setup receipt`,
       "  doctor    Verify Node runtime, workspace roots, local Swedish PII roundtrip, and running proxy + /mcp",
       "  service   Install, inspect, or remove a local launchd (macOS) or systemd --user (Linux) background proxy service",
@@ -410,7 +410,7 @@ function printHelp(): void {
       "  MASKERA_MCP_APPROVAL_MODE   'automatic', 'browser', or 'native'",
       "  MASKERA_MODEL_PATH          Local ONNX model directory base path",
       "  MASKERA_MODEL_ID            Model id (defaults to joelhagvall/maskera-sv-ner)",
-      "  MASKERA_DTYPE               ONNX dtype: 'q8' (default on Node, ~2.5x faster), 'q4', or 'fp32'",
+      "  MASKERA_DTYPE               ONNX dtype: 'q8' (default on Node), 'q4', or 'fp32'",
       "  MASKERA_CACHE_DIR           Transformers.js cache directory",
       "  MASKERA_ALLOW_REMOTE_MODELS '0' to disable Hugging Face Hub downloads",
       "",
@@ -773,7 +773,7 @@ async function main(): Promise<void> {
             .map(([k, v]) => `${k}=${v}`)
             .join(", ") || "none"
         process.stdout.write(
-          `Redacted ${args.file} -> ${targetPath} (${res.format}, ${res.totalRedactions} redaction(s): ${countList}, verified=true)\n`,
+          `Redacted ${args.file} -> ${targetPath} (${res.format}, ${res.totalRedactions} redaction(s): ${countList})\n`,
         )
         if (res.metadataCleared.length > 0) {
           process.stdout.write(`Metadata cleared: ${res.metadataCleared.join(", ")}\n`)

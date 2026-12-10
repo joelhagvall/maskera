@@ -52,7 +52,6 @@ export function Security({
 
           <section id="dpo" aria-labelledby="dpo-heading" className="dpo-section">
             <h2 id="dpo-heading">{copy.security.dpoTitle}</h2>
-            <p className="prose-body">{copy.security.dpoIntro}</p>
             <div className="dpo-table-wrap">
               <table className="data-table">
                 <caption className="sr-only">{copy.security.dpoTable.caption}</caption>

@@ -117,7 +117,7 @@ const TOOLS: readonly ToolDefinition[] = [
         include_map: {
           type: "boolean",
           description:
-            "Set true only when the caller explicitly needs the raw placeholder->value map returned. Default false (recommended so raw PII stays local).",
+            "Return the raw placeholder->value map in the response (exposes raw PII to the model). Default false.",
         },
       },
       required: ["text"],
@@ -179,7 +179,7 @@ const TOOLS: readonly ToolDefinition[] = [
   {
     name: "maskera_read_file",
     description:
-      "Read a local UTF-8 text, PDF, DOCX, XLSX, or screenshot/image file (PNG, JPEG, WebP, GIF, BMP) and redact Swedish PII BEFORE returning its contents to the model. Keeps raw PII strictly in local memory under session_id so the cloud LLM never sees real names or personal IDs.",
+      "Read a local UTF-8 text, PDF, DOCX, XLSX, or screenshot/image file (PNG, JPEG, WebP, GIF, BMP) and redact Swedish PII before returning its contents to the model. Stores the restore map in local memory under session_id.",
     annotations: {
       title: "Read local file, document, or image with PII redaction",
       readOnlyHint: true,
@@ -511,8 +511,7 @@ const TOOLS: readonly ToolDefinition[] = [
   },
   {
     name: "maskera_list_sessions",
-    description:
-      "List active local redaction sessions and entity counts (never returns raw PII values).",
+    description: "List active local redaction sessions and entity counts.",
     annotations: {
       title: "List active Maskera sessions",
       readOnlyHint: true,
@@ -1099,7 +1098,7 @@ export function createMaskeraMcpServer(options: MaskeraMcpOptions = {}): Maskera
         )
       }
       const response = await requestElicitation({
-        message: `${input.tool} wants to release ${input.placeholderCount} original Swedish PII value(s) into the model context (${input.reason}).`,
+        message: `${input.tool} wants to release ${input.placeholderCount} original Swedish PII value(s) into the model context.`,
         requestedSchema: {
           type: "object",
           properties: {

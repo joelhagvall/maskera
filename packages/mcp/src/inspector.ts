@@ -392,7 +392,7 @@ export function renderInspectorHtml(info: {
         <h1>Maskera lokal proxy-inspektör</h1>
         <span id="conn-status" class="conn-status" role="status" aria-live="polite"><span class="conn-dot" aria-hidden="true"></span><span id="conn-label">Ansluter...</span></span>
       </div>
-      <p class="sub">Proxy: ${safeUrl} · MCP: ${safeMcpUrl} · läge: ${safeMode} · återställning: ${info.restoreResponses ? "på" : "av"} · enbart i lokalt RAM</p>
+      <p class="sub">Proxy: ${safeUrl} · MCP: ${safeMcpUrl} · läge: ${safeMode} · återställning: ${info.restoreResponses ? "på" : "av"}</p>
     </div>
     <div class="actions">
       <button id="selftest-btn" type="button" class="primary">Kör självtest</button>

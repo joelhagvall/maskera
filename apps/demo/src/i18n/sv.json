@@ -45,7 +45,7 @@
     "testDataNote": "Påhittade personer och officiella testvärden.",
     "testDataCta": "Om testdatan",
     "tryTitle": "Testa själv",
-    "languageNote": "Maskera stöder endast svensk text och översätter inte andra språk, så exemplen är på svenska.",
+    "languageNote": "Maskera stöder endast svensk text, så exemplen är på svenska.",
     "skipLink": "Hoppa till huvudinnehållet"
   },
   "controls": {
@@ -62,7 +62,7 @@
     "title": "Du skriver",
     "clear": "Rensa",
     "placeholder": "Skriv eller klistra in svensk text eller skärmdump, eller släpp en PDF-, Word-, Excel-, text- eller bildfil…",
-    "examplePrefix": "Exempel:",
+    "imageOcrFormat": "BILD (OCR)",
     "limitNote": "Texten klipptes vid 100 000 tecken.",
     "uploadFile": "Välj fil",
     "uploadFileAria": "Välj en PDF-, Word-, Excel-, text- eller bildfil att maskera lokalt",
@@ -90,7 +90,6 @@
     "waitingForModel": "Väntar på AI-modellen…",
     "downloadError": "Kunde inte skapa den maskerade filen.",
     "downloadModelRequired": "AI-modellen kunde inte laddas. Ladda om modellen för att exportera filen säkert.",
-    "fileVerifiedNote": "Filen skapas lokalt i webbläsaren och verifieras mot kvarvarande personuppgifter före nedladdning.",
     "imagePaintHint": "Dra på bilden för att täcka ansikten, logotyper eller annat som missats.",
     "imageUndoBox": "Ångra ruta",
     "imageClearBoxes": "Rensa manuella",
@@ -396,49 +395,41 @@
     {
       "id": "kontext",
       "name": "Svensk kontext",
-      "tagline": "Skiljer namn från vanliga ord och diagnoser",
       "text": "Bo ska bo i Boden. Liv jobbar på Karolinska och har bott hela sitt liv i Uppsala. Dag åker till Medelpad en vanlig dag i maj. Patienten har Parkinsons sjukdom, men Kalle Parkinson (19900101-2385) ringde nyss om sin tid."
     },
     {
       "id": "hr",
       "name": "HR",
-      "tagline": "Lagstadgad lönekartläggning med AI",
       "text": "Lönekartläggning enligt diskrimineringslagen (84 anställda): Sara Lindgren (991201-2391, sara.lindgren@example.com, tel 070-174 06 05), projektledare, 51 800 kr/mån (median för lika arbete 47 000 kr). Chef: Per Holmberg, 08-465 004 12. Flagga osakliga skillnader över 3 % och skriv förhandlingsunderlag."
     },
     {
       "id": "support",
       "name": "Kundsupport",
-      "tagline": "Akut fakturafel och uppsägningsrisk",
       "text": "Kund Amir Haddad (070-174 06 58): Dubbeldragning 4 900 kr, kortnummer 4242 4242 4242 4242, återbetalningskonto IBAN SE42 8000 0890 1191 4616 8423. Säger upp företagsavtalet i dag om det inte löses före kl 15. Bedöm uppsägningsrisken, prioritera ärendet och skriv svarsutkast."
     },
     {
       "id": "klagomal",
       "name": "Klagomål",
-      "tagline": "Argt kundmejl i versaler",
       "text": "Inkommet mejl: HEJ JAG HAR RINGT ER TRE GÅNGER NU!!! JAG HETER KENT PERSSON, PERSONNUMMER 640823-3234, OCH NI HAR DRAGIT 449 KR TVÅ GÅNGER FRÅN MITT KORT 4242 4242 4242 4242. RING MIG PÅ 0701740632 OMEDELBART. MVH KENT. Skriv ett lugnt svar och föreslå kompensation."
     },
     {
       "id": "vard",
       "name": "Vård",
-      "tagline": "4 års provsvar och dolda mönster",
       "text": "Tre läkare hittar ingen orsak till tröttheten och fallen hos Anna Karlsson (850601-2387, Påhittsgatan 12B, Stockholm). 4 års provsvar: metformin sedan 2022, B12 290 → 220 → 165 → 145 (gräns 140). Vad missar vi? Anhörig: Lars Eriksson (070-174 06 71), anna.karlsson@example.com."
     },
     {
       "id": "juridik",
       "name": "Juridik",
-      "tagline": "Uppsägning och skadeståndsrisk enligt LAS",
       "text": "Granska uppsägningen av Johan Andersson (781101-2397) hos Kommun A, org.nr 202100-4748. Anställning 9 år, muntlig varning i mars, uppsagd i november utan omplaceringsutredning. Vilka brott mot LAS riskerar skadestånd? Ombud: advokat Leila Ahmadi, utbetalning bankgiro 991-2346."
     },
     {
       "id": "kommun",
       "name": "Kommun",
-      "tagline": "Pröva avslag mot kammarrättspraxis",
       "text": "Jonas Wikström (20020301 2398, Påhittsvägen 21 i Stockholm, jonas.wikstrom@example.com) fick avslag på bostadsanpassning enligt 8 §. Sambo Elin Bergman intygar fallrisk i trappan. Jämför mot kammarrättsdomar sedan 2020, hitta eventuella brister i avslaget och skriv förslag till omprövning."
     },
     {
       "id": "fritext",
       "name": "Egen text",
-      "tagline": "",
       "text": ""
     }
   ],
@@ -481,7 +472,6 @@
   "coverage": {
     "heading": "Vad maskeras?",
     "linkCta": "Se exakt vad som maskeras",
-    "lede": "Det fullständiga npm-paketet maskera och webbläsartillägget kombinerar fasta regler med den svenska AI-modellen.",
     "groups": [
       {
         "id": "model",
@@ -607,7 +597,7 @@
       },
       {
         "title": "Ingår inte automatiskt",
-        "text": "Datum, ålder, användarnamn, diagnoser och annan känslig sakinformation maskeras inte enbart för att innehållet är känsligt. Telefonnummer skrivna med bokstäver fångas inte heller av nummerreglerna."
+        "text": "Datum, ålder, användarnamn, diagnoser och annan känslig sakinformation maskeras inte enbart för att innehållet är känsligt."
       }
     ]
   },
@@ -645,7 +635,7 @@
     "metaTitle": "Svensk PII-benchmark mot Presidio",
     "metaDescription": "Hur stor andel av namn, platser och adresser Maskera döljer i svensk text som vi inte har skrivit, jämfört med Presidio, swedish-pii och OpenAI Privacy Filter.",
     "title": "Hur bra hittar Maskera personuppgifter?",
-    "lede": "Mätt på 11 057 svenska texter som vi inte har skrivit och som inget av systemen tränats på: ai4privacy, MultiCoNER v2 och SIC2 från Språkbanken. SUC 3.0 redovisas separat eftersom både spaCy sv_core_news_lg och KB/bert-base-swedish-cased-ner är tränade på SUC 3.0.",
+    "lede": "Mätt på 11 057 svenska texter som vi inte har skrivit och som inget av systemen tränats på: ai4privacy, MultiCoNER v2 och SIC2 från Språkbanken.",
     "servicesCta": "Se testresultat och begränsningar",
     "toc": [
       {
@@ -779,18 +769,15 @@
     "contextExamples": [
       {
         "input": "Bo ska bo i Boden.",
-        "masked": "[NAMN_1] ska bo i [PLATS_1].",
-        "result": "Maskerar namnet Bo och platsen Boden, men lämnar verbet bo orört."
+        "masked": "[NAMN_1] ska bo i [PLATS_1]."
       },
       {
         "input": "Liv har bott hela sitt liv i Uppsala.",
-        "masked": "[NAMN_1] har bott hela sitt liv i [PLATS_1].",
-        "result": "Maskerar namnet Liv och Uppsala, men lämnar ordet liv orört."
+        "masked": "[NAMN_1] har bott hela sitt liv i [PLATS_1]."
       },
       {
         "input": "Patienten har Parkinsons sjukdom, men Kalle Parkinson ringde.",
-        "masked": "Patienten har Parkinsons sjukdom, men [NAMN_1] ringde.",
-        "result": "Maskerar personen Kalle Parkinson, men lämnar diagnosen Parkinsons sjukdom orörd."
+        "masked": "Patienten har Parkinsons sjukdom, men [NAMN_1] ringde."
       }
     ],
     "contextDemoCta": "Testa exemplet själv i demon",
@@ -850,7 +837,6 @@
       "Första gången npm-paketet körs hämtas AI-modellen (68 MB) som en vanlig statisk fil och sparas lokalt. Du kan även lägga modellfilerna på egen server helt utan externa anrop."
     ],
     "dpoTitle": "Underlag för IT och dataskyddsombud",
-    "dpoIntro": "Sammanfattning av de sex vanligaste frågorna vid intern granskning av Maskera Team.",
     "dpoTable": {
       "caption": "Säkerhets- och GDPR-underlag för IT och dataskyddsombud",
       "question": "Fråga",
@@ -1021,7 +1007,7 @@
     "trainingTitle": "Hur modellen tränats",
     "limitsTitle": "Begränsningar",
     "limits": [
-      "Kända svaga punkter är tabellartade dumpar, OCR-brus och uppgifter skrivna med bokstäver, som ‘noll sju noll’. Versaler, felstavningar och slarviga nummerformat ingår däremot i testerna.",
+      "Kända svaga punkter är tabellartade dumpar, OCR-brus och uppgifter skrivna med bokstäver, som ‘noll sju noll’.",
       "Maskering är ett extra skyddslager, inte en garanti. Namn och platser hittas sannolikhetsbaserat och kan missas. Behåll övriga kontroller när fel kan få stora konsekvenser.",
       "Maskera stödjer dataminimering men garanterar inte regelefterlevnad. Den som använder verktyget är fortsatt personuppgiftsansvarig."
     ],
@@ -1118,7 +1104,7 @@
   },
   "agentSetup": {
     "promptTitle": "Låt agenten koppla in Maskera själv",
-    "copyPromptCta": "Kopiera prompt till din agent",
+    "copyPromptCta": "Kopiera prompt",
     "copiedPromptCta": "Prompt kopierad",
     "llmsLinkCta": "Öppna llms.txt",
     "promptText": "Läs https://maskera.dev/llms.txt och hjälp mig koppla in Maskera (@maskera/mcp) lokalt i min miljö (lokal LLM-proxy för text jag skriver i chatten, eller MCP-server för filer som agenten läser) och testa först med påhittade uppgifter så svenska personuppgifter aldrig lämnar min dator."
@@ -1278,12 +1264,12 @@
         }
       ],
       "trialPrice": "Pro: 149 kr/mån inkl. moms",
-      "trialDetails": "Första provperioden kostar 0 kr i 7 dagar. Kort krävs. Säg upp i kundportalen före nästa debitering.",
+      "trialDetails": "Kort krävs. Säg upp i kundportalen före nästa debitering.",
       "termsCta": "Köpvillkor för Maskera Pro",
       "privacyCta": "Integritet för tillägget",
       "startTrialCta": "Testa Pro gratis i 7 dagar",
       "teamHeading": "Team: 249 kr/användare/mån exkl. moms",
-      "teamDetails": "30 dagar gratis, minst 5 användare. Kort eller årsfaktura. Volympris på offert för större organisationer.",
+      "teamDetails": "Volympris på offert för större organisationer.",
       "teamCta": "Testa Team gratis i 30 dagar",
       "teamMailSubject": "Maskera Team",
       "teamInvoiceCta": "Be om årsfaktura",
@@ -1674,7 +1660,7 @@
       "metaTitle": "Klientguider: Claude Code & Codex",
       "metaDescription": "Steg för steg för att koppla Maskera lokalt till Claude Code, Codex och Cursor, med verifiering på påhittad svensk data.",
       "title": "Klientguider",
-      "lede": "Exakta steg och färdiga kommandon per klient. Alla konfigurationer kan också skrivas eller förhandsgranskas med npx -y @maskera/mcp install <klient>.",
+      "lede": "Alla konfigurationer kan också skrivas eller förhandsgranskas med npx -y @maskera/mcp install <klient>.",
       "summary": "Färdiga steg för Claude, Codex, Cursor och fler.",
       "verifyTitle": "Du vet att det funkar när",
       "verifyBody": "Skriv en påhittad adress som provnamn.maskera@example.com. Inspektören på http://127.0.0.1:8787/_maskera ska visa [EPOST_1] i det som skickades.",
@@ -1787,7 +1773,6 @@
       "metaTitle": "Felsökning för @maskera/mcp",
       "metaDescription": "Lös vanliga problem med @maskera/mcp och maskera: 502 fail-closed, Codex med ChatGPT-konto, offline-modeller, loopback-skydd och kända begränsningar.",
       "title": "Felsökning och begränsningar",
-      "lede": "De vanligaste felen, hur du löser dem och var verktygets gränser går.",
       "summary": "Vanliga fel och vad lokal maskering inte täcker.",
       "verifyTitle": "Första steget vid problem",
       "verifyBody": "Kör npx -y @maskera/mcp doctor --root . för att se exakt vilken del som fallerar (Node-version, katalogrättigheter, ONNX-modell eller lokal proxy).",
@@ -1859,7 +1844,7 @@
     "toc": [
       {
         "href": "#matning",
-        "label": "Rättvis mätning (A-D)"
+        "label": "Mätning (A-D)"
       },
       {
         "href": "#skillnader",

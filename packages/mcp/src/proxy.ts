@@ -3198,7 +3198,7 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
         res.end(
           JSON.stringify({
             error: {
-              message: `Refusing to forward unredacted content-type "${contentType}" on LLM redaction endpoint (fail-closed).`,
+              message: `Refusing to forward unredacted content-type "${contentType}" on LLM redaction endpoint.`,
             },
           }),
         )

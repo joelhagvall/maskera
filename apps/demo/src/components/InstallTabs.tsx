@@ -70,7 +70,6 @@ export function InstallTabs() {
           className="code-copy"
           iconSize={14}
           ariaLabel={copy.copyButton.copyCode}
-          title={copy.copyButton.copy}
         />
       </div>
       <pre

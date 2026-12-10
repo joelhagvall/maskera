@@ -32,7 +32,6 @@ export function LanguageToggle({ current }: { current: View }) {
       hrefLang={nextLocale}
       lang={nextLocale}
       aria-label={copy.language.switchLabel}
-      title={copy.language.switchLabel}
       onClick={navClick(switchLanguage)}
     >
       {copy.language.switchCode}

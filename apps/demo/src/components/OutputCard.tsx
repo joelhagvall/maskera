@@ -224,10 +224,6 @@ export function OutputCard({
         )}
       </div>
 
-      {canDownloadFile && !downloadBlocked ? (
-        <p className="file-verified-note">{copy.outputCard.fileVerifiedNote}</p>
-      ) : null}
-
       {downloadError ? (
         <p className="checksum-note file-warning" role="alert">
           {downloadError}

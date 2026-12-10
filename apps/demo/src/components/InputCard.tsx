@@ -18,7 +18,6 @@ const ACCEPTED_FILE_TYPES =
 
 /** Step 1 of the home demo: the visitor's own text or local file, with hits highlighted. */
 export function InputCard({
-  tagline,
   text,
   redactions,
   onChange,
@@ -28,7 +27,6 @@ export function InputCard({
   onSelectFile,
   onClearFile,
 }: {
-  tagline: string
   text: string
   redactions: Redaction[]
   onChange: (v: string) => void
@@ -143,7 +141,9 @@ export function InputCard({
             <span className="file-banner-meta">
               <span className="file-banner-name">{attachedFile.name}</span>
               <span className="file-banner-detail">
-                {attachedFile.format === "image" ? "BILD (OCR)" : attachedFile.format.toUpperCase()}
+                {attachedFile.format === "image"
+                  ? copy.inputCard.imageOcrFormat
+                  : attachedFile.format.toUpperCase()}
                 {attachedFile.format === "pdf" && attachedFile.ocrApplied ? " · OCR" : ""}
                 {pageSummary ? ` · ${pageSummary}` : ""}
               </span>
@@ -175,7 +175,7 @@ export function InputCard({
           onChange={onChange}
           name="source-text"
           ariaLabel={copy.inputCard.title}
-          placeholder={`${copy.inputCard.placeholder}${tagline ? `\n\n${copy.inputCard.examplePrefix} ${tagline}` : ""}`}
+          placeholder={copy.inputCard.placeholder}
           highlight={<HighlightedText text={text} redactions={redactions} />}
         />
       </section>

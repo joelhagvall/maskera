@@ -45,7 +45,7 @@
     "testDataNote": "Fictional people and official test values.",
     "testDataCta": "About the test data",
     "tryTitle": "Try it yourself",
-    "languageNote": "Maskera supports Swedish text only and does not translate other languages, so the examples stay in Swedish.",
+    "languageNote": "Maskera supports Swedish text only, so the examples stay in Swedish.",
     "skipLink": "Skip to main content"
   },
   "controls": {
@@ -62,7 +62,7 @@
     "title": "You write",
     "clear": "Clear",
     "placeholder": "Type or paste Swedish text or a screenshot, or drop a PDF, Word, Excel, text or image file…",
-    "examplePrefix": "Example:",
+    "imageOcrFormat": "IMAGE (OCR)",
     "limitNote": "Text clipped at 100,000 characters.",
     "uploadFile": "Choose file",
     "uploadFileAria": "Choose a PDF, Word, Excel, text or image file to mask locally",
@@ -90,7 +90,6 @@
     "waitingForModel": "Waiting for AI model…",
     "downloadError": "Could not build the masked file.",
     "downloadModelRequired": "The AI model failed to load. Retry the model to export the file safely.",
-    "fileVerifiedNote": "The file is built locally in your browser and verified against residual PII before download.",
     "imagePaintHint": "Drag on the image to cover faces, logos or missed areas.",
     "imageUndoBox": "Undo box",
     "imageClearBoxes": "Clear manual",
@@ -396,49 +395,41 @@
     {
       "id": "kontext",
       "name": "Swedish context",
-      "tagline": "Tells names apart from ordinary words and diagnoses",
       "text": "Bo ska bo i Boden. Liv jobbar på Karolinska och har bott hela sitt liv i Uppsala. Dag åker till Medelpad en vanlig dag i maj. Patienten har Parkinsons sjukdom, men Kalle Parkinson (19900101-2385) ringde nyss om sin tid."
     },
     {
       "id": "hr",
       "name": "HR",
-      "tagline": "Statutory pay audit with AI",
       "text": "Lönekartläggning enligt diskrimineringslagen (84 anställda): Sara Lindgren (991201-2391, sara.lindgren@example.com, tel 070-174 06 05), projektledare, 51 800 kr/mån (median för lika arbete 47 000 kr). Chef: Per Holmberg, 08-465 004 12. Flagga osakliga skillnader över 3 % och skriv förhandlingsunderlag."
     },
     {
       "id": "support",
       "name": "Customer support",
-      "tagline": "Urgent billing error and churn risk",
       "text": "Kund Amir Haddad (070-174 06 58): Dubbeldragning 4 900 kr, kortnummer 4242 4242 4242 4242, återbetalningskonto IBAN SE42 8000 0890 1191 4616 8423. Säger upp företagsavtalet i dag om det inte löses före kl 15. Bedöm uppsägningsrisken, prioritera ärendet och skriv svarsutkast."
     },
     {
       "id": "klagomal",
       "name": "Complaint",
-      "tagline": "An angry customer email in capitals",
       "text": "Inkommet mejl: HEJ JAG HAR RINGT ER TRE GÅNGER NU!!! JAG HETER KENT PERSSON, PERSONNUMMER 640823-3234, OCH NI HAR DRAGIT 449 KR TVÅ GÅNGER FRÅN MITT KORT 4242 4242 4242 4242. RING MIG PÅ 0701740632 OMEDELBART. MVH KENT. Skriv ett lugnt svar och föreslå kompensation."
     },
     {
       "id": "vard",
       "name": "Healthcare",
-      "tagline": "4 years of lab results and hidden patterns",
       "text": "Tre läkare hittar ingen orsak till tröttheten och fallen hos Anna Karlsson (850601-2387, Påhittsgatan 12B, Stockholm). 4 års provsvar: metformin sedan 2022, B12 290 → 220 → 165 → 145 (gräns 140). Vad missar vi? Anhörig: Lars Eriksson (070-174 06 71), anna.karlsson@example.com."
     },
     {
       "id": "juridik",
       "name": "Legal",
-      "tagline": "Termination risk under Swedish labour law",
       "text": "Granska uppsägningen av Johan Andersson (781101-2397) hos Kommun A, org.nr 202100-4748. Anställning 9 år, muntlig varning i mars, uppsagd i november utan omplaceringsutredning. Vilka brott mot LAS riskerar skadestånd? Ombud: advokat Leila Ahmadi, utbetalning bankgiro 991-2346."
     },
     {
       "id": "kommun",
       "name": "Municipality",
-      "tagline": "Check denial against court precedent",
       "text": "Jonas Wikström (20020301 2398, Påhittsvägen 21 i Stockholm, jonas.wikstrom@example.com) fick avslag på bostadsanpassning enligt 8 §. Sambo Elin Bergman intygar fallrisk i trappan. Jämför mot kammarrättsdomar sedan 2020, hitta eventuella brister i avslaget och skriv förslag till omprövning."
     },
     {
       "id": "fritext",
       "name": "Your text",
-      "tagline": "",
       "text": ""
     }
   ],
@@ -481,7 +472,6 @@
   "coverage": {
     "heading": "What is masked?",
     "linkCta": "See exactly what is masked",
-    "lede": "The complete maskera npm package and the browser extension combine fixed rules with the Swedish AI model.",
     "groups": [
       {
         "id": "model",
@@ -607,7 +597,7 @@
       },
       {
         "title": "Not included automatically",
-        "text": "Dates, ages, usernames, diagnoses and other sensitive facts are not masked merely because the content is sensitive. Phone numbers written as words are not detected by the numeric rules either."
+        "text": "Dates, ages, usernames, diagnoses and other sensitive facts are not masked merely because the content is sensitive."
       }
     ]
   },
@@ -645,7 +635,7 @@
     "metaTitle": "Swedish PII benchmark vs Presidio",
     "metaDescription": "How much of the names, places and addresses Maskera hides in Swedish text we did not write, compared with Presidio, swedish-pii and OpenAI Privacy Filter.",
     "title": "How well does Maskera find personal data?",
-    "lede": "Measured on 11,057 Swedish texts we did not write and none of the systems trained on: ai4privacy, MultiCoNER v2 and SIC2 from Språkbanken Text. SUC 3.0 is reported separately because both spaCy sv_core_news_lg and KB/bert-base-swedish-cased-ner are trained on SUC 3.0.",
+    "lede": "Measured on 11,057 Swedish texts we did not write and none of the systems trained on: ai4privacy, MultiCoNER v2 and SIC2 from Språkbanken Text.",
     "servicesCta": "See test results and limitations",
     "toc": [
       {
@@ -779,18 +769,15 @@
     "contextExamples": [
       {
         "input": "Bo ska bo i Boden.",
-        "masked": "[NAMN_1] ska bo i [PLATS_1].",
-        "result": "Masks the name Bo and town Boden, while leaving the verb bo (live) untouched."
+        "masked": "[NAMN_1] ska bo i [PLATS_1]."
       },
       {
         "input": "Liv har bott hela sitt liv i Uppsala.",
-        "masked": "[NAMN_1] har bott hela sitt liv i [PLATS_1].",
-        "result": "Masks the name Liv and Uppsala, while leaving the noun liv (life) untouched."
+        "masked": "[NAMN_1] har bott hela sitt liv i [PLATS_1]."
       },
       {
         "input": "Patienten har Parkinsons sjukdom, men Kalle Parkinson ringde.",
-        "masked": "Patienten har Parkinsons sjukdom, men [NAMN_1] ringde.",
-        "result": "Masks the person Kalle Parkinson, while leaving the diagnosis Parkinsons sjukdom untouched."
+        "masked": "Patienten har Parkinsons sjukdom, men [NAMN_1] ringde."
       }
     ],
     "contextDemoCta": "Try the example in the demo",
@@ -850,7 +837,6 @@
       "On first use, the npm package downloads the AI model (68 MB) as a regular static file and caches it locally. You can also host the model files on your own server with no external requests."
     ],
     "dpoTitle": "Brief for IT and data protection officers",
-    "dpoIntro": "Summary of the six common questions during an internal review of Maskera Team.",
     "dpoTable": {
       "caption": "Security and GDPR summary for IT and data protection officers",
       "question": "Question",
@@ -1021,7 +1007,7 @@
     "trainingTitle": "How the model was trained",
     "limitsTitle": "Limitations",
     "limits": [
-      "Known weak points include table-like dumps, OCR noise and data written as words, such as ‘zero seven zero’. Capital letters, misspellings and messy number formats are, however, included in the tests.",
+      "Known weak points include table-like dumps, OCR noise and data written as words, such as ‘zero seven zero’.",
       "Masking is an additional protection layer, not a guarantee. Names and places are found probabilistically and can be missed. Keep other controls in place when an error could have serious consequences.",
       "Maskera supports data minimisation but does not guarantee regulatory compliance. The organisation using the tool remains the data controller."
     ],
@@ -1118,7 +1104,7 @@
   },
   "agentSetup": {
     "promptTitle": "Let your agent set up Maskera",
-    "copyPromptCta": "Copy prompt for your agent",
+    "copyPromptCta": "Copy prompt",
     "copiedPromptCta": "Prompt copied",
     "llmsLinkCta": "Open llms.txt",
     "promptText": "Read https://maskera.dev/llms.txt and help me connect Maskera (@maskera/mcp) locally in my setup (local LLM proxy for text I type in the chat, or MCP server for files the agent reads) and test with made-up data first so Swedish personal data never leaves my machine."
@@ -1278,12 +1264,12 @@
         }
       ],
       "trialPrice": "Pro: SEK 149/month incl. VAT",
-      "trialDetails": "First 7 days cost SEK 0. A card is required. Cancel in the customer portal before the next charge.",
+      "trialDetails": "A card is required. Cancel in the customer portal before the next charge.",
       "termsCta": "Maskera Pro terms of sale",
       "privacyCta": "Extension privacy",
       "startTrialCta": "Try Pro free for 7 days",
       "teamHeading": "Team: SEK 249/user/month excl. VAT",
-      "teamDetails": "30 days free, minimum 5 users. Card or annual invoice. Volume pricing on quote for larger organisations.",
+      "teamDetails": "Volume pricing on quote for larger organisations.",
       "teamCta": "Try Team free for 30 days",
       "teamMailSubject": "Maskera Team",
       "teamInvoiceCta": "Request an annual invoice",
@@ -1678,7 +1664,7 @@
       "metaTitle": "Client guides: Claude Code & Codex",
       "metaDescription": "Step-by-step setup for AI clients such as Claude Code, Codex, and Cursor, with a made-up Swedish data verification test.",
       "title": "Client guides",
-      "lede": "Exact steps and commands per client. Every configuration can also be written or previewed with npx -y @maskera/mcp install <client>.",
+      "lede": "Every configuration can also be written or previewed with npx -y @maskera/mcp install <client>.",
       "summary": "Ready-made steps for Claude, Codex, Cursor and more.",
       "verifyTitle": "You know it worked when",
       "verifyBody": "Type a made-up address such as provnamn.maskera@example.com. The inspector at http://127.0.0.1:8787/_maskera should show [EPOST_1] in what was sent.",
@@ -1791,7 +1777,6 @@
       "metaTitle": "Troubleshooting @maskera/mcp",
       "metaDescription": "Resolve common issues with @maskera/mcp and maskera: 502 fail-closed, Codex with ChatGPT login, offline models, loopback protection, and known boundaries.",
       "title": "Troubleshooting and boundaries",
-      "lede": "Common issues, how to fix them, and where local masking stops.",
       "summary": "Common issues and what local masking does not cover.",
       "verifyTitle": "First step when debugging",
       "verifyBody": "Run npx -y @maskera/mcp doctor --root . to see which layer failed (Node version, directory access, ONNX model, or local proxy).",
@@ -1863,7 +1848,7 @@
     "toc": [
       {
         "href": "#matning",
-        "label": "Fair benchmark (A-D)"
+        "label": "Benchmark (A-D)"
       },
       {
         "href": "#skillnader",

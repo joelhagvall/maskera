@@ -104,7 +104,7 @@ describe("localized copy", () => {
       const banned = [
         /\bTL;?DR\b/i,
         /\bburned\s+out\b/i,
-        /\b(?:oroa dig inte|don't worry|tänk på att|keep in mind|observera att|please note|notera att|note that|det kan verka|may look slow|kom ihåg att|remember to)\b/i,
+        /\b(?:oroa dig inte|don't worry|tänk på att|keep in mind|observera att|please note|notera att|note that|det kan verka|may look slow|kom ihåg att|remember to|kvarvarande personuppgifter|residual PII)\b/i,
         /\b(?:ingen inbyggd OCR|no built-in OCR|måste OCR-tolkas|must be converted to text via OCR)\b/i,
         /\b(?:seamless(?:ly)?|sömlös(?:t|a)?|kraftfull(?:t|a)?|leverage|delve|revolutionerande|revolutionary|thrilled|passionate|effortless(?:ly)?|cutting[- ]edge|game[- ]?chang\w+|banbrytande)\b/i,
       ]
@@ -176,7 +176,7 @@ describe("localized copy", () => {
     expect(en.restoreDemo.joinWord).toBe(sv.restoreDemo.joinWord)
     expect(en.restoreDemo.generic).toEqual(sv.restoreDemo.generic)
     expect(en.restoreDemo.replies).toEqual(sv.restoreDemo.replies)
-    expect(en.demo.languageNote).toContain("does not translate")
+    expect(en.demo.languageNote).toContain("Swedish text only")
   })
 
   it.each([

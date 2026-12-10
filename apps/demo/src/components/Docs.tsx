@@ -32,7 +32,7 @@ interface DocsSection {
 
 interface DocsPageData {
   title: string
-  lede: string
+  lede?: string
   verifyTitle: string
   verifyBody: string
   sections: readonly DocsSection[]
@@ -164,7 +164,7 @@ function DocsPage({
       <main id="main-content">
         <article className="prose prose-with-toc docs-page">
           <h1>{data.title}</h1>
-          <p className="prose-lede">{formatDocsText(data.lede, go)}</p>
+          {data.lede ? <p className="prose-lede">{formatDocsText(data.lede, go)}</p> : null}
 
           <DocsSubNav current={current} go={go} />
 

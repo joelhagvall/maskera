@@ -64,7 +64,9 @@ describe("Docs pages", () => {
     const verify = container.querySelector(".docs-verify")
     expect(verify?.textContent).toContain(DOCTOR_COMMAND)
     expect(verify?.textContent).toContain(`maskera-mcp doctor (OK, v${contract.packages.mcp}`)
-    expect(verify?.textContent).toContain("(0 leaks, restored=ok)")
+    expect(verify?.textContent).toContain(
+      'proof: "Kontakta [NAMN_1] ([PERSONNUMMER_1]) på [EPOST_1] eller [TELEFON_1]."',
+    )
     // the printed output is shown, not copied
     expect(verify?.querySelector(".code-output")?.textContent?.split("\n")).toHaveLength(7)
   })

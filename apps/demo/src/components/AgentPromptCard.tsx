@@ -22,7 +22,6 @@ export function AgentPromptCard() {
             leading={<AgentLogoStack />}
             label={agent.copyPromptCta}
             copiedLabel={agent.copiedPromptCta}
-            ariaLabel={agent.copyPromptCta}
           />
           <a className="agent-llms-link" href="/llms.txt" target="_blank" rel="noreferrer">
             {agent.llmsLinkCta}

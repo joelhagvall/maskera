@@ -147,9 +147,8 @@ export async function runWrap(options: WrapOptions): Promise<WrapResult> {
     }
 
     const proofMode = startupReceipt?.sampleProof?.modeUsed ?? mode
-    const verifiedNote = startupReceipt ? ", 0 leaks verified" : ""
     writeStderr(
-      `[maskera-wrap] active on ${running.url} (mode=${proofMode}${verifiedNote}) | inspector ${running.inspectorUrl}`,
+      `[maskera-wrap] active on ${running.url} (mode=${proofMode}) | inspector ${running.inspectorUrl}`,
     )
 
     if (options.openInspector) {
@@ -230,7 +229,7 @@ export async function runWrap(options: WrapOptions): Promise<WrapResult> {
     }
 
     writeStderr(
-      `[maskera-wrap] session done: ${session.requests} request(s), ${session.redactions} masked item(s)${formatCountSummary(session.counts)}, vault cleared.${receiptSavedPath ? ` receipt: ${receiptSavedPath}` : ""}`,
+      `[maskera-wrap] session done: ${session.requests} request(s), ${session.redactions} masked item(s)${formatCountSummary(session.counts)}.${receiptSavedPath ? ` receipt: ${receiptSavedPath}` : ""}`,
     )
 
     return {

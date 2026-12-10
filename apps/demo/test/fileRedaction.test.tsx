@@ -172,7 +172,6 @@ describe("demo file & PDF support", () => {
 
     render(
       <InputCard
-        tagline="Test"
         text="Personnummer 19900101-2385"
         redactions={[]}
         onChange={() => {}}

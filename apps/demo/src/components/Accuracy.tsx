@@ -280,7 +280,6 @@ export function Accuracy({
                       <RedactedText text={ex.masked} />
                     </span>
                   </p>
-                  <p className="context-result">{ex.result}</p>
                 </div>
               ))}
             </div>
