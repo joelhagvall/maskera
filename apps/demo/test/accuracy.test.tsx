@@ -98,6 +98,15 @@ describe("Accuracy", () => {
     expect(cloudSummary.maskera.overMasking?.pct ?? 100).toBeLessThan(
       cloudSummary["azure-pii-ner"].overMasking?.pct ?? 0,
     )
+    // Both comparison tables stay sorted descending by hidden names so bars read cleanly.
+    const localPcts = SYSTEMS.map((s) => pct(s, "names"))
+    for (let i = 1; i < localPcts.length; i += 1) {
+      expect(localPcts[i - 1], `SYSTEMS order at ${i}`).toBeGreaterThanOrEqual(localPcts[i])
+    }
+    const cloudPcts = CLOUD_SYSTEMS.map((s) => cloudPct(s, "names"))
+    for (let i = 1; i < cloudPcts.length; i += 1) {
+      expect(cloudPcts[i - 1], `CLOUD_SYSTEMS order at ${i}`).toBeGreaterThanOrEqual(cloudPcts[i])
+    }
   })
 
   it("derives the over-masking limit note from the measured result instead of hardcoding it", () => {

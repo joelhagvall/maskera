@@ -10,13 +10,13 @@ import { activeLocale } from "./i18n"
 
 export const SYSTEMS = [
   "maskera",
-  "presidio-c-kb-bert-hbg",
-  "presidio-d-combined",
-  "presidio-b-spacy-se",
-  "gliner-nvidia-pii",
   "gliner-multi-pii",
-  "swedish-pii",
+  "presidio-d-combined",
+  "gliner-nvidia-pii",
+  "presidio-c-kb-bert-hbg",
+  "presidio-b-spacy-se",
   "openai-privacy-filter",
+  "swedish-pii",
 ] as const
 export type SystemId = (typeof SYSTEMS)[number]
 
