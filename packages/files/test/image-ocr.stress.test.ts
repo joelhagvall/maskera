@@ -751,6 +751,34 @@ describe("image & scanned-PDF OCR adversarial stress suite", () => {
         }),
         expected: ["anna.testsson@example.com", "19900101-2385", "070-174 06 58"],
       },
+      {
+        name: "muted-gray-small-phone-with-black-body",
+        bytes: makeCanvasBytes(1860, 1210, (ctx, w, h) => {
+          ctx.fillStyle = "#ffffff"
+          ctx.fillRect(0, 0, w, h)
+          ctx.fillStyle = "#111111"
+          ctx.font = "22px Helvetica, Arial, sans-serif"
+          ctx.fillText(
+            "Hej, jag har testat att skicka in en intresseanmälan från hemsidan.",
+            40,
+            80,
+          )
+          ctx.fillText("Kontaktperson: anna.testsson@example.com", 40, 140)
+          // High-contrast dark box nearby so Otsu binarization skews dark.
+          ctx.fillStyle = "#111111"
+          ctx.fillRect(40, 980, 260, 26)
+          // Small muted-gray secondary UI phone number (Tailwind slate-400, 12px)
+          // right under the dark box, matching nested CRM/email screenshots where
+          // raw Otsu drops faint gray metadata unless midtones are darkened first.
+          ctx.fillStyle = "#94a3b8"
+          ctx.font = "12px Helvetica, Arial, sans-serif"
+          ctx.fillText("+46 701 74 06 58", 44, 1026)
+          ctx.fillStyle = "#111111"
+          ctx.font = "20px Helvetica, Arial, sans-serif"
+          ctx.fillText("mailet i intresseformuläret", 320, 1030)
+        }),
+        expected: ["anna.testsson@example.com", "+46 701 74 06 58"],
+      },
     ]
 
     for (const tc of extraCases) {

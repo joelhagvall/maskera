@@ -20,6 +20,11 @@ const MAX_METADATA_CHUNKS = 4_096
 const MAX_OCR_PIXELS = 9_000_000
 const OCR_UPSCALE_THRESHOLD = 1_500
 const DARK_MODE_LUMA_THRESHOLD = 110
+// Darkens muted-gray UI text (luma ~95-175) so Otsu binarization preserves faint
+// labels alongside black text, while snapping near-white surfaces (>= 248) to 255.
+const OCR_GAMMA_LUT = Uint8Array.from({ length: 256 }, (_, v) =>
+  v >= 248 ? 255 : Math.round((v / 248) ** 1.9 * 255),
+)
 const TESSERACT_PGM_CAPABLE = Symbol("maskera.tesseractPgmCapable")
 
 export function supportsPgmOcr(provider: OcrProvider | undefined): boolean {
@@ -114,14 +119,9 @@ export function inspectImageHeaderDimensions(
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
 
   if (isPng(bytes) && bytes.byteLength >= 24) {
-    // IHDR chunk starts at byte 8: length(4) + "IHDR"(4) + width(4) + height(4)
-    if (bytes[12] === 0x49 && bytes[13] === 0x48 && bytes[14] === 0x44 && bytes[15] === 0x52) {
-      return {
-        width: view.getUint32(16, false),
-        height: view.getUint32(20, false),
-      }
-    }
-    return null
+    return fourccAt(bytes, 12) === "IHDR"
+      ? { width: view.getUint32(16, false), height: view.getUint32(20, false) }
+      : null
   }
 
   if (isGif(bytes) && bytes.byteLength >= 10) {
@@ -612,6 +612,7 @@ export async function prepareCanvasForOcr(
     if (pnm && pnmHead) pnm.set(pnmHead, 0)
     let outIdx = pnmHead ? pnmHead.byteLength : 0
 
+    const lut = OCR_GAMMA_LUT
     for (let i = 0; i < data.length; i += 4) {
       const aByte = data[i + 3] ?? 255
       let r = data[i] ?? 255
@@ -619,27 +620,29 @@ export async function prepareCanvasForOcr(
       let b = data[i + 2] ?? 255
       if (aByte < 255) {
         const a = aByte / 255
-        const inv = 1 - a
-        r = (r * a + bg * inv + 0.5) | 0
-        g = (g * a + bg * inv + 0.5) | 0
-        b = (b * a + bg * inv + 0.5) | 0
+        const o = bg * (1 - a) + 0.5
+        r = (r * a + o) | 0
+        g = (g * a + o) | 0
+        b = (b * a + o) | 0
       }
       if (invert) {
         r = 255 - r
         g = 255 - g
         b = 255 - b
       }
-      const maxC = Math.max(r, g, b)
-      const minC = Math.min(r, g, b)
-      if (maxC - minC > 20 && (r * 77 + g * 150 + b * 29 + 128) >> 8 >= 200) {
-        r = g = b = 255
+      const l = (r * 77 + g * 150 + b * 29 + 128) >> 8
+      const pastel = Math.max(r, g, b) - Math.min(r, g, b) > 20 && l >= 200
+      if (pnmKind === 5 && pnm) {
+        pnm[outIdx++] = pastel ? 255 : (lut[l] ?? l)
+        continue
       }
+      r = pastel ? 255 : (lut[r] ?? r)
+      g = pastel ? 255 : (lut[g] ?? g)
+      b = pastel ? 255 : (lut[b] ?? b)
       if (pnmKind === 6 && pnm) {
         pnm[outIdx++] = r
         pnm[outIdx++] = g
         pnm[outIdx++] = b
-      } else if (pnmKind === 5 && pnm) {
-        pnm[outIdx++] = (r * 77 + g * 150 + b * 29 + 128) >> 8
       } else {
         data[i] = r
         data[i + 1] = g
@@ -1470,20 +1473,11 @@ export function createTesseractOcrProvider(options: TesseractOcrOptions = {}): O
               let has = false
               for (const w of line.words ?? []) {
                 const text = (w.text ?? "").trim()
-                const b = w.bbox
-                if (
-                  !text ||
-                  !b ||
-                  typeof b.x0 !== "number" ||
-                  typeof b.y0 !== "number" ||
-                  typeof b.x1 !== "number" ||
-                  typeof b.y1 !== "number"
-                ) {
-                  continue
-                }
+                const { x0, y0, x1, y1 } = w.bbox ?? {}
+                if (!text || x0 == null || y0 == null || x1 == null || y1 == null) continue
                 words.push({
                   text,
-                  bbox: { x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1 },
+                  bbox: { x0, y0, x1, y1 },
                   lineIndex,
                   ...(typeof w.confidence === "number" ? { confidence: w.confidence } : {}),
                 })
