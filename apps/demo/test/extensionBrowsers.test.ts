@@ -1,7 +1,12 @@
 import { readFileSync } from "node:fs"
 import { runInNewContext } from "node:vm"
 import { describe, expect, it } from "vitest"
-import { linkedZipUrl } from "../scripts/check-extension-download.mjs"
+import {
+  extractStoreUrls,
+  linkedStoreUrls,
+  linkedZipUrl,
+  verifyStoreUrl,
+} from "../scripts/check-extension-download.mjs"
 import {
   EXTENSION_BROWSERS,
   EXTENSION_DOWNLOAD_URL,
@@ -108,8 +113,9 @@ describe("EXTENSION_BROWSERS", () => {
       "firefox",
       "safari",
     ])
-    expect(EXTENSION_BROWSERS.find((b) => b.id === "chrome")?.storeUrl).toMatch(
-      /^https:\/\/chromewebstore\.google\.com\//,
+    const chromeUrl = EXTENSION_BROWSERS.find((b) => b.id === "chrome")?.storeUrl ?? null
+    expect(chromeUrl === null || /^https:\/\/chromewebstore\.google\.com\//.test(chromeUrl)).toBe(
+      true,
     )
     expect(EXTENSION_BROWSERS.find((b) => b.id === "firefox")?.storeUrl).toBe(
       "https://addons.mozilla.org/en-US/firefox/addon/maskera/",
@@ -118,7 +124,76 @@ describe("EXTENSION_BROWSERS", () => {
     expect(EXTENSION_DOWNLOAD_URL).toBe(
       `https://app.maskera.dev/downloads/maskera-extension-${EXTENSION_ZIP_VERSION}.zip`,
     )
-    // The production build's live check must probe the same URL the page links.
+    // The production build's live check must probe the exact ZIP and store URLs the page links.
     expect(linkedZipUrl()).toBe(EXTENSION_DOWNLOAD_URL)
+    expect(linkedStoreUrls()).toEqual(
+      EXTENSION_BROWSERS.flatMap((b) => (b.storeUrl ? [b.storeUrl] : [])),
+    )
+  })
+})
+
+describe("live store link verification", () => {
+  it("extracts unique Chrome, Firefox, and Edge store URLs from HTML and llms.txt", () => {
+    const sample = `
+      <a href="https://chromewebstore.google.com/detail/maskera/gjllhfldkkmbdhjhldjkglcihjdicbbe">Chrome</a>
+      <a href="https://addons.mozilla.org/en-US/firefox/addon/maskera/">Firefox</a>
+      Duplicate: (https://addons.mozilla.org/en-US/firefox/addon/maskera/).
+    `
+    expect(extractStoreUrls(sample)).toEqual([
+      "https://chromewebstore.google.com/detail/maskera/gjllhfldkkmbdhjhldjkglcihjdicbbe",
+      "https://addons.mozilla.org/en-US/firefox/addon/maskera/",
+    ])
+  })
+
+  it("flags taken-down Chrome Web Store listings that redirect to empty-title or /error", async () => {
+    const cwsUrl =
+      "https://chromewebstore.google.com/detail/maskera/gjllhfldkkmbdhjhldjkglcihjdicbbe"
+    const takedownFetch = async () =>
+      new Response(null, {
+        status: 301,
+        headers: {
+          location:
+            "https://chromewebstore.google.com/detail/empty-title/gjllhfldkkmbdhjhldjkglcihjdicbbe",
+        },
+      })
+    const res = await verifyStoreUrl(cwsUrl, takedownFetch)
+    expect(res.ok).toBe(false)
+    expect(res.detail).toContain("empty-title")
+
+    const liveFetch = async () => new Response(null, { status: 200 })
+    const okRes = await verifyStoreUrl(cwsUrl, liveFetch)
+    expect(okRes.ok).toBe(true)
+  })
+
+  it("verifies Firefox AMO listings via v5 API public status and XPI availability", async () => {
+    const amoUrl = "https://addons.mozilla.org/en-US/firefox/addon/maskera/"
+    const xpiUrl = "https://addons.mozilla.org/firefox/downloads/file/1/maskera.xpi"
+    const publicFetch = async (url: string | URL) => {
+      if (String(url).includes("/api/v5/")) {
+        return new Response(
+          JSON.stringify({
+            status: "public",
+            is_disabled: false,
+            current_version: { version: "0.3.15", file: { status: "public", url: xpiUrl } },
+          }),
+          { status: 200 },
+        )
+      }
+      return new Response(null, { status: 200 })
+    }
+    expect((await verifyStoreUrl(amoUrl, publicFetch)).ok).toBe(true)
+
+    const disabledFetch = async () =>
+      new Response(
+        JSON.stringify({
+          status: "disabled",
+          is_disabled: true,
+          current_version: { version: "0.3.15", file: { status: "disabled", url: xpiUrl } },
+        }),
+        { status: 200 },
+      )
+    const bad = await verifyStoreUrl(amoUrl, disabledFetch)
+    expect(bad.ok).toBe(false)
+    expect(bad.detail).toContain("not public")
   })
 })

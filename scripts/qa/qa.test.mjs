@@ -4,6 +4,11 @@ import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import test from "node:test"
 import { fileURLToPath } from "node:url"
+import {
+  extractStoreUrls,
+  linkedStoreUrls,
+  verifyStoreUrl,
+} from "../../apps/demo/scripts/check-extension-download.mjs"
 import { buildAdversarial50kbCorpus, summarizeSamples } from "./check-performance.mjs"
 import { scanTextForSecrets } from "./check-secrets.mjs"
 import { runDeepFuzz } from "./deep-fuzz.mjs"
@@ -251,4 +256,32 @@ test("deep-fuzz exercises all 4 MCP privacy and observability surfaces cleanly",
     assert.equal(report.results.length, 1)
     assert.equal(report.results[0].completedRuns, 50)
   }
+})
+
+test("audit-production and check-extension-download catch taken-down Chrome Web Store and disabled AMO listings", async () => {
+  const auditSrc = readFileSync(join(ROOT, "scripts/qa/audit-production.mjs"), "utf8")
+  assert.match(auditSrc, /extractStoreUrls/, "audit-production must crawl live store URLs")
+  assert.match(auditSrc, /verifyStoreUrl/, "audit-production must verify every live store URL")
+
+  const storeUrls = linkedStoreUrls()
+  assert.ok(storeUrls.length >= 1, "at least one live store URL should be configured")
+  const extracted = extractStoreUrls(
+    'href="https://chromewebstore.google.com/detail/maskera/gjllhfldkkmbdhjhldjkglcihjdicbbe" and https://addons.mozilla.org/en-US/firefox/addon/maskera/',
+  )
+  assert.equal(extracted.length, 2)
+
+  const takenDown = await verifyStoreUrl(extracted[0], async () => ({
+    status: 301,
+    headers: new Headers({
+      location:
+        "https://chromewebstore.google.com/detail/empty-title/gjllhfldkkmbdhjhldjkglcihjdicbbe",
+    }),
+  }))
+  assert.equal(takenDown.ok, false)
+
+  const disabledAmo = await verifyStoreUrl(extracted[1], async () => ({
+    status: 200,
+    json: async () => ({ status: "disabled", is_disabled: true }),
+  }))
+  assert.equal(disabledAmo.ok, false)
 })

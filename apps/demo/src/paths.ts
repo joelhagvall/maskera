@@ -123,6 +123,7 @@ export const ALIAS_REDIRECTS: Readonly<Record<string, string>> = {
   "/dpa": "/en/faq",
   "/tillagg": "/tjanster",
   "/chrome": "/tjanster#tillagg",
+  "/firefox": "/tjanster#tillagg",
   "/extension": "/en/services",
   "/en/extension": "/en/services",
   "/pricing": "/en/services#jamfor",

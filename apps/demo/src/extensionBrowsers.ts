@@ -15,10 +15,10 @@ export type ExtensionBrowser = {
  * install card switch from "Snart" to the store link on that value alone.
  */
 export const EXTENSION_BROWSERS: readonly ExtensionBrowser[] = [
-  {
-    id: "chrome",
-    storeUrl: "https://chromewebstore.google.com/detail/maskera/gjllhfldkkmbdhjhldjkglcihjdicbbe",
-  },
+  // Temporarily null while Chrome Web Store reviews 0.3.15 after the 2026-12-11
+  // takedown of 0.3.13. Restore "https://chromewebstore.google.com/detail/maskera/gjllhfldkkmbdhjhldjkglcihjdicbbe"
+  // once the listing is public again and check-extension-download.mjs passes.
+  { id: "chrome", storeUrl: null },
   { id: "edge", storeUrl: null },
   {
     id: "firefox",

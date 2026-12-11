@@ -15,6 +15,10 @@ import { existsSync, readFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import tls from "node:tls"
 import { fileURLToPath } from "node:url"
+import {
+  extractStoreUrls,
+  verifyStoreUrl,
+} from "../../apps/demo/scripts/check-extension-download.mjs"
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..")
 const BASELINES = JSON.parse(readFileSync(join(ROOT, "docs/qa-baselines.json"), "utf8"))
@@ -59,11 +63,14 @@ async function main() {
     results.push({ name, status, detail })
   }
 
-  // 1. maskera.dev availability & strict security headers
+  // 1. maskera.dev availability, strict security headers, and live store-link crawl
+  const liveStoreUrls = new Set()
   for (const path of ["/", "/tjanster", "/en", "/en/services", "/llms.txt"]) {
     const url = `https://maskera.dev${path}`
     try {
       const res = await fetchWithTimeout(url)
+      const body = await res.text()
+      for (const storeUrl of extractStoreUrls(body)) liveStoreUrls.add(storeUrl)
       if (res.status !== 200) {
         add(`site:${path}`, "fail", `Expected HTTP 200, got ${res.status}`)
         continue
@@ -83,6 +90,17 @@ async function main() {
       add(`site:${path}`, "pass", `HTTP 200`)
     } catch (err) {
       add(`site:${path}`, "fail", err instanceof Error ? err.message : String(err))
+    }
+  }
+
+  // 1b. Every live browser-store URL linked from production maskera.dev must be public
+  for (const storeUrl of liveStoreUrls) {
+    const label = `live-store:${new URL(storeUrl).hostname}`
+    try {
+      const check = await verifyStoreUrl(storeUrl)
+      add(label, check.ok ? "pass" : "fail", `${storeUrl} (${check.detail})`)
+    } catch (err) {
+      add(label, "fail", `${storeUrl} (${err instanceof Error ? err.message : String(err)})`)
     }
   }
 

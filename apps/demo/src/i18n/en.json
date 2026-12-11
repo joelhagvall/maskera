@@ -208,7 +208,7 @@
           {
             "id": "webblasare",
             "q": "Which browsers are supported?",
-            "a": "Chrome and Edge through the Chrome Web Store, and Firefox through Firefox Add-ons on desktop. Pro and Team need Chrome/Edge 137 or Firefox 129 or later."
+            "a": "Firefox through Firefox Add-ons on desktop. Chrome and Edge are available via unpacked ZIP while the Chrome Web Store reviews an update and are returning soon. Pro and Team need Chrome/Edge 137 or Firefox 129 or later."
           },
           {
             "id": "offline",
@@ -259,7 +259,7 @@
           {
             "id": "utrullning",
             "q": "How do we roll the extension out to the whole organisation?",
-            "a": "With Team you deploy the extension in Chrome and Edge through Intune, Jamf or Google Workspace, together with the licence and the shared word list. We send a ready-made template."
+            "a": "With Team you deploy the extension centrally through Intune, Jamf or Google Workspace (Chrome and Edge returning soon on the Chrome Web Store), together with the licence and the shared word list. We send a ready-made template."
           }
         ]
       }
@@ -1148,7 +1148,7 @@
         {
           "label": "Runs in",
           "values": [
-            "Chrome, Edge and Firefox",
+            "Firefox (Chrome and Edge via ZIP, returning soon)",
             "Local proxy, MCP server and hooks",
             "The browser or Node 18+"
           ]
@@ -1245,7 +1245,7 @@
           "team": "Included"
         },
         {
-          "feature": "Central deployment (MDM) for Chrome and Edge",
+          "feature": "Central deployment (MDM) for Chrome and Edge (store returning soon)",
           "free": "Not included",
           "pro": "Not included",
           "team": "Included"
@@ -1904,7 +1904,7 @@
       },
       {
         "area": "Ready-to-use tools",
-        "maskera": "Browser extension (Chrome, Edge, and Firefox), local MCP server/proxy (@maskera/mcp), and npm SDK",
+        "maskera": "Browser extension (Firefox, plus Chrome and Edge via ZIP, returning soon), local MCP server/proxy (@maskera/mcp), and npm SDK",
         "presidio": "Python SDK and Docker services (no built-in browser extension or MCP server)"
       },
       {
@@ -1976,7 +1976,7 @@
       },
       {
         "area": "AI chats and coding agents",
-        "maskera": "Chrome, Edge, and Firefox extension with in-place restore plus local MCP server/proxy for AI agents",
+        "maskera": "Firefox extension (Chrome and Edge via ZIP, returning soon) with in-place restore plus local MCP server/proxy for AI agents",
         "avidentifiera": "Web document upload plus REST/gRPC API for backend integrations"
       },
       {
@@ -2049,7 +2049,7 @@
     "steps": [
       {
         "title": "Mask the text or file locally",
-        "body": "Paste text into Maskera's browser demo or install the Chrome, Edge, or Firefox extension. Rules and a local Swedish AI model mask text, images, and PDF, Word, and Excel attachments on-device."
+        "body": "Paste text into Maskera's browser demo or install the Firefox extension (Chrome and Edge via ZIP, returning soon). Rules and a local Swedish AI model mask text, images, and PDF, Word, and Excel attachments on-device."
       },
       {
         "title": "Send only placeholders to the AI chat",

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { buildLlmsFullDocument, htmlToMarkdown } from "../scripts/html-to-markdown.mjs"
 import { renderRoute, routeInfo } from "../src/entry-server"
+import { EXTENSION_BROWSERS } from "../src/extensionBrowsers"
 import { PAGE_PATHS } from "../src/paths"
 
 const markdownCache = new Map<string, string>()
@@ -30,7 +31,14 @@ describe("htmlToMarkdown", () => {
     expect(md).not.toContain("Kopiera")
     // One hero install link, not one per browser kind that CSS would hide,
     // and the agent link to the docs
-    expect(md.match(/Lägg till i Chrome, gratis/g)?.length).toBe(2)
+    const chromeLive = Boolean(EXTENSION_BROWSERS.find((b) => b.id === "chrome")?.storeUrl)
+    if (chromeLive) {
+      expect(md.match(/Lägg till i Chrome, gratis/g)?.length).toBe(2)
+    } else {
+      expect(md).toContain("[Testa direkt](https://maskera.dev/#testa)")
+      expect(md).toContain("[Se produkter](https://maskera.dev/tjanster)")
+      expect(md).not.toContain("Lägg till i Chrome")
+    }
     expect(md).not.toContain("Lägg till i Edge")
     expect(md).toContain("[Koppla till din agent](https://maskera.dev/docs)")
     // The hero title is emitted once, not three times (sr-only + two aria-hidden copies)
@@ -90,7 +98,10 @@ describe("htmlToMarkdown", () => {
     const servicesEn = markdownFor("/en/services")
     expect(servicesEn).toContain("Free (SEK 0)")
     expect(servicesEn).toContain("Pro (SEK 149/mo incl. VAT)")
-    expect(servicesEn).toContain("[Chrome (Chrome Web Store)](")
+    const chromeLive = Boolean(EXTENSION_BROWSERS.find((b) => b.id === "chrome")?.storeUrl)
+    expect(servicesEn).toContain(
+      chromeLive ? "[Chrome (Chrome Web Store)](" : "Chrome (Chrome Web Store) · Soon",
+    )
     expect(servicesEn).toContain(
       "[Firefox (Firefox Add-ons)](https://addons.mozilla.org/en-US/firefox/addon/maskera/)",
     )

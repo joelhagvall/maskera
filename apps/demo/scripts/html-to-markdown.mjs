@@ -264,7 +264,7 @@ export function buildLlmsFullSvHeader(productContract, benchmarkRelease, indepen
   const header = [
     "# Maskera (maskera.dev) - komplett svensk dokumentation",
     "",
-    "> Svenskt, lokalt skyddslager för personuppgifter framför alla AI-modeller. Namn, personnummer, adresser, telefonnummer, e-post och kontonummer maskeras på din egen enhet (webbläsartillägg för Chrome, Edge och Firefox, lokal LLM-proxy/MCP via `@maskera/mcp` eller npm-SDK i webbläsare/Node.js) innan text lämnar enheten. Ingen text skickas till Maskera, inget PUB-avtal krävs med Hägvall Labs AB för maskerad text.",
+    "> Svenskt, lokalt skyddslager för personuppgifter framför alla AI-modeller. Namn, personnummer, adresser, telefonnummer, e-post och kontonummer maskeras på din egen enhet (webbläsartillägg för Firefox samt Chrome och Edge via ZIP, lokal LLM-proxy/MCP via `@maskera/mcp` eller npm-SDK i webbläsare/Node.js) innan text lämnar enheten. Ingen text skickas till Maskera, inget PUB-avtal krävs med Hägvall Labs AB för maskerad text.",
     "",
     "Snabbfakta:",
     `- Paket (MIT): \`@maskera/mcp\` v${productContract.packages.mcp}, \`maskera\` v${productContract.packages.maskera}, \`@maskera/core\` v${productContract.packages.core}.`,
