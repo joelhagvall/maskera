@@ -1,5 +1,11 @@
 # @maskera/core
 
+## 0.9.6
+
+### Patch Changes
+
+- Optimize core, NER, files, and MCP hot paths: 2x faster dense rule redaction (1.1 GB/s clean text), 16x faster incremental NER edit-tail caching with batched ONNX inference and microtask coalescing, zero-allocation file leak verification and batched Office XML redaction, Aho-Corasick anti-smuggling, reusable compiled restorer tries, and a 21.9 KB code-split MCP CLI.
+
 ## 0.9.5
 
 ### Patch Changes

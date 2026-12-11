@@ -840,7 +840,7 @@ export function createMaskeraEngine(options: EngineOptions = {}): MaskeraEngine 
 
   const detectSpans: FastDetectSpansFn = async (text: string, req: RedactInputOptions = {}) => {
     const out = await detectSpansInternal(text, req, false)
-    return { spans: out.spans, modeUsed: out.modeUsed }
+    return { spans: out.spans ?? out.result?.redactions ?? [], modeUsed: out.modeUsed }
   }
 
   const engineObj: MaskeraEngine = {

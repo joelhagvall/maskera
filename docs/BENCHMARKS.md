@@ -18,7 +18,7 @@ locks the selected resolved dependency closure that executes the evaluation.
 Type-only peers and unrelated build, lint, browser-audit and test-tool updates
 are outside that closure and cannot masquerade as changed accuracy evidence.
 The frozen suite checksum is
-`ef2ed4a971b9fe61ae5c7ca2565724b451353941aafe2f60c89383095e95f9a1` and the
+`1d3cb42459b2530d8673b5a6aef4812a304d95dc7aea3c70d68ed9f6b6390878` and the
 frozen evaluation-environment checksum is
 `e4be5f95e4df40c7352a23f9b9bbedf89b81a4dfeb8e2f5a46152536b1066f51`.
 
@@ -400,7 +400,7 @@ exported chunks manually in the pinned LogosGuard surface, then run
 per-document outcomes, masked-text hashes and capture hashes are in
 [`benchmark-logosguard-2.4.4.json`](benchmark-logosguard-2.4.4.json).
 Product-comparison result checksum: `d84764caad7afad0a0135919d7afff2983188a6235470c5a36a7559da28fbcff`.
-Product-comparison suite checksum: `aba14e38ba8ff26813c1e6941edd795f9d1096f29d9365765199a99b1881fc55`.
+Product-comparison suite checksum: `38a8381ed765cb7c3d47ba5219686ec848cdbbe266270911b47ba641d0a403ff`.
 Selected runtime-environment checksum:
 `e4be5f95e4df40c7352a23f9b9bbedf89b81a4dfeb8e2f5a46152536b1066f51`;
 corpus checksum:

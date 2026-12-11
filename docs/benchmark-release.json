@@ -7,8 +7,8 @@
   "lastMeasuredAt": "2026-12-09",
   "scope": "Synthetic or author-coupled release gates, not an independent universal quality estimate.",
   "packages": {
-    "maskera": "0.17.2",
-    "core": "0.9.5"
+    "maskera": "0.17.3",
+    "core": "0.9.6"
   },
   "artifact": {
     "model": "maskera-sv-ner-v28",
@@ -29,7 +29,7 @@
   },
   "evaluation": {
     "command": "pnpm eval:release",
-    "suiteSha256": "ef2ed4a971b9fe61ae5c7ca2565724b451353941aafe2f60c89383095e95f9a1",
+    "suiteSha256": "1d3cb42459b2530d8673b5a6aef4812a304d95dc7aea3c70d68ed9f6b6390878",
     "files": [
       "apps/demo/scripts/evaluate-candidate-gates.mjs",
       "apps/demo/scripts/fetch-model.mjs",
@@ -170,7 +170,7 @@
     "manualStep": "Redact both exported text chunks with LogosGuard 2.4.4 in Chrome, Free plan, Balanced accuracy, and save the two returned files under tmp before scoring.",
     "resultFile": "docs/benchmark-logosguard-2.4.4.json",
     "resultSha256": "d84764caad7afad0a0135919d7afff2983188a6235470c5a36a7559da28fbcff",
-    "suiteSha256": "aba14e38ba8ff26813c1e6941edd795f9d1096f29d9365765199a99b1881fc55",
+    "suiteSha256": "38a8381ed765cb7c3d47ba5219686ec848cdbbe266270911b47ba641d0a403ff",
     "files": [
       "apps/demo/scripts/fetch-model.mjs",
       "apps/demo/src/model-meta.json",
