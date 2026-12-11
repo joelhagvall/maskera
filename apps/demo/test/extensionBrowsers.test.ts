@@ -129,6 +129,11 @@ describe("EXTENSION_BROWSERS", () => {
     expect(linkedStoreUrls()).toEqual(
       EXTENSION_BROWSERS.flatMap((b) => (b.storeUrl ? [b.storeUrl] : [])),
     )
+    // deploy:cf must run the live ZIP + store check directly without setting CLOUDFLARE_ENV.
+    const demoPkg = JSON.parse(
+      readFileSync(new URL("../package.json", import.meta.url), "utf8"),
+    ) as { scripts: Record<string, string> }
+    expect(demoPkg.scripts["deploy:cf"]).toContain("node scripts/check-extension-download.mjs &&")
   })
 })
 

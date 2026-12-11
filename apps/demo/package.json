@@ -9,7 +9,7 @@
     "build": "node ../../scripts/check-benchmark-sync.mjs && node ../../scripts/check-benchmark-live.mjs --predeploy-if-production && node scripts/check-extension-download.mjs --if-production && pnpm --filter @maskera/demo^... build && node scripts/fetch-model.mjs && node scripts/prepare-ocr-assets.mjs && node ../../scripts/run-release-benchmarks.mjs --if-production && pnpm test && node scripts/check-theme-hash.mjs && vite build && vite build --ssr src/entry-server.tsx --outDir dist-ssr && node scripts/prerender.mjs && node scripts/prune-build-models.mjs && node scripts/prepare-cf-assets.mjs",
     "cf:prepare": "node scripts/prepare-cf-assets.mjs",
     "cf:sync-r2": "node scripts/sync-r2-assets.mjs",
-    "deploy:cf": "pnpm run build && node scripts/sync-r2-assets.mjs && wrangler deploy",
+    "deploy:cf": "node scripts/check-extension-download.mjs && pnpm run build && node scripts/sync-r2-assets.mjs && wrangler deploy",
     "preview": "vite preview --port 4173 --strictPort",
     "test": "vitest run",
     "test:e2e": "node scripts/e2e-privacy.mjs",
