@@ -69,14 +69,18 @@ test("checkLayersSvgModelSize rejects stale model MB labels across all layers*.s
   assert.match(stale[0], /68 MB/)
 })
 
-test("checkMarkdownRelativeLinks catches broken doc links and ignores fenced code and URLs", () => {
-  const ok = checkMarkdownRelativeLinks([
-    {
-      path: "README.md",
-      content:
-        "See [security](SECURITY.md) and [web](https://maskera.dev).\n```md\n[dead](NOPE.md)\n```\n",
-    },
-  ])
+test("checkMarkdownRelativeLinks catches broken and gitignored doc links while ignoring fenced code and URLs", () => {
+  const ok = checkMarkdownRelativeLinks(
+    [
+      {
+        path: "README.md",
+        content:
+          "See [security](SECURITY.md) and [web](https://maskera.dev).\n```md\n[dead](NOPE.md)\n```\n",
+      },
+    ],
+    undefined,
+    { nonIgnoredPaths: new Set(["SECURITY.md"]) },
+  )
   assert.deepEqual(ok, [])
 
   const bad = checkMarkdownRelativeLinks([
@@ -84,6 +88,14 @@ test("checkMarkdownRelativeLinks catches broken doc links and ignores fenced cod
   ])
   assert.equal(bad.length, 1)
   assert.match(bad[0], /DOES_NOT_EXIST\.md/)
+
+  const ignored = checkMarkdownRelativeLinks(
+    [{ path: "docs/EXAMPLE.md", content: "Ignored [ref](../SECURITY.md).\n" }],
+    undefined,
+    { nonIgnoredPaths: new Set() },
+  )
+  assert.equal(ignored.length, 1)
+  assert.match(ignored[0], /gitignored path/)
 })
 
 test("checkChangesetsEnglish allows English prose with backticked Swedish identifiers and rejects Swedish prose", () => {

@@ -80,12 +80,13 @@ export function checkLayersSvgParity({ docsBytes, demoBytes }) {
   return []
 }
 
-/** Pure check: relative markdown links inside tracked docs must resolve to existing paths. */
-export function checkMarkdownRelativeLinks(files, rootDir = ROOT) {
+/** Pure check: relative markdown links inside tracked docs must resolve to existing, non-ignored paths. */
+export function checkMarkdownRelativeLinks(files, rootDir = ROOT, { nonIgnoredPaths = null } = {}) {
   const errors = []
+  const normalizedRoot = resolve(rootDir)
   for (const { path: relPath, content } of files) {
     const stripped = content.replace(/```[\s\S]*?```/g, "")
-    const baseDir = resolve(rootDir, relPath, "..")
+    const baseDir = resolve(normalizedRoot, relPath, "..")
     for (const match of stripped.matchAll(/\[[^\]]+\]\(([^)]+)\)/g)) {
       const href = match[1].trim().split(/\s+/)[0]
       if (!href || /^(?:https?:|mailto:|tel:|file:|#)/i.test(href)) continue
@@ -94,6 +95,18 @@ export function checkMarkdownRelativeLinks(files, rootDir = ROOT) {
       const resolvedTarget = resolve(baseDir, target)
       if (!existsSync(resolvedTarget)) {
         errors.push(`${relPath} has broken relative markdown link "${href}"`)
+        continue
+      }
+      if (nonIgnoredPaths !== null) {
+        const prefix = `${normalizedRoot}/`
+        if (resolvedTarget.startsWith(prefix)) {
+          const targetRel = resolvedTarget.slice(prefix.length).replaceAll("\\", "/")
+          if (!nonIgnoredPaths.has(targetRel)) {
+            errors.push(
+              `${relPath} links to gitignored path "${href}" (will break on fresh clones/CI; use a plain code span instead)`,
+            )
+          }
+        }
       }
     }
   }
@@ -374,6 +387,30 @@ function collectProseFilesForEmDashCheck(root) {
   return files
 }
 
+function collectNonIgnoredPaths(root) {
+  try {
+    const out = execFileSync("git", ["ls-files", "-co", "--exclude-standard"], {
+      cwd: root,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    })
+    const paths = new Set()
+    for (const raw of out.split("\n")) {
+      const rel = raw.trim().replaceAll("\\", "/")
+      if (!rel) continue
+      paths.add(rel)
+      let dir = rel
+      while (dir.includes("/")) {
+        dir = dir.slice(0, dir.lastIndexOf("/"))
+        paths.add(dir)
+      }
+    }
+    return paths
+  } catch {
+    return null
+  }
+}
+
 function currentGitBranch(root) {
   try {
     return execFileSync("git", ["symbolic-ref", "--quiet", "--short", "HEAD"], {
@@ -507,6 +544,7 @@ export function auditRepoInvariants(root = ROOT, env = process.env) {
     return { path: rel, content: existsSync(full) ? readFileSync(full, "utf8") : null }
   })
 
+  const nonIgnoredPaths = collectNonIgnoredPaths(root)
   const mdLinkFiles = [
     ...["README.md", "SECURITY.md", "CONTRIBUTING.md", "apps/demo/README.md"]
       .filter((rel) => existsSync(join(root, rel)))
@@ -515,7 +553,7 @@ export function auditRepoInvariants(root = ROOT, env = process.env) {
       (f) => !f.path.startsWith("docs/outreach/"),
     ),
     ...collectFilesRecursive(join(root, "skills"), root, (n) => n.endsWith(".md")),
-  ]
+  ].filter((f) => nonIgnoredPaths === null || nonIgnoredPaths.has(f.path))
 
   return [
     ...checkBranchPolicy({
@@ -534,7 +572,7 @@ export function auditRepoInvariants(root = ROOT, env = process.env) {
     ...(expectedModelMb !== null
       ? checkLayersSvgModelSize({ expectedMb: expectedModelMb, svgFiles: layerSvgFiles })
       : []),
-    ...checkMarkdownRelativeLinks(mdLinkFiles, root),
+    ...checkMarkdownRelativeLinks(mdLinkFiles, root, { nonIgnoredPaths }),
     ...checkChangesetsEnglish(changesetFiles),
     ...checkTransformersPatch({
       patchedDependencies: patchedDeps,

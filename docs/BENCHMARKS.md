@@ -830,7 +830,7 @@ The set is a **diagnostic, never a publish gate** (six generated frames;
 gating would train the next round against the frame, the failure the v14
 rare-surname frame rotation had to undo). The name list it draws from is
 derived mechanically, not hand-picked, by crossing SCB given names against
-SALDO word classes: [`training/gen_homograph_names.mjs`](../training/gen_homograph_names.mjs).
+SALDO word classes: `training/gen_homograph_names.mjs`.
 
 Reproduce:
 
