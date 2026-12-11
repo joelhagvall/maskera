@@ -38,7 +38,16 @@ export {
   runGuard,
   runGuardViaWarmProxy,
 } from "./guard"
-export { type InspectedRequest, ProxyInspector, renderInspectorHtml } from "./inspector"
+export {
+  type AuditLogHydration,
+  type AuditLogTotals,
+  type InspectedRequest,
+  type ProtectionMode,
+  ProxyInspector,
+  parseAuditLogContent,
+  type RestoreOutcome,
+  renderInspectorHtml,
+} from "./inspector"
 export {
   type CommandRunner,
   detectInstalledClients,
@@ -71,6 +80,7 @@ export {
   C413ReceiptLedger,
   type C413ReceiptProof,
   canonicalJson,
+  formatReceiptsCsv,
   type IssueC413ReceiptInput,
   verifyC413Ledger,
   verifyC413Receipt,

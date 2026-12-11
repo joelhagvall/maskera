@@ -1,6 +1,13 @@
 import type { ServerResponse } from "node:http"
 import type { ApprovalSummary } from "./approvals"
 
+export interface RestoreOutcome {
+  restored: number
+  unmatched: number
+}
+
+export type ProtectionMode = "hybrid" | "rules" | "rules-fallback"
+
 export interface InspectedRequest {
   id: string
   timestamp: string
@@ -11,17 +18,180 @@ export interface InspectedRequest {
   status: number
   streamed: boolean
   durationMs: number
+  maskingMs?: number
+  modeUsed?: ProtectionMode
   redactions: number
   counts: Record<string, number>
+  restore?: RestoreOutcome
   /** Redacted snippets sent upstream (never raw PII). */
   redactedPreview: string[]
   /** Optional non-PII upstream error summary when status >= 400. */
   errorDetail?: string
   /** Optional non-PII security warnings (e.g. uninspectable binary attachments). */
   warnings?: string[]
+  /** True when hydrated from a local zero-PII audit log on startup. */
+  fromAuditLog?: boolean
+}
+
+export interface AuditLogTotals {
+  requests: number
+  redactions: number
+  counts: Record<string, number>
+  restored: number
+  unmatched: number
+  warnings: number
+  fallbacks: number
+}
+
+export interface AuditLogHydration {
+  entries: Omit<InspectedRequest, "id">[]
+  totals: AuditLogTotals
+  skippedLines: number
 }
 
 const MAX_EVENTS = 100
+const MAX_WARNINGS_PER_ENTRY = 16
+const MAX_WARNING_LENGTH = 300
+const VALID_MODES = new Set<ProtectionMode>(["hybrid", "rules", "rules-fallback"])
+
+function isNonNegFiniteInt(value: unknown): value is number {
+  return (
+    typeof value === "number" && Number.isFinite(value) && value >= 0 && Number.isInteger(value)
+  )
+}
+
+function isNonNegFiniteNum(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0
+}
+
+/**
+ * Parses a local zero-PII JSONL audit log to hydrate inspector history and
+ * aggregate counters across proxy restarts. Strictly whitelists metadata
+ * fields only and never imports raw text or preview payloads.
+ */
+export function parseAuditLogContent(content: string): AuditLogHydration {
+  const totals: AuditLogTotals = {
+    requests: 0,
+    redactions: 0,
+    counts: {},
+    restored: 0,
+    unmatched: 0,
+    warnings: 0,
+    fallbacks: 0,
+  }
+  const ring: Omit<InspectedRequest, "id">[] = []
+  let skippedLines = 0
+
+  for (const rawLine of content.split(/\r?\n/)) {
+    const line = rawLine.trim()
+    if (!line) continue
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(line)
+    } catch {
+      skippedLines += 1
+      continue
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      skippedLines += 1
+      continue
+    }
+    const obj = parsed as Record<string, unknown>
+    if (
+      typeof obj.timestamp !== "string" ||
+      !obj.timestamp ||
+      obj.timestamp.length > 64 ||
+      typeof obj.method !== "string" ||
+      !obj.method ||
+      obj.method.length > 16 ||
+      typeof obj.path !== "string" ||
+      !obj.path ||
+      obj.path.length > 512 ||
+      typeof obj.upstream !== "string" ||
+      obj.upstream.length > 256 ||
+      !isNonNegFiniteInt(obj.status) ||
+      obj.status > 999 ||
+      typeof obj.streamed !== "boolean" ||
+      !isNonNegFiniteNum(obj.durationMs) ||
+      !isNonNegFiniteInt(obj.redactions)
+    ) {
+      skippedLines += 1
+      continue
+    }
+
+    const cleanCounts: Record<string, number> = {}
+    if (obj.counts && typeof obj.counts === "object" && !Array.isArray(obj.counts)) {
+      for (const [k, v] of Object.entries(obj.counts as Record<string, unknown>)) {
+        if (k.length > 0 && k.length <= 64 && isNonNegFiniteInt(v) && v > 0) {
+          cleanCounts[k] = v
+          totals.counts[k] = (totals.counts[k] ?? 0) + v
+        }
+      }
+    }
+
+    const maskingMs = isNonNegFiniteNum(obj.maskingMs) ? Math.round(obj.maskingMs) : undefined
+    const modeUsed =
+      typeof obj.modeUsed === "string" && VALID_MODES.has(obj.modeUsed as ProtectionMode)
+        ? (obj.modeUsed as ProtectionMode)
+        : undefined
+
+    let restore: RestoreOutcome | undefined
+    if (obj.restore && typeof obj.restore === "object" && !Array.isArray(obj.restore)) {
+      const r = obj.restore as Record<string, unknown>
+      if (isNonNegFiniteInt(r.restored) && isNonNegFiniteInt(r.unmatched)) {
+        restore = { restored: r.restored, unmatched: r.unmatched }
+        totals.restored += r.restored
+        totals.unmatched += r.unmatched
+      }
+    }
+
+    let warnings: string[] | undefined
+    if (Array.isArray(obj.warnings)) {
+      const cleanWarnings: string[] = []
+      for (const w of obj.warnings) {
+        if (typeof w === "string" && w.trim()) {
+          cleanWarnings.push(w.trim().slice(0, MAX_WARNING_LENGTH))
+          if (cleanWarnings.length >= MAX_WARNINGS_PER_ENTRY) break
+        }
+      }
+      if (cleanWarnings.length > 0) {
+        warnings = cleanWarnings
+        totals.warnings += cleanWarnings.length
+      }
+    }
+
+    if (modeUsed === "rules-fallback") {
+      totals.fallbacks += 1
+    }
+
+    totals.requests += 1
+    totals.redactions += obj.redactions
+
+    ring.push({
+      timestamp: obj.timestamp,
+      method: obj.method,
+      path: obj.path,
+      upstream: obj.upstream,
+      sessionId: "audit-log",
+      status: obj.status,
+      streamed: obj.streamed,
+      durationMs: Math.round(obj.durationMs),
+      ...(maskingMs !== undefined ? { maskingMs } : {}),
+      ...(modeUsed ? { modeUsed } : {}),
+      redactions: obj.redactions,
+      counts: cleanCounts,
+      ...(restore ? { restore } : {}),
+      redactedPreview: [],
+      ...(warnings ? { warnings } : {}),
+      fromAuditLog: true,
+    })
+    if (ring.length > MAX_EVENTS) {
+      ring.shift()
+    }
+  }
+
+  return { entries: ring, totals, skippedLines }
+}
 
 /**
  * In-memory ring buffer and SSE fan-out for the local proxy and MCP inspector.
@@ -55,6 +225,16 @@ export class ProxyInspector {
 
     this.broadcast(`event: request\ndata: ${JSON.stringify(item)}\n\n`)
     return item
+  }
+
+  /** Hydrates chronological persisted metadata entries on startup without broadcasting. */
+  hydrate(entries: readonly Omit<InspectedRequest, "id">[]): void {
+    const slice = entries.slice(-MAX_EVENTS)
+    for (const entry of slice) {
+      this.seq += 1
+      this.items.unshift({ id: `req_${this.seq}`, ...entry })
+    }
+    if (this.items.length > MAX_EVENTS) this.items.length = MAX_EVENTS
   }
 
   publishApprovals(approvals: ApprovalSummary[]): void {
@@ -105,6 +285,7 @@ export function renderInspectorHtml(info: {
   mcpUrl?: string
   defaultMode: string
   restoreResponses: boolean
+  auditLogEnabled?: boolean
 }): string {
   const sanitizeInline = (value: string) => value.replace(/[<>&"'`\\\r\n]/g, "")
   const safeUrl = sanitizeInline(info.url)
@@ -209,9 +390,9 @@ export function renderInspectorHtml(info: {
   .approval-err { color: var(--err); font-size: 12px; margin-top: 4px; }
   .stats {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 10px;
-    margin: 18px 0 22px;
+    margin: 18px 0 14px;
   }
   @media (max-width: 640px) { .stats { grid-template-columns: repeat(2, 1fr); } }
   .stat {
@@ -222,6 +403,83 @@ export function renderInspectorHtml(info: {
   }
   .stat-k { font-size: 11.5px; color: var(--muted); }
   .stat-v { font-size: 20px; font-weight: 650; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .stat-v.is-err { color: var(--err); }
+  .cat-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin: 0 0 18px;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--bg-subtle);
+    font-size: 12px;
+  }
+  .cat-label { color: var(--muted); font-size: 11.5px; margin-right: 4px; }
+  .tabs {
+    display: flex;
+    gap: 18px;
+    border-bottom: 1px solid var(--border);
+    margin: 0 0 18px;
+  }
+  .tab {
+    background: none;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    border-radius: 0;
+    padding: 8px 2px;
+    margin-bottom: -1px;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--muted);
+  }
+  .tab:hover:not(:disabled) { background: none; color: var(--fg); }
+  .tab.active {
+    background: none;
+    color: var(--fg);
+    border-color: transparent;
+    border-bottom-color: var(--fg);
+    font-weight: 600;
+  }
+  .warn-box {
+    margin: 0 0 10px;
+    padding: 8px 10px;
+    border: 1px solid var(--err);
+    border-radius: 6px;
+    background: var(--err-bg);
+    color: var(--err);
+    font-size: 12px;
+  }
+  .warn-box ul { margin: 4px 0 0; padding-left: 18px; }
+  .restore-line {
+    margin: 0 0 10px;
+    font-size: 12px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .restore-line.is-err { color: var(--err); font-weight: 500; }
+  .c413-panel {
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 14px 16px;
+    background: var(--bg-subtle);
+  }
+  .c413-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 12px;
+  }
+  .c413-head h2 { margin: 0; font-size: 14px; }
+  .c413-meta { font-size: 12px; color: var(--muted); margin: 2px 0 0; }
+  .mono { font-family: var(--mono); font-size: 11.5px; }
+  .data-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  .data-table th, .data-table td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  .data-table th { font-size: 11.5px; color: var(--muted); font-weight: 500; }
+  .table-wrap { overflow-x: auto; }
   .approvals {
     margin: 0 0 22px;
     border: 1px solid var(--border);
@@ -392,7 +650,7 @@ export function renderInspectorHtml(info: {
         <h1>Maskera lokal proxy-inspektör</h1>
         <span id="conn-status" class="conn-status" role="status" aria-live="polite"><span class="conn-dot" aria-hidden="true"></span><span id="conn-label">Ansluter...</span></span>
       </div>
-      <p class="sub">Proxy: ${safeUrl} · MCP: ${safeMcpUrl} · läge: ${safeMode} · återställning: ${info.restoreResponses ? "på" : "av"}</p>
+      <p class="sub">Proxy: ${safeUrl} · MCP: ${safeMcpUrl} · läge: ${safeMode} · återställning: ${info.restoreResponses ? "på" : "av"}${info.auditLogEnabled ? " · lokal logg: på" : ""}</p>
     </div>
     <div class="actions">
       <button id="selftest-btn" type="button" class="primary">Kör självtest</button>
@@ -405,18 +663,33 @@ export function renderInspectorHtml(info: {
   <section class="stats">
     <div class="stat"><div class="stat-k">Anrop</div><div class="stat-v" id="st-req">0</div></div>
     <div class="stat"><div class="stat-k">Maskerade uppgifter</div><div class="stat-v" id="st-red">0</div></div>
+    <div class="stat"><div class="stat-k">Återställning</div><div class="stat-v" id="st-restore">-</div></div>
+    <div class="stat"><div class="stat-k">Varningar</div><div class="stat-v" id="st-warn">0</div></div>
     <div class="stat"><div class="stat-k">Unika i sessionsvalvet</div><div class="stat-v" id="st-uniq">0</div></div>
     <div class="stat"><div class="stat-k">AI-modell</div><div class="stat-v" id="st-model">Redo</div></div>
   </section>
 
+  <div id="category-root"></div>
   <div id="receipt-root"></div>
-  <div id="approvals-root"></div>
-  <div id="feed"></div>
-  <div id="vault-root"></div>
+
+  <nav class="tabs" aria-label="Inspektörsvyer">
+    <button id="tab-feed-btn" type="button" class="tab active" aria-selected="true">Flöde</button>
+    <button id="tab-receipts-btn" type="button" class="tab" aria-selected="false">Kvitton (0)</button>
+  </nav>
+
+  <div id="feed-panel">
+    <div id="approvals-root"></div>
+    <div id="feed"></div>
+    <div id="vault-root"></div>
+  </div>
+  <div id="c413-root" hidden></div>
 </div>
 <script>
 (() => {
   const feedEl = document.getElementById("feed");
+  const feedPanel = document.getElementById("feed-panel");
+  const c413Root = document.getElementById("c413-root");
+  const categoryRoot = document.getElementById("category-root");
   const receiptRoot = document.getElementById("receipt-root");
   const approvalsRoot = document.getElementById("approvals-root");
   const vaultRoot = document.getElementById("vault-root");
@@ -426,8 +699,12 @@ export function renderInspectorHtml(info: {
   const selftestBtn = document.getElementById("selftest-btn");
   const revealBtn = document.getElementById("reveal-btn");
   const clearBtn = document.getElementById("clear-btn");
+  const tabFeedBtn = document.getElementById("tab-feed-btn");
+  const tabReceiptsBtn = document.getElementById("tab-receipts-btn");
   const stReq = document.getElementById("st-req");
   const stRed = document.getElementById("st-red");
+  const stRestore = document.getElementById("st-restore");
+  const stWarn = document.getElementById("st-warn");
   const stUniq = document.getElementById("st-uniq");
   const stModel = document.getElementById("st-model");
   const SAMPLE_PROMPT = "Skriv ett kort mejl till Anna Lindqvist (provnamn.maskera@example.com, 19900101-2385) och bekräfta mötet.";
@@ -438,6 +715,7 @@ export function renderInspectorHtml(info: {
     connection: "connecting",
     lastSyncAt: null,
     statusError: null,
+    activeTab: "feed",
     items: [],
     approvals: [],
     pendingApprovals: {},
@@ -447,6 +725,8 @@ export function renderInspectorHtml(info: {
     vaultView: "hidden",
     vaultError: null,
     expansion: { mode: "auto" },
+    counts: {},
+    receiptsState: { phase: "idle", data: null, error: null, count: 0 },
   };
 
   function isExpanded(itemId, index) {
@@ -557,6 +837,30 @@ export function renderInspectorHtml(info: {
         render();
         void refreshStatus();
         if (state.vaultView === "revealed") void refreshVault();
+        if (state.activeTab === "receipts") void refreshReceipts();
+        return;
+      case "switch_tab":
+        state.activeTab = event.tab === "receipts" ? "receipts" : "feed";
+        renderTabs();
+        if (state.activeTab === "receipts") void refreshReceipts();
+        return;
+      case "receipts_loading":
+        state.receiptsState = { ...state.receiptsState, phase: "loading", error: null };
+        renderC413Receipts();
+        return;
+      case "receipts_ok":
+        state.receiptsState = {
+          phase: "ready",
+          data: event.data,
+          error: null,
+          count: Array.isArray(event.data?.receipts) ? event.data.receipts.length : 0,
+        };
+        renderTabs();
+        renderC413Receipts();
+        return;
+      case "receipts_error":
+        state.receiptsState = { ...state.receiptsState, phase: "error", error: event.message || "Okänt fel" };
+        renderC413Receipts();
         return;
       case "status_ok":
         state.lastSyncAt = event.time || new Date().toISOString();
@@ -614,11 +918,14 @@ export function renderInspectorHtml(info: {
         state.approvalErrors = {};
         state.clear = { phase: "idle" };
         state.expansion = { mode: "auto" };
+        state.counts = {};
+        renderCategories();
         renderClear();
         renderApprovals();
         render();
         void refreshStatus();
         void refreshVault();
+        if (state.activeTab === "receipts") void refreshReceipts();
         return;
       case "toggle_item": {
         const openIds =
@@ -726,6 +1033,109 @@ export function renderInspectorHtml(info: {
     }
   });
 
+  function renderCategories() {
+    if (!categoryRoot) return;
+    const entries = Object.entries(state.counts || {})
+      .filter(([, v]) => typeof v === "number" && v > 0)
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+    if (!entries.length) {
+      categoryRoot.innerHTML = "";
+      return;
+    }
+    const tags = entries
+      .map(([k, v]) => '<span class="count-tag">' + esc(k) + " ×" + esc(v) + "</span>")
+      .join("");
+    categoryRoot.innerHTML = '<section class="cat-bar" aria-label="Fördelning per kategori"><span class="cat-label">Kategorier</span>' + tags + "</section>";
+  }
+
+  function renderTabs() {
+    const isReceipts = state.activeTab === "receipts";
+    if (tabFeedBtn) {
+      tabFeedBtn.classList.toggle("active", !isReceipts);
+      tabFeedBtn.setAttribute("aria-selected", String(!isReceipts));
+    }
+    if (tabReceiptsBtn) {
+      tabReceiptsBtn.classList.toggle("active", isReceipts);
+      tabReceiptsBtn.setAttribute("aria-selected", String(isReceipts));
+      tabReceiptsBtn.textContent = "Kvitton (" + String(state.receiptsState.count || 0) + ")";
+    }
+    if (feedPanel) feedPanel.hidden = isReceipts;
+    if (c413Root) c413Root.hidden = !isReceipts;
+  }
+
+  function downloadBlob(content, mime, filename) {
+    const blob = new Blob([content], { type: mime });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = filename;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+
+  function renderC413Receipts() {
+    if (!c413Root) return;
+    const rs = state.receiptsState;
+    if (rs.phase === "loading" && !rs.data) {
+      c413Root.innerHTML = '<section class="c413-panel"><p class="c413-meta">Hämtar kvitton...</p></section>';
+      return;
+    }
+    if (rs.phase === "error") {
+      c413Root.innerHTML = '<section class="c413-panel"><p role="alert" class="approval-err">Kunde inte hämta kvitton: ' + esc(rs.error) + '</p><button id="retry-c413-btn" type="button">Försök igen</button></section>';
+      const retryBtn = document.getElementById("retry-c413-btn");
+      if (retryBtn) retryBtn.addEventListener("click", () => { void refreshReceipts(); });
+      return;
+    }
+    const data = rs.data || { keyId: "-", receipts: [] };
+    const receipts = Array.isArray(data.receipts) ? data.receipts : [];
+    const rows = [...receipts].reverse().map((r) => {
+      const b = r.body || {};
+      const counts = Object.entries(b.directRedaction?.countsByLabel || {})
+        .map(([k, v]) => '<span class="count-tag">' + esc(k) + " ×" + esc(v) + "</span>")
+        .join(" ");
+      const hashShort = typeof b.redactedPayloadSha256 === "string" ? b.redactedPayloadSha256.slice(0, 12) : "-";
+      const sigShort = typeof r.proof?.signature === "string" ? r.proof.signature.slice(0, 12) : "-";
+      return "<tr><td>#" + esc(b.seq ?? "-") + "</td><td>" + esc(formatLocalTime(b.timestamp)) + "</td><td>" + esc(b.upstreamHost || "-") + "</td><td>" + esc(b.directRedaction?.totalCount ?? 0) + "</td><td>" + (counts || "-") + '</td><td class="mono">' + esc(hashShort) + '</td><td class="mono">' + esc(sigShort) + "</td></tr>";
+    }).join("");
+    const tableHtml = rows
+      ? '<div class="table-wrap"><table class="data-table"><thead><tr><th>#</th><th>Tid</th><th>Mottagare</th><th>Maskerat</th><th>Kategorier</th><th>Payload SHA-256</th><th>Signatur</th></tr></thead><tbody>' + rows + "</tbody></table></div>"
+      : '<p class="c413-meta">Inga signerade kvitton ännu.</p>';
+    c413Root.innerHTML =
+      '<section class="c413-panel"><div class="c413-head"><div><h2>Signerade C-413-kvitton (Ed25519)</h2><p class="c413-meta">Nyckel: <span class="mono">' + esc(data.keyId || "-") + "</span> · " + esc(receipts.length) + ' kvitton i kedjan (zero-PII)</p></div>' +
+      '<div class="actions"><button id="export-c413-json-btn" type="button"' + (receipts.length ? "" : " disabled") + '>Exportera JSON</button><button id="export-c413-csv-btn" type="button"' + (receipts.length ? "" : " disabled") + ">Exportera CSV</button></div></div>" +
+      tableHtml + "</section>";
+    const jsonBtn = document.getElementById("export-c413-json-btn");
+    if (jsonBtn) {
+      jsonBtn.addEventListener("click", () => {
+        downloadBlob(JSON.stringify(data, null, 2) + "\\n", "application/json", "maskera-c413-receipts.json");
+      });
+    }
+    const csvBtn = document.getElementById("export-c413-csv-btn");
+    if (csvBtn) {
+      csvBtn.addEventListener("click", async () => {
+        try {
+          const res = await fetch("/_maskera/receipts?format=csv");
+          if (!res.ok) throw new Error("HTTP " + res.status);
+          const csvText = await res.text();
+          downloadBlob(csvText, "text/csv; charset=utf-8", "maskera-c413-receipts.csv");
+        } catch (err) {
+          transition({ type: "receipts_error", message: err instanceof Error ? err.message : String(err) });
+        }
+      });
+    }
+  }
+
+  async function refreshReceipts() {
+    transition({ type: "receipts_loading" });
+    try {
+      const r = await fetch("/_maskera/receipts");
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      const data = await r.json();
+      transition({ type: "receipts_ok", data });
+    } catch (err) {
+      transition({ type: "receipts_error", message: err instanceof Error ? err.message : String(err) });
+    }
+  }
+
   async function refreshStatus() {
     try {
       const r = await fetch("/_maskera/status");
@@ -733,11 +1143,35 @@ export function renderInspectorHtml(info: {
       const d = await r.json();
       stReq.textContent = String(d.requests_proxied ?? 0);
       stRed.textContent = String(d.total_redactions ?? 0);
+      if (stRestore) {
+        const restored = d.restore?.restored ?? 0;
+        const unmatched = d.restore?.unmatched ?? 0;
+        const total = restored + unmatched;
+        if (total > 0) {
+          const pct = Math.round((restored / total) * 100);
+          stRestore.textContent = pct + " % (" + restored + "/" + total + ")";
+          stRestore.classList.toggle("is-err", unmatched > 0);
+        } else {
+          stRestore.textContent = "-";
+          stRestore.classList.remove("is-err");
+        }
+      }
+      if (stWarn) {
+        const warns = d.warnings_count ?? 0;
+        stWarn.textContent = String(warns);
+        stWarn.classList.toggle("is-err", warns > 0);
+      }
       const uniq = (d.sessions || []).reduce((sum, s) => sum + (s.entityCount || 0), 0);
       stUniq.textContent = String(uniq);
       stModel.textContent = d.engine?.defaultMode === "rules"
         ? "Regler"
         : (d.engine?.nerError ? "Fel" : (d.engine?.nerLoaded ? "ONNX aktiv" : "Väntar"));
+      state.counts = d.counts && typeof d.counts === "object" ? d.counts : {};
+      renderCategories();
+      if (typeof d.receipts_count === "number") {
+        state.receiptsState.count = d.receipts_count;
+        renderTabs();
+      }
       transition({ type: "status_ok", time: new Date().toISOString() });
     } catch (err) {
       transition({ type: "status_error", message: String(err) });
@@ -831,12 +1265,40 @@ export function renderInspectorHtml(info: {
       const tags = Object.entries(it.counts || {}).map(([k, v]) => '<span class="count-tag">' + esc(k) + " ×" + esc(v) + "</span>").join("");
       const previews = (it.redactedPreview || []).map((p) => '<pre class="preview">' + highlightTokens(p) + "</pre>").join("");
       const errBlock = it.errorDetail ? '<p class="body-label">Svar från API (fel):</p><pre class="preview err-preview">' + esc(it.errorDetail) + "</pre>" : "";
+      const warnList = Array.isArray(it.warnings) ? it.warnings.filter(Boolean) : [];
+      const warnBadge = warnList.length > 0
+        ? '<span class="badge err">' + esc(warnList.length === 1 ? "1 varning" : warnList.length + " varningar") + "</span>"
+        : "";
+      const warnBlock = warnList.length > 0
+        ? '<div class="warn-box" role="alert"><strong>Varningar</strong><ul>' + warnList.map((w) => "<li>" + esc(w) + "</li>").join("") + "</ul></div>"
+        : "";
+      const modeBadge = it.modeUsed === "rules-fallback"
+        ? '<span class="badge err">Regler (fallback)</span>'
+        : it.modeUsed === "hybrid"
+          ? '<span class="badge">AI + regler</span>'
+          : it.modeUsed === "rules"
+            ? '<span class="badge">Regler</span>'
+            : "";
+      const restored = it.restore?.restored ?? 0;
+      const unmatched = it.restore?.unmatched ?? 0;
+      const restoreTotal = restored + unmatched;
+      const restoreBadge = restoreTotal > 0
+        ? '<span class="badge' + (unmatched > 0 ? " err" : "") + '">Återställt ' + esc(restored) + "/" + esc(restoreTotal) + "</span>"
+        : "";
+      const restoreLine = restoreTotal > 0
+        ? '<p class="restore-line' + (unmatched > 0 ? " is-err" : "") + '">Återställning: ' + esc(restored) + " av " + esc(restoreTotal) + (unmatched > 0 ? " (" + esc(unmatched) + " okända platshållare kvar i svaret)" : "") + "</p>"
+        : "";
+      const logBadge = it.fromAuditLog ? '<span class="badge">Från logg</span>' : "";
+      const maskTiming = typeof it.maskingMs === "number" ? "<span>" + esc(it.maskingMs) + " ms maskering</span>" : "";
       const statusCls = it.status >= 200 && it.status < 400 ? "" : " err";
       const isOpen = isExpanded(it.id, idx);
+      const emptyPreview = it.fromAuditLog
+        ? '<pre class="preview">(endast metadata från loggfil)</pre>'
+        : '<pre class="preview">(ingen text i anropet)</pre>';
       return '<details class="item" data-id="' + esc(it.id) + '"' + (isOpen ? " open" : "") + '>' +
-        '<summary><span class="left"><span class="badge' + statusCls + '">' + esc(it.status) + '</span><span class="path">' + esc(it.method + " " + it.path) + '</span>' + tags + (it.redactions === 0 ? '<span style="color:var(--muted);font-size:12px">0 PII</span>' : "") + '</span>' +
-        '<span class="right"><span>' + (it.streamed ? "SSE" : "JSON") + '</span><span>' + esc(it.durationMs) + ' ms</span><span>' + esc(time) + '</span></span></summary>' +
-        '<div class="body">' + errBlock + '<p class="body-label">Skickat vidare:</p>' + (previews || '<pre class="preview">(ingen text i anropet)</pre>') + '</div></details>';
+        '<summary><span class="left"><span class="badge' + statusCls + '">' + esc(it.status) + '</span><span class="path">' + esc(it.method + " " + it.path) + '</span>' + modeBadge + restoreBadge + warnBadge + logBadge + tags + (it.redactions === 0 ? '<span style="color:var(--muted);font-size:12px">0 PII</span>' : "") + '</span>' +
+        '<span class="right"><span>' + (it.streamed ? "SSE" : "JSON") + '</span>' + maskTiming + '<span>' + esc(it.durationMs) + ' ms</span><span>' + esc(time) + '</span></span></summary>' +
+        '<div class="body">' + warnBlock + restoreLine + errBlock + '<p class="body-label">Skickat vidare:</p>' + (previews || emptyPreview) + '</div></details>';
     }).join("") + "</div>";
     for (const det of feedEl.querySelectorAll("details.item")) {
       det.addEventListener("toggle", () => {
@@ -881,8 +1343,20 @@ export function renderInspectorHtml(info: {
     }
   });
 
+  if (tabFeedBtn) {
+    tabFeedBtn.addEventListener("click", () => {
+      transition({ type: "switch_tab", tab: "feed" });
+    });
+  }
+  if (tabReceiptsBtn) {
+    tabReceiptsBtn.addEventListener("click", () => {
+      transition({ type: "switch_tab", tab: "receipts" });
+    });
+  }
+
   renderConnection();
   renderClear();
+  renderTabs();
 
   const es = new EventSource("/_maskera/events");
   es.addEventListener("open", () => transition({ type: "sse_open" }));

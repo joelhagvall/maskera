@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto"
-import { appendFile, mkdir } from "node:fs/promises"
+import { appendFile, mkdir, readFile } from "node:fs/promises"
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http"
 import { dirname, posix } from "node:path"
 import * as zlib from "node:zlib"
@@ -9,9 +9,16 @@ import { ApprovalBroker, type ApprovalMode } from "./approvals"
 import { runDoctor } from "./doctor"
 import { createMaskeraEngine, type MaskeraEngine, type MaskMode } from "./engine"
 import { runGuard } from "./guard"
-import { type InspectedRequest, ProxyInspector, renderInspectorHtml } from "./inspector"
+import {
+  type InspectedRequest,
+  type ProtectionMode,
+  ProxyInspector,
+  parseAuditLogContent,
+  type RestoreOutcome,
+  renderInspectorHtml,
+} from "./inspector"
 import { getSharedOcrProvider, terminateSharedOcrProvider } from "./ocr.js"
-import { C413ReceiptLedger } from "./receipts"
+import { C413ReceiptLedger, formatReceiptsCsv } from "./receipts"
 import { createMaskeraMcpServer, type MaskeraMcpPolicy } from "./server"
 import { SessionVault } from "./vault"
 
@@ -65,6 +72,10 @@ export interface ProxyStats {
   redactions: number
   counts: Record<string, number>
   sessions: number
+  restored: number
+  unmatched: number
+  warnings: number
+  fallbacks: number
 }
 
 export interface RunningMaskeraProxy {
@@ -128,14 +139,64 @@ const HOP_BY_HOP_RESPONSE_HEADERS = new Set([
  */
 type RestorerTrieNode = { v?: string; next: Map<string, RestorerTrieNode> }
 
+const PLACEHOLDER_TOKEN_RE = /\[[A-ZÅÄÖ][A-ZÅÄÖ0-9_]*_\d+\]/g
+const UNMATCHED_TAIL_MAX = 64
+
+class UnmatchedPlaceholderScanner {
+  private tail = ""
+  count = 0
+  private readonly excluded?: ReadonlySet<string>
+
+  constructor(excluded?: ReadonlySet<string>) {
+    this.excluded = excluded
+  }
+
+  feed(chunk: string): void {
+    if (!chunk) return
+    if (!this.tail && !chunk.includes("[")) return
+    const combined = this.tail + chunk
+    PLACEHOLDER_TOKEN_RE.lastIndex = 0
+    let lastEnd = 0
+    for (;;) {
+      const m = PLACEHOLDER_TOKEN_RE.exec(combined)
+      if (!m) break
+      const token = m[0]
+      if (!this.excluded?.has(token)) {
+        this.count += 1
+      }
+      lastEnd = m.index + token.length
+    }
+    const openIdx = combined.lastIndexOf("[")
+    if (openIdx >= lastEnd) {
+      const candidate = combined.slice(openIdx)
+      this.tail =
+        candidate.length <= UNMATCHED_TAIL_MAX && !candidate.includes("]") ? candidate : ""
+    } else {
+      this.tail = ""
+    }
+  }
+
+  resetBoundary(): void {
+    this.tail = ""
+  }
+}
+
+function addRestoreOutcome(target: RestoreOutcome | undefined, delta: RestoreOutcome): void {
+  if (!target) return
+  target.restored += delta.restored
+  target.unmatched += delta.unmatched
+}
+
 export class StreamingRestorer {
   private buffer = ""
   private readonly root: RestorerTrieNode = { next: new Map() }
   private readonly hasTokens: boolean
+  private restoredCount = 0
+  private readonly unmatchedScanner: UnmatchedPlaceholderScanner
 
   constructor(
     map: Readonly<Record<string, string>>,
-    options: { escapeForJsonString?: boolean } = {},
+    options: { escapeForJsonString?: boolean; excludedTokens?: ReadonlySet<string> } = {},
   ) {
     const esc = options.escapeForJsonString === true
     let count = 0
@@ -155,17 +216,28 @@ export class StreamingRestorer {
       node.v = esc ? JSON.stringify(value).slice(1, -1) : value
     }
     this.hasTokens = count > 0
+    this.unmatchedScanner = new UnmatchedPlaceholderScanner(options.excludedTokens)
   }
 
   push(chunk: string): string {
     if (!chunk || !this.hasTokens) return chunk
-    if (!this.buffer && !chunk.includes("[")) return chunk
+    if (!this.buffer && !chunk.includes("[")) {
+      this.unmatchedScanner.feed(chunk)
+      return chunk
+    }
     this.buffer += chunk
     return this.drain(false)
   }
 
   flush(): string {
     return this.buffer ? this.drain(true) : ""
+  }
+
+  stats(): RestoreOutcome {
+    return {
+      restored: this.restoredCount,
+      unmatched: this.unmatchedScanner.count,
+    }
   }
 
   private drain(final: boolean): string {
@@ -176,12 +248,16 @@ export class StreamingRestorer {
     while (cursor < buf.length) {
       const bracket = buf.indexOf("[", cursor)
       if (bracket < 0) {
-        out += buf.slice(cursor)
+        const plain = buf.slice(cursor)
+        out += plain
+        this.unmatchedScanner.feed(plain)
         cursor = buf.length
         break
       }
       if (bracket > cursor) {
-        out += buf.slice(cursor, bracket)
+        const plain = buf.slice(cursor, bracket)
+        out += plain
+        this.unmatchedScanner.feed(plain)
         cursor = bracket
       }
 
@@ -203,10 +279,13 @@ export class StreamingRestorer {
       if (!final && node && (matchVal === undefined || node.next.size > 0)) break
       if (matchVal !== undefined) {
         out += matchVal
+        this.restoredCount += 1
+        this.unmatchedScanner.resetBoundary()
         cursor = matchEnd
         continue
       }
       out += "["
+      this.unmatchedScanner.feed("[")
       cursor += 1
     }
 
@@ -229,33 +308,54 @@ function escapeJsonStringValue(value: string): string {
   return JSON.stringify(value).slice(1, -1)
 }
 
-function restorePlainText(text: string, map: Readonly<Record<string, string>>): string {
+function restorePlainText(
+  text: string,
+  map: Readonly<Record<string, string>>,
+  stats?: RestoreOutcome,
+  excludedTokens?: ReadonlySet<string>,
+): string {
   if (!text?.includes("[") || Object.keys(map).length === 0) return text
-  const r = new StreamingRestorer(map)
-  return r.push(text) + r.flush()
+  const r = new StreamingRestorer(map, { excludedTokens })
+  const out = r.push(text) + r.flush()
+  addRestoreOutcome(stats, r.stats())
+  return out
 }
 
-function restoreJsonEncodedText(text: string, map: Readonly<Record<string, string>>): string {
+function restoreJsonEncodedText(
+  text: string,
+  map: Readonly<Record<string, string>>,
+  stats?: RestoreOutcome,
+  excludedTokens?: ReadonlySet<string>,
+): string {
   if (!text?.includes("[") || Object.keys(map).length === 0) return text
   // Try parsing as JSON first to restore string leaves cleanly without
   // breaking JSON syntax even if restored values contain quotes or newlines.
   try {
     const parsed = JSON.parse(text) as unknown
-    const restored = restoreJsonLeaves(parsed, map)
+    const restored = restoreJsonLeaves(parsed, map, stats, excludedTokens)
     return JSON.stringify(restored)
   } catch {
-    const r = new StreamingRestorer(map, { escapeForJsonString: true })
-    return r.push(text) + r.flush()
+    const r = new StreamingRestorer(map, { escapeForJsonString: true, excludedTokens })
+    const out = r.push(text) + r.flush()
+    addRestoreOutcome(stats, r.stats())
+    return out
   }
 }
 
-function restoreJsonLeaves(value: unknown, map: Readonly<Record<string, string>>): unknown {
-  if (typeof value === "string") return restorePlainText(value, map)
-  if (Array.isArray(value)) return value.map((item) => restoreJsonLeaves(item, map))
+function restoreJsonLeaves(
+  value: unknown,
+  map: Readonly<Record<string, string>>,
+  stats?: RestoreOutcome,
+  excludedTokens?: ReadonlySet<string>,
+): unknown {
+  if (typeof value === "string") return restorePlainText(value, map, stats, excludedTokens)
+  if (Array.isArray(value)) {
+    return value.map((item) => restoreJsonLeaves(item, map, stats, excludedTokens))
+  }
   if (isPlainObject(value)) {
     const out: Record<string, unknown> = {}
     for (const [k, v] of Object.entries(value)) {
-      out[k] = restoreJsonLeaves(v, map)
+      out[k] = restoreJsonLeaves(v, map, stats, excludedTokens)
     }
     return out
   }
@@ -486,7 +586,6 @@ const BROWSER_PROBE_PATHS = new Set([
  * Those payloads are tool definitions (identical to top-level `tools[]`), so
  * they use deterministic rules + `customTerms` instead of Swedish NER.
  */
-const PLACEHOLDER_TOKEN_RE = /\[[A-ZÅÄÖ][A-ZÅÄÖ0-9_]*_\d+\]/g
 
 function collectPlaceholdersFromUnknown(value: unknown, out: Set<string>): void {
   if (typeof value === "string") {
@@ -1458,21 +1557,27 @@ function filterMapExcluding(
 export function restoreLlmResponseBody(
   body: unknown,
   map: Readonly<Record<string, string>>,
-  options: { mutate?: boolean; reasoningExcludedTokens?: ReadonlySet<string> } = {},
+  options: {
+    mutate?: boolean
+    reasoningExcludedTokens?: ReadonlySet<string>
+    stats?: RestoreOutcome
+  } = {},
 ): unknown {
   if (!isPlainObject(body) || Object.keys(map).length === 0) return body
   const clone = options.mutate ? body : structuredClone(body)
   const reasoningMap = filterMapExcluding(map, options.reasoningExcludedTokens)
+  const stats = options.stats
+  const reasoningExcluded = options.reasoningExcludedTokens
 
   // Anthropic Messages: `content: [{ type: "text", text }, { type: "tool_use", input }]`
   if (Array.isArray(clone.content)) {
     for (const block of clone.content) {
       if (!isPlainObject(block)) continue
       if (typeof block.text === "string") {
-        block.text = restorePlainText(block.text, map)
+        block.text = restorePlainText(block.text, map, stats)
       }
       if (typeof block.thinking === "string" && typeof block.signature !== "string") {
-        block.thinking = restorePlainText(block.thinking, reasoningMap)
+        block.thinking = restorePlainText(block.thinking, reasoningMap, stats, reasoningExcluded)
       }
       if (isPlainObject(block.input)) {
         const skipRestore =
@@ -1481,7 +1586,7 @@ export function restoreLlmResponseBody(
             typeof block.input.code === "string" &&
             MASKERA_VAULT_CODE_RE.test(block.input.code))
         if (!skipRestore) {
-          block.input = restoreJsonLeaves(block.input, map)
+          block.input = restoreJsonLeaves(block.input, map, stats)
         }
       }
     }
@@ -1494,13 +1599,18 @@ export function restoreLlmResponseBody(
       const msg = choice.message
       if (isPlainObject(msg)) {
         if (typeof msg.content === "string") {
-          msg.content = restorePlainText(msg.content, map)
+          msg.content = restorePlainText(msg.content, map, stats)
         }
         if (typeof msg.reasoning_content === "string") {
-          msg.reasoning_content = restorePlainText(msg.reasoning_content, reasoningMap)
+          msg.reasoning_content = restorePlainText(
+            msg.reasoning_content,
+            reasoningMap,
+            stats,
+            reasoningExcluded,
+          )
         }
         if (typeof msg.reasoning === "string") {
-          msg.reasoning = restorePlainText(msg.reasoning, reasoningMap)
+          msg.reasoning = restorePlainText(msg.reasoning, reasoningMap, stats, reasoningExcluded)
         }
         if (Array.isArray(msg.tool_calls)) {
           for (const call of msg.tool_calls) {
@@ -1509,21 +1619,25 @@ export function restoreLlmResponseBody(
                 typeof call.function.arguments === "string" &&
                 !shouldSkipToolArgRestore(call.function.name, call.function.arguments)
               ) {
-                call.function.arguments = restoreJsonEncodedText(call.function.arguments, map)
+                call.function.arguments = restoreJsonEncodedText(
+                  call.function.arguments,
+                  map,
+                  stats,
+                )
               }
             }
           }
         }
       }
       if (typeof choice.text === "string") {
-        choice.text = restorePlainText(choice.text, map)
+        choice.text = restorePlainText(choice.text, map, stats)
       }
     }
   }
 
   // OpenAI Responses API: `output[].content[].text`, `output[].arguments`, `output_text`
   if (typeof clone.output_text === "string") {
-    clone.output_text = restorePlainText(clone.output_text, map)
+    clone.output_text = restorePlainText(clone.output_text, map, stats)
   }
   if (Array.isArray(clone.output)) {
     for (const item of clone.output) {
@@ -1532,24 +1646,24 @@ export function restoreLlmResponseBody(
         typeof item.arguments === "string" &&
         !shouldSkipToolArgRestore(item.name, item.arguments)
       ) {
-        item.arguments = restoreJsonEncodedText(item.arguments, map)
+        item.arguments = restoreJsonEncodedText(item.arguments, map, stats)
       }
       if (typeof item.input === "string" && !shouldSkipToolArgRestore(item.name, item.input)) {
-        item.input = restorePlainText(item.input, map)
+        item.input = restorePlainText(item.input, map, stats)
       } else if (isPlainObject(item.input) && !isMaskeraVaultToolName(item.name)) {
-        item.input = restoreJsonLeaves(item.input, map)
+        item.input = restoreJsonLeaves(item.input, map, stats)
       }
       if (Array.isArray(item.content)) {
         for (const part of item.content) {
           if (isPlainObject(part) && typeof part.text === "string") {
-            part.text = restorePlainText(part.text, map)
+            part.text = restorePlainText(part.text, map, stats)
           }
         }
       }
       if (Array.isArray(item.summary)) {
         for (const part of item.summary) {
           if (isPlainObject(part) && typeof part.text === "string") {
-            part.text = restorePlainText(part.text, map)
+            part.text = restorePlainText(part.text, map, stats)
           }
         }
       }
@@ -1698,19 +1812,25 @@ export function createSseRestorer(
   const reasoningMap = filterMapExcluding(map, options.reasoningExcludedTokens)
   const channels = new Map<string, ActiveSseChannel>()
   const frame: SseFrameState = { buffer: "", pendingCr: false }
+  const streamStats: RestoreOutcome = { restored: 0, unmatched: 0 }
+  const snapshotStats: RestoreOutcome = { restored: 0, unmatched: 0 }
+  let usedStreamingChannel = false
 
   function pushStream(
     descriptor: StreamChannelDescriptor,
     chunk: string,
     useReasoningMap = false,
   ): string {
+    usedStreamingChannel = true
     const key = channelKey(descriptor)
     let entry = channels.get(key)
     if (entry?.category !== "stream") {
       entry = {
         category: "stream",
         descriptor,
-        restorer: new StreamingRestorer(useReasoningMap ? reasoningMap : map),
+        restorer: new StreamingRestorer(useReasoningMap ? reasoningMap : map, {
+          excludedTokens: useReasoningMap ? options.reasoningExcludedTokens : undefined,
+        }),
       }
       channels.set(key, entry)
     }
@@ -1722,7 +1842,9 @@ export function createSseRestorer(
     const entry = channels.get(key)
     if (entry?.category !== "stream") return ""
     channels.delete(key)
-    return entry.restorer.flush()
+    const tail = entry.restorer.flush()
+    addRestoreOutcome(streamStats, entry.restorer.stats())
+    return tail
   }
 
   function createToolState(toolName: string): ToolChannelState {
@@ -1753,6 +1875,7 @@ export function createSseRestorer(
   }
 
   function pushToolDelta(descriptor: ToolChannelDescriptor, delta: string): string {
+    usedStreamingChannel = true
     const key = channelKey(descriptor)
     let entry = channels.get(key)
     if (entry?.category !== "tool") {
@@ -1789,9 +1912,12 @@ export function createSseRestorer(
         if (!state.raw) return ""
         return shouldSkipToolArgRestore(state.toolName, state.raw)
           ? state.raw
-          : restoreJsonEncodedText(state.raw, map)
-      case "streaming":
-        return state.restorer.flush()
+          : restoreJsonEncodedText(state.raw, map, streamStats)
+      case "streaming": {
+        const tail = state.restorer.flush()
+        addRestoreOutcome(streamStats, state.restorer.stats())
+        return tail
+      }
     }
   }
 
@@ -1831,6 +1957,7 @@ export function createSseRestorer(
         if (tail) toolEvents.push(formatChannelEvent(entry.descriptor, tail))
       } else {
         const tail = entry.restorer.flush()
+        addRestoreOutcome(streamStats, entry.restorer.stats())
         if (tail) streamEvents.push(formatChannelEvent(entry.descriptor, tail))
       }
     }
@@ -2175,7 +2302,10 @@ export function createSseRestorer(
         (parsed.type === "response.completed" || parsed.type === "response.incomplete") &&
         isPlainObject(parsed.response)
       ) {
-        parsed.response = restoreLlmResponseBody(parsed.response, map)
+        parsed.response = restoreLlmResponseBody(parsed.response, map, {
+          reasoningExcludedTokens: options.reasoningExcludedTokens,
+          stats: usedStreamingChannel ? undefined : snapshotStats,
+        })
         outLines.push(`data: ${JSON.stringify(parsed)}`)
         continue
       }
@@ -2218,6 +2348,20 @@ export function createSseRestorer(
         parts.push(`${drained.join("\n\n")}\n\n`)
       }
       return parts.join("")
+    },
+    stats(): RestoreOutcome {
+      if (usedStreamingChannel) {
+        const total: RestoreOutcome = { ...streamStats }
+        for (const entry of channels.values()) {
+          if (entry.category === "stream") {
+            addRestoreOutcome(total, entry.restorer.stats())
+          } else if (entry.state.mode === "streaming") {
+            addRestoreOutcome(total, entry.state.restorer.stats())
+          }
+        }
+        return total
+      }
+      return { ...snapshotStats }
     },
   }
 }
@@ -2572,18 +2716,45 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
   const messageTokensBySession = new Map<string, Set<string>>()
   const externalToolTokensBySession = new Map<string, Set<string>>()
 
-  if (auditLogPath) {
-    await mkdir(dirname(auditLogPath), { recursive: true })
-    await appendFile(auditLogPath, "", { encoding: "utf8", mode: 0o600 })
-  }
-
   let totalRequests = 0
   let totalRedactions = 0
   let totalCounts: Record<string, number> = {}
+  let totalRestored = 0
+  let totalUnmatched = 0
+  let totalWarnings = 0
+  let totalFallbacks = 0
   let boundPort = requestedPort
   let boundUrl = `http://${host}:${requestedPort}`
   let auditChain = Promise.resolve()
   let mcpServerInstance: ReturnType<typeof createMaskeraMcpServer> | null = null
+
+  if (auditLogPath) {
+    await mkdir(dirname(auditLogPath), { recursive: true })
+    await appendFile(auditLogPath, "", { encoding: "utf8", mode: 0o600 })
+    try {
+      const existing = await readFile(auditLogPath, "utf8")
+      if (existing.trim()) {
+        const hydrated = parseAuditLogContent(existing)
+        totalRequests = hydrated.totals.requests
+        totalRedactions = hydrated.totals.redactions
+        totalCounts = { ...hydrated.totals.counts }
+        totalRestored = hydrated.totals.restored
+        totalUnmatched = hydrated.totals.unmatched
+        totalWarnings = hydrated.totals.warnings
+        totalFallbacks = hydrated.totals.fallbacks
+        inspector.hydrate(hydrated.entries)
+        if (hydrated.totals.requests > 0 || hydrated.skippedLines > 0) {
+          log(
+            `[maskera-proxy] hydrated ${hydrated.totals.requests} audit log entries (${hydrated.skippedLines} skipped)`,
+          )
+        }
+      }
+    } catch (err) {
+      log(
+        `[maskera-proxy] audit log read error: ${err instanceof Error ? err.message : String(err)}`,
+      )
+    }
+  }
 
   function getMcpServer() {
     if (!mcpServerInstance) {
@@ -2626,6 +2797,16 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
     totalRequests += 1
     totalRedactions += entry.redactions
     mergeCounts(totalCounts, entry.counts)
+    if (entry.restore) {
+      totalRestored += entry.restore.restored
+      totalUnmatched += entry.restore.unmatched
+    }
+    if (entry.warnings && entry.warnings.length > 0) {
+      totalWarnings += entry.warnings.length
+    }
+    if (entry.modeUsed === "rules-fallback") {
+      totalFallbacks += 1
+    }
     inspector.record(entry)
     const receipt = receiptLedger.issue({
       sessionId: entry.sessionId || "proxy",
@@ -2644,8 +2825,12 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
         status: entry.status,
         streamed: entry.streamed,
         durationMs: entry.durationMs,
+        ...(entry.maskingMs !== undefined ? { maskingMs: entry.maskingMs } : {}),
+        ...(entry.modeUsed ? { modeUsed: entry.modeUsed } : {}),
         redactions: entry.redactions,
         counts: entry.counts,
+        ...(entry.restore ? { restore: entry.restore } : {}),
+        ...(entry.warnings && entry.warnings.length > 0 ? { warnings: entry.warnings } : {}),
         c413Receipt: receipt,
       })
       auditChain = auditChain.then(() =>
@@ -2697,6 +2882,7 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
           mcpUrl: `${boundUrl}/mcp`,
           defaultMode: engine.status().defaultMode,
           restoreResponses,
+          auditLogEnabled: Boolean(auditLogPath),
         }),
       )
       return
@@ -2722,6 +2908,16 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
           "content-type": "application/json; charset=utf-8",
         })
         res.end(JSON.stringify({ error: "Cross-origin inspector receipts read is forbidden." }))
+        return
+      }
+      const query = urlPath.includes("?") ? new URLSearchParams(urlPath.split("?")[1]) : null
+      if (query?.get("format") === "csv") {
+        res.writeHead(200, {
+          ...INSPECTOR_SECURITY_HEADERS,
+          "content-type": "text/csv; charset=utf-8",
+          "content-disposition": 'attachment; filename="maskera-c413-receipts.csv"',
+        })
+        res.end(formatReceiptsCsv(receiptLedger.list()))
         return
       }
       res.writeHead(200, {
@@ -2843,6 +3039,10 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
       totalRequests = 0
       totalRedactions = 0
       totalCounts = {}
+      totalRestored = 0
+      totalUnmatched = 0
+      totalWarnings = 0
+      totalFallbacks = 0
       res.writeHead(200, {
         ...INSPECTOR_SECURITY_HEADERS,
         "content-type": "application/json; charset=utf-8",
@@ -2957,6 +3157,12 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
         engine: engine.status(),
         requests_proxied: totalRequests,
         total_redactions: totalRedactions,
+        counts: { ...totalCounts },
+        restore: { restored: totalRestored, unmatched: totalUnmatched },
+        warnings_count: totalWarnings,
+        fallbacks_count: totalFallbacks,
+        receipts_count: receiptLedger.list().length,
+        audit_log_enabled: Boolean(auditLogPath),
         pending_approvals: approvals.list().filter((a) => a.status === "pending").length,
         sessions: vault.list(),
       }
@@ -3179,7 +3385,9 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
     const stats: RedactStats = { redactions: 0, counts: {} }
     const redactedPreview: string[] = []
     const binaryAttachments = new Set<string>()
-    let requestWarnings: string[] | undefined
+    const requestWarningsList: string[] = []
+    let maskingMs: number | undefined
+    let modeUsed: ProtectionMode | undefined
     let outgoingBody: Buffer | undefined = rawBody
     let rewroteRequestBody = false
     const contentType = String(req.headers["content-type"] ?? "")
@@ -3243,6 +3451,25 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
       }
       let messageTokensForSession = messageTokensBySession.get(sessionId)
       let redactedObj: Record<string, unknown>
+      const maskStartedAt = Date.now()
+      let sawHybrid = false
+      let sawRules = false
+      const fallbackReasons = new Set<string>()
+      const recordEngineMode = (used: "hybrid" | "rules", fallbackReason?: string) => {
+        if (fallbackReason) {
+          fallbackReasons.add(fallbackReason)
+        } else if (used === "hybrid") {
+          sawHybrid = true
+        } else {
+          sawRules = true
+        }
+      }
+      const resolveModeUsed = (): ProtectionMode | undefined => {
+        if (fallbackReasons.size > 0) return "rules-fallback"
+        if (sawHybrid) return "hybrid"
+        if (sawRules) return "rules"
+        return engine.status().defaultMode === "rules" ? "rules" : undefined
+      }
       try {
         const messagePreviews: string[] = []
         const fallbackPreviews: string[] = []
@@ -3252,11 +3479,16 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
           previewable: boolean,
         ): Promise<string> => {
           if (!chunk.trim()) return chunk
-          const { result } = await engine.redact(chunk, {
+          const {
+            result,
+            modeUsed: chunkMode,
+            fallbackReason,
+          } = await engine.redact(chunk, {
             mode: forceRules ? "rules" : undefined,
             profile: options.profile,
             customTerms: options.customTerms,
           })
+          recordEngineMode(chunkMode, fallbackReason)
           const applied = vault.apply(chunk, result, sessionId, proxyVaultOwner)
           stats.redactions += applied.totalRedactions
           mergeCounts(stats.counts, applied.counts)
@@ -3284,10 +3516,15 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
           redactFile(
             bytes,
             async (text) => {
-              const { result } = await engine.redact(text, {
+              const {
+                result,
+                modeUsed: fileMode,
+                fallbackReason,
+              } = await engine.redact(text, {
                 profile: options.profile,
                 customTerms: options.customTerms,
               })
+              recordEngineMode(fileMode, fallbackReason)
               const applied = vault.apply(text, result, sessionId, proxyVaultOwner)
               stats.redactions += applied.totalRedactions
               mergeCounts(stats.counts, applied.counts)
@@ -3351,7 +3588,16 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
           },
         )
         redactedPreview.push(...(messagePreviews.length > 0 ? messagePreviews : fallbackPreviews))
+        maskingMs = Date.now() - maskStartedAt
+        modeUsed = resolveModeUsed()
+        if (fallbackReasons.size > 0) {
+          for (const reason of fallbackReasons) {
+            requestWarningsList.push(`AI-modellen föll tillbaka till regler: ${reason}`)
+          }
+        }
       } catch (err) {
+        maskingMs = Date.now() - maskStartedAt
+        modeUsed = resolveModeUsed()
         recordAuditAndInspector({
           timestamp: new Date().toISOString(),
           method,
@@ -3361,16 +3607,19 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
           status: 502,
           streamed: false,
           durationMs: Date.now() - startedAt,
+          ...(maskingMs !== undefined ? { maskingMs } : {}),
+          ...(modeUsed ? { modeUsed } : {}),
           redactions: stats.redactions,
           counts: stats.counts,
           redactedPreview,
+          ...(requestWarningsList.length > 0 ? { warnings: requestWarningsList } : {}),
         })
         throw err
       }
       if (binaryAttachments.size > 0) {
         const kinds = [...binaryAttachments]
         const warning = `Uninspectable binary attachment(s) without OCR: ${kinds.join(", ")}`
-        requestWarnings = [warning]
+        requestWarningsList.push(warning)
         log(`[maskera-proxy] warning: ${warning}`)
         if (blockBinary) {
           recordAuditAndInspector({
@@ -3382,10 +3631,12 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
             status: 415,
             streamed: false,
             durationMs: Date.now() - startedAt,
+            ...(maskingMs !== undefined ? { maskingMs } : {}),
+            ...(modeUsed ? { modeUsed } : {}),
             redactions: stats.redactions,
             counts: stats.counts,
             redactedPreview,
-            warnings: requestWarnings,
+            warnings: requestWarningsList,
           })
           res.writeHead(415, {
             "content-type": "application/json; charset=utf-8",
@@ -3466,9 +3717,12 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
           status: 502,
           streamed: false,
           durationMs,
+          ...(maskingMs !== undefined ? { maskingMs } : {}),
+          ...(modeUsed ? { modeUsed } : {}),
           redactions: stats.redactions,
           counts: stats.counts,
           redactedPreview,
+          ...(requestWarningsList.length > 0 ? { warnings: requestWarningsList } : {}),
         })
       }
       throw err
@@ -3481,7 +3735,7 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
       }
     })
     outHeaders["x-maskera-redacted"] = String(stats.redactions)
-    if (requestWarnings) {
+    if (binaryAttachments.size > 0) {
       outHeaders["x-maskera-warning"] = "uninspectable-binary-attachment"
     }
 
@@ -3537,6 +3791,12 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
         if (!res.writableEnded) res.end()
       }
       const durationMs = Date.now() - startedAt
+      const restoreOutcome = sse ? sse.stats() : undefined
+      if (restoreOutcome && restoreOutcome.unmatched > 0) {
+        requestWarningsList.push(
+          `${restoreOutcome.unmatched} okända platshållare kunde inte återställas i svaret`,
+        )
+      }
       recordAuditAndInspector({
         timestamp: new Date().toISOString(),
         method,
@@ -3546,10 +3806,15 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
         status: upstreamRes.status,
         streamed: true,
         durationMs,
+        ...(maskingMs !== undefined ? { maskingMs } : {}),
+        ...(modeUsed ? { modeUsed } : {}),
         redactions: stats.redactions,
         counts: stats.counts,
+        ...(restoreOutcome && (restoreOutcome.restored > 0 || restoreOutcome.unmatched > 0)
+          ? { restore: restoreOutcome }
+          : {}),
         redactedPreview,
-        ...(requestWarnings ? { warnings: requestWarnings } : {}),
+        ...(requestWarningsList.length > 0 ? { warnings: requestWarningsList } : {}),
       })
       log(
         `[maskera-proxy] ${method} ${forwardPath} ${upstreamRes.status} sse redacted=${stats.redactions} ${durationMs}ms`,
@@ -3567,14 +3832,21 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
     if (hasMap && resContentType.includes("application/json")) {
       try {
         const parsed = JSON.parse(resBuf.toString("utf8")) as unknown
+        const restoreOutcome: RestoreOutcome = { restored: 0, unmatched: 0 }
         const restored = restoreLlmResponseBody(parsed, sessionMap, {
           mutate: true,
           reasoningExcludedTokens: externalTokens,
+          stats: restoreOutcome,
         })
         const restoredBuf = Buffer.from(JSON.stringify(restored), "utf8")
         res.writeHead(upstreamRes.status, outHeaders)
         res.end(restoredBuf)
         const durationMs = Date.now() - startedAt
+        if (restoreOutcome.unmatched > 0) {
+          requestWarningsList.push(
+            `${restoreOutcome.unmatched} okända platshållare kunde inte återställas i svaret`,
+          )
+        }
         recordAuditAndInspector({
           timestamp: new Date().toISOString(),
           method,
@@ -3584,11 +3856,16 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
           status: upstreamRes.status,
           streamed: false,
           durationMs,
+          ...(maskingMs !== undefined ? { maskingMs } : {}),
+          ...(modeUsed ? { modeUsed } : {}),
           redactions: stats.redactions,
           counts: stats.counts,
+          ...(restoreOutcome.restored > 0 || restoreOutcome.unmatched > 0
+            ? { restore: restoreOutcome }
+            : {}),
           redactedPreview,
           ...(errorDetail ? { errorDetail } : {}),
-          ...(requestWarnings ? { warnings: requestWarnings } : {}),
+          ...(requestWarningsList.length > 0 ? { warnings: requestWarningsList } : {}),
         })
         log(
           `[maskera-proxy] ${method} ${forwardPath} ${upstreamRes.status} json redacted=${stats.redactions} ${durationMs}ms`,
@@ -3611,11 +3888,13 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
       status: upstreamRes.status,
       streamed: isSse,
       durationMs,
+      ...(maskingMs !== undefined ? { maskingMs } : {}),
+      ...(modeUsed ? { modeUsed } : {}),
       redactions: stats.redactions,
       counts: stats.counts,
       redactedPreview,
       ...(errorDetail ? { errorDetail } : {}),
-      ...(requestWarnings ? { warnings: requestWarnings } : {}),
+      ...(requestWarningsList.length > 0 ? { warnings: requestWarningsList } : {}),
     })
     log(
       `[maskera-proxy] ${method} ${forwardPath} ${upstreamRes.status} redacted=${stats.redactions} ${durationMs}ms`,
@@ -3688,6 +3967,10 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
       redactions: totalRedactions,
       counts: { ...totalCounts },
       sessions: vault.list().length,
+      restored: totalRestored,
+      unmatched: totalUnmatched,
+      warnings: totalWarnings,
+      fallbacks: totalFallbacks,
     }),
     close: async () => {
       if (lifecycle.phase === "closed") return

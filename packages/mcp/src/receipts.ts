@@ -191,3 +191,52 @@ export function verifyC413Ledger(
   }
   return { ok: true, count: receipts.length, tipHash: expectedPrev }
 }
+
+const CSV_FORMULA_PREFIX = /^[=+\-@\t\r]/
+
+function escapeCsvCell(value: string | number): string {
+  if (typeof value === "number") return String(value)
+  const neutralized = CSV_FORMULA_PREFIX.test(value) ? `'${value}` : value
+  if (/[",\r\n]/.test(neutralized)) {
+    return `"${neutralized.replace(/"/g, '""')}"`
+  }
+  return neutralized
+}
+
+/**
+ * Formats zero-PII C-413/23 egress receipts as RFC 4180 CSV with spreadsheet
+ * formula-injection neutralization.
+ */
+export function formatReceiptsCsv(receipts: readonly C413EgressReceipt[]): string {
+  const header = [
+    "seq",
+    "timestamp",
+    "upstream_host",
+    "total_redactions",
+    "counts_by_label",
+    "policy_version",
+    "model_sha256",
+    "redacted_payload_sha256",
+    "key_id",
+    "signature",
+  ].join(",")
+  const rows = receipts.map((r) => {
+    const countsSummary = Object.entries(r.body.directRedaction.countsByLabel)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([k, v]) => `${k}:${v}`)
+      .join(";")
+    return [
+      escapeCsvCell(r.body.seq),
+      escapeCsvCell(r.body.timestamp),
+      escapeCsvCell(r.body.upstreamHost),
+      escapeCsvCell(r.body.directRedaction.totalCount),
+      escapeCsvCell(countsSummary),
+      escapeCsvCell(r.body.policyVersion),
+      escapeCsvCell(r.body.modelSha256),
+      escapeCsvCell(r.body.redactedPayloadSha256),
+      escapeCsvCell(r.proof.keyId),
+      escapeCsvCell(r.proof.signature),
+    ].join(",")
+  })
+  return `${[header, ...rows].join("\n")}\n`
+}
