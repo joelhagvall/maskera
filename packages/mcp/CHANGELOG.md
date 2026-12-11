@@ -1,5 +1,11 @@
 # @maskera/mcp
 
+## 0.6.2
+
+### Patch Changes
+
+- Add restore-outcome metrics, warning rendering, category breakdown, C-413 signed receipt tab with formula-safe CSV/JSON export, and zero-PII audit log hydration across proxy restarts.
+
 ## 0.6.1
 
 ### Patch Changes

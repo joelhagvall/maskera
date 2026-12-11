@@ -22,7 +22,7 @@
   "packages": {
     "core": "0.9.5",
     "maskera": "0.17.2",
-    "mcp": "0.6.1"
+    "mcp": "0.6.2"
   },
   "sites": {
     "public": "https://maskera.dev",

@@ -8,8 +8,8 @@
 
 ## Latest audit run
 
-- **Run:** 2026-12-10 (`full` lane, `--release` gate: every gate must PASS), commit `e1b3b7e3d4bc`
-- **Package:** `@maskera/mcp@0.6.1`
+- **Run:** 2026-12-11 (`full` lane, `--release` gate: every gate must PASS), commit `405e1be0e2b0`
+- **Package:** `@maskera/mcp@0.6.2`
 - **Model:** `joelhagvall/maskera-sv-ner` (v28, pinned revision `1cadac20252626c5b1f786b84c2f5cdb624de5ba`)
 - **Test machine:** Apple M4 Pro (12 cores), 24 GiB RAM, `darwin/arm64`, Node `v24.22.1`
 - **Checks:** PASS 36, FAIL 0, BLOCKED 0, NOT TESTED 4
@@ -26,7 +26,7 @@
 | `offline-operation` | privacy-egress | **PASS** | Offline egress attempts blocked: 0 unexpected outbound connections |
 | `real-client-e2e` | integration | **PASS** | Real-client harnesses: 1 passed, 0 failed, 4 not tested; real CLI agents: PASS (claude, codex, opencode) |
 | `production-pipeline-quality` | probabilistic-ner-baseline | **PASS** | structuredRecall=100.0%, overallRecall=100.0%, roundtrip=100.0%, nonPiiRetention=95.0% |
-| `performance-and-soak` | reliability | **PASS** | coldStart=49.54ms, streaming10k=2.63ms, proxyP95=2.97ms, soakHeapDelta=9.52MB, onnxSoakHeapDelta=0MB |
+| `performance-and-soak` | reliability | **PASS** | coldStart=51.65ms, streaming10k=2.88ms, proxyP95=2.95ms, soakHeapDelta=14.04MB, onnxSoakHeapDelta=0MB |
 
 **Checks not tested in this run:**
 
@@ -35,13 +35,13 @@
 - `clients/local-llm-ollama` (NOT_TESTED): Ollama binary found, but no local models are installed
 - `clients/cloud-llm-live-opt-in` (NOT_TESTED): Opt-in only (zero paid API calls by default); run with `pnpm audit:clients -- --live --max-usd 0.25` to execute against live subscriptions
 
-**Real clients over the installed tarball:** 2.1.341 (Claude Code), codex-cli 0.175.0, opencode v2.5.1: claude/rules:pass(2668ms,redactions=7), claude/auto:pass(1289ms,redactions=20), codex/rules:pass(379ms,redactions=3), codex/auto:pass(691ms,redactions=31), opencode/rules:pass(1461ms,redactions=4), opencode/auto:pass(1625ms,redactions=14)
+**Real clients over the installed tarball:** 2.1.341 (Claude Code), codex-cli 0.175.0, opencode v2.5.1: claude/rules:pass(3395ms,redactions=7), claude/auto:pass(1296ms,redactions=20), codex/rules:pass(784ms,redactions=3), codex/auto:pass(773ms,redactions=37), opencode/rules:pass(1645ms,redactions=4), opencode/auto:pass(1717ms,redactions=15)
 
 ### Production-pipeline quality (12 unseen documents, `auto` mode)
 
 Measured through the live MCP server and HTTP proxy. The standalone column is the v28 release contract (`docs/benchmark-release.json`, reported in `docs/BENCHMARKS.md`) on its own, larger corpora, so the two columns are not the same test set.
 
-| Metric | Pipeline (`@maskera/mcp@0.6.1`) | Standalone v28 |
+| Metric | Pipeline (`@maskera/mcp@0.6.2`) | Standalone v28 |
 | --- | ---: | ---: |
 | Structured PII recall | 100.0% | 99.1% (structured regression) |
 | Overall entity recall | 100.0% | 100.0% (curated) |
@@ -73,13 +73,13 @@ Measured through the live MCP server and HTTP proxy. The standalone column is th
 
 One run on the machine above; latencies move with machine load, so compare against the gate ceilings in RELEASE_GATES.md, not run to run.
 
-- **CLI cold start (`--version`):** 49.54 ms
-- **Local ONNX model load:** 68 ms
-- **ONNX inference (cache disabled):** p50 17.99 ms, p95 23.35 ms, p99 23.35 ms
-- **HTTP proxy round trip:** p50 1.15 ms, p95 2.97 ms, p99 2.97 ms (median proxy overhead 0 ms)
-- **StreamingRestorer:** 10,000 chunks in 2.63 ms
-- **Concurrent burst:** 1732.08 req/s
-- **Soak:** 500 operations, heap delta 9.52 MB, `SessionVault` bounded: yes
+- **CLI cold start (`--version`):** 51.65 ms
+- **Local ONNX model load:** 74 ms
+- **ONNX inference (cache disabled):** p50 18.52 ms, p95 24.78 ms, p99 24.78 ms
+- **HTTP proxy round trip:** p50 1.37 ms, p95 2.95 ms, p99 2.95 ms (median proxy overhead 0 ms)
+- **StreamingRestorer:** 10,000 chunks in 2.88 ms
+- **Concurrent burst:** 1720.8 req/s
+- **Soak:** 500 operations, heap delta 14.04 MB, `SessionVault` bounded: yes
 
 ### Packed tarballs
 
@@ -87,7 +87,7 @@ One run on the machine above; latencies move with machine load, so compare again
 | --- | ---: | --- |
 | `@maskera/core` | 88170 | `cd95b1740c59bd02ffa94954e377e2d75bada8aa10ce40859754fb22e5d7da3f` |
 | `maskera` | 113617 | `ae83530d45762b91d4c517f9c1141138920fbfd019796a9e324ceeae09365e80` |
-| `@maskera/mcp` | 677175 | `adad0b54b094c53e26dbc87d03ca12fb5e349fa09810d9a20f58db3960d6d6f0` |
+| `@maskera/mcp` | 708046 | `c8728b7c4f43e1cdf8fd8ac70e315380e8f9a9d8f22b0f91292520dcb49adac7` |
 
 <!-- audit-results:end -->
 
