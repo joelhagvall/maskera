@@ -328,6 +328,27 @@ export const MUTATIONS = [
       )
     },
   },
+  {
+    id: "MCP-MUT-04-skip-csv-formula-neutralize",
+    target: "mcp",
+    apply(src) {
+      const target = `const neutralized = CSV_FORMULA_PREFIX.test(value) ? \`'${"$"}{value}\` : value;`
+      if (!src.includes(target)) return null
+      return src.replace(target, "const neutralized = value;")
+    },
+  },
+  {
+    id: "MCP-MUT-05-bypass-audit-log-zero-pii",
+    target: "mcp",
+    apply(src) {
+      const target = "      redactedPreview: [],\n      ...warnings ? { warnings } : {},"
+      if (!src.includes(target)) return null
+      return src.replace(
+        target,
+        "      redactedPreview: Array.isArray(obj.redactedPreview) ? obj.redactedPreview : [],\n      ...warnings ? { warnings } : {},",
+      )
+    },
+  },
 ]
 
 async function runMcpSecurityProbe(mcpMod, coreMod) {
@@ -369,6 +390,38 @@ async function runMcpSecurityProbe(mcpMod, coreMod) {
   }
   if (twin.restore(twin.text) !== "Johan Lindberg möttes 2024-03-14.") {
     throw new Error("KILLED: applySurrogates failed lossless roundtrip")
+  }
+
+  // 4. CSV receipt export formula-injection neutralization check
+  const csvLedger = new mcpMod.C413ReceiptLedger()
+  csvLedger.issue({
+    sessionId: "mut-csv",
+    redactedText: "[PERSONNUMMER_1]",
+    upstreamHost: "=CMD|calc",
+    totalRedactions: 1,
+    countsByLabel: { PERSONNUMMER: 1 },
+  })
+  const csv = mcpMod.formatReceiptsCsv(csvLedger.list())
+  if (!csv.includes(",'=CMD|calc,")) {
+    throw new Error("KILLED: formatReceiptsCsv failed to neutralize spreadsheet formula prefix")
+  }
+
+  // 5. Audit log hydration zero-PII whitelist check
+  const auditLine = JSON.stringify({
+    timestamp: "2026-12-11T08:00:00.000Z",
+    method: "POST",
+    path: "/v1/messages",
+    upstream: "https://api.anthropic.com",
+    status: 200,
+    streamed: false,
+    durationMs: 10,
+    redactions: 1,
+    counts: { NAMN: 1 },
+    redactedPreview: ["LEAKED_AUDIT_PREVIEW"],
+  })
+  const parsedAudit = mcpMod.parseAuditLogContent(auditLine)
+  if (JSON.stringify(parsedAudit.entries).includes("LEAKED_AUDIT_PREVIEW")) {
+    throw new Error("KILLED: parseAuditLogContent failed to strip redactedPreview")
   }
 }
 

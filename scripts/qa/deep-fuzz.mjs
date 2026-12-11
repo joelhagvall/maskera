@@ -144,6 +144,8 @@ export async function runDeepFuzz({
     AntiSmugglingGuard,
     applySurrogates,
     C413ReceiptLedger,
+    formatReceiptsCsv,
+    parseAuditLogContent,
     StreamingRestorer,
     verifyC413Ledger,
     verifyC413Receipt,
@@ -533,6 +535,12 @@ export async function runDeepFuzz({
         if (out !== expected) {
           throw new Error(`StreamingRestorer mismatch: got "${out}", expected "${expected}"`)
         }
+        const st = restorer.stats()
+        if (st.restored !== 3 || st.unmatched !== 1) {
+          throw new Error(
+            `StreamingRestorer stats mismatch: got ${JSON.stringify(st)}, expected restored=3 unmatched=1`,
+          )
+        }
         return { input, map }
       },
     },
@@ -604,16 +612,28 @@ export async function runDeepFuzz({
         const red = redact(raw)
         const counts = {}
         for (const r of red.redactions) counts[r.label] = (counts[r.label] ?? 0) + 1
+        const formulaPrefixes = ["=", "+", "-", "@", "\t"]
+        const host =
+          i % 3 === 0
+            ? `${formulaPrefixes[i % formulaPrefixes.length]}CMD|calc,"evil"`
+            : "api.anthropic.com"
         const r1 = ledger.issue({
           sessionId: `fuzz-c413-${i}`,
           redactedText: red.text,
-          upstreamHost: "api.anthropic.com",
+          upstreamHost: host,
           totalRedactions: red.redactions.length,
           countsByLabel: counts,
         })
         const json = JSON.stringify(r1)
         if (json.includes(pnr) || json.includes(mail) || json.includes(`fuzz-c413-${i}`)) {
           throw new Error(`C-413/23 receipt leaked raw PII or sessionId on iter ${i}`)
+        }
+        const csv = formatReceiptsCsv(ledger.list())
+        if (csv.includes(pnr) || csv.includes(mail)) {
+          throw new Error(`C-413/23 CSV export leaked raw PII on iter ${i}`)
+        }
+        if (i % 3 === 0 && !csv.includes(`"'${formulaPrefixes[i % formulaPrefixes.length]}`)) {
+          throw new Error(`C-413/23 CSV export failed to neutralize formula prefix on iter ${i}`)
         }
         const chainOk = verifyC413Ledger(ledger.list(), ledger.publicKey)
         if (!chainOk.ok) {
@@ -625,6 +645,57 @@ export async function runDeepFuzz({
           throw new Error(`Tampered C-413/23 receipt accepted fail-open on iter ${i}`)
         }
         return { seq: r1.body.seq, status: r1.body.c413DomainStatus }
+      },
+    },
+    {
+      name: "mcp.audit-log-parser",
+      runs,
+      run(i, rng) {
+        const lineCount = 1 + Math.floor(rng() * 8)
+        const lines = []
+        let expectedValid = 0
+        const canary = `RAW_CANARY_${i}_${randomPnr(rng)}`
+        for (let j = 0; j < lineCount; j++) {
+          const kind = Math.floor(rng() * 4)
+          if (kind === 0) {
+            lines.push(`{"truncated": ${j}`)
+          } else if (kind === 1) {
+            lines.push(JSON.stringify({ status: -5, redactions: "bad", redactedPreview: [canary] }))
+          } else {
+            expectedValid += 1
+            lines.push(
+              JSON.stringify({
+                timestamp: "2026-12-11T08:00:00.000Z",
+                method: "POST",
+                path: "/v1/messages",
+                upstream: "https://api.anthropic.com",
+                status: 200,
+                streamed: rng() > 0.5,
+                durationMs: Math.floor(rng() * 500),
+                maskingMs: Math.floor(rng() * 50),
+                modeUsed: kind === 2 ? "hybrid" : "rules-fallback",
+                redactions: 1,
+                counts: { NAMN: 1, __proto__: 9 },
+                restore: { restored: 1, unmatched: j % 2 },
+                warnings: ["warning"],
+                redactedPreview: [canary],
+              }),
+            )
+          }
+        }
+        const parsed = parseAuditLogContent(lines.join("\n"))
+        if (parsed.totals.requests !== expectedValid) {
+          throw new Error(
+            `Audit log parser valid count mismatch: got ${parsed.totals.requests}, expected ${expectedValid}`,
+          )
+        }
+        if (parsed.entries.length > 100) {
+          throw new Error(`Audit log parser exceeded ring cap: ${parsed.entries.length}`)
+        }
+        if (JSON.stringify(parsed).includes(canary)) {
+          throw new Error(`Audit log parser leaked injected redactedPreview canary on iter ${i}`)
+        }
+        return { valid: expectedValid, entries: parsed.entries.length }
       },
     },
     {

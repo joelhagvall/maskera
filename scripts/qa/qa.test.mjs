@@ -235,8 +235,13 @@ test("qa-baselines.json and ratchet METRIC_MAP include image/OCR and MCP privacy
   }
 })
 
-test("deep-fuzz exercises all 3 new MCP privacy surfaces cleanly", async () => {
-  for (const surface of ["mcp.surrogates-roundtrip", "mcp.c413-receipts", "mcp.anti-smuggling"]) {
+test("deep-fuzz exercises all 4 MCP privacy and observability surfaces cleanly", async () => {
+  for (const surface of [
+    "mcp.surrogates-roundtrip",
+    "mcp.c413-receipts",
+    "mcp.anti-smuggling",
+    "mcp.audit-log-parser",
+  ]) {
     const report = await runDeepFuzz({
       seed: 0x20261210,
       runs: 50,

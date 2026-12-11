@@ -180,9 +180,16 @@ async function main() {
     "../../packages/core/dist/index.js"
   )
   const { createNerRecognizer, redactWithNer } = await import("../../packages/ner/dist/index.js")
-  const { AntiSmugglingGuard, applySurrogates, C413ReceiptLedger, verifyC413Ledger } = await import(
-    "../../packages/mcp/dist/index.js"
-  )
+  const {
+    AntiSmugglingGuard,
+    applySurrogates,
+    C413ReceiptLedger,
+    formatReceiptsCsv,
+    ProxyInspector,
+    parseAuditLogContent,
+    StreamingRestorer,
+    verifyC413Ledger,
+  } = await import("../../packages/mcp/dist/index.js")
   const { createTesseractOcrProvider, extractImageMetadata, redactFile } = await import(
     "../../packages/files/dist/index.js"
   )
@@ -886,6 +893,69 @@ async function main() {
       }
     }
 
+    // 5e. 2,000-line zero-PII audit log hydration + ProxyInspector ring cap + 500-receipt CSV export
+    const auditLines = []
+    for (let i = 0; i < 2000; i++) {
+      auditLines.push(
+        JSON.stringify({
+          timestamp: `2026-12-11T08:${String(Math.floor(i / 60) % 60).padStart(2, "0")}:${String(i % 60).padStart(2, "0")}.000Z`,
+          method: "POST",
+          path: "/v1/messages",
+          upstream: "https://api.anthropic.com",
+          status: 200,
+          streamed: i % 2 === 0,
+          durationMs: 40 + (i % 80),
+          maskingMs: 4 + (i % 12),
+          modeUsed: i % 50 === 0 ? "rules-fallback" : "hybrid",
+          redactions: 2,
+          counts: { NAMN: 1, PERSONNUMMER: 1 },
+          restore: { restored: 2, unmatched: i % 10 === 0 ? 1 : 0 },
+          warnings: i % 50 === 0 ? ["fallback warning"] : undefined,
+          redactedPreview: ["SHOULD_BE_STRIPPED_19900101-2385"],
+        }),
+      )
+      if (i % 200 === 0) auditLines.push("{corrupt-line")
+    }
+    const hydrated = parseAuditLogContent(auditLines.join("\n"))
+    if (
+      hydrated.totals.requests !== 2000 ||
+      hydrated.totals.redactions !== 4000 ||
+      hydrated.totals.restored !== 4000 ||
+      hydrated.totals.unmatched !== 200 ||
+      hydrated.totals.fallbacks !== 40 ||
+      hydrated.entries.length !== 100
+    ) {
+      failures.push(
+        `stress.mcpPrivacyBurst: 2,000-line audit hydration mismatch (${JSON.stringify(hydrated.totals)}, entries=${hydrated.entries.length})`,
+      )
+    }
+    const stressInspector = new ProxyInspector()
+    stressInspector.hydrate(hydrated.entries)
+    if (
+      stressInspector.list().length !== 100 ||
+      JSON.stringify(stressInspector.list()).includes("SHOULD_BE_STRIPPED")
+    ) {
+      failures.push("stress.mcpPrivacyBurst: inspector hydration cap or zero-PII check failed")
+    }
+    const csvExport = formatReceiptsCsv(ledger.list())
+    const csvLines = csvExport.trim().split("\n")
+    if (csvLines.length !== 501 || csvExport.includes("19900101-2385")) {
+      failures.push(
+        `stress.mcpPrivacyBurst: 500-receipt CSV export mismatch (${csvLines.length} lines)`,
+      )
+    }
+
+    // 5f. 1,000 StreamingRestorer stats roundtrips across split chunks
+    for (let i = 0; i < 1000; i++) {
+      const r = new StreamingRestorer({ "[PERSONNUMMER_1]": "19900101-2385" })
+      const out = r.push("Hej [PERSON") + r.push("NUMMER_1] + [OKAND_") + r.push("99]") + r.flush()
+      const st = r.stats()
+      if (out !== "Hej 19900101-2385 + [OKAND_99]" || st.restored !== 1 || st.unmatched !== 1) {
+        failures.push(`stress.mcpPrivacyBurst: StreamingRestorer stats mismatch at iter ${i}`)
+        break
+      }
+    }
+
     const elapsedMs = Number((performance.now() - t0).toFixed(2))
     const heapAfter = measureHeapMb()
     const heapDelta = Math.max(0, Number((heapAfter - heapBefore).toFixed(2)))
@@ -893,6 +963,7 @@ async function main() {
       surrogates: 500,
       receipts: 500,
       antiSmuggle: 1000,
+      auditLogLines: 2000,
     })
     record(
       "stress.mcpPrivacyBurst.heapDelta",
