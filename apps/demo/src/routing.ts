@@ -7,8 +7,8 @@ import {
   setActiveLocale,
   useLocale,
 } from "./i18n"
-import { getViewMeta, getViewPaths, manifestPath, type View, viewPaths, viewUrl } from "./meta"
 import { markdownPathFor } from "./paths"
+import { getViewMeta, getViewPaths, manifestPath, type View, viewPaths, viewUrl } from "./routeMeta"
 
 // Titles/descriptions live in meta.ts, shared with the generated static HTML
 // shells for the sub-pages (see vite.config.ts).

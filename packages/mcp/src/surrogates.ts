@@ -206,6 +206,15 @@ const SV_MONTHS = [
   "december",
 ] as const
 
+const SV_MONTH_INDEX = new Map<string, number>(SV_MONTHS.map((m, idx) => [m, idx]))
+const ISO_DATE_RE = /\b(202\d-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01]))\b/g
+const SV_DATE_RE = new RegExp(
+  `(?<![\\p{L}\\p{N}])([1-9]|[12]\\d|3[01])\\s+(${SV_MONTHS.join("|")})\\s+(202\\d)(?![\\p{L}\\p{N}])`,
+  "giu",
+)
+const FORBIDDEN_WORD_RE = /[\p{L}\p{N}]+/gu
+const MULTI_SPACE_RE = /\s+/g
+
 const TOKEN_RE = /\[([A-ZÅÄÖ][A-ZÅÄÖ0-9_]*)_\d+\]/g
 
 function fnv1a(input: string): number {
@@ -219,10 +228,6 @@ function fnv1a(input: string): number {
 
 function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-}
-
-function svWordWithOptionalGenitive(phrase: string): RegExp {
-  return new RegExp(`(?<![\\p{L}\\p{N}])(${escapeRegExp(phrase)})(s?)(?![\\p{L}\\p{N}])`, "giu")
 }
 
 function emailSlug(s: string): string {
@@ -272,6 +277,8 @@ interface PersonTwin {
   token: string
   realFirst: string
   realSur: string
+  realFirstSlug: string
+  realSurSlug: string
   twinFirst: string
   twinSur: string
   twinFull: string
@@ -296,19 +303,45 @@ export function applySurrogates(
   const rawShift = 15 + (baseHash % 76)
   const dateShiftDays = shiftDates ? (((baseHash >>> 8) & 1) === 0 ? rawShift : -rawShift) : 0
 
-  const forbiddenLower = [
-    result.text.toLowerCase(),
-    ...Object.values(result.map).map((v) => v.toLowerCase()),
-  ].join(" ")
+  const forbiddenWords = new Set<string>()
+  const addForbiddenWords = (s: string) => {
+    FORBIDDEN_WORD_RE.lastIndex = 0
+    for (let m = FORBIDDEN_WORD_RE.exec(s); m !== null; m = FORBIDDEN_WORD_RE.exec(s)) {
+      forbiddenWords.add(m[0].toLowerCase())
+    }
+  }
+  addForbiddenWords(result.text)
+  const mapValues = Object.values(result.map)
+  for (let i = 0; i < mapValues.length; i++) {
+    addForbiddenWords(mapValues[i] as string)
+  }
+
+  let lazyForbiddenLower: string | null = null
+  const isForbidden = (lc: string, singleWord: boolean): boolean => {
+    if (singleWord) {
+      return forbiddenWords.has(lc) || forbiddenWords.has(`${lc}s`)
+    }
+    if (lazyForbiddenLower === null) {
+      lazyForbiddenLower = [
+        result.text.toLowerCase(),
+        ...mapValues.map((v) => v.toLowerCase()),
+      ].join(" ")
+    }
+    return lazyForbiddenLower.includes(lc)
+  }
 
   let cursor = (baseHash >>> 16) % 997
   const usedStrings = new Set<string>()
 
-  const pickUnused = (pool: readonly string[], fallbackPrefix: string): string => {
+  const pickUnused = (
+    pool: readonly string[],
+    fallbackPrefix: string,
+    singleWord = false,
+  ): string => {
     for (let step = 0; step < pool.length; step++) {
       const candidate = pool[(cursor + step) % pool.length] as string
       const lc = candidate.toLowerCase()
-      if (!usedStrings.has(lc) && !forbiddenLower.includes(lc)) {
+      if (!usedStrings.has(lc) && !isForbidden(lc, singleWord)) {
         usedStrings.add(lc)
         cursor = (cursor + step + 3) % 997
         return candidate
@@ -322,6 +355,8 @@ export function applySurrogates(
   const tokenToSurrogate: Record<string, string> = Object.create(null)
   const surrogateToOriginal: Record<string, string> = Object.create(null)
   const surnameMap = new Map<string, string>() // realLowerSur -> twinSur
+  const surnameRealMap = new Map<string, string>() // realLowerSur -> realSur
+  const firstNameMap = new Map<string, PersonTwin>() // realLowerFirst -> first matching PersonTwin
   const personTwins: PersonTwin[] = []
 
   // First pass: assign NAMN tokens (full names first so shared family surnames stay linked).
@@ -339,23 +374,33 @@ export function applySurrogates(
       const surKey = realSur.toLowerCase()
       let twinSur = surnameMap.get(surKey)
       if (!twinSur) {
-        twinSur = pickUnused(SURNAMES, "Surrogatsson")
+        twinSur = pickUnused(SURNAMES, "Surrogatsson", true)
         surnameMap.set(surKey, twinSur)
+        surnameRealMap.set(surKey, realSur)
       }
-      const isFemale = FEMALE_FIRST_HINTS.has(realFirst.toLowerCase())
-      const twinFirst = pickUnused(isFemale ? FEMALE_FIRST_NAMES : MALE_FIRST_NAMES, "Provnamn")
+      const firstKey = realFirst.toLowerCase()
+      const isFemale = FEMALE_FIRST_HINTS.has(firstKey)
+      const twinFirst = pickUnused(
+        isFemale ? FEMALE_FIRST_NAMES : MALE_FIRST_NAMES,
+        "Provnamn",
+        true,
+      )
       const twinFull = matchSurfaceCase(trimmed, `${twinFirst} ${twinSur}`)
       tokenToSurrogate[token] = twinFull
       surrogateToOriginal[twinFull] = original
-      personTwins.push({
+      const twinObj: PersonTwin = {
         token,
         realFirst,
         realSur,
+        realFirstSlug: emailSlug(realFirst),
+        realSurSlug: emailSlug(realSur),
         twinFirst,
         twinSur,
         twinFull,
         realFull: trimmed,
-      })
+      }
+      personTwins.push(twinObj)
+      if (!firstNameMap.has(firstKey)) firstNameMap.set(firstKey, twinObj)
     } else {
       const single = parts[0] ?? trimmed
       const lc = single.toLowerCase()
@@ -363,11 +408,9 @@ export function applySurrogates(
       // Reuse existing family surname or first name (including Swedish genitive -s, e.g. "Annas" -> "Åsas")!
       const matchingSur = surnameMap.get(lc)
       const matchingSurGen = !matchingSur && genitiveStem ? surnameMap.get(genitiveStem) : undefined
-      const matchingFirst = personTwins.find((p) => p.realFirst.toLowerCase() === lc)
+      const matchingFirst = firstNameMap.get(lc)
       const matchingFirstGen =
-        !matchingFirst && genitiveStem
-          ? personTwins.find((p) => p.realFirst.toLowerCase() === genitiveStem)
-          : undefined
+        !matchingFirst && genitiveStem ? firstNameMap.get(genitiveStem) : undefined
       let twin: string
       if (matchingSur) {
         twin = matchSurfaceCase(trimmed, matchingSur)
@@ -381,17 +424,25 @@ export function applySurrogates(
         const isFemale =
           FEMALE_FIRST_HINTS.has(lc) ||
           (genitiveStem !== null && FEMALE_FIRST_HINTS.has(genitiveStem))
-        const picked = pickUnused(isFemale ? FEMALE_FIRST_NAMES : MALE_FIRST_NAMES, "Provnamn")
+        const picked = pickUnused(
+          isFemale ? FEMALE_FIRST_NAMES : MALE_FIRST_NAMES,
+          "Provnamn",
+          true,
+        )
         twin = matchSurfaceCase(trimmed, picked)
-        personTwins.push({
+        const twinObj: PersonTwin = {
           token,
           realFirst: single,
           realSur: "",
+          realFirstSlug: emailSlug(single),
+          realSurSlug: "",
           twinFirst: picked,
           twinSur: "",
           twinFull: twin,
           realFull: trimmed,
-        })
+        }
+        personTwins.push(twinObj)
+        if (!firstNameMap.has(lc)) firstNameMap.set(lc, twinObj)
       }
       tokenToSurrogate[token] = twin
       surrogateToOriginal[twin] = original
@@ -408,8 +459,8 @@ export function applySurrogates(
     if (label === "EPOST") {
       const localPart = (original.split("@")[0] ?? "").toLowerCase()
       const linked = personTwins.find((p) => {
-        const fSlug = emailSlug(p.realFirst)
-        const sSlug = emailSlug(p.realSur)
+        const fSlug = p.realFirstSlug
+        const sSlug = p.realSurSlug
         return (
           (fSlug.length >= 3 &&
             sSlug.length >= 3 &&
@@ -429,7 +480,7 @@ export function applySurrogates(
         surrogate = `kontakt${emailCounter}@surrogat.example`
       }
     } else if (label === "PLATS") {
-      surrogate = pickUnused(SURROGATE_PLACES, "Provort")
+      surrogate = pickUnused(SURROGATE_PLACES, "Provort", true)
     } else if (label === "ADRESS") {
       surrogate = pickUnused(SURROGATE_STREETS, "Provgatan ")
     } else if (label === "ORGANISATION") {
@@ -467,9 +518,10 @@ export function applySurrogates(
   const replacements: SurrogateReplacement[] = []
   let out = ""
   let last = 0
-  for (const match of result.text.matchAll(TOKEN_RE)) {
+  TOKEN_RE.lastIndex = 0
+  for (let match = TOKEN_RE.exec(result.text); match !== null; match = TOKEN_RE.exec(result.text)) {
     const token = match[0]
-    const idx = match.index ?? 0
+    const idx = match.index
     if (!hasOwn(tokenToSurrogate, token)) continue
     out += result.text.slice(last, idx)
     const start = out.length
@@ -499,122 +551,191 @@ export function applySurrogates(
     ): string => {
       let next = ""
       let cursorPos = 0
+      let rIdx = 0
+      let cumulativeDelta = 0
       re.lastIndex = 0
       let m = re.exec(source)
       while (m) {
         const start = m.index
         const end = start + m[0].length
-        // Never touch text inside an existing surrogate replacement!
-        const insideSurrogate = replacements.some((r) => start < r.end && r.start < end)
+        // Advance two-pointer replacement cursor in O(R + D) total time.
+        while (
+          rIdx < replacements.length &&
+          (replacements[rIdx] as SurrogateReplacement).end <= start
+        ) {
+          const rep = replacements[rIdx] as SurrogateReplacement
+          if (cumulativeDelta !== 0) {
+            rep.start += cumulativeDelta
+            rep.end += cumulativeDelta
+          }
+          rIdx += 1
+        }
+        // Never touch text inside an existing surrogate replacement.
+        const insideSurrogate =
+          rIdx < replacements.length && (replacements[rIdx] as SurrogateReplacement).start < end
         if (!insideSurrogate) {
           const shifted = computeShift(m)
-          const deltaLen = shifted.length - m[0].length
           next += source.slice(cursorPos, start) + shifted
           dateReverse.set(shifted.toLowerCase(), m[0])
-          if (deltaLen !== 0) {
-            for (const r of replacements) {
-              if (r.start >= end) {
-                r.start += deltaLen
-                r.end += deltaLen
-              }
-            }
-          }
+          cumulativeDelta += shifted.length - m[0].length
           cursorPos = end
         }
         m = re.exec(source)
       }
+      if (cumulativeDelta !== 0) {
+        while (rIdx < replacements.length) {
+          const rep = replacements[rIdx] as SurrogateReplacement
+          rep.start += cumulativeDelta
+          rep.end += cumulativeDelta
+          rIdx += 1
+        }
+      }
+      if (cursorPos === 0) return source
       next += source.slice(cursorPos)
       return next
     }
 
-    out = shiftSpanText(out, /\b(202\d-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01]))\b/g, (m) =>
-      shiftIsoDate(m[1] as string, dateShiftDays),
-    )
-
-    const svDateRe = new RegExp(
-      `(?<![\\p{L}\\p{N}])([1-9]|[12]\\d|3[01])\\s+(${SV_MONTHS.join("|")})\\s+(202\\d)(?![\\p{L}\\p{N}])`,
-      "giu",
-    )
-    out = shiftSpanText(out, svDateRe, (m) => {
-      const mIdx = SV_MONTHS.indexOf((m[2] as string).toLowerCase() as (typeof SV_MONTHS)[number])
+    out = shiftSpanText(out, ISO_DATE_RE, (m) => shiftIsoDate(m[1] as string, dateShiftDays))
+    out = shiftSpanText(out, SV_DATE_RE, (m) => {
+      const mIdx = SV_MONTH_INDEX.get((m[2] as string).toLowerCase()) ?? 0
       return shiftSvTextDate(Number(m[1]), mIdx, Number(m[3]), dateShiftDays)
     })
   }
 
-  const restoreReply = (reply: string): string => {
-    let restored = reply
+  // Lazily compiled combined longest-first alternation regexes for restoreReply().
+  interface CompiledRestoreMatchers {
+    nonPersonRe: RegExp | null
+    nonPersonMap: Map<string, string>
+    personRe: RegExp | null
+    personHandlers: Map<string, (surface: string, gen: string) => string>
+  }
+  let compiledMatchers: CompiledRestoreMatchers | null = null
 
-    // 1. Restore any literal placeholders that might still appear.
-    restored = result.restore(restored)
+  const getRestoreMatchers = (): CompiledRestoreMatchers => {
+    if (compiledMatchers) return compiledMatchers
 
-    // 2. Restore longest non-person surrogates first (emails, orgs, addresses, places, phones, IDs).
+    const nonPersonMap = new Map<string, string>()
+    const nonPersonPatterns: string[] = []
     const nonPersonEntries = Object.entries(tokenToSurrogate)
       .filter(([token, sur]) => labelFromToken(token) !== "NAMN" && sur !== token)
       .sort(([, a], [, b]) => b.length - a.length)
 
     for (const [token, sur] of nonPersonEntries) {
       const original = result.map[token]
-      if (!original) continue
-      restored = restored.replaceAll(sur, original)
+      if (!original || nonPersonMap.has(sur)) continue
+      nonPersonMap.set(sur, original)
+      nonPersonPatterns.push(escapeRegExp(sur))
+    }
+    const nonPersonRe =
+      nonPersonPatterns.length > 0 ? new RegExp(nonPersonPatterns.join("|"), "g") : null
+
+    // Combine full person twin names, initials, standalone first names, and
+    // standalone surnames into one longest-first alternation regex.
+    const personHandlers = new Map<string, (surface: string, gen: string) => string>()
+    const personPatternItems: Array<{ sortLen: number; pattern: string }> = []
+
+    const addPersonPattern = (
+      keyLower: string,
+      pattern: string,
+      sortLen: number,
+      handler: (surface: string, gen: string) => string,
+    ) => {
+      if (personHandlers.has(keyLower)) return
+      personHandlers.set(keyLower, handler)
+      personPatternItems.push({ sortLen, pattern })
     }
 
-    // 3. Restore full person twin names & initials (preserving Swedish genitive -s and case).
     for (const p of personTwins) {
       if (p.twinSur) {
         const fullTwin = `${p.twinFirst} ${p.twinSur}`
-        restored = restored.replace(
-          svWordWithOptionalGenitive(fullTwin),
-          (_m, surface: string, gen: string) =>
+        addPersonPattern(
+          fullTwin.toLowerCase(),
+          escapeRegExp(fullTwin),
+          fullTwin.length,
+          (surface, gen) =>
             matchSurfaceCase(surface, `${p.realFirst} ${swedishGenitive(p.realSur, Boolean(gen))}`),
         )
-        const initRe = new RegExp(
-          `(?<![\\p{L}\\p{N}])(${escapeRegExp(p.twinFirst[0] ?? "")}\\.\\s+${escapeRegExp(p.twinSur)})(s?)(?![\\p{L}\\p{N}])`,
-          "giu",
-        )
-        restored = restored.replace(initRe, (_m, surface: string, gen: string) =>
-          matchSurfaceCase(
-            surface,
-            `${p.realFirst[0] ?? ""}. ${swedishGenitive(p.realSur, Boolean(gen))}`,
-          ),
-        )
+        const twinInitial = p.twinFirst[0] ?? ""
+        if (twinInitial) {
+          const initKey = `${twinInitial}. ${p.twinSur}`.toLowerCase()
+          const initPat = `${escapeRegExp(twinInitial)}\\.\\s+${escapeRegExp(p.twinSur)}`
+          addPersonPattern(initKey, initPat, initKey.length, (surface, gen) =>
+            matchSurfaceCase(
+              surface,
+              `${p.realFirst[0] ?? ""}. ${swedishGenitive(p.realSur, Boolean(gen))}`,
+            ),
+          )
+        }
       }
     }
 
-    // 4. Restore shortened standalone twin first names (e.g. LLM wrote "Torsten" instead of "Torsten Nyberg").
     for (const p of personTwins) {
       if (!p.twinFirst) continue
-      restored = restored.replace(
-        svWordWithOptionalGenitive(p.twinFirst),
-        (_m, surface: string, gen: string) =>
-          matchSurfaceCase(surface, swedishGenitive(p.realFirst, Boolean(gen))),
+      addPersonPattern(
+        p.twinFirst.toLowerCase(),
+        escapeRegExp(p.twinFirst),
+        p.twinFirst.length,
+        (surface, gen) => matchSurfaceCase(surface, swedishGenitive(p.realFirst, Boolean(gen))),
       )
     }
 
-    // 5. Restore standalone twin surnames (works cleanly across shared family surnames!).
     for (const [realSurLc, twinSur] of surnameMap.entries()) {
-      const sample = personTwins.find((p) => p.realSur.toLowerCase() === realSurLc)
-      if (!sample) continue
-      restored = restored.replace(
-        svWordWithOptionalGenitive(twinSur),
-        (_m, surface: string, gen: string) =>
-          matchSurfaceCase(surface, swedishGenitive(sample.realSur, Boolean(gen))),
+      const realSur = surnameRealMap.get(realSurLc)
+      if (!realSur) continue
+      addPersonPattern(
+        twinSur.toLowerCase(),
+        escapeRegExp(twinSur),
+        twinSur.length,
+        (surface, gen) => matchSurfaceCase(surface, swedishGenitive(realSur, Boolean(gen))),
       )
     }
 
-    // 6. Reverse constant-offset dates (both echoed and newly computed dates in the reply!).
+    personPatternItems.sort((a, b) => b.sortLen - a.sortLen)
+    const personRe =
+      personPatternItems.length > 0
+        ? new RegExp(
+            `(?<![\\p{L}\\p{N}])(${personPatternItems.map((item) => item.pattern).join("|")})(s?)(?![\\p{L}\\p{N}])`,
+            "giu",
+          )
+        : null
+
+    compiledMatchers = { nonPersonRe, nonPersonMap, personRe, personHandlers }
+    return compiledMatchers
+  }
+
+  const restoreReply = (reply: string): string => {
+    // 1. Restore any literal placeholders that might still appear.
+    let restored = result.restore(reply)
+    const { nonPersonRe, nonPersonMap, personRe, personHandlers } = getRestoreMatchers()
+
+    // 2. Restore all non-person surrogates in one longest-first pass.
+    if (nonPersonRe) {
+      nonPersonRe.lastIndex = 0
+      restored = restored.replace(nonPersonRe, (matched) => nonPersonMap.get(matched) ?? matched)
+    }
+
+    // 3. Restore person twin full names, initials, first names, and surnames in one pass.
+    if (personRe) {
+      personRe.lastIndex = 0
+      restored = restored.replace(personRe, (full, surface: string, gen: string) => {
+        const key = surface.toLowerCase().replace(MULTI_SPACE_RE, " ")
+        const handler = personHandlers.get(key)
+        return handler ? handler(surface, gen) : full
+      })
+    }
+
+    // 4. Reverse constant-offset dates (both echoed and newly computed dates in the reply).
     if (dateShiftDays !== 0 && dateReverse.size > 0) {
+      ISO_DATE_RE.lastIndex = 0
       restored = restored.replace(
-        /\b(202\d-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01]))\b/g,
+        ISO_DATE_RE,
         (iso) => dateReverse.get(iso.toLowerCase()) ?? shiftIsoDate(iso, -dateShiftDays),
       )
-      const svDateRe = new RegExp(
-        `(?<![\\p{L}\\p{N}])([1-9]|[12]\\d|3[01])\\s+(${SV_MONTHS.join("|")})\\s+(202\\d)(?![\\p{L}\\p{N}])`,
-        "giu",
-      )
-      restored = restored.replace(svDateRe, (full, dStr: string, mStr: string, yStr: string) => {
+      SV_DATE_RE.lastIndex = 0
+      restored = restored.replace(SV_DATE_RE, (full, dStr: string, mStr: string, yStr: string) => {
         const cached = dateReverse.get(full.toLowerCase())
         if (cached) return cached
-        const mIdx = SV_MONTHS.indexOf(mStr.toLowerCase() as (typeof SV_MONTHS)[number])
+        const mIdx = SV_MONTH_INDEX.get(mStr.toLowerCase()) ?? 0
         return shiftSvTextDate(Number(dStr), mIdx, Number(yStr), -dateShiftDays)
       })
     }

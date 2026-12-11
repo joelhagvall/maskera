@@ -57,11 +57,13 @@ describe("@maskera/files adversarial and fail-closed regressions", () => {
       "../evil.xml": enc.encode("<root/>"),
     })
     expect(() => unzipSafely(traversalZip)).toThrow(/unsafe entry path/i)
+    expect(() => unzipSafely(traversalZip, () => false)).toThrow(/unsafe entry path/i)
 
     const absoluteZip = zipSync({
       "/etc/passwd": enc.encode("root:x:0:0"),
     })
     expect(() => unzipSafely(absoluteZip)).toThrow(/unsafe entry path/i)
+    expect(() => unzipSafely(absoluteZip, () => false)).toThrow(/unsafe entry path/i)
   })
 
   it("fails closed cleanly on malformed or truncated PDF and DOCX files", async () => {

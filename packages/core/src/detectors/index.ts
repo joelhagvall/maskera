@@ -1,26 +1,82 @@
 import type { Detection, Detector, PiiLabel } from "../types"
 import {
+  daysInMonth,
   isBirthDate,
   isOrganisationsnummer,
   isPersonnummerShape,
-  isSamordningsnummerShape,
   luhnValid,
 } from "../validators"
 
 type RawMatch = Omit<Detection, "label">
+type Emit = (start: number, end: number, value: string) => void
+
+export const INTERNAL = Symbol("maskera.internal")
+export interface ScanHints {
+  m: number
+  v: number
+  maxRun: number
+}
+export interface InternalDetector extends Detector {
+  [INTERNAL]?: {
+    trusted: true
+    pnrKind?: 1 | 2
+    detectInto(text: string, out: Detection[], hints: ScanHints): void
+  }
+}
 
 const HAS_DIGIT = /\d/
-const HAS_KONTO = /konto/i
-const HAS_JOURNAL = /journal/i
-const HAS_FOD = /föd|f\./i
-const HAS_FASTIGHET = /fastighet/i
-const HAS_LGH = /lgh|lägenhet/i
-const HAS_SE_DIGIT = /se\d/i
-const HAS_URL_HINT = /:\/\/|www\./i
-const HAS_DASH_DIGIT = /-\s*\d|\d\s*-/
-const HAS_DOT_DIGIT = /\d\.\d/
+const WS_RE = /\s/
 
-function hasCaptureGroup(s: string): boolean {
+function passes(s: string, g: number, h: ScanHints | null): boolean {
+  if (!g) return true
+  if (g & 32 && h && h.maxRun >= 0 && h.maxRun < 13) return false
+  const k = g & 31
+  if (h && (h.m & k) === k) return (h.v & k) === k
+  for (let b = 1; b <= 16; b <<= 1) {
+    if (!(k & b)) continue
+    const seen = h && (h.m & b) !== 0
+    const ok = seen
+      ? (h.v & b) !== 0
+      : b === 1
+        ? HAS_DIGIT.test(s)
+        : b < 16
+          ? s.indexOf(" -. :"[b >> 1] ?? "-") !== -1
+          : s.indexOf("0") !== -1 || s.indexOf("+") !== -1
+    if (h && !seen) {
+      h.m |= b
+      if (ok) h.v |= b
+    }
+    if (!ok) return false
+  }
+  return true
+}
+
+function wrap(
+  label: PiiLabel,
+  scan: (s: string, h: ScanHints | null, emit: Emit) => void,
+  trusted = true,
+  pnrKind?: 1 | 2,
+): Detector {
+  const d: InternalDetector = {
+    label,
+    detect(s: string): RawMatch[] {
+      const o: RawMatch[] = []
+      scan(s, null, (start, end, value) => o.push({ start, end, value }))
+      return o
+    },
+  }
+  if (trusted) {
+    d[INTERNAL] = {
+      trusted: true,
+      pnrKind,
+      detectInto: (t, o, h) =>
+        scan(t, h, (start, end, value) => o.push({ start, end, value, label })),
+    }
+  }
+  return d
+}
+
+function hasCap(s: string): boolean {
   for (let i = 0, cls = false; i < s.length; i++) {
     const c = s[i]
     if (c === "\\") i++
@@ -36,479 +92,415 @@ function hasCaptureGroup(s: string): boolean {
   return false
 }
 
-function makeRegexDetector(
+function rx(
   label: PiiLabel,
-  regex: RegExp,
-  validate?: (value: string) => boolean,
-  prefilter?: RegExp,
-  needDigit?: boolean,
+  re: RegExp,
+  val?: (value: string) => boolean,
+  pre?: RegExp,
+  g = 0,
+  tr = true,
 ): Detector {
-  if (!regex.global) throw new Error(`Detector "${label}" requires a global ("g") regex`)
-  const hasCaps = hasCaptureGroup(regex.source)
-  let hasIndices = regex.flags.includes("d")
-  let scanner: RegExp
-  if (hasCaps && !hasIndices) {
-    try {
-      scanner = new RegExp(regex.source, `${regex.flags}d`)
-      hasIndices = true
-    } catch {
-      scanner = new RegExp(regex.source, regex.flags)
-    }
-  } else {
-    scanner = new RegExp(regex.source, regex.flags)
+  if (!re.global) throw new Error(`Detector "${label}" requires a global ("g") regex`)
+  const caps = hasCap(re.source)
+  let idx = re.flags.includes("d")
+  let sc: RegExp
+  try {
+    sc = new RegExp(re.source, caps && !idx ? `${re.flags}d` : re.flags)
+    if (caps) idx = true
+  } catch {
+    sc = new RegExp(re.source, re.flags)
   }
-  return {
+  return wrap(
     label,
-    detect(input: string): RawMatch[] {
-      if ((needDigit && !HAS_DIGIT.test(input)) || (prefilter && !prefilter.test(input))) return []
-      const out: RawMatch[] = []
-      scanner.lastIndex = 0
-      for (let m = scanner.exec(input); m !== null; m = scanner.exec(input)) {
+    (s, h, emit) => {
+      if (!passes(s, g, h) || (pre && !pre.test(s))) return
+      sc.lastIndex = 0
+      for (let m = sc.exec(s); m; m = sc.exec(s)) {
         if (!m[0]) {
-          scanner.lastIndex = m.index + 1
+          sc.lastIndex = m.index + 1
           continue
         }
-        let group = 0
-        if (hasCaps) {
+        let k = 0
+        if (caps) {
           for (let i = 1; i < m.length; i++) {
             if (m[i] !== undefined) {
-              group = i
+              k = i
               break
             }
           }
         }
-        const value = m[group] as string
-        if (!value) continue
-        let start = m.index
-        if (group !== 0) {
-          const span = hasIndices ? (m as MatchWithIndices).indices?.[group] : undefined
-          if (span) {
-            start = span[0]
-          } else {
-            const first = m[0].indexOf(value)
-            if (first !== m[0].lastIndexOf(value)) {
-              throw new Error(
-                `maskera: detector "${label}" matched a value that occurs more than once inside ` +
-                  'its own match, and this engine lacks regex match indices (the "d" flag, ' +
-                  "Chrome 90 / Safari 15 / Node 16) to tell which occurrence is the value. " +
-                  "Upgrade the runtime, or rewrite the pattern so the captured value appears " +
-                  "only once per match.",
-              )
-            }
-            start = m.index + first
+        const v = m[k] as string
+        if (!v) continue
+        let a = m.index
+        if (k) {
+          const sp = idx ? (m as MatchWithIndices).indices?.[k] : undefined
+          if (sp) a = sp[0]
+          else {
+            const f = m[0].indexOf(v)
+            if (f !== m[0].lastIndexOf(v))
+              throw new Error(`maskera: "${label}" requires match indices`)
+            a = m.index + f
           }
         }
-        if (validate && !validate(value)) continue
-        out.push({ start, end: start + value.length, value })
+        if (!val || val(v)) emit(a, a + v.length, v)
       }
-      return out
     },
-  }
+    tr,
+  )
 }
 
-/**
- * Build a detector from a global regex, with an optional `validate` predicate
- * that can reject false positives (e.g. a number that fails a checksum).
- */
-export function regexDetector(
+export const regexDetector = (
   label: PiiLabel,
   regex: RegExp,
   validate?: (value: string) => boolean,
-): Detector {
-  return makeRegexDetector(label, regex, validate)
+): Detector => rx(label, regex, validate, undefined, 0, false)
+
+type MatchWithIndices = RegExpMatchArray & { indices?: Array<[number, number] | undefined> }
+
+const DIGIT_RUN_10 = /\d(?:[\d+-]|[ \t\u00a0\u1680]{1,2}(?=[\d+-])){8,}\d/g
+const isDig = (c: number) => c >= 48 && c <= 57
+const isHws = (c: number) => c === 32 || c === 9 || c === 160 || c === 5760
+const isLo = (c: number) => (c >= 97 && c <= 122) || c === 229 || c === 228 || c === 246
+const isUp = (c: number) => (c >= 65 && c <= 90) || c === 197 || c === 196 || c === 214
+const isAlnum = (c: number) => isLo(c) || isUp(c) || isDig(c)
+const isWs = (s: string, i: number) => {
+  const c = s.charCodeAt(i)
+  return c === 32 || (c >= 9 && c <= 13) || c === 160 || (c >= 0x1680 && WS_RE.test(s[i] ?? ""))
 }
 
-/** `RegExpMatchArray.indices` is ES2022; the package compiles against ES2021. */
-type MatchWithIndices = RegExpMatchArray & {
-  indices?: Array<[number, number] | undefined>
-}
+const isWord = (c: number) => isDig(c) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95
+const _d: number[] = [],
+  _o: number[] = [],
+  _p: number[] = []
 
-// --- Swedish structured identifiers --------------------------------------
-
-/**
- * A maximal run of digits, plus the `-`/`+` a Swedish identifier may contain
- * and the horizontal whitespace it is routinely typed with ("811218 9876",
- * "19 811218 9876" in forms and journal notes). Stopping the run at a space
- * made one space a reliable one-character bypass, the same failure the missing
- * word boundary was fixed for. Newlines are NOT included, so two numbers in a
- * column never merge, and the whitespace run is bounded so the pattern cannot
- * backtrack over a long gap.
- *
- * The whitespace lookahead accepts a digit OR the `-`/`+` separator: "811218
- * -9876" (space before the dash) is a realistic typed form and was the same
- * one-character bypass one step earlier — the run split at the space and both
- * halves were too short to window. The window check in checksumWindowDetector
- * still confines whitespace to the separator position, so "4711 - 2203" style
- * table neighbours do not fuse into a candidate.
- *
- * The class names U+1680 OGHAM SPACE MARK explicitly: it is the one horizontal
- * whitespace NFKC does not fold to U+0020 (canonicalize folds the rest, so the
- * plain space covers them), yet it matches JS `\s` and renders as a space, so
- * without it a single character split the run and walked a personnummer past
- * the checksum detectors.
- */
-const DIGIT_RUN = /\d(?:[\d+-]|[ \t\u00a0\u1680]{1,2}(?=[\d+-]))*\d|\d/g
-const isDigit = (code: number) => code >= 48 && code <= 57
-const isHorizontalWs = (code: number) => code === 32 || code === 9 || code === 160 || code === 5760
-
-/**
- * Find identifiers by sliding a window over every digit run, with no
- * word-boundary requirement at all.
- *
- * `\b` is what a caller uses to slip PII past the filter: appending a single
- * digit to a personnummer took detection from 100% to 0%, reliably, and that is
- * a poor property for the most sensitive identifier Sweden has. The boundary is
- * only load-bearing because a bare digit run is usually an order id, so the
- * format check has to carry that weight instead. It can, but only where the
- * format is selective enough: personnummer and samordningsnummer constrain
- * month and day, which rejects ~96% of candidates on its own.
- *
- * Note that personnummer and samordningsnummer deliberately validate on the
- * DATE SHAPE ONLY (isPersonnummerShape), not on the Luhn control digit: in
- * real customer data people mistype their own number, and rejecting on Luhn
- * leaks the very identifier this filter exists to protect. The date check
- * carries the precision burden instead. Measured on 20,000 sentences of
- * number-dense Swedish business text containing no personal identifiers,
- * dropping the boundary costs 0.4 false positives per 100 sentences against
- * 0.1 for the boundary version; the Luhn-free policy spends a little more of
- * that same budget on typo-shaped numbers that happen to parse as dates.
- *
- * Organisationsnummer (only "third digit >= 2" plus Luhn) and card numbers (only
- * Luhn) are NOT scanned this way: they fire on ~10% of window positions, which
- * measured at 10 false positives per 100 sentences. They keep their boundaries
- * and their checksums.
- *
- * A run may contain whitespace ("811218 9876"), but a window is only allowed to
- * cross it at the position the separator actually belongs, four digits from the
- * end. Anything else would let two unrelated numbers in a table ("Belopp 4711
- * 220345") fuse into a candidate, and it is the cheap check that keeps the
- * widened run from spending the false-positive budget the format checks bought.
- *
- * Widths are tried widest-first and a match consumes its window, so a 12-digit
- * form is never also reported as the 10-digit form hiding inside it.
- */
-function checksumWindowDetector(
-  label: PiiLabel,
-  widths: readonly number[],
-  validate: (digits: string) => boolean,
-): Detector {
-  const minWidth = Math.min(...widths)
-  return {
-    label,
-    detect(input: string): RawMatch[] {
-      if (input.length < minWidth || !HAS_DIGIT.test(input)) return []
-      const out: RawMatch[] = []
-      const offsets: number[] = []
-      const spaced: boolean[] = []
-      DIGIT_RUN.lastIndex = 0
-      for (let run = DIGIT_RUN.exec(input); run !== null; run = DIGIT_RUN.exec(input)) {
-        const text = run[0]
-        if (text.length < minWidth) continue
-        const base = run.index
-        offsets.length = 0
-        spaced.length = 0
-        let digits = ""
-        let gapSpaced = false
-        let anySpaced = false
-        for (let i = 0; i < text.length; i++) {
-          const code = text.charCodeAt(i)
-          if (isDigit(code)) {
-            offsets.push(base + i)
-            spaced.push(gapSpaced)
-            digits += text[i]
-            gapSpaced = false
-          } else if (isHorizontalWs(code)) {
-            gapSpaced = true
-            anySpaced = true
-          }
-        }
-        const dLen = digits.length
-        if (dLen < minWidth) continue
-        let i = 0
-        while (i + minWidth <= dLen) {
-          let width = 0
-          for (const w of widths) {
-            if (i + w > dLen) continue
-            const mOff = w === 12 ? i + 4 : i + 2
-            const month = (digits.charCodeAt(mOff) - 48) * 10 + (digits.charCodeAt(mOff + 1) - 48)
-            if (month < 1 || month > 12) continue
-            if (anySpaced) {
-              let ok = true
-              for (let k = i + 1; k < i + w; k++) {
-                if (spaced[k] && k !== i + w - 4) {
-                  ok = false
-                  break
-                }
-              }
-              if (!ok) continue
-            }
-            if (!validate(digits.slice(i, i + w))) continue
-            width = w
-            break
-          }
-          if (width === 0) {
-            i++
-            continue
-          }
-          const start = offsets[i] as number
-          const end = (offsets[i + width - 1] as number) + 1
-          out.push({ start, end, value: input.slice(start, end) })
-          i += width
-        }
-      }
-      return out
-    },
+export function scanPnrRuns(
+  s: string,
+  h: ScanHints | null,
+  eP: Emit | null,
+  eS: Emit | null,
+): void {
+  if (s.length < 10 || !passes(s, 1, h)) {
+    if (h && h.maxRun < 0) h.maxRun = 0
+    return
   }
+  const win = (n: number, off: number, emit: Emit) => {
+    for (let i = 0; i + 10 <= n; ) {
+      let w = 0
+      for (let k = 12; k >= 10; k -= 2) {
+        if (i + k > n) continue
+        const mo = k === 12 ? i + 4 : i + 2,
+          m0 = _d[mo] as number
+        if (m0 > 1) continue
+        const m = m0 * 10 + (_d[mo + 1] as number)
+        if (m < 1 || m > 12) continue
+        const d = (_d[mo + 2] as number) * 10 + (_d[mo + 3] as number) - off
+        if (d < 1 || d > 31) continue
+        const sp = i + k - 4
+        if ((_p[i + k - 1] as number) > sp || (_p[sp - 1] as number) > i) continue
+        let y = (_d[i] as number) * 10 + (_d[i + 1] as number)
+        if (k === 12) y = y * 100 + (_d[i + 2] as number) * 10 + (_d[i + 3] as number)
+        if (d > daysInMonth(y, m)) continue
+        w = k
+        break
+      }
+      if (!w) {
+        i++
+        continue
+      }
+      const a = _o[i] as number,
+        b = (_o[i + w - 1] as number) + 1,
+        v = s.slice(a, b),
+        sc = s.charCodeAt(a + w - 4)
+      if (
+        !off &&
+        (b - a === w || (b - a === w + 1 && (sc === 45 || sc === 43))) &&
+        !isPersonnummerShape(v)
+      ) {
+        i++
+        continue
+      }
+      emit(a, b, v)
+      i += w
+    }
+  }
+
+  let mr = 0
+  DIGIT_RUN_10.lastIndex = 0
+  for (let r = DIGIT_RUN_10.exec(s); r; r = DIGIT_RUN_10.exec(s)) {
+    const t = r[0],
+      tl = t.length,
+      bx = r.index
+    if (tl === 10 && t.charCodeAt(4) === 45 && t.charCodeAt(7) === 45) continue
+    _d.length = _o.length = _p.length = 0
+    let gap = false,
+      ls = -1
+    for (let i = 0; i < tl; i++) {
+      const c = t.charCodeAt(i)
+      if (isDig(c)) {
+        if (gap) {
+          ls = _d.length
+          gap = false
+        }
+        _d.push(c - 48)
+        _o.push(bx + i)
+        _p.push(ls)
+      } else if (isHws(c)) gap = true
+    }
+    const n = _d.length
+    if (
+      n >= 13 &&
+      n > mr &&
+      (n < tl ||
+        (n <= 19 &&
+          (!bx || !isWord(s.charCodeAt(bx - 1))) &&
+          (bx + tl === s.length || !isWord(s.charCodeAt(bx + tl)))))
+    )
+      mr = n
+    if (n < 10) continue
+    if (eP) win(n, 0, eP)
+    if (eS) win(n, 60, eS)
+  }
+  if (h) h.maxRun = mr
 }
 
-/**
- * Personnummer: YYYYMMDD-XXXX / YYMMDD-XXXX, `-` or `+` separator optional.
- * Validates on date shape only, NOT Luhn: a mistyped control digit is the most
- * common way a real personnummer appears in customer data, and rejecting it
- * leaks exactly what we are here to mask (see isPersonnummerShape).
- */
-export const personnummer = checksumWindowDetector("PERSONNUMMER", [12, 10], isPersonnummerShape)
-
-/** Samordningsnummer: personnummer-shaped but with day + 60. Same no-Luhn policy. */
-export const samordningsnummer = checksumWindowDetector(
+export const personnummer = wrap("PERSONNUMMER", (s, h, e) => scanPnrRuns(s, h, e, null), true, 1)
+export const samordningsnummer = wrap(
   "SAMORDNINGSNUMMER",
-  [12, 10],
-  isSamordningsnummerShape,
+  (s, h, e) => scanPnrRuns(s, h, null, e),
+  true,
+  2,
 )
-
-/** Organisationsnummer: NNNNNN-NNNN, Luhn-checked, third digit >= 2. */
-export const organisationsnummer = makeRegexDetector(
+export const organisationsnummer = rx(
   "ORGANISATIONSNUMMER",
   /\b\d{6}(?:\s{1,2}-\s?|-\s?)?\d{4}\b/g,
   isOrganisationsnummer,
   undefined,
-  true,
+  1,
 )
 
-// --- Contact details ------------------------------------------------------
+const EMAIL_DOM = /^[\p{L}\p{N}.-]{1,255}\.\p{L}{2,63}\b/iu,
+  EMAIL_LOC_C = /[\p{L}\p{N}._%+-]/u,
+  EMAIL_DOM_C = /[\p{L}\p{N}.-]/u,
+  EMAIL_ALN = /[\p{L}\p{N}]/u
 
-// Letters in both parts are ANY Unicode letter/number, not [A-ZÅÄÖ0-9]:
-// addresses like "andré@example.com" and "anna@münchen.se" exist in the wild,
-// and a diacritic or confusable (Cyrillic "а") sitting next to the @ or in the
-// domain used to leave no match position at all, walking the whole address
-// past the filter while rendering like an ordinary address. A leading \b is
-// still impossible (JS \b is ASCII-only), which is why there is none.
-//
-// The quantifiers are bounded to the RFC 5321 maxima (local part 64 octets,
-// domain 255, DNS label 63) rather than left open. Not for validation: it caps
-// backtracking. `[\p{L}\p{N}._%+-]+@` is quadratic on any long unbroken run of
-// those characters, because every start position consumes the whole run and
-// then backs out one char at a time looking for an `@` that isn't there. A
-// hex digest, a base64url blob or a JWT segment is exactly such a run
-// (base64url's `-` and `_` are both in the class), so a 250 KB paste took ~57 s
-// on the unbounded pattern and ~30 ms bounded. Ordinary prose never noticed,
-// which is precisely why this could sit here unseen.
-const EMAIL_DOMAIN_AFTER_AT = /^[\p{L}\p{N}.-]{1,255}\.\p{L}{2,63}\b/iu
-const EMAIL_LOCAL_CHAR = /[\p{L}\p{N}._%+-]/u
-const EMAIL_DOMAIN_CHAR = /[\p{L}\p{N}.-]/u
-const EMAIL_ALNUM = /[\p{L}\p{N}]/u
-
-function matchCharAt(input: string, idx: number, re: RegExp, extra: number): boolean {
-  const c = input.charCodeAt(idx)
-  if (c >= 128) return re.test(input[idx] as string)
+function mChar(s: string, i: number, re: RegExp, ex: number): boolean {
+  const c = s.charCodeAt(i)
+  if (c >= 128) return re.test(s[i] as string)
   if ((c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)) return true
-  if (extra === 0) return false
-  if (c === 46 || c === 45) return true
-  return extra === 2 && (c === 95 || c === 37 || c === 43)
+  return ex > 0 && (c === 46 || c === 45 || (ex === 2 && (c === 95 || c === 37 || c === 43)))
 }
 
-export const email: Detector = {
-  label: "EPOST",
-  detect(input: string): RawMatch[] {
-    let at = input.indexOf("@")
-    if (at === -1) return []
-    const out: RawMatch[] = []
-    const len = input.length
-    while (at !== -1) {
-      if (at > 0 && at + 3 < len && matchCharAt(input, at - 1, EMAIL_LOCAL_CHAR, 2)) {
-        const dm = EMAIL_DOMAIN_AFTER_AT.exec(input.slice(at + 1, Math.min(len, at + 322)))
-        if (dm) {
-          let start = at - 1
-          while (start > 0 && matchCharAt(input, start - 1, EMAIL_LOCAL_CHAR, 2)) start--
-          let end = at + 1 + dm[0].length
-          while (end < len && matchCharAt(input, end, EMAIL_DOMAIN_CHAR, 1)) end++
-          while (end > start && !matchCharAt(input, end - 1, EMAIL_ALNUM, 0)) end--
-          out.push({ start, end, value: input.slice(start, end) })
-          at = input.indexOf("@", end)
-          continue
-        }
+function scanEmail(s: string, emit: Emit): void {
+  const n = s.length
+  for (let at = s.indexOf("@"); at !== -1; ) {
+    if (at > 0 && at + 3 < n && mChar(s, at - 1, EMAIL_LOC_C, 2)) {
+      const dm = EMAIL_DOM.exec(s.slice(at + 1, Math.min(n, at + 322)))
+      if (dm) {
+        let a = at - 1,
+          b = at + 1 + dm[0].length
+        while (a > 0 && mChar(s, a - 1, EMAIL_LOC_C, 2)) a--
+        while (b < n && mChar(s, b, EMAIL_DOM_C, 1)) b++
+        while (b > a && !mChar(s, b - 1, EMAIL_ALN, 0)) b--
+        emit(a, b, s.slice(a, b))
+        at = s.indexOf("@", b)
+        continue
       }
-      at = input.indexOf("@", at + 1)
     }
-    return out
+    at = s.indexOf("@", at + 1)
+  }
+}
+
+export const email: InternalDetector = {
+  label: "EPOST",
+  detect(s: string): RawMatch[] {
+    const o: RawMatch[] = []
+    scanEmail(s, (start, end, value) => o.push({ start, end, value }))
+    return o
+  },
+  [INTERNAL]: {
+    trusted: true,
+    detectInto: (t, o) =>
+      scanEmail(t, (start, end, value) => o.push({ start, end, value, label: "EPOST" })),
   },
 }
 
-/**
- * Phone numbers. Swedish: +46 / 0 prefix, mobile and landline, including the
- * e-mail-signature style "+46(0)70-174 06 58" where the trunk zero rides
- * along in parentheses. International: a `+<1-3 digit country code>` prefix
- * followed by 6-12 digits with optional spaces/dashes ("+33 6 12 34 56 78",
- * "+47 9123456"). The `+` is required for the international form — without
- * it a bare digit run is far more often an order id or account number than a
- * foreign phone number, so the unprefixed branch stays Swedish-only.
- * The consumed left guard (capture group carries the value) stops the match
- * from starting inside a longer digit run like "kundnummer TEST-100200-3000".
- * Up to three separator characters sit between digits so "070 - 174 06 58"
- * (whitespace around the dash) is masked whole instead of leaking its ends.
- */
-export const phone = makeRegexDetector(
+export const phone = rx(
   "TELEFON",
-  /(?:^|[^\d])((?:\+46[\s-]?(?:\(0\)[\s-]?)?|0)(?:7[02369]|[1-9]\d?)(?:[\s-]{0,3}\d){6,8}|\+\d{1,3}(?:[\s-]{0,3}\d){6,12})\b/g,
+  /(?<!\d)(?:(?:\+46[\s-]?(?:\(0\)[\s-]?)?|0)(?:7[02369]|[1-9]\d?)(?:[\s-]{0,3}\d){6,8}|\+\d{1,3}(?:[\s-]{0,3}\d){6,12})\b/g,
   undefined,
   undefined,
-  true,
+  17,
 )
-
-export const postnummer = makeRegexDetector(
+export const postnummer = rx(
   "POSTNUMMER",
-  /\b[1-9]\d{2}\s\d{2}\b|\b[1-9]\d{4}\b(?=\s+[A-ZÅÄÖ])|(?<=\bSE-?)[1-9]\d{2}\s?\d{2}\b/g,
+  /[1-9]\d{2}(?:(?<=\b[1-9]\d{2})(?:\s\d{2}\b|\d{2}\b(?=\s+[A-ZÅÄÖ]))|(?<=\bSE-?[1-9]\d{2})\s?\d{2}\b)/g,
   undefined,
   undefined,
-  true,
+  1,
 )
-
-export const bankgiro = makeRegexDetector(
+export const bankgiro = rx(
   "BANKGIRO",
   /\b\d{3,4}\s{0,2}-\s{0,2}\d{4}\b/g,
   luhnValid,
-  HAS_DASH_DIGIT,
+  /-\s{0,2}\d{4}\b/,
+  3,
 )
-
-export const plusgiro = makeRegexDetector(
+export const plusgiro = rx(
   "PLUSGIRO",
   /\b\d(?:\s?\d){1,6}\s{0,2}-\s{0,2}\d\b/g,
   luhnValid,
-  HAS_DASH_DIGIT,
+  /-\s{0,2}\d\b/,
+  3,
 )
+export const iban = rx("IBAN", /\bSE\d{2}(?:\s?\d){20}\b/gi, undefined, /se\d/i, 1)
 
-export const iban = makeRegexDetector(
-  "IBAN",
-  /\bSE\d{2}(?:\s?\d){20}\b/gi,
-  undefined,
-  HAS_SE_DIGIT,
-  true,
-)
-
-export const kontonummer = makeRegexDetector(
+export const kontonummer = rx(
   "KONTONUMMER",
-  /(?:^|[^\p{L}\p{N}])(?:bankkontonummer|bankkonto|kontonummer|kontonr|utbetalningskonto|konto)(?:\s+nr\.?)?(?:\s+(?:är|hos|på|i)){0,2}(?:(?:\s*[:#-]\s*|\s+)\(?(?:SEB|Swedbank|Handelsbanken|Nordea|Länsförsäkringar(?:\s+Bank)?|Skandiabanken|Skandia|Danske\s+Bank|SBAB|ICA\s+Banken|Avanza|Nordnet|Sparbanken)\)?)?(?:\s*[:#-]\s*|\s+)(\d{4}(?:\s?-\s?\d)?,\s+(?:\d[ -]?){5,14}\d|(?:\d[ -]?){6,19}\d)\b/giu,
-  (value) => {
-    if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
-    const digits = value.replace(/\D/g, "")
-    return digits.length >= 7 && digits.length <= 20
+  /(?<![\p{L}\p{N}])(?:bankkontonummer|bankkonto|kontonummer|kontonr|utbetalningskonto|konto)(?:\s+nr\.?)?(?:\s+(?:är|hos|på|i)){0,2}(?:(?:\s*[:#-]\s*|\s+)\(?(?:SEB|Swedbank|Handelsbanken|Nordea|Länsförsäkringar(?:\s+Bank)?|Skandiabanken|Skandia|Danske\s+Bank|SBAB|ICA\s+Banken|Avanza|Nordnet|Sparbanken)\)?)?(?:\s*[:#-]\s*|\s+)(\d{4}(?:\s?-\s?\d)?,\s+(?:\d[ -]?){5,14}\d|(?:\d[ -]?){6,19}\d)\b/giu,
+  (v) => {
+    let n = 0
+    for (let i = 0; i < v.length; i++) if (isDig(v.charCodeAt(i))) n++
+    return (
+      n >= 7 &&
+      n <= 20 &&
+      !(n === 8 && v.length === 10 && v.charCodeAt(4) === 45 && v.charCodeAt(7) === 45)
+    )
   },
-  HAS_KONTO,
-  true,
+  /konto/i,
+  1,
 )
 
-export const journalnummer = makeRegexDetector(
+export const journalnummer = rx(
   "JOURNALNUMMER",
-  /(?:^|[^\p{L}\p{N}])(?:journalnummer|journalnr|journal-id|journalid)\s*[:#-]?\s*((?:[\p{L}\p{N}]{2,12}[-/]){1,3}[\p{L}\p{N}]{2,12}|\d{5,20})\b/giu,
+  /(?<![\p{L}\p{N}])(?:journalnummer|journalnr|journal-id|journalid)\s*[:#-]?\s*((?:[\p{L}\p{N}]{2,12}[-/]){1,3}[\p{L}\p{N}]{2,12}|\d{5,20})\b/giu,
   undefined,
-  HAS_JOURNAL,
+  /journal/i,
 )
 
-const BIRTH_DATE_FULL =
+const BD =
   "(?:\\d{4}[-/.]\\d{1,2}[-/.]\\d{1,2}|\\d{1,2}[/.]\\d{1,2}(?:[/. -])\\d{4}|\\d{1,2}\\s+(?:januari|februari|mars|april|maj|juni|juli|augusti|september|oktober|november|december|jan\\.?|feb\\.?|mar\\.?|apr\\.?|jun\\.?|jul\\.?|aug\\.?|sept?\\.?|okt\\.?|nov\\.?|dec\\.?)\\s+\\d{4}|\\d{8}(?![-+\\s]?\\d{4}))"
 
-export const fodelsedatum = makeRegexDetector(
+export const fodelsedatum = rx(
   "FODELSEDATUM",
   new RegExp(
-    `(?:^|[^\\p{L}\\p{N}])(?:(?:födelsedatum|föddes|född)(?:\\s+(?:är|den))?\\s*[:#-]?\\s*(${BIRTH_DATE_FULL}|\\d{6}(?![-+\\s]?\\d{4}))|(?<=^|[\\s(,])f\\.\\s*(${BIRTH_DATE_FULL}))(?=$|[^\\p{L}\\p{N}])`,
+    `(?<![\\p{L}\\p{N}])(?:(?:födelsedatum|föddes|född)(?:\\s+(?:är|den))?\\s*[:#-]?\\s*(${BD}|\\d{6}(?![-+\\s]?\\d{4}))|(?<=^|[\\s(,])f\\.\\s*(${BD}))(?=$|[^\\p{L}\\p{N}])`,
     "giu",
   ),
   isBirthDate,
-  HAS_FOD,
-  true,
+  /föd|f\./i,
+  1,
 )
 
-export const fastighetsbeteckning = makeRegexDetector(
+export const fastighetsbeteckning = rx(
   "FASTIGHETSBETECKNING",
-  /(?:^|[^\p{L}\p{N}])(?:fastighetsbeteckning|fastigheten|fastighet)(?:\s+är)?\s*[:#-]?\s*([A-ZÅÄÖ][A-Za-zÅÄÖåäö-]+(?:\s+[A-ZÅÄÖ][A-Za-zÅÄÖåäö-]+){0,3}\s+\d{1,4}:\d{1,5})(?=$|[^\p{L}\p{N}:])/giu,
-  (value) => {
-    const words = value.replace(/\s+\d{1,4}:\d{1,5}$/, "").split(/\s+/)
-    return words.length >= 1 && words.every((w) => /^[A-ZÅÄÖ]/.test(w))
-  },
-  HAS_FASTIGHET,
-  true,
-)
-
-export const creditCard = makeRegexDetector(
-  "KORTNUMMER",
-  /\b\d(?:[ -]?\d){12,18}\b/g,
+  /(?<![\p{L}\p{N}])(?:fastighetsbeteckning|fastigheten|fastighet)(?:\s+är)?\s*[:#-]?\s*([A-ZÅÄÖ][A-Za-zÅÄÖåäö-]+(?:\s+[A-ZÅÄÖ][A-Za-zÅÄÖåäö-]+){0,3}\s+\d{1,4}:\d{1,5})(?=$|[^\p{L}\p{N}:])/giu,
   (v) => {
-    let digits = 0
-    for (let i = 0; i < v.length; i++) if (isDigit(v.charCodeAt(i))) digits++
-    return digits >= 13 && digits <= 19 && luhnValid(v)
+    if (!isUp(v.charCodeAt(0))) return false
+    for (let i = 1; i < v.length; i++) {
+      if (!isWs(v, i)) continue
+      while (i < v.length && isWs(v, i)) i++
+      if (i >= v.length || isDig(v.charCodeAt(i))) return true
+      if (!isUp(v.charCodeAt(i))) return false
+    }
+    return true
   },
-  undefined,
-  true,
+  /fastighet/i,
+  9,
 )
 
-export const ipAddress = makeRegexDetector(
+export const creditCard = rx("KORTNUMMER", /\b\d(?:[ -]?\d){12,18}\b/g, luhnValid, undefined, 33)
+export const ipAddress = rx(
   "IP_ADRESS",
   /\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b/g,
   undefined,
-  HAS_DOT_DIGIT,
+  /\d\.\d/,
+  5,
 )
-
-export const url = makeRegexDetector(
+export const url = rx(
   "URL",
   /\b(?:https?:\/\/|www\.)[^\s<>")]*[^\s<>").,;:!?]/gi,
   undefined,
-  HAS_URL_HINT,
+  /:\/\/|www\./i,
 )
 
-export const adress = makeRegexDetector(
-  "ADRESS",
-  /(?:^|[^A-Za-zÅÄÖåäö0-9])((?:(?:[A-ZÅÄÖ][a-zåäö]+\s)?[A-ZÅÄÖa-zåäö][a-zåäö]*(?:gatan|vägen|gränd|gränden|torget|stigen|backen|allén|gången|kajen|stranden|terrassen|leden|stråket|plan|gata|väg)|[A-ZÅÄÖ]+(?:GATAN|VÄGEN|GRÄND|GRÄNDEN|TORGET|STIGEN|BACKEN|ALLÉN|GÅNGEN|KAJEN|STRANDEN|TERRASSEN|LEDEN|STRÅKET|PLAN|GATA|VÄG))\s?\d{1,3}[A-Za-z]?)\b/g,
-  undefined,
-  undefined,
-  true,
-)
+const ADRESS_ANCHOR = /[adgntADGNT]\s?\d{1,3}[A-Za-z]?\b/g
+const ADRESS_SUF: Record<number, string[]> = {}
+for (const s of "gatan vägen gränd gränden torget stigen backen allén gången kajen stranden terrassen leden stråket plan gata väg".split(
+  " ",
+)) {
+  for (const w of [s, s.toUpperCase()]) {
+    const k = w.charCodeAt(w.length - 1)
+    if (!ADRESS_SUF[k]) ADRESS_SUF[k] = []
+    ADRESS_SUF[k].push(w)
+  }
+}
 
-export const lagenhetsnummer = makeRegexDetector(
+export const adress = wrap("ADRESS", (s, h, emit) => {
+  if (!passes(s, 1, h)) return
+  ADRESS_ANCHOR.lastIndex = 0
+  let le = 0
+  for (let m = ADRESS_ANCHOR.exec(s); m; m = ADRESS_ANCHOR.exec(s)) {
+    const i = m.index
+    const c = s.charCodeAt(i)
+    const list = ADRESS_SUF[c]
+    if (!list) continue
+    let st = -1
+    for (const suf of list) {
+      const p = i + 1 - suf.length
+      if (p > 0 && s.startsWith(suf, p)) {
+        st = p
+        break
+      }
+    }
+    if (st < 0) continue
+    let p = st
+    if (c <= 90) while (p > 0 && isUp(s.charCodeAt(p - 1))) p--
+    else {
+      while (p > 0 && isLo(s.charCodeAt(p - 1))) p--
+      if (p > 0 && isUp(s.charCodeAt(p - 1))) p--
+    }
+    if (p === st || (p > 0 && isAlnum(s.charCodeAt(p - 1)))) continue
+    if (c > 90 && p >= 3 && isWs(s, p - 1)) {
+      let q = p - 1
+      while (q > 0 && isLo(s.charCodeAt(q - 1))) q--
+      if (
+        q < p - 1 &&
+        q > 0 &&
+        isUp(s.charCodeAt(q - 1)) &&
+        q - 1 >= le &&
+        (q === 1 || !isAlnum(s.charCodeAt(q - 2)))
+      )
+        p = q - 1
+    }
+    if (p < le) continue
+    le = i + m[0].length
+    emit(p, le, s.slice(p, le))
+  }
+})
+
+export const lagenhetsnummer = rx(
   "LAGENHETSNUMMER",
   /\b(?:lgh|lägenhet)\.?\s?\d{2,4}\b/gi,
   undefined,
-  HAS_LGH,
-  true,
+  /lgh|lägenhet/i,
+  1,
 )
-
-const CURRENCY_CODES = new Set(["SEK", "USD", "EUR", "NOK", "DKK", "GBP", "CHF", "JPY", "ISK"])
-
-export const regnummer = makeRegexDetector(
+const CURR = new Set(["SEK", "USD", "EUR", "NOK", "DKK", "GBP", "CHF", "JPY", "ISK"])
+export const regnummer = rx(
   "REGNUMMER",
   /\b[A-HJ-PR-UW-Z]{3}\s?\d{2}[A-HJ-PR-UW-Z0-9]\b/g,
-  (v) => !CURRENCY_CODES.has(v.slice(0, 3)),
+  (v) => !CURR.has(v.slice(0, 3)),
   undefined,
-  true,
+  1,
 )
 
-/**
- * The opt-in heuristics as one bundle:
- * `redact(text, { detectors: [...defaultDetectors, ...heuristicDetectors] })`.
- */
 export const heuristicDetectors: Detector[] = [adress, lagenhetsnummer, regnummer]
-
-/** Context-dependent formats that are safe only when their label is present. */
 export const contextualDetectors: Detector[] = [
   kontonummer,
   journalnummer,
   fodelsedatum,
   fastighetsbeteckning,
 ]
-
-/**
- * Default detector set, ordered so that the most specific / highest-confidence
- * detectors run first. Overlap resolution keeps the longest, earliest match.
- */
 export const defaultDetectors: Detector[] = [
   email,
   url,

@@ -1437,6 +1437,9 @@ html[data-theme="dark"] .theme-toggle .theme-moon {
 .image-preview-hint {
   line-height: 1.4;
 }
+.image-preview-stage {
+  position: relative;
+}
 .image-preview-canvas {
   display: block;
   width: 100%;
@@ -1446,6 +1449,13 @@ html[data-theme="dark"] .theme-toggle .theme-moon {
   cursor: crosshair;
   touch-action: none;
   background: var(--bg);
+}
+.image-preview-draft {
+  position: absolute;
+  pointer-events: none;
+  background: rgba(17, 17, 17, 0.72);
+  border: 2px solid #ffffff;
+  box-sizing: border-box;
 }
 .hl {
   background: var(--pii-light-highlight);

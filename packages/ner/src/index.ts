@@ -13,6 +13,7 @@ import {
   filterPossessiveHans,
   type HybridDetectionFilter,
   type HybridDetectionSource,
+  mergeIntervals,
   normalizeModelDetection,
   propagateNameAliases,
   type RedactionProfile,
@@ -75,39 +76,48 @@ export async function redactWithNer(
     (profileFilter?.(detection, input, source) ?? true) &&
     (options.detectionFilter?.(detection, input, source) ?? true)
 
+  const modelPromise = options.recognizer.detect(input)
+  modelPromise.catch(() => {})
+
   const ruleDetections = runDetectors(input, options.detectors ?? hybridDefaultDetectors).filter(
     (detection) => keepDetection(detection, "rule"),
   )
 
   const modelDetections = filterPossessiveHans(
     input,
-    (await options.recognizer.detect(input))
+    (await modelPromise)
       .map((detection) => normalizeModelDetection(input, detection))
       .filter((detection) => keepDetection(detection, "model")),
   )
 
-  const sortedRules = [...ruleDetections].sort((a, b) => a.start - b.start || a.end - b.end)
   const keptModel: Detection[] = []
-  for (const d of modelDetections) {
-    const segments: Array<[number, number]> = []
+  const emitSegment = (s: number, e: number, d: Detection) => {
+    while (s < e && !HYBRID_WORD_CHAR.test(input[s] ?? "")) s++
+    while (e > s && !HYBRID_WORD_CHAR.test(input[e - 1] ?? "")) e--
+    if (e - s <= 1) return
+    const value = input.slice(s, e)
+    const wasClipped = s !== d.start || e !== d.end
+    if (wasClipped && DEFAULT_DENYLIST.has(value.toLowerCase())) return
+    keptModel.push({ start: s, end: e, value, label: d.label })
+  }
+
+  const mergedRules = mergeIntervals(ruleDetections)
+  const sortedModels =
+    mergedRules.length > 0
+      ? [...modelDetections].sort((a, b) => a.start - b.start || a.end - b.end)
+      : modelDetections
+  let ri = 0
+  for (const d of sortedModels) {
+    while (ri < mergedRules.length && (mergedRules[ri] as [number, number])[1] <= d.start) ri++
     let cursor = d.start
-    for (const r of sortedRules) {
-      if (r.start >= d.end) break
-      if (r.end <= cursor) continue
-      if (r.start > cursor) segments.push([cursor, Math.min(r.start, d.end)])
-      cursor = Math.max(cursor, r.end)
+    for (let j = ri; j < mergedRules.length; j++) {
+      const [rs, re] = mergedRules[j] as [number, number]
+      if (rs >= d.end) break
+      if (rs > cursor) emitSegment(cursor, rs, d)
+      cursor = re
       if (cursor >= d.end) break
     }
-    if (cursor < d.end) segments.push([cursor, d.end])
-    for (let [s, e] of segments) {
-      while (s < e && !HYBRID_WORD_CHAR.test(input[s] ?? "")) s++
-      while (e > s && !HYBRID_WORD_CHAR.test(input[e - 1] ?? "")) e--
-      if (e - s <= 1) continue
-      const value = input.slice(s, e)
-      const wasClipped = s !== d.start || e !== d.end
-      if (wasClipped && DEFAULT_DENYLIST.has(value.toLowerCase())) continue
-      keptModel.push({ start: s, end: e, value, label: d.label })
-    }
+    if (cursor < d.end) emitSegment(cursor, d.end, d)
   }
 
   const propagated = propagateNameAliases(input, [...ruleDetections, ...keptModel]).filter(

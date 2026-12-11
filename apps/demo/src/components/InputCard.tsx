@@ -1,5 +1,5 @@
 import type { Redaction } from "@maskera/core"
-import { type ClipboardEvent, type DragEvent, useRef, useState } from "react"
+import { type ClipboardEvent, type DragEvent, memo, useRef, useState } from "react"
 import copy, { fill } from "../i18n"
 import { HighlightedText } from "../segments"
 import { OverlayEditor } from "./OverlayEditor"
@@ -17,7 +17,7 @@ const ACCEPTED_FILE_TYPES =
   ".pdf,.docx,.xlsx,.txt,.md,.csv,.json,.png,.jpg,.jpeg,.webp,.gif,.bmp,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/plain,text/markdown,text/csv,application/json,image/png,image/jpeg,image/webp,image/gif,image/bmp"
 
 /** Step 1 of the home demo: the visitor's own text or local file, with hits highlighted. */
-export function InputCard({
+export const InputCard = memo(function InputCard({
   text,
   redactions,
   onChange,
@@ -181,4 +181,4 @@ export function InputCard({
       </section>
     </TryStep>
   )
-}
+})

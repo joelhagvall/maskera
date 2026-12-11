@@ -1,6 +1,6 @@
 import type { RedactResult } from "@maskera/core"
 import type { ImageRedactionBoxInfo, ManualRedactionBox } from "@maskera/files"
-import { useEffect, useState } from "react"
+import { memo, useEffect, useState } from "react"
 import copy from "../i18n"
 import { ArrowUpRightIcon, KeyIcon, ReceiptIcon } from "../icons"
 import { C413_MODEL_SHA256, type SurrogateResult, sha256HexLocal } from "../privacyLab"
@@ -79,7 +79,7 @@ function C413ReceiptPanel({
   )
 }
 
-export function OutputCard({
+export const OutputCard = memo(function OutputCard({
   result,
   analyzing,
   invalidPnrs,
@@ -287,4 +287,4 @@ export function OutputCard({
         ))}
     </TryStep>
   )
-}
+})

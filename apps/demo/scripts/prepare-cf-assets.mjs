@@ -111,6 +111,15 @@ function walk(dir, out = []) {
 }
 
 const files = walk(DIST_DIR)
+const deadOrtWasm = files
+  .map((file) => relative(DIST_DIR, file).replaceAll("\\", "/"))
+  .filter((rel) => /^assets\/ort-wasm-.*\.wasm$/.test(rel))
+if (deadOrtWasm.length > 0) {
+  console.error(
+    `Dead bundled ORT WASM found in dist/assets/ (${deadOrtWasm.join(", ")}). The worker serves verified WASM from /ort/; dropBundledOrtWasm in vite.config.ts must strip these.`,
+  )
+  process.exit(1)
+}
 const oversized = []
 let uploadedCount = 0
 let largest = { rel: "", bytes: 0 }

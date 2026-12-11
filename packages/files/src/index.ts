@@ -1,5 +1,6 @@
 import {
   detectFileFormat,
+  detectFileFormatWithText,
   extensionForFormat,
   isSupportedFileFormat,
   MAX_DEFAULT_FILE_BYTES,
@@ -27,8 +28,10 @@ import {
 } from "./office"
 import { configurePdfWorker, extractPdf, redactPdf } from "./pdf"
 import type {
+  DetectedFile,
   ExtractedFile,
   ExtractFileOptions,
+  FileFormat,
   RedactedFileResult,
   RedactFileOptions,
   RestoredFileResult,
@@ -88,22 +91,26 @@ export {
 const UNICODE_DASH_TEST_RE = /[\u2010-\u2015\u2212]/
 const UNICODE_DASH_GLOBAL_RE = /[\u2010-\u2015\u2212]/g
 // Avoid folding en-dashes in Swedish year ranges ("2020–2024") that could look like 4-4 Bankgiro numbers.
-const YEAR_RANGE_EN_DASH_RE = /\b(?:19|20)\d{2}\u2013(?:19|20)\d{2}\b/g
-const ASCII_DIGIT_RE = /^\d$/
+const YEAR_RANGE_EN_DASH_RE = /\b(?:19|20)\d{2}\u2013(?:19|20)\d{2}\b/
+
+function isAsciiDigit(code: number): boolean {
+  return code >= 48 && code <= 57
+}
 
 function foldUnicodeDashes(text: string): string {
   return text.replace(UNICODE_DASH_GLOBAL_RE, (ch, offset: number, full: string) => {
-    if (ch === "\u2013") {
-      YEAR_RANGE_EN_DASH_RE.lastIndex = Math.max(0, offset - 4)
-      const m = YEAR_RANGE_EN_DASH_RE.exec(full)
-      if (m && m.index + 4 === offset) return ch
+    if (ch === "\u2013" && offset >= 4) {
+      const start = Math.max(0, offset - 5)
+      const m = YEAR_RANGE_EN_DASH_RE.exec(full.slice(start, offset + 6))
+      if (m && start + m.index + 4 === offset) return ch
     }
     if (ch === "\u2014" || ch === "\u2015") {
-      // Only fold em-dash / horizontal bar when flanked by digits (common OCR output
-      // for wide monospace hyphens in PNRs, phones, and Bankgiro/Plusgiro numbers).
-      const prev = offset > 0 ? (full[offset - 1] ?? "") : ""
-      const next = offset + 1 < full.length ? (full[offset + 1] ?? "") : ""
-      if (!ASCII_DIGIT_RE.test(prev) || !ASCII_DIGIT_RE.test(next)) return ch
+      if (
+        !isAsciiDigit(full.charCodeAt(offset - 1)) ||
+        !isAsciiDigit(full.charCodeAt(offset + 1))
+      ) {
+        return ch
+      }
     }
     return "-"
   })
@@ -143,34 +150,34 @@ function withUnicodeDashNormalization(redactFn: TextRedactor): TextRedactor {
   }
 }
 
-function assertSizeLimit(bytes: Uint8Array, maxBytes: number, fileName?: string): void {
+function detectInput(
+  bytes: Uint8Array,
+  options: { maxBytes?: number; fileName?: string; mimeType?: string },
+  binMsg: string,
+): { detected: DetectedFile & { format: FileFormat }; text?: string } {
+  const maxBytes = options.maxBytes ?? MAX_DEFAULT_FILE_BYTES
+  const label = options.fileName ? `"${options.fileName}"` : "File"
   if (bytes.byteLength > maxBytes) {
-    const label = fileName ? `"${fileName}"` : "File"
     throw new Error(`${label} is ${bytes.byteLength} bytes (max ${maxBytes} bytes).`)
   }
+  const res = detectFileFormatWithText(bytes, options.fileName, options.mimeType)
+  if (res.detected.format === "binary") {
+    throw new Error(`${label} ${binMsg} (${res.detected.mimeType}).`)
+  }
+  return res as { detected: DetectedFile & { format: FileFormat }; text?: string }
 }
 
-/**
- * Extracts readable text, section structure, metadata, and scanned-page
- * warnings from UTF-8 text, PDF, DOCX, XLSX, or image files completely locally.
- */
+const SUPPORTED_EXTRACT_MSG =
+  "appears to be an unsupported binary file. Supported formats: UTF-8 text, PDF, DOCX, XLSX, PNG/JPEG/WebP/GIF/BMP images"
+
 export async function extractFileText(
   bytes: Uint8Array,
   options: ExtractFileOptions = {},
 ): Promise<ExtractedFile> {
-  const maxBytes = options.maxBytes ?? MAX_DEFAULT_FILE_BYTES
-  assertSizeLimit(bytes, maxBytes, options.fileName)
-
-  const detected = detectFileFormat(bytes, options.fileName, options.mimeType)
-  if (detected.format === "binary") {
-    const label = options.fileName ? `"${options.fileName}"` : "File"
-    throw new Error(
-      `${label} appears to be an unsupported binary file (${detected.mimeType}). Supported formats: UTF-8 text, PDF, DOCX, XLSX, PNG/JPEG/WebP/GIF/BMP images.`,
-    )
-  }
+  const { detected, text: decodedText } = detectInput(bytes, options, SUPPORTED_EXTRACT_MSG)
 
   if (detected.format === "text") {
-    const text = decodeUtf8(bytes)
+    const text = decodedText ?? decodeUtf8(bytes)
     return {
       format: "text",
       mimeType: detected.mimeType,
@@ -215,100 +222,63 @@ export async function redactFile(
   redactFn: TextRedactor,
   options: RedactFileOptions = {},
 ): Promise<RedactedFileResult> {
-  const maxBytes = options.maxBytes ?? MAX_DEFAULT_FILE_BYTES
-  assertSizeLimit(bytes, maxBytes, options.fileName)
-
-  const detected = detectFileFormat(bytes, options.fileName, options.mimeType)
-  if (detected.format === "binary") {
-    const label = options.fileName ? `"${options.fileName}"` : "File"
-    throw new Error(
-      `${label} appears to be an unsupported binary file (${detected.mimeType}). Supported formats: UTF-8 text, PDF, DOCX, XLSX, PNG/JPEG/WebP/GIF/BMP images.`,
-    )
-  }
+  const { detected, text: decodedText } = detectInput(bytes, options, SUPPORTED_EXTRACT_MSG)
 
   const shouldVerify = options.verify !== false
   const normalizedRedactFn = withUnicodeDashNormalization(redactFn)
 
   if (detected.format === "text") {
-    const extractedText = decodeUtf8(bytes)
-    const result = await normalizedRedactFn(extractedText)
-    const outBytes = encodeUtf8(result.text)
-    const verification = shouldVerify
+    const extractedText = decodedText ?? decodeUtf8(bytes)
+    const res = await normalizedRedactFn(extractedText)
+    const outBytes = encodeUtf8(res.text)
+    const v = shouldVerify
       ? await verifyRedactedFile(
           outBytes,
           "text",
-          result.redactions.map((r) => r.value),
+          res.redactions.map((r) => r.value),
         )
       : { verified: true, leaks: [] }
-
     return {
       format: "text",
       mimeType: detected.mimeType,
       bytes: outBytes,
       extractedText,
-      redactedText: result.text,
-      totalRedactions: result.redactions.length,
-      counts: countByLabel(result.redactions),
-      redactions: result.redactions,
-      map: result.map,
+      redactedText: res.text,
+      totalRedactions: res.redactions.length,
+      counts: countByLabel(res.redactions),
+      redactions: res.redactions,
+      map: res.map,
       metadataCleared: [],
       warnings: [],
       scannedPages: [],
-      verified: verification.verified,
-      verificationLeaks: verification.leaks,
-    }
-  }
-
-  if (detected.format === "image") {
-    const imgOut = await redactImage(bytes, detected.mimeType, normalizedRedactFn, {
-      ocrProvider: options.ocrProvider,
-      canvasProvider: options.canvasProvider,
-      imageStyle: options.imageStyle,
-      manualRedactions: options.manualRedactions,
-      precomputedOcr: options.precomputedOcr,
-    })
-    const secrets = [...imgOut.redactions.map((r) => r.value), ...imgOut.metadataValues]
-    const verification = shouldVerify
-      ? await verifyRedactedFile(imgOut.bytes, "image", secrets)
-      : { verified: true, leaks: [] }
-
-    return {
-      format: "image",
-      mimeType: imgOut.mimeType,
-      bytes: imgOut.bytes,
-      extractedText: imgOut.extractedText,
-      redactedText: imgOut.redactedText,
-      totalRedactions: imgOut.totalRedactions,
-      counts: imgOut.counts,
-      redactions: imgOut.redactions,
-      map: imgOut.map,
-      metadataCleared: imgOut.metadataCleared,
-      warnings: imgOut.warnings,
-      scannedPages: [],
-      ocrApplied: imgOut.ocrApplied,
-      imageWidth: imgOut.imageWidth,
-      imageHeight: imgOut.imageHeight,
-      redactionBoxes: imgOut.redactionBoxes,
-      verified: verification.verified,
-      verificationLeaks: verification.leaks,
+      verified: v.verified,
+      verificationLeaks: v.leaks,
     }
   }
 
   const out =
-    detected.format === "docx"
-      ? await redactDocx(bytes, normalizedRedactFn)
-      : detected.format === "xlsx"
-        ? await redactXlsx(bytes, normalizedRedactFn)
-        : await redactPdf(bytes, normalizedRedactFn, {
-            pdfStyle: options.pdfStyle,
-            canvasProvider: options.canvasProvider,
-            pdfWorkerSrc: options.pdfWorkerSrc,
-            burnAllPdfPages: options.burnAllPdfPages,
-            ocrProvider: options.ocrProvider,
-            ocrScannedPdfPages: options.ocrScannedPdfPages,
-          })
+    detected.format === "image"
+      ? await redactImage(bytes, detected.mimeType, normalizedRedactFn, {
+          ocrProvider: options.ocrProvider,
+          canvasProvider: options.canvasProvider,
+          imageStyle: options.imageStyle,
+          manualRedactions: options.manualRedactions,
+          precomputedOcr: options.precomputedOcr,
+        })
+      : detected.format === "docx"
+        ? await redactDocx(bytes, normalizedRedactFn)
+        : detected.format === "xlsx"
+          ? await redactXlsx(bytes, normalizedRedactFn)
+          : await redactPdf(bytes, normalizedRedactFn, {
+              pdfStyle: options.pdfStyle,
+              canvasProvider: options.canvasProvider,
+              pdfWorkerSrc: options.pdfWorkerSrc,
+              burnAllPdfPages: options.burnAllPdfPages,
+              ocrProvider: options.ocrProvider,
+              ocrScannedPdfPages: options.ocrScannedPdfPages,
+            })
   const secrets = [...out.redactions.map((r) => r.value), ...out.metadataValues]
-  const verification = shouldVerify
+  const v = shouldVerify
     ? await verifyRedactedFile(
         out.bytes,
         detected.format,
@@ -319,7 +289,7 @@ export async function redactFile(
 
   return {
     format: detected.format,
-    mimeType: detected.mimeType,
+    mimeType: "mimeType" in out ? out.mimeType : detected.mimeType,
     bytes: out.bytes,
     extractedText: out.extractedText,
     redactedText: out.redactedText,
@@ -330,11 +300,20 @@ export async function redactFile(
     metadataCleared: out.metadataCleared,
     warnings: out.warnings,
     scannedPages: out.scannedPages ?? [],
-    ...(out.redactedPages !== undefined ? { redactedPages: out.redactedPages } : {}),
-    ...(out.totalPages !== undefined ? { totalPages: out.totalPages } : {}),
+    ...("redactedPages" in out && out.redactedPages !== undefined
+      ? { redactedPages: out.redactedPages }
+      : {}),
+    ...("totalPages" in out && out.totalPages !== undefined ? { totalPages: out.totalPages } : {}),
     ...("ocrApplied" in out && out.ocrApplied ? { ocrApplied: true } : {}),
-    verified: verification.verified,
-    verificationLeaks: verification.leaks,
+    ...("imageWidth" in out
+      ? {
+          imageWidth: out.imageWidth,
+          imageHeight: out.imageHeight,
+          redactionBoxes: out.redactionBoxes,
+        }
+      : {}),
+    verified: v.verified,
+    verificationLeaks: v.leaks,
   }
 }
 
@@ -348,10 +327,11 @@ export async function restoreFile(
   restoreFn: TextRestorer,
   options: RestoreFileOptions = {},
 ): Promise<RestoredFileResult> {
-  const maxBytes = options.maxBytes ?? MAX_DEFAULT_FILE_BYTES
-  assertSizeLimit(bytes, maxBytes, options.fileName)
-
-  const detected = detectFileFormat(bytes, options.fileName, options.mimeType)
+  const { detected, text: decodedText } = detectInput(
+    bytes,
+    options,
+    "is not a supported restorable file. Supported: UTF-8 text, DOCX, XLSX",
+  )
   if (detected.format === "pdf") {
     throw new Error(
       "PDF redactions are irreversibly burned into page pixels and cannot be restored in place.",
@@ -362,15 +342,9 @@ export async function restoreFile(
       "Image redactions are irreversibly burned into pixels and cannot be restored in place.",
     )
   }
-  if (detected.format === "binary") {
-    const label = options.fileName ? `"${options.fileName}"` : "File"
-    throw new Error(
-      `${label} is not a supported restorable file (${detected.mimeType}). Supported: UTF-8 text, DOCX, XLSX.`,
-    )
-  }
 
   if (detected.format === "text") {
-    const before = decodeUtf8(bytes)
+    const before = decodedText ?? decodeUtf8(bytes)
     const after = await restoreFn(before)
     const placeholderMatches = before.match(/\[[A-ZÅÄÖ][A-ZÅÄÖ0-9_]*_\d+\]/g) ?? []
     let restoredCount = 0

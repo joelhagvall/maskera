@@ -16,7 +16,6 @@ const BINARY_CONTAINER_MIME_RE =
   /^(?:image\/(?!svg)|application\/(?:pdf|zip|x-zip|gzip|octet-stream|vnd\.openxmlformats-))/i
 
 const TEXT_MIME_BY_EXT: Record<string, string> = {
-  ".txt": "text/plain",
   ".md": "text/markdown",
   ".markdown": "text/markdown",
   ".csv": "text/csv",
@@ -28,13 +27,20 @@ const TEXT_MIME_BY_EXT: Record<string, string> = {
   ".yml": "application/yaml",
   ".html": "text/html",
   ".htm": "text/html",
-  ".log": "text/plain",
-  ".sql": "text/plain",
-  ".ts": "text/plain",
-  ".tsx": "text/plain",
-  ".js": "text/plain",
-  ".mjs": "text/plain",
-  ".py": "text/plain",
+}
+
+const FORMAT_MIME: Record<Exclude<FileFormat, "text">, string> = {
+  pdf: "application/pdf",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  image: "image/png",
+}
+
+const FORMAT_EXT: Record<Exclude<FileFormat, "text">, string> = {
+  pdf: ".pdf",
+  docx: ".docx",
+  xlsx: ".xlsx",
+  image: ".png",
 }
 
 export function extractExtension(fileName?: string): string {
@@ -122,34 +128,84 @@ function detectOfficeZipFormat(bytes: Uint8Array): "docx" | "xlsx" | null {
 }
 
 export function mimeTypeForFormat(format: FileFormat, fileName?: string): string {
-  if (format === "pdf") return "application/pdf"
-  if (format === "docx") {
-    return "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-  }
-  if (format === "xlsx") {
-    return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-  }
-  if (format === "image") return "image/png"
-  const ext = extractExtension(fileName)
-  return TEXT_MIME_BY_EXT[ext] ?? "text/plain"
+  return format === "text"
+    ? (TEXT_MIME_BY_EXT[extractExtension(fileName)] ?? "text/plain")
+    : FORMAT_MIME[format]
 }
 
 export function extensionForFormat(format: FileFormat, fallbackExt = ""): string {
-  if (format === "pdf") return ".pdf"
-  if (format === "docx") return ".docx"
-  if (format === "xlsx") return ".xlsx"
-  if (format === "image") return ".png"
-  return fallbackExt || ".txt"
+  return format === "text" ? fallbackExt || ".txt" : FORMAT_EXT[format]
 }
 
 export function isSupportedFileFormat(format: string): format is FileFormat {
-  return (
-    format === "text" ||
-    format === "pdf" ||
-    format === "docx" ||
-    format === "xlsx" ||
-    format === "image"
-  )
+  return format === "text" || format in FORMAT_MIME
+}
+
+/**
+ * Detects file format from magic bytes first (never trusting filename alone),
+ * falling back to strict UTF-8 text validation and returning decoded text for reuse.
+ */
+export function detectFileFormatWithText(
+  bytes: Uint8Array,
+  fileName?: string,
+  mimeType?: string,
+): { detected: DetectedFile; text?: string } {
+  const ext = extractExtension(fileName)
+  const normalizedMime = mimeType?.split(";")[0]?.trim().toLowerCase() ?? ""
+
+  const bin = (
+    fallbackMime = "application/octet-stream",
+    fallbackExt = ext,
+  ): { detected: DetectedFile } => ({
+    detected: {
+      format: "binary",
+      mimeType: normalizedMime || fallbackMime,
+      extension: fallbackExt,
+    },
+  })
+
+  if (hasPdfHeader(bytes)) {
+    return { detected: { format: "pdf", mimeType: "application/pdf", extension: ".pdf" } }
+  }
+
+  const image = detectImageHeader(bytes)
+  if (image) {
+    return { detected: { format: "image", mimeType: image.mimeType, extension: image.extension } }
+  }
+
+  if (hasZipHeader(bytes)) {
+    const office = detectOfficeZipFormat(bytes)
+    if (office) {
+      return {
+        detected: { format: office, mimeType: mimeTypeForFormat(office), extension: `.${office}` },
+      }
+    }
+    return bin("application/zip", ext || ".zip")
+  }
+
+  // Never silently downgrade a corrupt or misnamed binary/container file into plain text.
+  if (BINARY_CONTAINER_EXTENSIONS.has(ext) || BINARY_CONTAINER_MIME_RE.test(normalizedMime)) {
+    return bin()
+  }
+
+  if (bytes.indexOf(0) !== -1) return bin()
+
+  try {
+    const text = UTF8_DECODER.decode(bytes)
+    return {
+      detected: {
+        format: "text",
+        mimeType:
+          normalizedMime && (normalizedMime.startsWith("text/") || normalizedMime.includes("json"))
+            ? normalizedMime
+            : mimeTypeForFormat("text", fileName),
+        extension: ext || ".txt",
+      },
+      text,
+    }
+  } catch {
+    return bin()
+  }
 }
 
 /**
@@ -161,52 +217,5 @@ export function detectFileFormat(
   fileName?: string,
   mimeType?: string,
 ): DetectedFile {
-  const ext = extractExtension(fileName)
-  const normalizedMime = mimeType?.split(";")[0]?.trim().toLowerCase() ?? ""
-
-  const bin = (fallbackMime = "application/octet-stream", fallbackExt = ext): DetectedFile => ({
-    format: "binary",
-    mimeType: normalizedMime || fallbackMime,
-    extension: fallbackExt,
-  })
-
-  if (hasPdfHeader(bytes)) {
-    return { format: "pdf", mimeType: "application/pdf", extension: ".pdf" }
-  }
-
-  const image = detectImageHeader(bytes)
-  if (image) {
-    return { format: "image", mimeType: image.mimeType, extension: image.extension }
-  }
-
-  if (hasZipHeader(bytes)) {
-    const office = detectOfficeZipFormat(bytes)
-    if (office) {
-      return { format: office, mimeType: mimeTypeForFormat(office), extension: `.${office}` }
-    }
-    return bin("application/zip", ext || ".zip")
-  }
-
-  // Never silently downgrade a corrupt or misnamed binary/container file into plain text.
-  if (BINARY_CONTAINER_EXTENSIONS.has(ext) || BINARY_CONTAINER_MIME_RE.test(normalizedMime)) {
-    return bin()
-  }
-
-  for (let i = 0; i < bytes.byteLength; i++) {
-    if (bytes[i] === 0) return bin()
-  }
-
-  try {
-    UTF8_DECODER.decode(bytes)
-    return {
-      format: "text",
-      mimeType:
-        normalizedMime && (normalizedMime.startsWith("text/") || normalizedMime.includes("json"))
-          ? normalizedMime
-          : mimeTypeForFormat("text", fileName),
-      extension: ext || ".txt",
-    }
-  } catch {
-    return bin()
-  }
+  return detectFileFormatWithText(bytes, fileName, mimeType).detected
 }

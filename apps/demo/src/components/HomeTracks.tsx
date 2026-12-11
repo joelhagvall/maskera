@@ -1,9 +1,13 @@
+import { memo } from "react"
 import { DEMO_ANCHOR, GITHUB } from "../constants"
+import { formatMb, formatPct } from "../format"
 import copy from "../i18n"
 import { ArrowUpRightIcon, TRACK_ICONS } from "../icons"
-import { formatMb, formatPct, sizeMb, summary } from "../independentBench"
 import { navClick, type View, viewPaths } from "../routing"
 import { ExtensionHeroActions, SERVICES_SECTIONS } from "./ExtensionInstall"
+
+const HOME_PROOF_METRICS =
+  typeof __HOME_PROOF_METRICS__ !== "undefined" ? __HOME_PROOF_METRICS__ : null
 
 const TRACK_SECTIONS: Record<string, string> = {
   extension: SERVICES_SECTIONS.extension,
@@ -16,7 +20,11 @@ const TRACK_SECTIONS: Record<string, string> = {
  * its section on the services page. Same copy as the services overview, so
  * the two pages never describe a track differently.
  */
-export function HomeTracks({ goSection }: { goSection: (view: View, anchor: string) => void }) {
+export const HomeTracks = memo(function HomeTracks({
+  goSection,
+}: {
+  goSection: (view: View, anchor: string) => void
+}) {
   return (
     <section className="home-tracks" aria-label={copy.services.overview.title}>
       {copy.services.tracks.map((track) => {
@@ -42,7 +50,7 @@ export function HomeTracks({ goSection }: { goSection: (view: View, anchor: stri
       })}
     </section>
   )
-}
+})
 
 /**
  * One-line proof strip straight under the hero stage: names hidden in
@@ -50,18 +58,18 @@ export function HomeTracks({ goSection }: { goSection: (view: View, anchor: stri
  * linking to its evidence (the formats link to the demo, which takes files). The numbers come from the benchmark result and the pinned model
  * artifact, never from copy.
  */
-export function HomeProof({ go }: { go: (view: View) => void }) {
+export const HomeProof = memo(function HomeProof({ go }: { go: (view: View) => void }) {
   const proof = copy.homeProof
-  const names = summary.maskera.names
-  if (!names) return null
+  const namesMaskedPct = HOME_PROOF_METRICS?.namesMaskedPct ?? null
+  if (namesMaskedPct === null || !HOME_PROOF_METRICS) return null
 
   return (
     <section className="home-proof" aria-label={proof.label}>
       <a href={viewPaths.accuracy} onClick={navClick(() => go("accuracy"))}>
-        <strong>{formatPct(names.maskedPct)}</strong> {proof.accuracyDesc} →
+        <strong>{formatPct(namesMaskedPct)}</strong> {proof.accuracyDesc} →
       </a>
       <a href={viewPaths.security} onClick={navClick(() => go("security"))}>
-        <strong>{formatMb(sizeMb("maskera"))}</strong>, {proof.localDesc} →
+        <strong>{formatMb(HOME_PROOF_METRICS.maskeraSizeMb)}</strong>, {proof.localDesc} →
       </a>
       <a href={`#${DEMO_ANCHOR}`}>
         <strong>{proof.filesValue}</strong>, {proof.filesDesc} →
@@ -72,13 +80,13 @@ export function HomeProof({ go }: { go: (view: View) => void }) {
       </a>
     </section>
   )
-}
+})
 
 /**
  * What IT, security and data protection officers check first, in one block
  * on the home page, with links to the pages that hold the detail.
  */
-export function HomeTrust({ go }: { go: (view: View) => void }) {
+export const HomeTrust = memo(function HomeTrust({ go }: { go: (view: View) => void }) {
   const trust = copy.homeTrust
   return (
     <section className="home-trust" aria-labelledby="home-trust-title">
@@ -104,14 +112,14 @@ export function HomeTrust({ go }: { go: (view: View) => void }) {
       </p>
     </section>
   )
-}
+})
 
 /**
  * The closing call to action at the end of the home page: the hero's own
  * buttons again (browser icon, agent prompt copy), for visitors who scrolled
  * through the demo.
  */
-export function HomeClosing({
+export const HomeClosing = memo(function HomeClosing({
   go,
   goSection,
 }: {
@@ -125,4 +133,4 @@ export function HomeClosing({
       <ExtensionHeroActions go={go} goSection={goSection} placement="closing" />
     </section>
   )
-}
+})

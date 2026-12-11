@@ -1,4 +1,4 @@
-import { Fragment } from "react"
+import { Fragment, memo } from "react"
 import copy from "../i18n"
 import { labelMeta, pillStyle } from "../labels"
 import type { View } from "../routing"
@@ -6,7 +6,7 @@ import { ExtensionHeroActions } from "./ExtensionInstall"
 import { HeroStage } from "./HeroStage"
 import { TopBar } from "./TopBar"
 
-export function Header({
+export const Header = memo(function Header({
   go,
   goSection,
   onPrefetchDemo,
@@ -48,4 +48,4 @@ export function Header({
       </div>
     </header>
   )
-}
+})

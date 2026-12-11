@@ -1,33 +1,35 @@
+#!/usr/bin/env node
 import { readFile, stat, writeFile } from "node:fs/promises"
 import { basename, delimiter, dirname, extname, join } from "node:path"
-import { createInterface } from "node:readline"
 import { format } from "node:util"
-import {
-  detectFileFormat,
-  extractFileText,
-  MAX_DEFAULT_FILE_BYTES,
-  redactFile,
-} from "@maskera/files"
 import type { RedactionProfile } from "maskera"
 import type { ApprovalMode } from "./approvals"
-import { formatDoctorReport, runDoctor, writeDoctorReceipt } from "./doctor"
-import { createMaskeraEngine, createModelProgressLogger, type MaskMode } from "./engine"
-import { runGuard, runGuardViaWarmProxy } from "./guard"
-import {
-  detectInstalledClients,
-  type InstallClient,
-  type InstallResult,
-  type InstallTransport,
-  isInstallClient,
-  runInstall,
-  SUPPORTED_CLIENTS,
-} from "./install"
-import { getSharedOcrProvider, terminateSharedOcrProvider } from "./ocr.js"
-import { startMaskeraProxy } from "./proxy"
-import { createMaskeraMcpServer, SERVER_NAME, SERVER_VERSION } from "./server"
-import { runService, type ServiceAction } from "./service"
-import { createStdioMcpTransport } from "./stdio"
-import { openUrlInBrowser, runWrap } from "./wrap"
+import type { MaskeraEngine, MaskMode } from "./engine"
+import type { InstallClient, InstallResult, InstallTransport } from "./install"
+import type { ServiceAction } from "./service"
+
+declare const __MASKERA_MCP_VERSION__: string | undefined
+
+const CLI_NAME = "maskera-mcp"
+const MAX_DEFAULT_FILE_BYTES = 25 * 1024 * 1024 // 25 MiB
+const SUPPORTED_CLIENTS = [
+  "claude-code",
+  "claude-desktop",
+  "codex",
+  "cursor",
+  "opencode",
+  "t3-code",
+] as const
+
+function isInstallClient(value: string): value is InstallClient {
+  return (SUPPORTED_CLIENTS as readonly string[]).includes(value)
+}
+
+async function resolveCliVersion(): Promise<string> {
+  if (typeof __MASKERA_MCP_VERSION__ === "string") return __MASKERA_MCP_VERSION__
+  const { createRequire } = await import("node:module")
+  return (createRequire(import.meta.url)("../package.json") as { version: string }).version
+}
 
 type Subcommand = "mcp" | "proxy" | "wrap" | "guard" | "redact" | "install" | "doctor" | "service"
 
@@ -364,10 +366,10 @@ function parseArgs(argv: readonly string[]): ParsedCli {
   }
 }
 
-function printHelp(): void {
+function printHelp(version: string): void {
   process.stdout.write(
     [
-      `${SERVER_NAME} ${SERVER_VERSION}`,
+      `${CLI_NAME} ${version}`,
       "Local Swedish PII redaction for AI agents.",
       "",
       "Usage:",
@@ -418,7 +420,8 @@ function printHelp(): void {
   )
 }
 
-function buildEngine(args: ParsedCli) {
+async function buildEngine(args: ParsedCli): Promise<MaskeraEngine> {
+  const { createMaskeraEngine, createModelProgressLogger } = await import("./engine")
   const showProgress = args.command !== "mcp" && !args.json
   return createMaskeraEngine({
     defaultMode: args.defaultMode,
@@ -491,12 +494,12 @@ async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2))
 
   if (args.version) {
-    process.stdout.write(`${SERVER_NAME} ${SERVER_VERSION}\n`)
+    process.stdout.write(`${CLI_NAME} ${await resolveCliVersion()}\n`)
     return
   }
 
   if (args.help) {
-    printHelp()
+    printHelp(await resolveCliVersion())
     return
   }
 
@@ -511,6 +514,7 @@ async function main(): Promise<void> {
   console.warn = writeStderr
 
   if (args.command === "service") {
+    const { runService } = await import("./service")
     const action: ServiceAction = args.serviceAction ?? "status"
     const res = await runService({
       action,
@@ -543,6 +547,7 @@ async function main(): Promise<void> {
   }
 
   if (args.command === "install") {
+    const { detectInstalledClients, runInstall } = await import("./install")
     let targets: InstallClient[] = []
     if (!args.client) {
       const detected = await detectInstalledClients()
@@ -610,10 +615,13 @@ async function main(): Promise<void> {
     const primary = results[0]
     if (!primary) return
 
-    let receipt: Awaited<ReturnType<typeof runDoctor>> | undefined
+    let receipt: Awaited<ReturnType<typeof import("./doctor")["runDoctor"]>> | undefined
     let receiptSavedPath: string | undefined
+    let formatDoctorReportFn: typeof import("./doctor")["formatDoctorReport"] | undefined
     if (args.verify) {
-      const verifyEngine = buildEngine(args)
+      const [{ formatDoctorReport, runDoctor, writeDoctorReceipt }, verifyEngine] =
+        await Promise.all([import("./doctor"), buildEngine(args)])
+      formatDoctorReportFn = formatDoctorReport
       receipt = await runDoctor({
         engine: verifyEngine,
         roots: args.roots,
@@ -652,9 +660,9 @@ async function main(): Promise<void> {
     for (const installed of results) {
       process.stdout.write(formatSingleInstallHuman(installed))
     }
-    if (receipt) {
+    if (receipt && formatDoctorReportFn) {
       process.stdout.write(
-        `\n${formatDoctorReport(
+        `\n${formatDoctorReportFn(
           receipt,
           `Setup receipt (${receipt.ok ? "OK" : "FAILED"}, @maskera/mcp ${receipt.version}, mode=${receipt.mode}):`,
         )}`,
@@ -684,7 +692,13 @@ async function main(): Promise<void> {
   }
 
   async function redactCliFile(bytes: Uint8Array, filePath: string, useOcr: boolean) {
-    const engine = buildEngine(args)
+    const [{ redactFile }, engine] = await Promise.all([
+      import("@maskera/files"),
+      buildEngine(args),
+    ])
+    const ocrProvider = useOcr
+      ? await (await import("./ocr.js")).getSharedOcrProviderAsync()
+      : undefined
     let modeUsed: "hybrid" | "rules" = args.defaultMode === "rules" ? "rules" : "hybrid"
     const res = await redactFile(
       bytes,
@@ -701,7 +715,7 @@ async function main(): Promise<void> {
         fileName: filePath,
         pdfStyle: { showLabels: args.showLabels },
         imageStyle: { showLabels: args.showLabels },
-        ...(useOcr ? { ocrProvider: getSharedOcrProvider(), ocrScannedPdfPages: args.ocr } : {}),
+        ...(ocrProvider ? { ocrProvider, ocrScannedPdfPages: args.ocr } : {}),
         verify: true,
       },
     )
@@ -724,15 +738,16 @@ async function main(): Promise<void> {
         "Missing input file. Usage: maskera-mcp redact <file> [-o <out>] [--overwrite]",
       )
     }
+    let usedOcr = false
     try {
-      const buf = await readBoundedRegularFile(args.file, MAX_DEFAULT_FILE_BYTES)
+      const [{ detectFileFormat }, buf] = await Promise.all([
+        import("@maskera/files"),
+        readBoundedRegularFile(args.file, MAX_DEFAULT_FILE_BYTES),
+      ])
       const bytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength)
       const detectedInput = detectFileFormat(bytes, args.file)
-      const { res, modeUsed } = await redactCliFile(
-        bytes,
-        args.file,
-        detectedInput.format === "image" || args.ocr,
-      )
+      usedOcr = detectedInput.format === "image" || args.ocr
+      const { res, modeUsed } = await redactCliFile(bytes, args.file, usedOcr)
       const ext = extname(args.file)
       const stem = ext ? basename(args.file, ext) : basename(args.file)
       const outExt = res.format === "image" ? ".png" : ext
@@ -783,17 +798,23 @@ async function main(): Promise<void> {
         }
       }
     } finally {
-      await terminateSharedOcrProvider()
+      if (usedOcr) {
+        await (await import("./ocr.js")).terminateSharedOcrProvider()
+      }
     }
     return
   }
 
   if (args.command === "guard") {
     let blockedExit = false
+    let usedOcr = false
     try {
       let raw: string
       if (args.file) {
-        const buf = await readBoundedRegularFile(args.file, MAX_DEFAULT_FILE_BYTES)
+        const [{ detectFileFormat, extractFileText }, buf] = await Promise.all([
+          import("@maskera/files"),
+          readBoundedRegularFile(args.file, MAX_DEFAULT_FILE_BYTES),
+        ])
         const bytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength)
         const detected = detectFileFormat(bytes, args.file)
 
@@ -807,11 +828,8 @@ async function main(): Promise<void> {
         }
 
         if (args.redact && args.outFile) {
-          const { res: docRes } = await redactCliFile(
-            bytes,
-            args.file,
-            detected.format === "image" || args.ocr,
-          )
+          usedOcr = detected.format === "image" || args.ocr
+          const { res: docRes } = await redactCliFile(bytes, args.file, usedOcr)
           await writeFile(args.outFile, docRes.bytes, {
             flag: args.overwrite ? "w" : "wx",
             mode: 0o600,
@@ -830,13 +848,16 @@ async function main(): Promise<void> {
           }
           raw = new TextDecoder("utf-8", { fatal: true }).decode(buf)
         } else {
-          const useOcr = detected.format === "image" || args.ocr
+          usedOcr = detected.format === "image" || args.ocr
+          const ocrProvider = usedOcr
+            ? await (await import("./ocr.js")).getSharedOcrProviderAsync()
+            : undefined
           const extracted = await extractFileText(bytes, {
             fileName: args.file,
             maxBytes: MAX_DEFAULT_FILE_BYTES,
-            ...(useOcr
+            ...(ocrProvider
               ? {
-                  ocrProvider: getSharedOcrProvider(),
+                  ocrProvider,
                   ocrScannedPdfPages: args.ocr,
                 }
               : {}),
@@ -853,6 +874,7 @@ async function main(): Promise<void> {
       // Reuse a warm local proxy's already-loaded ONNX model when running in hybrid
       // mode (or when --proxy-url was explicitly passed) so hooks finish in ~10ms
       // instead of cold-loading 68 MB per invocation. Falls back locally if offline.
+      const { runGuard, runGuardViaWarmProxy } = await import("./guard")
       const shouldTryWarmProxy =
         !args.noProxy && (args.defaultMode !== "rules" || Boolean(args.proxyUrl))
       const warmProxyUrl = args.proxyUrl ?? process.env.MASKERA_PROXY_URL ?? "http://127.0.0.1:8787"
@@ -870,7 +892,7 @@ async function main(): Promise<void> {
 
       const result =
         warmResult ??
-        (await runGuard(raw, buildEngine(args), {
+        (await runGuard(raw, await buildEngine(args), {
           mode: args.defaultMode,
           profile: args.profile,
           customTerms: args.customTerms.length > 0 ? args.customTerms : undefined,
@@ -890,7 +912,9 @@ async function main(): Promise<void> {
         blockedExit = true
       }
     } finally {
-      await terminateSharedOcrProvider()
+      if (usedOcr) {
+        await (await import("./ocr.js")).terminateSharedOcrProvider()
+      }
     }
     if (blockedExit) {
       process.exit(2)
@@ -898,14 +922,13 @@ async function main(): Promise<void> {
     return
   }
 
-  const engine = buildEngine(args)
-
   if (args.command === "wrap") {
     if (!args.wrapCommand) {
       throw new Error(
         "Missing command to wrap. Usage: maskera-mcp wrap [flags] -- <command> [args...]",
       )
     }
+    const [{ runWrap }, engine] = await Promise.all([import("./wrap"), buildEngine(args)])
     const wrapRes = await runWrap({
       command: args.wrapCommand,
       args: args.wrapArgs,
@@ -933,6 +956,10 @@ async function main(): Promise<void> {
   }
 
   if (args.command === "doctor") {
+    const [{ formatDoctorReport, runDoctor, writeDoctorReceipt }, engine] = await Promise.all([
+      import("./doctor"),
+      buildEngine(args),
+    ])
     const report = await runDoctor({
       engine,
       roots: args.roots,
@@ -958,6 +985,10 @@ async function main(): Promise<void> {
   }
 
   if (args.command === "proxy") {
+    const [{ startMaskeraProxy }, engine] = await Promise.all([
+      import("./proxy"),
+      buildEngine(args),
+    ])
     const running = await startMaskeraProxy({
       host: args.host,
       port: args.port,
@@ -990,6 +1021,7 @@ async function main(): Promise<void> {
       ].join("\n"),
     )
     if (args.openInspector) {
+      const { openUrlInBrowser } = await import("./wrap")
       openUrlInBrowser(running.inspectorUrl)
     }
     let shutdownState: "running" | "shutting_down" = "running"
@@ -1004,6 +1036,14 @@ async function main(): Promise<void> {
   }
 
   // Default: MCP stdio server with bidirectional elicitation support.
+  const [{ createInterface }, { createMaskeraMcpServer }, { createStdioMcpTransport }, engine] =
+    await Promise.all([
+      import("node:readline"),
+      import("./server"),
+      import("./stdio"),
+      buildEngine(args),
+    ])
+
   const transport = createStdioMcpTransport({
     writeStdout: (line) => {
       process.stdout.write(line)
@@ -1033,7 +1073,7 @@ async function main(): Promise<void> {
 
   rl.on("close", () => {
     transport.close()
-    void terminateSharedOcrProvider()
+    void import("./ocr.js").then((m) => m.terminateSharedOcrProvider())
   })
 }
 

@@ -75,6 +75,8 @@ function sha256Hex(value: string): string {
  * Never stores raw user text or restore map values: records only SHA-256
  * commitments of redacted payloads, model hash, key boundary, and label counts.
  */
+const MAX_SESSION_HASH_CACHE = 500
+
 export class C413ReceiptLedger {
   readonly publicKey: KeyObject
   readonly publicKeyPem: string
@@ -83,7 +85,12 @@ export class C413ReceiptLedger {
   private readonly modelSha256: string
   private readonly policyVersion: string
   private readonly maxReceipts: number
-  private readonly items: C413EgressReceipt[] = []
+  private readonly ring: (C413EgressReceipt | undefined)[]
+  private ringHead = 0
+  private ringCount = 0
+  private cachedList: readonly C413EgressReceipt[] | null = null
+  private readonly sessionHashCache = new Map<string, string>()
+  private readonly keyIdJson: string
   private prevHash = GENESIS_HASH
   private seq = 0
 
@@ -98,9 +105,23 @@ export class C413ReceiptLedger {
     }
     this.publicKeyPem = this.publicKey.export({ type: "spki", format: "pem" }).toString()
     this.keyId = options.keyId ?? `maskera-ed25519-${sha256Hex(this.publicKeyPem).slice(0, 12)}`
+    this.keyIdJson = JSON.stringify(this.keyId)
     this.modelSha256 = options.modelSha256 ?? DEFAULT_MODEL_SHA256
     this.policyVersion = options.policyVersion ?? DEFAULT_POLICY_VERSION
     this.maxReceipts = Math.max(1, options.maxReceipts ?? 500)
+    this.ring = new Array<C413EgressReceipt | undefined>(this.maxReceipts)
+  }
+
+  private getSessionHash(sessionId: string): string {
+    const cached = this.sessionHashCache.get(sessionId)
+    if (cached !== undefined) return cached
+    const hashed = sha256Hex(sessionId)
+    if (this.sessionHashCache.size >= MAX_SESSION_HASH_CACHE) {
+      const oldest = this.sessionHashCache.keys().next().value
+      if (oldest !== undefined) this.sessionHashCache.delete(oldest)
+    }
+    this.sessionHashCache.set(sessionId, hashed)
+    return hashed
   }
 
   issue(input: IssueC413ReceiptInput): C413EgressReceipt {
@@ -114,7 +135,7 @@ export class C413ReceiptLedger {
       schema: "maskera.c413.egress-receipt.v1",
       seq: ++this.seq,
       timestamp: new Date().toISOString(),
-      sessionHash: sha256Hex(input.sessionId),
+      sessionHash: this.getSessionHash(input.sessionId),
       upstreamHost: input.upstreamHost,
       policyVersion: this.policyVersion,
       modelSha256: this.modelSha256,
@@ -131,11 +152,8 @@ export class C413ReceiptLedger {
       prevReceiptSha256: this.prevHash,
     }
 
-    const signature = sign(
-      null,
-      Buffer.from(canonicalJson(body), "utf8"),
-      this.privateKey,
-    ).toString("base64")
+    const bodyJson = canonicalJson(body)
+    const signature = sign(null, Buffer.from(bodyJson, "utf8"), this.privateKey).toString("base64")
     const receipt: C413EgressReceipt = {
       body,
       proof: {
@@ -145,16 +163,28 @@ export class C413ReceiptLedger {
       },
     }
 
-    this.prevHash = sha256Hex(canonicalJson(receipt))
-    this.items.push(receipt)
-    if (this.items.length > this.maxReceipts) {
-      this.items.splice(0, this.items.length - this.maxReceipts)
+    const proofJson = `{"alg":"Ed25519","keyId":${this.keyIdJson},"signature":${JSON.stringify(signature)}}`
+    this.prevHash = sha256Hex(`{"body":${bodyJson},"proof":${proofJson}}`)
+
+    if (this.ringCount < this.maxReceipts) {
+      this.ring[(this.ringHead + this.ringCount) % this.maxReceipts] = receipt
+      this.ringCount += 1
+    } else {
+      this.ring[this.ringHead] = receipt
+      this.ringHead = (this.ringHead + 1) % this.maxReceipts
     }
+    this.cachedList = null
     return receipt
   }
 
   list(): readonly C413EgressReceipt[] {
-    return this.items
+    if (this.cachedList !== null) return this.cachedList
+    const out: C413EgressReceipt[] = new Array(this.ringCount)
+    for (let i = 0; i < this.ringCount; i++) {
+      out[i] = this.ring[(this.ringHead + i) % this.maxReceipts] as C413EgressReceipt
+    }
+    this.cachedList = out
+    return out
   }
 }
 

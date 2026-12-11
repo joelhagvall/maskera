@@ -1,5 +1,5 @@
 import type { RedactResult } from "@maskera/core"
-import { useMemo, useReducer } from "react"
+import { memo, useMemo, useReducer } from "react"
 import copy from "../i18n"
 import type { SurrogateResult } from "../privacyLab"
 import {
@@ -254,7 +254,7 @@ export function reduceRestoreDemo(
  * AI's own reply with placeholders, which the visitor can edit. Only rendered
  * when there is something to restore.
  */
-export function RestoreDemo({
+export const RestoreDemo = memo(function RestoreDemo({
   result,
   scenarioId,
   surrogateResult = null,
@@ -347,4 +347,4 @@ export function RestoreDemo({
       )}
     </TryStep>
   )
-}
+})

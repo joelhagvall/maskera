@@ -1,11 +1,15 @@
 import { createRequire } from "node:module"
 import { extname, isAbsolute, join, relative, sep } from "node:path"
-import { detectFileFormat, redactFile } from "@maskera/files"
 import { type Detection, type PiiLabel, type RedactionProfile, redactFromDetections } from "maskera"
 import type { ApprovalBroker, ApprovalMode } from "./approvals"
-import { createMaskeraEngine, type MaskeraEngine, type MaskMode } from "./engine"
+import {
+  createMaskeraEngine,
+  getFastDetectSpans,
+  type MaskeraEngine,
+  type MaskMode,
+} from "./engine"
 import { createFileGuard, type FileGuard } from "./files"
-import { getSharedOcrProvider } from "./ocr.js"
+import { getSharedOcrProviderAsync } from "./ocr.js"
 import {
   MASKERA_PROMPTS,
   MASKERA_SKILL_MARKDOWN,
@@ -15,11 +19,14 @@ import {
 } from "./skill-content"
 import { SessionVault } from "./vault"
 
+declare const __MASKERA_MCP_VERSION__: string | undefined
+
 export const SERVER_NAME = "maskera-mcp"
-// Read from package.json so a changeset version bump can never leave the
-// advertised server version behind. src/ and the bundled dist/ both sit one
-// level below the package root, and npm always ships package.json.
-export const SERVER_VERSION: string = createRequire(import.meta.url)("../package.json").version
+// Inlined at build time by tsup; falls back to reading package.json under vitest/tsx.
+export const SERVER_VERSION: string =
+  typeof __MASKERA_MCP_VERSION__ === "string"
+    ? __MASKERA_MCP_VERSION__
+    : createRequire(import.meta.url)("../package.json").version
 const SUPPORTED_PROTOCOLS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"] as const
 const PLACEHOLDER_QUERY_RE = /^\[[A-ZÅÄÖ][A-ZÅÄÖ0-9_]*_\d+\]$/
 
@@ -699,7 +706,7 @@ function asOptionalInt(value: unknown): number | undefined {
 
 function toolOk(payload: Record<string, unknown>) {
   return {
-    content: [{ type: "text", text: JSON.stringify(payload, null, 2) }],
+    content: [{ type: "text", text: JSON.stringify(payload) }],
     structuredContent: payload,
   }
 }
@@ -747,29 +754,63 @@ function escapeRegex(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }
 
+interface CompiledSecretEnforcer {
+  pattern: RegExp | null
+  tokenByLower: Map<string, string>
+}
+
+const EMPTY_SECRET_ENFORCER: CompiledSecretEnforcer = {
+  pattern: null,
+  tokenByLower: new Map(),
+}
+
+function compileSecretEnforcer(
+  sessionMap: Readonly<Record<string, string>>,
+): CompiledSecretEnforcer {
+  const entries = Object.entries(sessionMap)
+    .filter(([, value]) => value.length >= 2)
+    .sort((a, b) => b[1].length - a[1].length)
+  if (entries.length === 0) return EMPTY_SECRET_ENFORCER
+
+  const tokenByLower = new Map<string, string>()
+  const escapedValues: string[] = []
+  for (let i = 0; i < entries.length; i++) {
+    const [token, rawValue] = entries[i] as [string, string]
+    const lower = rawValue.toLowerCase()
+    if (tokenByLower.has(lower)) continue
+    tokenByLower.set(lower, token)
+    escapedValues.push(escapeRegex(rawValue))
+  }
+  if (escapedValues.length === 0) return EMPTY_SECRET_ENFORCER
+  const pattern = new RegExp(
+    `(\\[[A-ZÅÄÖ][A-ZÅÄÖ0-9_]*_\\d+\\])|(?:${escapedValues.join("|")})`,
+    "giu",
+  )
+  return { pattern, tokenByLower }
+}
+
+function applyCompiledSecretEnforcer(
+  text: string,
+  enforcer: CompiledSecretEnforcer,
+): { text: string; extraRedactions: number } {
+  if (!enforcer.pattern || !text) return { text, extraRedactions: 0 }
+  enforcer.pattern.lastIndex = 0
+  let extraRedactions = 0
+  const out = text.replace(enforcer.pattern, (full, existingPlaceholder: string | undefined) => {
+    if (existingPlaceholder) return existingPlaceholder
+    const token = enforcer.tokenByLower.get(full.toLowerCase())
+    if (!token) return full
+    extraRedactions += 1
+    return token
+  })
+  return { text: out, extraRedactions }
+}
+
 function enforceSessionSecretsRedacted(
   text: string,
   sessionMap: Readonly<Record<string, string>>,
 ): { text: string; extraRedactions: number } {
-  const entries = Object.entries(sessionMap)
-    .filter(([, value]) => value.length >= 2)
-    .sort((a, b) => b[1].length - a[1].length)
-  let out = text
-  let extraRedactions = 0
-  for (const [token, rawValue] of entries) {
-    const pattern = new RegExp(`(\\[[A-ZÅÄÖ][A-ZÅÄÖ0-9_]*_\\d+\\])|${escapeRegex(rawValue)}`, "giu")
-    let matched = 0
-    const next = out.replace(pattern, (_full, existingPlaceholder: string | undefined) => {
-      if (existingPlaceholder) return existingPlaceholder
-      matched += 1
-      return token
-    })
-    if (matched > 0) {
-      extraRedactions += matched
-      out = next
-    }
-  }
-  return { text: out, extraRedactions }
+  return applyCompiledSecretEnforcer(text, compileSecretEnforcer(sessionMap))
 }
 
 export interface MaskeraMcpOptions extends MaskeraMcpPolicy {
@@ -815,6 +856,56 @@ export function createMaskeraMcpServer(options: MaskeraMcpOptions = {}): Maskera
     string,
     { toAlias: Map<string, string>; toReal: Map<string, string> }
   >()
+  const secretEnforcerCache = new Map<
+    string,
+    { version: number; enforcer: CompiledSecretEnforcer }
+  >()
+
+  function getCachedSecretEnforcer(sessionId: string, owner: string): CompiledSecretEnforcer {
+    const view = vault.getReadonlyMapWithVersion(sessionId, owner)
+    if (!view || view.size === 0) return EMPTY_SECRET_ENFORCER
+    const cacheKey = `${owner}\0${sessionId}`
+    const cached = secretEnforcerCache.get(cacheKey)
+    if (cached && cached.version === view.version) {
+      return cached.enforcer
+    }
+    const enforcer = compileSecretEnforcer(view.map)
+    if (secretEnforcerCache.size >= 200 && !secretEnforcerCache.has(cacheKey)) {
+      const oldest = secretEnforcerCache.keys().next().value
+      if (oldest !== undefined) secretEnforcerCache.delete(oldest)
+    }
+    secretEnforcerCache.set(cacheKey, { version: view.version, enforcer })
+    return enforcer
+  }
+
+  async function redactIntoVault(
+    text: string,
+    opts: {
+      mode?: MaskMode
+      profile?: RedactionProfile
+      customTerms?: readonly string[]
+      sessionId?: string
+      owner: string
+    },
+  ) {
+    const fastDetect = getFastDetectSpans(engine)
+    if (fastDetect) {
+      const { spans, modeUsed } = await fastDetect(text, {
+        mode: opts.mode,
+        profile: opts.profile,
+        customTerms: opts.customTerms,
+      })
+      const applied = vault.applySpans(text, spans, opts.sessionId, opts.owner)
+      return { applied, modeUsed }
+    }
+    const { result, modeUsed } = await engine.redact(text, {
+      mode: opts.mode,
+      profile: opts.profile,
+      customTerms: opts.customTerms,
+    })
+    const applied = vault.apply(text, result, opts.sessionId, opts.owner)
+    return { applied, modeUsed }
+  }
 
   function getClientHandshake(owner: string): ClientHandshakeState {
     return clientSessions.get(owner) ?? { status: "uninitialized" }
@@ -947,6 +1038,7 @@ export function createMaskeraMcpServer(options: MaskeraMcpOptions = {}): Maskera
       profile?: RedactionProfile
       customTerms?: readonly string[]
       rootBase?: string
+      dirSegmentCache?: Map<string, { segment: string; changed: boolean }>
     },
   ): Promise<{ path: string; sessionId?: string; changed: boolean }> {
     const parts = relPath.split("/")
@@ -955,7 +1047,16 @@ export function createMaskeraMcpServer(options: MaskeraMcpOptions = {}): Maskera
     let anyChanged = false
     for (let i = 0; i < parts.length; i++) {
       const part = parts[i] ?? ""
-      const res = await redactPathSegment(part, i === parts.length - 1, {
+      const isFinal = i === parts.length - 1
+      if (!isFinal && opts.dirSegmentCache) {
+        const cachedDir = opts.dirSegmentCache.get(part)
+        if (cachedDir) {
+          if (cachedDir.changed) anyChanged = true
+          outParts.push(cachedDir.segment)
+          continue
+        }
+      }
+      const res = await redactPathSegment(part, isFinal, {
         owner: opts.owner,
         sessionId: activeSession,
         mode: opts.mode,
@@ -964,6 +1065,9 @@ export function createMaskeraMcpServer(options: MaskeraMcpOptions = {}): Maskera
       })
       activeSession = res.sessionId
       if (res.changed) anyChanged = true
+      if (!isFinal && opts.dirSegmentCache) {
+        opts.dirSegmentCache.set(part, { segment: res.segment, changed: res.changed })
+      }
       outParts.push(res.segment)
     }
     const aliasedRel = outParts.join("/")
@@ -1181,17 +1285,13 @@ export function createMaskeraMcpServer(options: MaskeraMcpOptions = {}): Maskera
             ),
           )
         }
-        const { result, modeUsed } = await engine.redact(args.text, {
+        const { applied, modeUsed } = await redactIntoVault(args.text, {
           mode: asMode(args.mode),
           profile: asProfile(args.profile) ?? defaultProfile,
           customTerms: mergeCustomTerms(asStringArray(args.custom_terms)),
-        })
-        const applied = vault.apply(
-          args.text,
-          result,
-          typeof args.session_id === "string" ? args.session_id : undefined,
+          sessionId: typeof args.session_id === "string" ? args.session_id : undefined,
           owner,
-        )
+        })
         telemetrySessionId = applied.sessionId
         telemetryRedactions = applied.totalRedactions
         telemetryCounts = applied.counts
@@ -1308,12 +1408,13 @@ export function createMaskeraMcpServer(options: MaskeraMcpOptions = {}): Maskera
         const file = await files.readDocument(resolvedInputPath, { ocr: args.ocr === true })
         const profile = asProfile(args.profile) ?? defaultProfile
         const customTerms = mergeCustomTerms(asStringArray(args.custom_terms))
-        const { result, modeUsed } = await engine.redact(file.content, {
+        const { applied, modeUsed } = await redactIntoVault(file.content, {
           mode: requestedMode,
           profile,
           customTerms,
+          sessionId: requestedSession,
+          owner,
         })
-        const applied = vault.apply(file.content, result, requestedSession, owner)
         const safePath = await redactResolvedPath(file.resolvedPath, {
           owner,
           sessionId: applied.sessionId,
@@ -1361,8 +1462,10 @@ export function createMaskeraMcpServer(options: MaskeraMcpOptions = {}): Maskera
         const resolvedInputPath = resolveInputPath(args.input_path, owner, requestedSession)
         const resolvedOutputPath = resolveInputPath(args.output_path, owner, requestedSession)
         const source = await files.readBytes(resolvedInputPath)
+        const { detectFileFormat, redactFile } = await import("@maskera/files")
         const detectedSource = detectFileFormat(source.bytes, source.resolvedPath)
         const useOcr = detectedSource.format === "image" || args.ocr === true
+        const ocrProvider = useOcr ? await getSharedOcrProviderAsync() : undefined
         const profile = asProfile(args.profile) ?? defaultProfile
         const customTerms = mergeCustomTerms(asStringArray(args.custom_terms))
 
@@ -1372,13 +1475,14 @@ export function createMaskeraMcpServer(options: MaskeraMcpOptions = {}): Maskera
         const redactedDoc = await redactFile(
           source.bytes,
           async (text) => {
-            const eng = await engine.redact(text, {
+            const { applied, modeUsed: chunkMode } = await redactIntoVault(text, {
               mode: requestedMode,
               profile,
               customTerms,
+              sessionId: sessionId || undefined,
+              owner,
             })
-            modeUsed = eng.modeUsed
-            const applied = vault.apply(text, eng.result, sessionId || undefined, owner)
+            modeUsed = chunkMode
             sessionId = applied.sessionId
             return {
               text: applied.redacted,
@@ -1392,9 +1496,9 @@ export function createMaskeraMcpServer(options: MaskeraMcpOptions = {}): Maskera
             fileName: source.resolvedPath,
             pdfStyle: { showLabels: args.show_labels !== false },
             imageStyle: { showLabels: args.show_labels !== false },
-            ...(useOcr
+            ...(ocrProvider
               ? {
-                  ocrProvider: getSharedOcrProvider(),
+                  ocrProvider,
                   ocrScannedPdfPages: args.ocr === true,
                 }
               : {}),
@@ -1500,6 +1604,7 @@ export function createMaskeraMcpServer(options: MaskeraMcpOptions = {}): Maskera
           },
         )
         let pathSessionId: string | undefined
+        const dirSegmentCache = new Map<string, { segment: string; changed: boolean }>()
         const safeFiles = []
         for (const entry of listed.files) {
           const safe = await redactRelativePath(entry.path, {
@@ -1508,6 +1613,7 @@ export function createMaskeraMcpServer(options: MaskeraMcpOptions = {}): Maskera
             profile: defaultProfile,
             customTerms: defaultCustomTerms,
             rootBase: listed.root,
+            dirSegmentCache,
           })
           pathSessionId = safe.sessionId
           safeFiles.push({ path: safe.path, bytes: entry.bytes })
@@ -1560,14 +1666,17 @@ export function createMaskeraMcpServer(options: MaskeraMcpOptions = {}): Maskera
         const totalCounts: Record<string, number> = {}
         let totalRedactions = 0
         const redactedMatches: Array<{ path: string; line: number; redacted_line: string }> = []
+        const safePathByRaw = new Map<string, string>()
+        const dirSegmentCache = new Map<string, { segment: string; changed: boolean }>()
 
         for (const match of search.matches) {
-          const { result } = await engine.redact(match.lineText, {
+          const { applied } = await redactIntoVault(match.lineText, {
             mode,
             profile,
             customTerms,
+            sessionId: activeSessionId,
+            owner,
           })
-          const applied = vault.apply(match.lineText, result, activeSessionId, owner)
           activeSessionId = applied.sessionId
           totalRedactions += applied.totalRedactions
           for (const [label, count] of Object.entries(applied.counts)) {
@@ -1576,20 +1685,26 @@ export function createMaskeraMcpServer(options: MaskeraMcpOptions = {}): Maskera
           // Guarantee that any vault secret already known in this session
           // (including placeholder-resolved search terms) can never leak in
           // plaintext when isolated single-line context weakens NER recall.
-          const currentMap = vault.getMap(activeSessionId, owner)
-          const safeguarded = enforceSessionSecretsRedacted(applied.redacted, currentMap)
+          const enforcer = getCachedSecretEnforcer(activeSessionId, owner)
+          const safeguarded = applyCompiledSecretEnforcer(applied.redacted, enforcer)
           totalRedactions += safeguarded.extraRedactions
-          const safeMatchPath = await redactRelativePath(match.path, {
-            owner,
-            sessionId: activeSessionId,
-            mode,
-            profile,
-            customTerms,
-            rootBase: search.root,
-          })
-          activeSessionId = safeMatchPath.sessionId ?? activeSessionId
+          let safePath = safePathByRaw.get(match.path)
+          if (safePath === undefined) {
+            const safeMatchPath = await redactRelativePath(match.path, {
+              owner,
+              sessionId: activeSessionId,
+              mode,
+              profile,
+              customTerms,
+              rootBase: search.root,
+              dirSegmentCache,
+            })
+            activeSessionId = safeMatchPath.sessionId ?? activeSessionId
+            safePath = safeMatchPath.path
+            safePathByRaw.set(match.path, safePath)
+          }
           redactedMatches.push({
-            path: safeMatchPath.path,
+            path: safePath,
             line: match.line,
             redacted_line: truncatePreservingPlaceholders(safeguarded.text, 500),
           })
@@ -1666,10 +1781,15 @@ export function createMaskeraMcpServer(options: MaskeraMcpOptions = {}): Maskera
     clearOwner(owner: string): void {
       clientSessions.delete(owner)
       ownerPathAliases.delete(owner)
+      const prefix = `${owner}\0`
+      for (const key of secretEnforcerCache.keys()) {
+        if (key.startsWith(prefix)) secretEnforcerCache.delete(key)
+      }
     },
     clearAllOwners(): void {
       clientSessions.clear()
       ownerPathAliases.clear()
+      secretEnforcerCache.clear()
     },
     async handleMessage(
       raw: unknown,

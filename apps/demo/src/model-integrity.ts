@@ -31,6 +31,8 @@ export async function sha256Hex(bytes: Uint8Array): Promise<string> {
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("")
 }
 
+const MAX_PREALLOC_BYTES = 200_000_000
+
 async function readResponseWithProgress(
   res: Response,
   onLoaded?: (loaded: number) => void,
@@ -40,15 +42,33 @@ async function readResponseWithProgress(
     onLoaded?.(buf.byteLength)
     return buf
   }
+  const contentLength = Number(res.headers.get("content-length"))
+  const preallocSize =
+    Number.isInteger(contentLength) && contentLength > 0 && contentLength <= MAX_PREALLOC_BYTES
+      ? contentLength
+      : 0
   const reader = res.body.getReader()
-  const chunks: Uint8Array[] = []
+  let direct: Uint8Array | null = preallocSize > 0 ? new Uint8Array(preallocSize) : null
+  let chunks: Uint8Array[] | null = direct ? null : []
   let total = 0
   try {
     for (;;) {
       const { done, value } = await reader.read()
       if (done) break
       if (value && value.byteLength > 0) {
-        chunks.push(value)
+        if (direct) {
+          if (total + value.byteLength <= direct.byteLength) {
+            direct.set(value, total)
+            total += value.byteLength
+            onLoaded(total)
+            continue
+          }
+          // Stream exceeded Content-Length: spill safely into chunks without losing bytes.
+          chunks = total > 0 ? [direct.subarray(0, total), value] : [value]
+          direct = null
+        } else if (chunks) {
+          chunks.push(value)
+        }
         total += value.byteLength
         onLoaded(total)
       }
@@ -56,9 +76,12 @@ async function readResponseWithProgress(
   } finally {
     reader.releaseLock()
   }
+  if (direct) {
+    return total === direct.byteLength ? direct : direct.slice(0, total)
+  }
   const combined = new Uint8Array(total)
   let offset = 0
-  for (const chunk of chunks) {
+  for (const chunk of chunks ?? []) {
     combined.set(chunk, offset)
     offset += chunk.byteLength
   }
@@ -132,7 +155,9 @@ export async function loadVerifiedModelFiles(
       }
       if (cache) {
         const contentType = contentTypeForPath(entry.urlPath) ?? "application/octet-stream"
-        await cache
+        // Persist verified bytes to Cache Storage asynchronously so session
+        // initialization does not block on disk writes; quota errors are ignored.
+        void cache
           .put(
             entry.urlPath,
             new Response(toArrayBuffer(bytes), {

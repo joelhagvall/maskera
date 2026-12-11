@@ -144,124 +144,149 @@ export async function runDoctor(options: {
 
   // 1. Node runtime
   const major = Number(process.versions.node.split(".")[0] ?? 0)
-  checks.push({
+  const nodeCheck: DoctorCheck = {
     name: "node",
     status: major >= 18 ? "ok" : "fail",
     detail:
       major >= 18
         ? `Node ${process.versions.node}`
         : `Node ${process.versions.node} (requires >=18)`,
-  })
+  }
 
-  // 2. Allowed workspace roots
-  for (const rawRoot of options.roots) {
-    const abs = resolve(rawRoot)
-    try {
-      const info = await stat(abs)
-      if (!info.isDirectory()) {
-        checks.push({ name: `root:${abs}`, status: "fail", detail: "Not a directory" })
-        continue
+  // Run independent workspace root checks, synthetic redaction self-test, and
+  // live proxy/MCP probe in parallel, then assemble checks in deterministic order.
+  const rootsPromise = Promise.all(
+    options.roots.map(async (rawRoot): Promise<DoctorCheck> => {
+      const abs = resolve(rawRoot)
+      try {
+        const info = await stat(abs)
+        if (!info.isDirectory()) {
+          return { name: `root:${abs}`, status: "fail", detail: "Not a directory" }
+        }
+        await access(abs, fsConstants.R_OK)
+        return { name: `root:${abs}`, status: "ok", detail: "Readable directory" }
+      } catch (err) {
+        return {
+          name: `root:${abs}`,
+          status: "fail",
+          detail: err instanceof Error ? err.message : String(err),
+        }
       }
-      await access(abs, fsConstants.R_OK)
-      checks.push({ name: `root:${abs}`, status: "ok", detail: "Readable directory" })
+    }),
+  )
+
+  const redactionPromise = (async (): Promise<{
+    check: DoctorCheck
+    proof: DoctorSampleProof | null
+  }> => {
+    const startedAt = Date.now()
+    try {
+      const { result, modeUsed } = await options.engine.redact(SYNTHETIC_SAMPLE, {
+        mode,
+        profile: options.profile,
+        customTerms: options.customTerms,
+      })
+      const vault = new SessionVault()
+      const applied = vault.apply(SYNTHETIC_SAMPLE, result, "doctor-check")
+      const restored = vault.restore(applied.redacted, { sessionId: applied.sessionId })
+      const leaks = SYNTHETIC_SECRETS.filter((s) => applied.redacted.includes(s))
+      const roundtripOk = restored.restored === SYNTHETIC_SAMPLE
+      const elapsedMs = Date.now() - startedAt
+      const proof: DoctorSampleProof = {
+        modeUsed,
+        maskedCount: applied.totalRedactions,
+        countsByLabel: applied.counts,
+        redactedPreview: applied.redacted,
+        rawPiiLeaked: leaks.length > 0,
+        roundtripRestored: roundtripOk,
+        elapsedMs,
+      }
+      if (leaks.length > 0 || !roundtripOk) {
+        return {
+          proof,
+          check: {
+            name: "redaction",
+            status: "fail",
+            detail: `Self-test failed (leaks=${leaks.length}, roundtrip=${roundtripOk})`,
+          },
+        }
+      }
+      return {
+        proof,
+        check: {
+          name: "redaction",
+          status: "ok",
+          detail: `mode=${modeUsed}, masked=${applied.totalRedactions} items, roundtrip=ok (${elapsedMs}ms)`,
+        },
+      }
     } catch (err) {
-      checks.push({
-        name: `root:${abs}`,
-        status: "fail",
-        detail: err instanceof Error ? err.message : String(err),
-      })
-    }
-  }
-
-  // 3. Synthetic Swedish PII redact + restore self-test
-  const startedAt = Date.now()
-  try {
-    const { result, modeUsed } = await options.engine.redact(SYNTHETIC_SAMPLE, {
-      mode,
-      profile: options.profile,
-      customTerms: options.customTerms,
-    })
-    const vault = new SessionVault()
-    const applied = vault.apply(SYNTHETIC_SAMPLE, result, "doctor-check")
-    const restored = vault.restore(applied.redacted, { sessionId: applied.sessionId })
-    const leaks = SYNTHETIC_SECRETS.filter((s) => applied.redacted.includes(s))
-    const roundtripOk = restored.restored === SYNTHETIC_SAMPLE
-    const elapsedMs = Date.now() - startedAt
-    sampleProof = {
-      modeUsed,
-      maskedCount: applied.totalRedactions,
-      countsByLabel: applied.counts,
-      redactedPreview: applied.redacted,
-      rawPiiLeaked: leaks.length > 0,
-      roundtripRestored: roundtripOk,
-      elapsedMs,
-    }
-    if (leaks.length > 0 || !roundtripOk) {
-      checks.push({
-        name: "redaction",
-        status: "fail",
-        detail: `Self-test failed (leaks=${leaks.length}, roundtrip=${roundtripOk})`,
-      })
-    } else {
-      checks.push({
-        name: "redaction",
-        status: "ok",
-        detail: `mode=${modeUsed}, masked=${applied.totalRedactions} items, roundtrip=ok (${elapsedMs}ms)`,
-      })
-    }
-  } catch (err) {
-    checks.push({
-      name: "redaction",
-      status: "fail",
-      detail: err instanceof Error ? err.message : String(err),
-    })
-  }
-
-  // 4. Optional live proxy + Streamable HTTP /mcp probe
-  let proxyBase = (options.proxyUrl ?? "http://127.0.0.1:8787").replace(/\/$/, "")
-  if (!options.proxyUrl && options.mcpUrl) {
-    try {
-      const parsed = new URL(options.mcpUrl)
-      proxyBase = parsed.origin
-    } catch {
-      // Keep default proxyBase
-    }
-  }
-  let liveMcpUrl: string | null = null
-  try {
-    const res = await fetch(`${proxyBase}/_maskera/status`, {
-      signal: AbortSignal.timeout(800),
-    })
-    if (res.ok) {
-      const data = (await res.json()) as {
-        mcp_url?: string
-        requests_proxied?: number
-        total_redactions?: number
+      return {
+        proof: null,
+        check: {
+          name: "redaction",
+          status: "fail",
+          detail: err instanceof Error ? err.message : String(err),
+        },
       }
-      liveMcpUrl = options.mcpUrl ?? data.mcp_url ?? `${proxyBase}/mcp`
-      checks.push({
-        name: "proxy",
-        status: "ok",
-        detail: `Running at ${proxyBase} (mcp=${liveMcpUrl}, requests=${data.requests_proxied ?? 0}, redacted=${data.total_redactions ?? 0})`,
+    }
+  })()
+
+  const proxyChecksPromise = (async (): Promise<DoctorCheck[]> => {
+    const out: DoctorCheck[] = []
+    let proxyBase = (options.proxyUrl ?? "http://127.0.0.1:8787").replace(/\/$/, "")
+    if (!options.proxyUrl && options.mcpUrl) {
+      try {
+        const parsed = new URL(options.mcpUrl)
+        proxyBase = parsed.origin
+      } catch {
+        // Keep default proxyBase
+      }
+    }
+    let liveMcpUrl: string | null = null
+    try {
+      const res = await fetch(`${proxyBase}/_maskera/status`, {
+        signal: AbortSignal.timeout(800),
       })
-    } else {
-      checks.push({
+      if (res.ok) {
+        const data = (await res.json()) as {
+          mcp_url?: string
+          requests_proxied?: number
+          total_redactions?: number
+        }
+        liveMcpUrl = options.mcpUrl ?? data.mcp_url ?? `${proxyBase}/mcp`
+        out.push({
+          name: "proxy",
+          status: "ok",
+          detail: `Running at ${proxyBase} (mcp=${liveMcpUrl}, requests=${data.requests_proxied ?? 0}, redacted=${data.total_redactions ?? 0})`,
+        })
+      } else {
+        out.push({
+          name: "proxy",
+          status: "warn",
+          detail: `${proxyBase}/_maskera/status returned HTTP ${res.status}`,
+        })
+      }
+    } catch {
+      out.push({
         name: "proxy",
         status: "warn",
-        detail: `${proxyBase}/_maskera/status returned HTTP ${res.status}`,
+        detail: `Not running on ${proxyBase} (start with "npx -y @maskera/mcp proxy" if needed)`,
       })
     }
-  } catch {
-    checks.push({
-      name: "proxy",
-      status: "warn",
-      detail: `Not running on ${proxyBase} (start with "npx -y @maskera/mcp proxy" if needed)`,
-    })
-  }
 
-  if (liveMcpUrl) {
-    checks.push(await probeLiveHttpMcp(liveMcpUrl))
-  }
+    if (liveMcpUrl) {
+      out.push(await probeLiveHttpMcp(liveMcpUrl))
+    }
+    return out
+  })()
+
+  const [rootChecks, redactionOutcome, proxyChecks] = await Promise.all([
+    rootsPromise,
+    redactionPromise,
+    proxyChecksPromise,
+  ])
+  sampleProof = redactionOutcome.proof
+  checks.push(nodeCheck, ...rootChecks, redactionOutcome.check, ...proxyChecks)
 
   return {
     schema: "maskera-setup-receipt/v1",

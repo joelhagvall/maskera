@@ -1,7 +1,9 @@
+import { createHash } from "node:crypto"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { sha256Hex } from "../src/chunking"
 import {
   createNerRecognizer,
   MASKERA_SV_NER_MODEL,
@@ -14,6 +16,7 @@ interface MockPipelineOptions {
   device?: string
   revision?: string
   local_files_only?: boolean
+  session_options?: Record<string, unknown>
   progress_callback?: (progress: unknown) => void
 }
 
@@ -339,6 +342,178 @@ describe("Transformers runtime integration", () => {
       expect(transformers.pipeline.mock.calls[0]?.[2]?.local_files_only).toBeUndefined()
     } finally {
       await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("sets default Node CPU session_options and honours sessionOptions overrides", async () => {
+    await createNerRecognizer().ready
+    const defOpts = transformers.pipeline.mock.calls[0]?.[2]?.session_options
+    expect(defOpts?.interOpNumThreads).toBe(1)
+    expect(typeof defOpts?.intraOpNumThreads).toBe("number")
+    expect((defOpts?.intraOpNumThreads as number) >= 1).toBe(true)
+    expect((defOpts?.intraOpNumThreads as number) <= 8).toBe(true)
+
+    transformers.pipeline.mockClear()
+    await createNerRecognizer({
+      sessionOptions: { intraOpNumThreads: 3, graphOptimizationLevel: "all" },
+    }).ready
+    expect(transformers.pipeline.mock.calls[0]?.[2]?.session_options).toEqual({
+      interOpNumThreads: 1,
+      intraOpNumThreads: 3,
+      graphOptimizationLevel: "all",
+    })
+  })
+
+  it("batches paragraphs via direct pipe.model, disposes logits, caches whole docs and edit tails", async () => {
+    class MockTensor {
+      constructor(
+        public readonly type: string,
+        public readonly data: BigInt64Array | Float32Array | Int32Array,
+        public readonly dims: number[],
+      ) {}
+    }
+    const vocab = [
+      "[PAD]",
+      "[CLS]",
+      "[SEP]",
+      "Stycke",
+      "ett",
+      "två",
+      "tre",
+      "med",
+      "Anna",
+      "Erik",
+      "nytt",
+      "text",
+    ]
+    const wordToId = new Map(vocab.map((w, i) => [w, i]))
+    const batchDims: Array<[number, number]> = []
+    let disposeCount = 0
+    let encodeCount = 0
+
+    const tMod = transformers as Record<string, unknown>
+    tMod.Tensor = MockTensor
+    try {
+      transformers.pipeline.mockImplementationOnce(async () => {
+        const pipe = vi.fn(async () => {
+          throw new Error("should use direct pipe.model fast path")
+        }) as ReturnType<typeof vi.fn> & {
+          model?: unknown
+          tokenizer?: {
+            encode: (text: string) => number[]
+            decode: (ids: number[]) => string
+            pad_token_id: number
+          }
+        }
+        pipe.tokenizer = {
+          pad_token_id: 0,
+          encode(s: string) {
+            encodeCount++
+            const words = s.split(/\s+/).filter(Boolean)
+            return [1, ...words.map((w) => wordToId.get(w) ?? 11), 2]
+          },
+          decode(ids: number[]) {
+            return ids.map((id) => (id <= 2 ? "" : (vocab[id] ?? "text"))).join("")
+          },
+        }
+        const model = async (inputs: { input_ids: MockTensor; attention_mask?: MockTensor }) => {
+          const [bs, seq] = inputs.input_ids.dims as [number, number]
+          batchDims.push([bs, seq])
+          // Yield a microtask so concurrent single-chunk calls test scratch-buffer safety.
+          await Promise.resolve()
+          const nLab = 2
+          const logitsData = new Float32Array(bs * seq * nLab)
+          const idData = inputs.input_ids.data as BigInt64Array
+          for (let b = 0; b < bs; b++) {
+            for (let j = 0; j < seq; j++) {
+              const id = Number(idData[b * seq + j])
+              const off = (b * seq + j) * nLab
+              if (id === 8 || id === 9) {
+                logitsData[off] = 0
+                logitsData[off + 1] = 8
+              } else {
+                logitsData[off] = 8
+                logitsData[off + 1] = 0
+              }
+            }
+          }
+          return {
+            logits: {
+              dims: [bs, seq, nLab],
+              data: logitsData,
+              dispose: () => {
+                disposeCount++
+              },
+            },
+          }
+        }
+        ;(model as unknown as Record<string, unknown>).config = {
+          id2label: { 0: "O", 1: "B-PER" },
+          pad_token_id: 0,
+        }
+        ;(model as unknown as Record<string, unknown>).sessions = {
+          model: { inputNames: ["input_ids", "attention_mask", "token_type_ids"] },
+        }
+        pipe.model = model
+        return pipe
+      })
+
+      const recognizer = createNerRecognizer()
+      const p1 = "Stycke ett text text text med Anna text"
+      const p2 = "Stycke två text text text med Erik text"
+      const p3 = "Stycke tre text text text med Anna text"
+      const p3Edited = "Stycke tre nytt text text med Erik text"
+      const doc = `${p1}\n\n${p2}\n\n${p3}`
+
+      const res1 = await recognizer.detect(doc)
+      expect(res1.map((d) => d.value)).toEqual(["Anna", "Erik", "Anna"])
+      // All 3 equal-length paragraphs batched into a single [3, seq] forward pass
+      expect(batchDims).toEqual([[3, 10]])
+      expect(disposeCount).toBe(1)
+
+      // Whole-document zero-PII LRU hit skips both encode and model inference
+      const encodesAfterFirst = encodeCount
+      const resCached = await recognizer.detect(doc)
+      expect(resCached).toEqual(res1)
+      expect(encodeCount).toBe(encodesAfterFirst)
+      expect(batchDims).toHaveLength(1)
+
+      // Editing only the tail paragraph reuses p1 and p2 from paragraph cache without re-encoding them
+      const resEdited = await recognizer.detect(`${p1}\n\n${p2}\n\n${p3Edited}`)
+      expect(resEdited.map((d) => d.value)).toEqual(["Anna", "Erik", "Erik"])
+      expect(batchDims).toHaveLength(2)
+      expect(batchDims[1]?.[0]).toBe(1)
+      expect(encodeCount).toBe(encodesAfterFirst + 1)
+      expect(disposeCount).toBe(2)
+
+      // Concurrent single-chunk calls coalesce into a single batched forward pass
+      const [cA, cB] = await Promise.all([
+        recognizer.detect("Stycke ett med Anna"),
+        recognizer.detect("Stycke två med Erik"),
+      ])
+      expect(cA.map((d) => d.value)).toEqual(["Anna"])
+      expect(cB.map((d) => d.value)).toEqual(["Erik"])
+      expect(batchDims[2]?.[0]).toBe(2)
+      expect(disposeCount).toBe(3)
+    } finally {
+      delete tMod.Tensor
+    }
+  })
+
+  it("matches Node SHA-256 across block boundaries, UTF-8, and scratch reuse", () => {
+    const samples = [
+      "",
+      "a",
+      "a".repeat(55),
+      "a".repeat(56),
+      "a".repeat(64),
+      "ÅÄÖ åäö Kontakta Anna Svensson på Påhittsgatan 12 i Göteborg!",
+      "x".repeat(5000),
+      "short again after scratch growth",
+    ]
+    for (const s of samples) {
+      const expected = createHash("sha256").update(s).digest("hex")
+      expect(sha256Hex(s)).toBe(expected)
     }
   })
 })

@@ -25,6 +25,14 @@ describe("canonicalize", () => {
     expect(canonical.span(5, 9)).toEqual([5, 9])
   })
 
+  it("returns an identity view when non-ASCII punctuation folds to itself", () => {
+    const text = "Enligt § 12 – “Svenska bolag” betalar 500 € per månad."
+    const canonical = canonicalize(text)
+    expect(canonical.identity).toBe(true)
+    expect(canonical.text).toBe(text)
+    expect(canonical.span(7, 11)).toEqual([7, 11])
+  })
+
   it("drops invisible characters from the matching view", () => {
     expect(canonicalize(`850601${ZWSP}2387`).text).toBe("8506012387")
     expect(canonicalize(`8506${SHY}012387`).text).toBe("8506012387")

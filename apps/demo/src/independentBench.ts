@@ -6,7 +6,8 @@ import extendedBench from "../../../docs/benchmark-extended-v28.json"
 import bench from "../../../docs/benchmark-independent-v28.json"
 import release from "../../../docs/benchmark-release.json"
 import products from "../../../docs/benchmark-swedish-products-v20.json"
-import { activeLocale } from "./i18n"
+
+export { formatCount, formatMb, formatMs, formatPct } from "./format"
 
 export const SYSTEMS = [
   "maskera",
@@ -151,22 +152,4 @@ export function sizeMb(system: AnySystemId): number {
 export function latencyMs(system: AnySystemId): number | null {
   const mean = systemMeta[system]?.latency?.meanMs
   return typeof mean === "number" ? mean : null
-}
-
-export function formatPct(pct: number): string {
-  const fixed = pct.toFixed(1)
-  return activeLocale === "sv" ? `${fixed.replace(".", ",")} %` : `${fixed}%`
-}
-
-export function formatMs(ms: number): string {
-  const fixed = ms.toFixed(1)
-  return activeLocale === "sv" ? `${fixed.replace(".", ",")} ms` : `${fixed} ms`
-}
-
-export function formatCount(n: number): string {
-  return n.toLocaleString(activeLocale === "sv" ? "sv-SE" : "en-GB")
-}
-
-export function formatMb(mb: number): string {
-  return `${Math.round(mb)} MB`
 }

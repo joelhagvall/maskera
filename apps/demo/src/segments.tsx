@@ -1,5 +1,5 @@
 import type { Redaction } from "@maskera/core"
-import type { ReactNode } from "react"
+import { memo, type ReactNode } from "react"
 import { hlStyle, type LabelMeta, labelMeta, pillStyle } from "./labels"
 import type { SurrogateReplacement } from "./privacyLab"
 
@@ -66,7 +66,13 @@ function MarkedText({ text, ranges }: { text: string; ranges: Range[] }) {
 }
 
 /** Original text with detected PII marked, colour-coded by category. */
-export function HighlightedText({ text, redactions }: { text: string; redactions: Redaction[] }) {
+export const HighlightedText = memo(function HighlightedText({
+  text,
+  redactions,
+}: {
+  text: string
+  redactions: Redaction[]
+}) {
   const ranges: Range[] = redactions.map((r) => ({
     start: r.start,
     end: r.end,
@@ -74,19 +80,19 @@ export function HighlightedText({ text, redactions }: { text: string; redactions
     meta: labelMeta(r.label),
   }))
   return <MarkedText text={text} ranges={ranges} />
-}
+})
 
 /**
  * Placeholder tokens marked per category with the same underline style as the
  * input highlights. Unlike RedactedText's pills, this adds no width, so it can
  * sit in a backdrop overlay behind a transparent textarea and stay aligned.
  */
-export function TokenHighlight({ text }: { text: string }) {
+export const TokenHighlight = memo(function TokenHighlight({ text }: { text: string }) {
   return <MarkedText text={text} ranges={tokenRanges(text)} />
-}
+})
 
 /** Redacted text with placeholder tokens styled per category. */
-export function RedactedText({ text }: { text: string }) {
+export const RedactedText = memo(function RedactedText({ text }: { text: string }) {
   return (
     <>
       {weave(text, tokenRanges(text), (slice, r) => (
@@ -96,7 +102,7 @@ export function RedactedText({ text }: { text: string }) {
       ))}
     </>
   )
-}
+})
 
 /**
  * The reverse of RedactedText: text that still contains placeholder tokens,
@@ -105,7 +111,13 @@ export function RedactedText({ text }: { text: string }) {
  * literal text. This is the "close the loop" view: what maskera hands back
  * after the AI has replied with the placeholders.
  */
-export function RestoredText({ text, map }: { text: string; map: Record<string, string> }) {
+export const RestoredText = memo(function RestoredText({
+  text,
+  map,
+}: {
+  text: string
+  map: Record<string, string>
+}) {
   const nodes: ReactNode[] = []
   let last = 0
   let i = 0
@@ -124,13 +136,81 @@ export function RestoredText({ text, map }: { text: string; map: Record<string, 
   }
   if (last < text.length) nodes.push(text.slice(last))
   return <>{nodes}</>
+})
+
+interface CompiledSurrogates {
+  readonly regex: RegExp
+  readonly bySurrogate: ReadonlyMap<string, { readonly token: string; readonly meta: LabelMeta }>
+}
+
+const surrogateMatcherCache = new WeakMap<
+  Readonly<Record<string, string>>,
+  CompiledSurrogates | null
+>()
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+}
+
+function getSurrogateMatcher(
+  tokenToSurrogate: Readonly<Record<string, string>>,
+): CompiledSurrogates | null {
+  if (surrogateMatcherCache.has(tokenToSurrogate)) {
+    return surrogateMatcherCache.get(tokenToSurrogate) ?? null
+  }
+  const entries = Object.entries(tokenToSurrogate)
+    .filter(([, sur]) => sur.length > 0)
+    .sort(([, a], [, b]) => b.length - a.length)
+  if (entries.length === 0) {
+    surrogateMatcherCache.set(tokenToSurrogate, null)
+    return null
+  }
+  const bySurrogate = new Map<string, { readonly token: string; readonly meta: LabelMeta }>()
+  const patterns: string[] = []
+  for (const [token, sur] of entries) {
+    if (bySurrogate.has(sur)) continue
+    const labelMatch = token.match(/^\[([A-ZÅÄÖ_]+)_\d+\]$/)
+    bySurrogate.set(sur, { token, meta: labelMeta(labelMatch?.[1] ?? "NAMN") })
+    patterns.push(escapeRegExp(sur))
+  }
+  const compiled: CompiledSurrogates = {
+    regex: new RegExp(patterns.join("|"), "g"),
+    bySurrogate,
+  }
+  surrogateMatcherCache.set(tokenToSurrogate, compiled)
+  return compiled
+}
+
+/** Find non-overlapping ranges of known Ghost Twin surrogates inside an AI reply in O(N). */
+function surrogateReplyRanges(
+  text: string,
+  tokenToSurrogate: Readonly<Record<string, string>>,
+): Array<Range & { token: string }> {
+  const compiled = getSurrogateMatcher(tokenToSurrogate)
+  if (!compiled) return []
+
+  const hits: Array<Range & { token: string }> = []
+  compiled.regex.lastIndex = 0
+  for (let m = compiled.regex.exec(text); m !== null; m = compiled.regex.exec(text)) {
+    const matched = m[0]
+    const info = compiled.bySurrogate.get(matched)
+    if (!info) continue
+    hits.push({
+      start: m.index,
+      end: m.index + matched.length,
+      key: `${m.index}-${info.token}`,
+      meta: info.meta,
+      token: info.token,
+    })
+  }
+  return hits
 }
 
 /**
  * Redacted text rendered in Ghost Twins mode: each Swedish surrogate span is
  * styled in the exact WCAG category colour of the PII it replaced.
  */
-export function SurrogateText({
+export const SurrogateText = memo(function SurrogateText({
   text,
   replacements,
   tokenToSurrogate,
@@ -161,39 +241,10 @@ export function SurrogateText({
       ))}
     </>
   )
-}
-
-/** Find non-overlapping ranges of known Ghost Twin surrogates inside an AI reply. */
-function surrogateReplyRanges(
-  text: string,
-  tokenToSurrogate: Readonly<Record<string, string>>,
-): Array<Range & { token: string }> {
-  const entries = Object.entries(tokenToSurrogate)
-    .filter(([, sur]) => sur.length > 0)
-    .sort(([, a], [, b]) => b.length - a.length)
-  if (entries.length === 0) return []
-
-  const hits: Array<Range & { token: string }> = []
-  for (const [token, sur] of entries) {
-    const labelMatch = token.match(/^\[([A-ZÅÄÖ_]+)_\d+\]$/)
-    const meta = labelMeta(labelMatch?.[1] ?? "NAMN")
-    let pos = 0
-    while (pos < text.length) {
-      const idx = text.indexOf(sur, pos)
-      if (idx < 0) break
-      const end = idx + sur.length
-      if (!hits.some((h) => idx < h.end && h.start < end)) {
-        hits.push({ start: idx, end, key: `${idx}-${token}`, meta, token })
-      }
-      pos = end
-    }
-  }
-  hits.sort((a, b) => a.start - b.start)
-  return hits
-}
+})
 
 /** Underline-highlight Ghost Twin surrogates inside the editable Step 3 reply box. */
-export function SurrogateHighlight({
+export const SurrogateHighlight = memo(function SurrogateHighlight({
   text,
   tokenToSurrogate,
 }: {
@@ -201,13 +252,13 @@ export function SurrogateHighlight({
   tokenToSurrogate: Readonly<Record<string, string>>
 }) {
   return <MarkedText text={text} ranges={surrogateReplyRanges(text, tokenToSurrogate)} />
-}
+})
 
 /**
  * Restore an AI reply written with Ghost Twins back to original values,
  * underlining each restored value in its category colour.
  */
-export function SurrogateRestoredText({
+export const SurrogateRestoredText = memo(function SurrogateRestoredText({
   text,
   tokenToSurrogate,
   map,
@@ -233,4 +284,4 @@ export function SurrogateRestoredText({
   }
   if (last < text.length) nodes.push(text.slice(last))
   return <>{nodes}</>
-}
+})

@@ -1,6 +1,7 @@
 import {
   lstat,
   mkdir,
+  open,
   readdir,
   readFile,
   readlink,
@@ -9,16 +10,14 @@ import {
   writeFile,
 } from "node:fs/promises"
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
-import {
-  detectFileFormat,
-  extractFileText,
-  type FileFormat,
-  MAX_DEFAULT_FILE_BYTES,
-} from "@maskera/files"
-import { getSharedOcrProvider } from "./ocr.js"
+import type { FileFormat } from "@maskera/files"
+import { getSharedOcrProviderAsync } from "./ocr.js"
 
 const MAX_FILE_BYTES = 2 * 1024 * 1024 // 2 MiB plain-text ceiling
-const MAX_DOCUMENT_BYTES = MAX_DEFAULT_FILE_BYTES // 25 MiB PDF / DOCX / XLSX ceiling
+const MAX_DOCUMENT_BYTES = 25 * 1024 * 1024 // 25 MiB PDF / DOCX / XLSX ceiling
+const SEARCH_PEEK_THRESHOLD_BYTES = 65_536
+const SEARCH_PEEK_BYTES = 1024
+const WALK_STAT_CONCURRENCY = 16
 const MAX_SYMLINK_HOPS = 40
 const DEFAULT_LIST_MAX_ENTRIES = 200
 const HARD_LIST_MAX_ENTRIES = 1_000
@@ -30,6 +29,18 @@ const DEFAULT_SEARCH_MAX_FILES = 500
 const UTF8_DECODER = new TextDecoder("utf-8", { fatal: true })
 
 const SKIP_DIRS = new Set([".git", "node_modules", "dist", "dist-ssr", ".next", ".turbo"])
+
+let filesPkgPromise: Promise<typeof import("@maskera/files")> | null = null
+function loadFilesPkg(): Promise<typeof import("@maskera/files")> {
+  if (!filesPkgPromise) {
+    filesPkgPromise = import("@maskera/files")
+  }
+  return filesPkgPromise
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+}
 
 export interface ListedFile {
   path: string
@@ -194,10 +205,13 @@ export function createFileGuard(roots: readonly string[] = [process.cwd()]): Fil
         `Access denied: "${dirPath ?? targetRaw}" is outside allowed workspace roots (${rootsList.join(", ")}).`,
       )
     }
-    const real = await realpath(targetRaw).catch(() => {
-      throw new Error(`Directory not found: "${dirPath ?? targetRaw}".`)
-    })
-    if (!rootsList.some((root) => isWithinRoot(root, real))) {
+    const real =
+      tail === ""
+        ? ancestor
+        : await realpath(targetRaw).catch(() => {
+            throw new Error(`Directory not found: "${dirPath ?? targetRaw}".`)
+          })
+    if (tail !== "" && !rootsList.some((root) => isWithinRoot(root, real))) {
       throw new Error(
         `Access denied: "${dirPath ?? targetRaw}" is outside allowed workspace roots (${rootsList.join(", ")}).`,
       )
@@ -222,46 +236,82 @@ export function createFileGuard(roots: readonly string[] = [process.cwd()]): Fil
     const visitedDirs = new Set<string>([baseDir])
     let truncated = false
 
+    type ResolvedEntry =
+      | { kind: "dir"; real: string }
+      | { kind: "file"; full: string; real: string; bytes: number }
+      | null
+
     async function visit(dir: string, depth: number): Promise<void> {
       if (truncated) return
       const entries = await readdir(dir, { withFileTypes: true }).catch(() => [])
       entries.sort((a, b) => a.name.localeCompare(b.name))
 
-      for (const entry of entries) {
+      const filtered = entries.filter((e) => !(e.isDirectory() && SKIP_DIRS.has(e.name)))
+      const resolved: ResolvedEntry[] = new Array(filtered.length).fill(null)
+
+      // Batch stat()/realpath() with bounded concurrency while preserving exact sorted order.
+      for (let start = 0; start < filtered.length; start += WALK_STAT_CONCURRENCY) {
+        const end = Math.min(filtered.length, start + WALK_STAT_CONCURRENCY)
+        await Promise.all(
+          filtered.slice(start, end).map(async (entry, offset) => {
+            const idx = start + offset
+            const full = join(dir, entry.name)
+            const needsRealpath =
+              entry.isSymbolicLink() || (!entry.isFile() && !entry.isDirectory())
+            let real: string
+            if (needsRealpath) {
+              try {
+                real = await realpath(full)
+              } catch {
+                return
+              }
+              if (!rootsList.some((root) => isWithinRoot(root, real))) return
+            } else {
+              // `dir` is already canonicalized within `rootsList` and `entry` is not a symlink.
+              real = full
+            }
+
+            if (entry.isDirectory()) {
+              resolved[idx] = { kind: "dir", real }
+              return
+            }
+
+            let info: Awaited<ReturnType<typeof stat>>
+            try {
+              info = await stat(real)
+            } catch {
+              return
+            }
+            if (info.isDirectory()) {
+              if (!SKIP_DIRS.has(entry.name)) {
+                resolved[idx] = { kind: "dir", real }
+              }
+              return
+            }
+            if (info.isFile()) {
+              resolved[idx] = { kind: "file", full, real, bytes: info.size }
+            }
+          }),
+        )
+      }
+
+      for (let i = 0; i < resolved.length; i++) {
         if (truncated) return
-        if (entry.isDirectory() && SKIP_DIRS.has(entry.name)) continue
-
-        const full = join(dir, entry.name)
-        let real: string
-        try {
-          real = await realpath(full)
-        } catch {
-          continue
-        }
-        if (!rootsList.some((root) => isWithinRoot(root, real))) continue
-
-        let info: Awaited<ReturnType<typeof stat>>
-        try {
-          info = await stat(real)
-        } catch {
-          continue
-        }
-
-        if (info.isDirectory()) {
-          if (depth < maxDepth && !visitedDirs.has(real)) {
-            visitedDirs.add(real)
-            await visit(real, depth + 1)
+        const item = resolved[i]
+        if (!item) continue
+        if (item.kind === "dir") {
+          if (depth < maxDepth && !visitedDirs.has(item.real)) {
+            visitedDirs.add(item.real)
+            await visit(item.real, depth + 1)
           }
           continue
         }
-
-        if (!info.isFile()) continue
         if (files.length >= maxEntries) {
           truncated = true
           return
         }
-        const relPath = relative(baseDir, full).split(sep).join("/")
-        files.push({ relPath, realPath: real, bytes: info.size })
+        const relPath = relative(baseDir, item.full).split(sep).join("/")
+        files.push({ relPath, realPath: item.real, bytes: item.bytes })
       }
     }
 
@@ -282,10 +332,13 @@ export function createFileGuard(roots: readonly string[] = [process.cwd()]): Fil
         `Access denied: "${filePath}" is outside allowed workspace roots (${rootsList.join(", ")}).`,
       )
     }
-    const real = await realpath(candidate).catch(() => {
-      throw new Error(`File not found: "${filePath}".`)
-    })
-    if (!rootsList.some((root) => isWithinRoot(root, real))) {
+    const real =
+      tail === ""
+        ? ancestor
+        : await realpath(candidate).catch(() => {
+            throw new Error(`File not found: "${filePath}".`)
+          })
+    if (tail !== "" && !rootsList.some((root) => isWithinRoot(root, real))) {
       throw new Error(
         `Access denied: "${filePath}" is outside allowed workspace roots (${rootsList.join(", ")}).`,
       )
@@ -376,6 +429,7 @@ export function createFileGuard(roots: readonly string[] = [process.cwd()]): Fil
     async readDocument(filePath: string, readOpts?: { ocr?: boolean }) {
       const { resolvedPath, buffer } = await resolveReadableFile(filePath, MAX_DOCUMENT_BYTES)
       const bytes = new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength)
+      const { detectFileFormat, extractFileText } = await loadFilesPkg()
       const detected = detectFileFormat(bytes, resolvedPath)
       if (detected.format === "text" && buffer.byteLength > MAX_FILE_BYTES) {
         throw new Error(
@@ -398,7 +452,7 @@ export function createFileGuard(roots: readonly string[] = [process.cwd()]): Fil
         maxBytes: MAX_DOCUMENT_BYTES,
         ...(useOcr
           ? {
-              ocrProvider: getSharedOcrProvider(),
+              ocrProvider: await getSharedOcrProviderAsync(),
               ocrScannedPdfPages: readOpts?.ocr === true,
             }
           : {}),
@@ -475,7 +529,10 @@ export function createFileGuard(roots: readonly string[] = [process.cwd()]): Fil
         HARD_LIST_MAX_ENTRIES,
       )
       const caseSensitive = options.caseSensitive === true
-      const needle = caseSensitive ? trimmedQuery : trimmedQuery.toLowerCase()
+      const hasLineBreak = trimmedQuery.includes("\n") || trimmedQuery.includes("\r")
+      const queryRe = hasLineBreak
+        ? null
+        : new RegExp(escapeRegExp(trimmedQuery), caseSensitive ? "g" : "gi")
 
       const { files, truncated: walkTruncated } = await walkFiles(
         baseDir,
@@ -487,9 +544,42 @@ export function createFileGuard(roots: readonly string[] = [process.cwd()]): Fil
       const matches: SearchMatch[] = []
       let scannedFiles = 0
       let truncated = walkTruncated
+      const peekBuf = Buffer.allocUnsafe(SEARCH_PEEK_BYTES)
 
       for (const file of files) {
         if (file.bytes > MAX_DOCUMENT_BYTES) continue
+        if (file.bytes > SEARCH_PEEK_THRESHOLD_BYTES) {
+          let skipFile = false
+          let fh: Awaited<ReturnType<typeof open>> | null = null
+          try {
+            fh = await open(file.realPath, "r")
+            const { bytesRead } = await fh.read(peekBuf, 0, SEARCH_PEEK_BYTES, 0)
+            const head = peekBuf.subarray(0, bytesRead)
+            const hasNul = head.includes(0)
+            if (!hasNul && file.bytes > MAX_FILE_BYTES) {
+              skipFile = true
+            } else if (hasNul) {
+              const { detectFileFormat } = await loadFilesPkg()
+              const detectedHead = detectFileFormat(
+                new Uint8Array(head.buffer, head.byteOffset, head.byteLength),
+                file.realPath,
+              )
+              if (
+                detectedHead.format !== "pdf" &&
+                detectedHead.format !== "docx" &&
+                detectedHead.format !== "xlsx"
+              ) {
+                skipFile = true
+              }
+            }
+          } catch {
+            skipFile = true
+          } finally {
+            await fh?.close().catch(() => {})
+          }
+          if (skipFile) continue
+        }
+
         let buffer: Buffer
         try {
           buffer = await readFile(file.realPath)
@@ -505,6 +595,7 @@ export function createFileGuard(roots: readonly string[] = [process.cwd()]): Fil
             continue
           }
         } else {
+          const { detectFileFormat, extractFileText } = await loadFilesPkg()
           const bytes = new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength)
           const detected = detectFileFormat(bytes, file.realPath)
           if (
@@ -525,23 +616,47 @@ export function createFileGuard(roots: readonly string[] = [process.cwd()]): Fil
           }
         }
         scannedFiles += 1
-        const lines = text.split(/\r?\n/)
-        for (let i = 0; i < lines.length; i++) {
-          const lineText = lines[i] ?? ""
-          const haystack = caseSensitive ? lineText : lineText.toLowerCase()
-          if (haystack.includes(needle)) {
-            // Keep the full line (up to a safe ceiling) so callers redact
-            // BEFORE truncating and never slice a PII token in half.
-            matches.push({
-              path: file.relPath,
-              line: i + 1,
-              lineText: lineText.length > 16_384 ? lineText.slice(0, 16_384) : lineText,
-            })
-            if (matches.length >= maxMatches) {
-              truncated = true
-              return { root: baseDir, scannedFiles, matches, truncated }
-            }
+        if (!queryRe) continue
+
+        let lineNum = 1
+        let scanIdx = 0
+        let lineStart = 0
+        queryRe.lastIndex = 0
+        for (let m = queryRe.exec(text); m !== null; m = queryRe.exec(text)) {
+          const matchIdx = m.index
+          while (scanIdx < matchIdx) {
+            const nl = text.indexOf("\n", scanIdx)
+            if (nl < 0 || nl >= matchIdx) break
+            lineNum += 1
+            lineStart = nl + 1
+            scanIdx = nl + 1
           }
+          const nextNl = text.indexOf("\n", matchIdx)
+          const rawLineEnd = nextNl < 0 ? text.length : nextNl
+          const lineEnd =
+            rawLineEnd > lineStart && text.charCodeAt(rawLineEnd - 1) === 13
+              ? rawLineEnd - 1
+              : rawLineEnd
+          const lineText =
+            lineEnd - lineStart > 16_384
+              ? text.slice(lineStart, lineStart + 16_384)
+              : text.slice(lineStart, lineEnd)
+          // Keep the full line (up to a safe ceiling) so callers redact
+          // BEFORE truncating and never slice a PII token in half.
+          matches.push({
+            path: file.relPath,
+            line: lineNum,
+            lineText,
+          })
+          if (matches.length >= maxMatches) {
+            truncated = true
+            return { root: baseDir, scannedFiles, matches, truncated }
+          }
+          if (nextNl < 0) break
+          lineNum += 1
+          lineStart = nextNl + 1
+          scanIdx = nextNl + 1
+          queryRe.lastIndex = nextNl + 1
         }
       }
 

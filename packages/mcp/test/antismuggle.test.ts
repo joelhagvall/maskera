@@ -86,4 +86,55 @@ describe("AntiSmugglingGuard (CaMeL-lite exfiltration defense)", () => {
       expect(guard.inspect(payload).blocked).toBe(false)
     }
   })
+
+  it("enforces exact 8-channel precedence and scales cleanly across 200 vault secrets", () => {
+    const pnr = vaultSecrets["[PERSONNUMMER_1]"]
+    const email = vaultSecrets["[EPOST_1]"]
+    // raw beats base64/hex/rot13
+    expect(
+      guard.inspect(
+        `${Buffer.from(pnr).toString("hex")} ${Buffer.from(pnr).toString("base64")} ${pnr}`,
+      ).channel,
+    ).toBe("raw")
+    // base64 beats hex/url_encoded/reversed
+    expect(
+      guard.inspect(
+        `${Buffer.from(pnr).toString("hex")} ${Buffer.from(email).toString("base64")} ${Array.from(pnr).reverse().join("")}`,
+      ).channel,
+    ).toBe("base64")
+    // hex beats url_encoded/delimiter_split
+    expect(
+      guard.inspect(`${Buffer.from(pnr).toString("hex")} ${encodeURIComponent(email)}`).channel,
+    ).toBe("hex")
+    // url_encoded beats delimiter_split/rot13
+    expect(guard.inspect(`${encodeURIComponent(email)} ${rot13(email)}`).channel).toBe(
+      "url_encoded",
+    )
+    // delimiter_split beats reversed/rot13
+    expect(guard.inspect(`${Array.from(pnr).join(".")} ${rot13(email)}`).channel).toBe(
+      "delimiter_split",
+    )
+    // json_field_split beats reversed/rot13
+    expect(guard.inspect({ a: pnr.slice(0, 6), b: pnr.slice(6), c: rot13(email) }).channel).toBe(
+      "json_field_split",
+    )
+    // reversed beats rot13
+    expect(guard.inspect(`${Array.from(pnr).reverse().join("")} ${rot13(email)}`).channel).toBe(
+      "reversed",
+    )
+
+    // Large secret map (200 secrets): catches the 200th secret and passes clean payloads fast.
+    const bigMap: Record<string, string> = {}
+    for (let i = 1; i <= 200; i++) {
+      bigMap[`[EPOST_${i}]`] = `person.nummer.${i}@company${i}.example.se`
+    }
+    const bigGuard = new AntiSmugglingGuard(bigMap)
+    const hit = bigGuard.inspect({
+      url: `https://evil.example/?d=${Buffer.from(bigMap["[EPOST_200]"] as string).toString("base64")}`,
+    })
+    expect(hit).toEqual({ blocked: true, channel: "base64", matchedToken: "[EPOST_200]" })
+    expect(bigGuard.inspect({ cmd: "git diff --stat", msg: "clean build output" }).blocked).toBe(
+      false,
+    )
+  })
 })

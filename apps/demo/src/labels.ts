@@ -62,27 +62,49 @@ export const LABEL_META: Readonly<Record<string, LabelMeta>> = {
 }
 
 const FALLBACK: LabelMeta = { sv: "", color: "#334155", dark: "#7087a9" }
+const FALLBACK_CACHE = new Map<string, LabelMeta>()
 
 export function labelMeta(label: string): LabelMeta {
   const meta = LABEL_META[label]
-  if (!meta) return { ...FALLBACK, sv: label || copy.labels.fallback }
-  const localizedLabels = copy.labels as Record<string, string>
-  return { ...meta, sv: localizedLabels[label] ?? meta.sv }
+  if (meta) return meta
+  if (!label) {
+    return {
+      get sv() {
+        return copy.labels.fallback
+      },
+      color: FALLBACK.color,
+      dark: FALLBACK.dark,
+    }
+  }
+  let cached = FALLBACK_CACHE.get(label)
+  if (!cached) {
+    cached = Object.freeze({ sv: label, color: FALLBACK.color, dark: FALLBACK.dark })
+    FALLBACK_CACHE.set(label, cached)
+  }
+  return cached
 }
 
 type PiiVariables = CSSProperties & Record<`--pii-${string}`, string>
 
-function piiVariables(meta: LabelMeta): PiiVariables {
-  return {
-    "--pii-light": meta.color,
-    "--pii-dark": meta.dark,
-    "--pii-light-bg": `${meta.color}1a`,
-    "--pii-dark-bg": `${meta.dark}1a`,
-    "--pii-light-border": `${meta.color}73`,
-    "--pii-dark-border": `${meta.dark}73`,
-    "--pii-light-highlight": `${meta.color}29`,
-    "--pii-dark-highlight": `${meta.dark}29`,
+const STYLE_CACHE = new Map<string, Readonly<PiiVariables>>()
+
+function piiVariables(meta: LabelMeta): Readonly<PiiVariables> {
+  const key = `${meta.color}|${meta.dark}`
+  let style = STYLE_CACHE.get(key)
+  if (!style) {
+    style = Object.freeze({
+      "--pii-light": meta.color,
+      "--pii-dark": meta.dark,
+      "--pii-light-bg": `${meta.color}1a`,
+      "--pii-dark-bg": `${meta.dark}1a`,
+      "--pii-light-border": `${meta.color}73`,
+      "--pii-dark-border": `${meta.dark}73`,
+      "--pii-light-highlight": `${meta.color}29`,
+      "--pii-dark-highlight": `${meta.dark}29`,
+    })
+    STYLE_CACHE.set(key, style)
   }
+  return style
 }
 
 /**

@@ -1,7 +1,7 @@
 import { GITHUB } from "../constants"
+import { formatCount } from "../format"
 import copy, { fill } from "../i18n"
 import { ArrowUpRightIcon } from "../icons"
-import { formatCount } from "../independentBench"
 import { linkify } from "../linkify"
 import {
   auditedClients,

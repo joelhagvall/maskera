@@ -1,5 +1,5 @@
 import copy, { activeLocale, hasLocale, type Locale, loadLocale, setActiveLocale } from "../i18n"
-import { type View, viewPath } from "../meta"
+import { type View, viewPath } from "../routeMeta"
 import { navClick } from "../routing"
 
 export function LanguageToggle({ current }: { current: View }) {

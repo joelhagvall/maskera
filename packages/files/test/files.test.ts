@@ -416,4 +416,99 @@ describe("@maskera/files", () => {
     const pngLatin = new TextDecoder("latin1").decode(pngRes.bytes)
     expect(pngLatin).not.toContain("/DCTDecode")
   })
+
+  it("verifyRedactedFile byte-level scanner detects ASCII, Latin-1, UTF-8, UTF-16BE even/odd, and multi-whitespace leaks in PNG", async () => {
+    const appendBytes = (base: Uint8Array, extra: Uint8Array): Uint8Array => {
+      const out = new Uint8Array(base.byteLength + extra.byteLength)
+      out.set(base, 0)
+      out.set(extra, base.byteLength)
+      return out
+    }
+    const toLatin1 = (s: string) => Uint8Array.from([...s].map((c) => c.charCodeAt(0) & 0xff))
+    const toUtf16Be = (s: string) => {
+      const out = new Uint8Array(s.length * 2)
+      for (let i = 0; i < s.length; i++) {
+        const c = s.charCodeAt(i)
+        out[i * 2] = c >> 8
+        out[i * 2 + 1] = c & 0xff
+      }
+      return out
+    }
+
+    // 1. Latin-1 mixed-case Swedish + multi-whitespace
+    const latinPayload = appendBytes(TINY_PNG, toLatin1("ÅSA\t\r\n   ÖSTLUND"))
+    const latinRes = await verifyRedactedFile(latinPayload, "image", ["åsa östlund"])
+    expect(latinRes.verified).toBe(false)
+    expect(latinRes.leaks).toEqual(["åsa östlund"])
+
+    // 2. UTF-8 multi-byte Swedish + UTF-8 NBSP
+    const utf8Payload = appendBytes(TINY_PNG, enc.encode("Åsa\u00a0  Östlund"))
+    const utf8Res = await verifyRedactedFile(utf8Payload, "image", ["åsa östlund"])
+    expect(utf8Res.verified).toBe(false)
+    expect(utf8Res.leaks).toEqual(["åsa östlund"])
+
+    // 3. UTF-16BE at both even and odd alignments + multi-whitespace
+    for (const pad of [new Uint8Array(0), new Uint8Array([0x41])]) {
+      const u16 = appendBytes(appendBytes(TINY_PNG, pad), toUtf16Be("ÅSA\t  ÖSTLUND"))
+      const u16Res = await verifyRedactedFile(u16, "image", ["åsa östlund"])
+      expect(u16Res.verified).toBe(false)
+      expect(u16Res.leaks).toEqual(["åsa östlund"])
+    }
+
+    // 4. Clean PNG verifies with 0 false positives
+    const cleanRes = await verifyRedactedFile(TINY_PNG, "image", ["åsa östlund", TEST_PNR])
+    expect(cleanRes.verified).toBe(true)
+    expect(cleanRes.leaks).toEqual([])
+  })
+
+  it("batches Office auxiliary XML redactFn calls and patches multi-attribute tags without overlap loss", async () => {
+    const numericCells = Array.from(
+      { length: 25 },
+      (_, i) => `<row r="${i + 1}"><c r="A${i + 1}" t="n"><v>199001012385</v></c></row>`,
+    ).join("")
+    const tableCols = Array.from(
+      { length: 20 },
+      (_, i) =>
+        `<tableColumn id="${i + 1}" name="Kund ${TEST_PNR}" totalsRowLabel="Ring ${TEST_PHONE}"/>`,
+    ).join("")
+    const xlsx = makeZip({
+      "[Content_Types].xml": '<?xml version="1.0"?><Types/>',
+      "xl/workbook.xml":
+        '<?xml version="1.0"?><workbook><sheets><sheet name="S1" sheetId="1"/></sheets></workbook>',
+      "xl/worksheets/sheet1.xml": `<?xml version="1.0"?><worksheet><sheetData>${numericCells}</sheetData></worksheet>`,
+      "xl/tables/table1.xml": `<?xml version="1.0"?><table><tableColumns>${tableCols}</tableColumns></table>`,
+    })
+
+    let calls = 0
+    const res = await redactFile(
+      xlsx,
+      (t) => {
+        calls += 1
+        return redact(t)
+      },
+      { fileName: "batched.xlsx", verify: true },
+    )
+    expect(res.verified).toBe(true)
+    // Main pass + 1 numeric batch + 1 tableColumn attr batch + 1 workbook sheet batch (not 65+ calls!)
+    expect(calls).toBeLessThanOrEqual(6)
+    expect(res.totalRedactions).toBe(25)
+
+    const out = unzipSync(res.bytes)
+    const tableXml = new TextDecoder().decode(out["xl/tables/table1.xml"])
+    expect(tableXml).not.toContain(TEST_PNR)
+    expect(tableXml).not.toContain(TEST_PHONE)
+    const sheetXml = new TextDecoder().decode(out["xl/worksheets/sheet1.xml"])
+    expect(sheetXml).not.toContain("199001012385")
+  })
+
+  it("folds Unicode dashes in O(N) while preserving Swedish year ranges", async () => {
+    const repeated = `År 2020\u20132024 och ${"x\u2013y ".repeat(4000)} PNR 19900101\u20132385`
+    const t0 = performance.now()
+    const res = await redactFile(enc.encode(repeated), (t) => redact(t), { fileName: "dashes.txt" })
+    const elapsed = performance.now() - t0
+    expect(res.verified).toBe(true)
+    expect(res.redactedText).toContain("2020\u20132024")
+    expect(res.redactedText).not.toContain("19900101")
+    expect(elapsed).toBeLessThan(250)
+  })
 })

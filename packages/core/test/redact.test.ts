@@ -270,6 +270,17 @@ describe("restore", () => {
     const map = { "[X_1]": "ett", "[X_10]": "tio" }
     expect(restore("[X_10] och [X_1]", map)).toBe("tio och ett")
   })
+
+  it("handles unmatched opens, prototype names, and interior close delimiters", () => {
+    expect(restore("[foo [EPOST_1] [toString]", { "[EPOST_1]": "a@example.com" })).toBe(
+      "[foo a@example.com [toString]",
+    )
+    expect(restore("[A]B] och [A]", { "[A]B]": "1", "[A]": "2" })).toBe("1 och 2")
+    const repeated = `${"[".repeat(5000)}[EPOST_1]${"]".repeat(5000)}`
+    expect(restore(repeated, { "[EPOST_1]": "ok" })).toBe(
+      `${"[".repeat(5000)}ok${"]".repeat(5000)}`,
+    )
+  })
 })
 
 describe("redactFromDetections rejects detections it cannot trust", () => {

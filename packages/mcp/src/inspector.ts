@@ -79,10 +79,17 @@ export function parseAuditLogContent(content: string): AuditLogHydration {
     warnings: 0,
     fallbacks: 0,
   }
-  const ring: Omit<InspectedRequest, "id">[] = []
+  const ring: (Omit<InspectedRequest, "id"> | undefined)[] = new Array(MAX_EVENTS)
+  let ringHead = 0
+  let ringCount = 0
   let skippedLines = 0
 
-  for (const rawLine of content.split(/\r?\n/)) {
+  let pos = 0
+  const len = content.length
+  while (pos <= len) {
+    const nl = content.indexOf("\n", pos)
+    const rawLine = nl < 0 ? content.slice(pos) : content.slice(pos, nl)
+    pos = nl < 0 ? len + 1 : nl + 1
     const line = rawLine.trim()
     if (!line) continue
     let parsed: unknown
@@ -167,7 +174,7 @@ export function parseAuditLogContent(content: string): AuditLogHydration {
     totals.requests += 1
     totals.redactions += obj.redactions
 
-    ring.push({
+    const entry: Omit<InspectedRequest, "id"> = {
       timestamp: obj.timestamp,
       method: obj.method,
       path: obj.path,
@@ -184,13 +191,22 @@ export function parseAuditLogContent(content: string): AuditLogHydration {
       redactedPreview: [],
       ...(warnings ? { warnings } : {}),
       fromAuditLog: true,
-    })
-    if (ring.length > MAX_EVENTS) {
-      ring.shift()
+    }
+    if (ringCount < MAX_EVENTS) {
+      ring[(ringHead + ringCount) % MAX_EVENTS] = entry
+      ringCount += 1
+    } else {
+      ring[ringHead] = entry
+      ringHead = (ringHead + 1) % MAX_EVENTS
     }
   }
 
-  return { entries: ring, totals, skippedLines }
+  const entries: Omit<InspectedRequest, "id">[] = new Array(ringCount)
+  for (let i = 0; i < ringCount; i++) {
+    entries[i] = ring[(ringHead + i) % MAX_EVENTS] as Omit<InspectedRequest, "id">
+  }
+
+  return { entries, totals, skippedLines }
 }
 
 /**
@@ -223,7 +239,9 @@ export class ProxyInspector {
     this.items.unshift(item)
     if (this.items.length > MAX_EVENTS) this.items.length = MAX_EVENTS
 
-    this.broadcast(`event: request\ndata: ${JSON.stringify(item)}\n\n`)
+    if (this.subscribers.size > 0) {
+      this.broadcast(`event: request\ndata: ${JSON.stringify(item)}\n\n`)
+    }
     return item
   }
 
@@ -239,7 +257,9 @@ export class ProxyInspector {
 
   publishApprovals(approvals: ApprovalSummary[]): void {
     this.approvalsSnapshot = approvals
-    this.broadcast(`event: approvals\ndata: ${JSON.stringify({ approvals })}\n\n`)
+    if (this.subscribers.size > 0) {
+      this.broadcast(`event: approvals\ndata: ${JSON.stringify({ approvals })}\n\n`)
+    }
   }
 
   list(): readonly InspectedRequest[] {
@@ -249,7 +269,9 @@ export class ProxyInspector {
   clear(): void {
     this.items.length = 0
     this.approvalsSnapshot = []
-    this.broadcast(`event: cleared\ndata: {}\n\n`)
+    if (this.subscribers.size > 0) {
+      this.broadcast(`event: cleared\ndata: {}\n\n`)
+    }
   }
 
   subscribe(res: ServerResponse, extraHeaders: Record<string, string> = {}): void {

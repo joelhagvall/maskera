@@ -106,12 +106,11 @@ export async function runGuard(
             const asText = String(value)
             if (asText.length >= 7) {
               const out = await engine.redact(asText, {
-                mode: options.mode,
+                mode: "rules",
                 profile: options.profile,
                 customTerms: options.customTerms,
               })
               if (out.result.redactions.length > 0) {
-                modeUsed = out.modeUsed
                 totalRedactions += out.result.redactions.length
                 for (const r of out.result.redactions) {
                   counts[r.label] = (counts[r.label] ?? 0) + 1

@@ -46,12 +46,14 @@ export type NerMachineEvent =
   | { type: "JOB_TIMEOUT"; id: number }
   | { type: "TEXT_CHANGED"; text: string }
   | { type: "DEBOUNCE_FIRED"; text: string }
+  | { type: "PREWARM_TICK" }
   | { type: "WORKER_RESULT"; msg: Extract<NerWorkerMsg, { type: "result" }> }
 
 export type NerMachineEffect =
   | { type: "post_job"; id: number; text: string }
   | { type: "schedule_debounce"; text: string }
   | { type: "cancel_debounce" }
+  | { type: "schedule_prewarm" }
   | { type: "terminate_worker" }
 
 export interface SwedishNer {
@@ -88,6 +90,8 @@ const ANSWER_LIMIT = 64
 const NO_PREWARM: readonly string[] = []
 /** Typing pause before a new text is sent to the model. */
 const DEBOUNCE_MS = 80
+/** Idle pause before background example prewarming starts, so initial typing stays responsive. */
+export const PREWARM_DELAY_MS = 400
 /** Liveness bound for a single worker inference before terminating and surfacing retry. */
 export const WORKER_JOB_TIMEOUT_MS = 30_000
 
@@ -160,6 +164,31 @@ function pumpPrewarm(
   }
 }
 
+function requestPrewarm(
+  state: NerMachineState,
+  effects: NerMachineEffect[],
+): { state: NerMachineState; effects: NerMachineEffect[] } {
+  if (state.phase.tag !== "ready" || state.scheduler.tag !== "idle") {
+    return { state, effects }
+  }
+  let idx = 0
+  while (idx < state.prewarmQueue.length) {
+    const candidate = state.prewarmQueue[idx]
+    if (candidate && !state.answers.has(candidate)) {
+      effects.push({ type: "schedule_prewarm" })
+      return {
+        state: idx > 0 ? { ...state, prewarmQueue: state.prewarmQueue.slice(idx) } : state,
+        effects,
+      }
+    }
+    idx += 1
+  }
+  return {
+    state: idx > 0 ? { ...state, prewarmQueue: [] } : state,
+    effects,
+  }
+}
+
 function scheduleUserText(
   state: NerMachineState,
   text: string,
@@ -170,10 +199,10 @@ function scheduleUserText(
   if (!text || state.answers.has(text)) {
     switch (state.scheduler.tag) {
       case "idle":
-        return pumpPrewarm(state, effects)
+        return requestPrewarm(state, effects)
       case "debouncing":
         effects.push({ type: "cancel_debounce" })
-        return pumpPrewarm({ ...state, scheduler: { tag: "idle" } }, effects)
+        return requestPrewarm({ ...state, scheduler: { tag: "idle" } }, effects)
       case "running":
         if (state.scheduler.queuedUser !== null) {
           effects.push({ type: "cancel_debounce" })
@@ -243,6 +272,12 @@ export function transitionNerMachine(
         return { state, effects }
       }
       const clamped = Math.max(0, Math.min(100, event.progress))
+      if (
+        (state.phase.tag === "downloading" && state.phase.progress === clamped) ||
+        (state.phase.tag === "initializing" && clamped >= 100)
+      ) {
+        return { state, effects }
+      }
       const phase: ModelPhase =
         clamped >= 100 ? { tag: "initializing" } : { tag: "downloading", progress: clamped }
       return { state: { ...state, phase }, effects }
@@ -274,7 +309,7 @@ export function transitionNerMachine(
           effects,
         }
       }
-      return pumpPrewarm(readyState, effects)
+      return requestPrewarm(readyState, effects)
     }
 
     case "WORKER_ERROR":
@@ -316,7 +351,7 @@ export function transitionNerMachine(
       if (state.phase.tag !== "ready") return { state, effects }
       if (state.scheduler.tag === "debouncing" && state.scheduler.text === event.text) {
         if (state.answers.has(event.text)) {
-          return pumpPrewarm({ ...state, scheduler: { tag: "idle" } }, effects)
+          return requestPrewarm({ ...state, scheduler: { tag: "idle" } }, effects)
         }
         const id = state.nextJobId + 1
         effects.push({ type: "post_job", id, text: event.text })
@@ -348,6 +383,9 @@ export function transitionNerMachine(
       return { state, effects }
     }
 
+    case "PREWARM_TICK":
+      return pumpPrewarm(state, effects)
+
     case "WORKER_RESULT": {
       if (state.phase.tag !== "ready" || state.scheduler.tag !== "running") {
         return { state, effects }
@@ -377,7 +415,10 @@ export function transitionNerMachine(
 
       if (queuedUser !== null) {
         if (answers.has(queuedUser.text)) {
-          return pumpPrewarm({ ...state, answers, failedText, scheduler: { tag: "idle" } }, effects)
+          return requestPrewarm(
+            { ...state, answers, failedText, scheduler: { tag: "idle" } },
+            effects,
+          )
         }
         if (queuedUser.due) {
           const id = state.nextJobId + 1
@@ -408,7 +449,7 @@ export function transitionNerMachine(
         }
       }
 
-      return pumpPrewarm({ ...state, answers, failedText, scheduler: { tag: "idle" } }, effects)
+      return requestPrewarm({ ...state, answers, failedText, scheduler: { tag: "idle" } }, effects)
     }
   }
 }
@@ -479,6 +520,7 @@ export function useSwedishNer(
   const machineRef = useRef(machine)
   const workerRef = useRef<Worker | null>(null)
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const prewarmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const watchdogTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const nextRpcIdRef = useRef(-1)
   const pendingRpcRef = useRef<
@@ -493,6 +535,13 @@ export function useSwedishNer(
   >(new Map())
   const prewarmRef = useRef(prewarm)
   const textRef = useRef(text)
+
+  const clearPrewarmTimer = useCallback(() => {
+    if (prewarmTimerRef.current !== null) {
+      clearTimeout(prewarmTimerRef.current)
+      prewarmTimerRef.current = null
+    }
+  }, [])
 
   const clearWatchdog = useCallback(() => {
     if (watchdogTimerRef.current !== null) {
@@ -512,11 +561,12 @@ export function useSwedishNer(
   const terminateActiveWorker = useCallback(
     (reason: string) => {
       clearWatchdog()
+      clearPrewarmTimer()
       rejectPendingRpcs(reason)
       workerRef.current?.terminate()
       workerRef.current = null
     },
-    [clearWatchdog, rejectPendingRpcs],
+    [clearPrewarmTimer, clearWatchdog, rejectPendingRpcs],
   )
 
   useEffect(() => {
@@ -539,7 +589,10 @@ export function useSwedishNer(
         clearWatchdog()
       } else if (event.type === "WORKER_ERROR" || event.type === "ACTIVATE") {
         clearWatchdog()
+        clearPrewarmTimer()
         rejectPendingRpcs("AI model worker unavailable")
+      } else if (event.type === "TEXT_CHANGED") {
+        clearPrewarmTimer()
       }
       for (const effect of effects) {
         switch (effect.type) {
@@ -550,6 +603,7 @@ export function useSwedishNer(
             }
             break
           case "schedule_debounce":
+            clearPrewarmTimer()
             if (debounceTimerRef.current !== null) {
               clearTimeout(debounceTimerRef.current)
             }
@@ -558,10 +612,18 @@ export function useSwedishNer(
               dispatch({ type: "DEBOUNCE_FIRED", text: effect.text })
             }, DEBOUNCE_MS)
             break
+          case "schedule_prewarm":
+            clearPrewarmTimer()
+            prewarmTimerRef.current = setTimeout(() => {
+              prewarmTimerRef.current = null
+              dispatch({ type: "PREWARM_TICK" })
+            }, PREWARM_DELAY_MS)
+            break
           case "terminate_worker":
             terminateActiveWorker("AI model inference timed out")
             break
           case "post_job":
+            clearPrewarmTimer()
             clearWatchdog()
             watchdogTimerRef.current = setTimeout(() => {
               watchdogTimerRef.current = null
@@ -572,7 +634,7 @@ export function useSwedishNer(
         }
       }
     },
-    [clearWatchdog, rejectPendingRpcs, terminateActiveWorker],
+    [clearPrewarmTimer, clearWatchdog, rejectPendingRpcs, terminateActiveWorker],
   )
 
   const redactText = useCallback(
@@ -686,7 +748,13 @@ export function useSwedishNer(
     dispatch({ type: "TEXT_CHANGED", text })
   }, [text, machine.phase.tag, dispatch])
 
-  const ruleResult = useMemo(() => redact(text, { detectors: demoDetectors }), [text])
+  // Check the deterministic worker cache before running synchronous rules so
+  // cache hits (switching back to an example or prewarmed text) skip rule work.
+  const cachedAnswer = machine.answers.get(text)
+  const ruleResult = useMemo(
+    () => (cachedAnswer ? null : redact(text, { detectors: demoDetectors })),
+    [text, cachedAnswer],
+  )
   const status = deriveNerStatus(machine.phase)
   const progress = deriveNerProgress(machine.phase)
   const analyzing = deriveIsAnalyzing(machine)
@@ -695,12 +763,9 @@ export function useSwedishNer(
   // this exact text, otherwise the rule result for the text as typed. This
   // keeps highlight offsets in sync while the worker is still analyzing,
   // instead of showing a stale result for the previous text.
-  const result = machine.answers.get(text) ?? ruleResult
+  const result = cachedAnswer ?? ruleResult ?? redact(text, { detectors: demoDetectors })
   const pending =
-    machine.phase.tag === "ready" &&
-    text !== "" &&
-    !machine.answers.has(text) &&
-    machine.failedText !== text
+    machine.phase.tag === "ready" && text !== "" && !cachedAnswer && machine.failedText !== text
 
   return { result, phase: machine.phase, status, progress, analyzing, pending, redactText }
 }

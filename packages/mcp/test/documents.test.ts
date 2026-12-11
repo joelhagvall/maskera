@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process"
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
@@ -430,6 +430,12 @@ describe("@maskera/mcp PDF & Office documents", () => {
   it("keeps pdf-lib lazy-loaded in dist/cli.js so CLI cold start never parses PDF internals eagerly", () => {
     const cliSource = readFileSync(distCli, "utf8")
     expect(cliSource).not.toMatch(/\bfrom\s*["']pdf-lib["']/)
-    expect(cliSource).toMatch(/import\(["']pdf-lib["']\)/)
+    const distDir = dirname(distCli)
+    const jsFiles = readdirSync(distDir).filter((f) => f.endsWith(".js"))
+    const allChunks = jsFiles.map((f) => readFileSync(join(distDir, f), "utf8"))
+    for (const chunk of allChunks) {
+      expect(chunk).not.toMatch(/\bfrom\s*["']pdf-lib["']/)
+    }
+    expect(allChunks.some((chunk) => /import\(["']pdf-lib["']\)/.test(chunk))).toBe(true)
   })
 })

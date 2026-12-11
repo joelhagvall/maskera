@@ -1,4 +1,4 @@
-import { type Unzipped, unzipSync, zipSync } from "fflate"
+import { type Unzipped, unzipSync, type Zippable, zipSync } from "fflate"
 
 const MAX_ZIP_ENTRIES = 2_000
 const MAX_ZIP_UNCOMPRESSED_BYTES = 100 * 1024 * 1024 // 100 MiB zip-bomb ceiling
@@ -51,9 +51,10 @@ export function applyRawPatches(text: string, patches: readonly RawPatch[]): str
   return parts.join("")
 }
 
-export function unzipSafely(bytes: Uint8Array): Unzipped {
-  let entryCount = 0
-  let totalUncompressed = 0
+export function unzipSafely(bytes: Uint8Array, entryFilter?: (name: string) => boolean): Unzipped {
+  let count = 0
+  let total = 0
+  const maxBytesErr = `Archive exceeds max allowed uncompressed size (${MAX_ZIP_UNCOMPRESSED_BYTES} bytes).`
 
   const files = unzipSync(bytes, {
     filter(file) {
@@ -65,16 +66,11 @@ export function unzipSafely(bytes: Uint8Array): Unzipped {
       ) {
         throw new Error(`Archive contains unsafe entry path: ${file.name}`)
       }
-      entryCount += 1
-      if (entryCount > MAX_ZIP_ENTRIES) {
+      if (++count > MAX_ZIP_ENTRIES) {
         throw new Error(`Archive exceeds max allowed entry count (${MAX_ZIP_ENTRIES}).`)
       }
-      totalUncompressed += file.originalSize
-      if (totalUncompressed > MAX_ZIP_UNCOMPRESSED_BYTES) {
-        throw new Error(
-          `Archive exceeds max allowed uncompressed size (${MAX_ZIP_UNCOMPRESSED_BYTES} bytes).`,
-        )
-      }
+      total += file.originalSize
+      if (total > MAX_ZIP_UNCOMPRESSED_BYTES) throw new Error(maxBytesErr)
       if (
         file.originalSize > MIN_RATIO_CHECK_BYTES &&
         file.originalSize > Math.max(file.size, 1) * MAX_ZIP_COMPRESSION_RATIO
@@ -83,73 +79,67 @@ export function unzipSafely(bytes: Uint8Array): Unzipped {
           `Archive entry exceeds max compression ratio (${MAX_ZIP_COMPRESSION_RATIO}:1).`,
         )
       }
-      return true
+      return entryFilter ? entryFilter(file.name) : true
     },
   })
 
-  let actualBytes = 0
+  let actual = 0
   for (const data of Object.values(files)) {
-    actualBytes += data.byteLength
-    if (actualBytes > MAX_ZIP_UNCOMPRESSED_BYTES) {
-      throw new Error(
-        `Archive exceeds max allowed uncompressed size (${MAX_ZIP_UNCOMPRESSED_BYTES} bytes).`,
-      )
-    }
+    actual += data.byteLength
+    if (actual > MAX_ZIP_UNCOMPRESSED_BYTES) throw new Error(maxBytesErr)
   }
   if (
-    actualBytes > MIN_RATIO_CHECK_BYTES &&
-    actualBytes > Math.max(bytes.byteLength, 1) * MAX_ZIP_COMPRESSION_RATIO
+    actual > MIN_RATIO_CHECK_BYTES &&
+    actual > Math.max(bytes.byteLength, 1) * MAX_ZIP_COMPRESSION_RATIO
   ) {
     throw new Error(`Archive exceeds max decompression ratio (${MAX_ZIP_COMPRESSION_RATIO}:1).`)
   }
-
   return files
 }
 
+const PRECOMPRESSED_EXT_RE = /\.(?:png|jpe?g|gif|webp|zip|mp4|woff2)$/i
+
 export function zipFiles(files: Record<string, Uint8Array>): Uint8Array<ArrayBuffer> {
-  return zipSync(files as Unzipped, { level: 6 }) as Uint8Array<ArrayBuffer>
+  const entries: Zippable = {}
+  for (const [name, data] of Object.entries(files)) {
+    entries[name] = PRECOMPRESSED_EXT_RE.test(name) ? [data, { level: 0 }] : data
+  }
+  return zipSync(entries, { level: 1 }) as Uint8Array<ArrayBuffer>
 }
 
 export function unescapeXml(value: string): string {
-  return value.replace(
-    /&(#x[0-9a-fA-F]+|#[0-9]+|amp|lt|gt|quot|apos);/g,
-    (match, entity: string) => {
-      if (entity === "amp") return "&"
-      if (entity === "lt") return "<"
-      if (entity === "gt") return ">"
-      if (entity === "quot") return '"'
-      if (entity === "apos") return "'"
-      if (entity.startsWith("#x") || entity.startsWith("#X")) {
-        const code = Number.parseInt(entity.slice(2), 16)
-        return Number.isInteger(code) && code >= 0 && code <= 0x10ffff
-          ? String.fromCodePoint(code)
-          : match
-      }
-      if (entity.startsWith("#")) {
-        const code = Number.parseInt(entity.slice(1), 10)
-        return Number.isInteger(code) && code >= 0 && code <= 0x10ffff
-          ? String.fromCodePoint(code)
-          : match
-      }
-      return match
-    },
-  )
+  if (!value.includes("&")) return value
+  return value.replace(/&(#x[0-9a-fA-F]+|#[0-9]+|amp|lt|gt|quot|apos);/g, (m, e: string) => {
+    if (e === "amp") return "&"
+    if (e === "lt") return "<"
+    if (e === "gt") return ">"
+    if (e === "quot") return '"'
+    if (e === "apos") return "'"
+    if (e[0] === "#") {
+      const hex = e[1] === "x" || e[1] === "X"
+      const code = Number.parseInt(e.slice(hex ? 2 : 1), hex ? 16 : 10)
+      return Number.isInteger(code) && code >= 0 && code <= 0x10ffff
+        ? String.fromCodePoint(code)
+        : m
+    }
+    return m
+  })
+}
+
+const ESCAPE_XML_SRC = "[&<>\"'\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f]"
+const ESCAPE_XML_TEST_RE = new RegExp(ESCAPE_XML_SRC)
+const ESCAPE_XML_RE = new RegExp(ESCAPE_XML_SRC, "g")
+const XML_ESCAPES: Record<string, string> = {
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  '"': "&quot;",
+  "'": "&apos;",
 }
 
 export function escapeXml(value: string): string {
-  let out = ""
-  for (let i = 0; i < value.length; i++) {
-    const ch = value[i] ?? ""
-    const code = value.charCodeAt(i)
-    if (code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d) continue
-    if (ch === "&") out += "&amp;"
-    else if (ch === "<") out += "&lt;"
-    else if (ch === ">") out += "&gt;"
-    else if (ch === '"') out += "&quot;"
-    else if (ch === "'") out += "&apos;"
-    else out += ch
-  }
-  return out
+  if (!ESCAPE_XML_TEST_RE.test(value)) return value
+  return value.replace(ESCAPE_XML_RE, (ch) => XML_ESCAPES[ch] ?? "")
 }
 
 export interface XmlTextNodeSpan {
@@ -197,101 +187,87 @@ export function extractXmlTextContainers(
     allowPrefix?: boolean
   },
 ): XmlTextContainer[] {
-  const sepTags = options?.separatorTags ?? {}
-  const remTags = options?.removableTags ?? {}
-  const cacheKey = `${options?.allowPrefix ? 1 : 0}\0${containerTag}\0${textTags.join(",")}\0${Object.keys(sepTags).join(",")}\0${Object.keys(remTags).join(",")}`
-  let scanRe = XML_SCAN_RE_CACHE.get(cacheKey)
+  const sTags = options?.separatorTags ?? {}
+  const rTags = options?.removableTags ?? {}
+  const simple = !xml.includes("<![CDATA[") && !xml.includes("<!--")
+  const key = `${simple ? 1 : 0}${options?.allowPrefix ? 1 : 0}\0${containerTag}\0${textTags.join(",")}\0${Object.keys(sTags).join(",")}\0${Object.keys(rTags).join(",")}`
+  let scanRe = XML_SCAN_RE_CACHE.get(key)
   if (!scanRe) {
     const pfx = options?.allowPrefix ? "(?:[A-Za-z_][\\w.-]*:)?" : ""
-    const escapedContainer = `${pfx}${escapeRegexLiteral(containerTag)}`
-    const sepTagNames = [...Object.keys(sepTags), ...Object.keys(remTags)]
-    const sepAlt = sepTagNames.map((t) => `${pfx}${escapeRegexLiteral(t)}`).join("|")
-    const allSelfClosing = [...textTags, ...sepTagNames]
-      .map((t) => `${pfx}${escapeRegexLiteral(t)}`)
-      .join("|")
-    const textAlt = textTags.map((t) => `${pfx}${escapeRegexLiteral(t)}`).join("|")
-
-    const scanParts = [
-      `<(${escapedContainer})(?:\\s[^>]*)?>`,
-      `<\\/(${escapedContainer})>`,
-      `<(${allSelfClosing})(?:\\s[^>]*)?\\/>`,
-      `<(${textAlt})(\\s[^>]*)?>([\\s\\S]*?)<\\/\\4>`,
+    const esc = (t: string) => `${pfx}${escapeRegexLiteral(t)}`
+    const ec = esc(containerTag)
+    const sepNames = [...Object.keys(sTags), ...Object.keys(rTags)]
+    const sepAlt = sepNames.map(esc).join("|")
+    const scAlt = [...textTags, ...sepNames].map(esc).join("|")
+    const tAlt = textTags.map(esc).join("|")
+    const parts = [
+      `<(${ec})(?:\\s[^>]*)?>`,
+      `<\\/(${ec})>`,
+      `<(${scAlt})(?:\\s[^>]*)?\\/>`,
+      `<(${tAlt})(\\s[^>]*)?>(${simple ? "[^<]*" : "[\\s\\S]*?"})<\\/\\4>`,
     ]
-    if (sepAlt) scanParts.push(`<(${sepAlt})(?:\\s[^>]*)?><\\/\\7>`)
-    scanRe = new RegExp(scanParts.join("|"), "g")
-    if (XML_SCAN_RE_CACHE.size < 64) XML_SCAN_RE_CACHE.set(cacheKey, scanRe)
+    if (sepAlt) parts.push(`<(${sepAlt})(?:\\s[^>]*)?><\\/\\7>`)
+    scanRe = new RegExp(parts.join("|"), "g")
+    if (XML_SCAN_RE_CACHE.size < 64) XML_SCAN_RE_CACHE.set(key, scanRe)
   }
   scanRe.lastIndex = 0
 
-  const stripPrefix = (tag: string): string => {
-    if (!options?.allowPrefix) return tag
-    const idx = tag.indexOf(":")
-    return idx >= 0 ? tag.slice(idx + 1) : tag
-  }
-
-  interface Frame {
-    nodes: XmlTextNodeSpan[]
-    removableTags: XmlRemovableTagSpan[]
-    combined: string
-  }
-
   const containers: XmlTextContainer[] = []
-  const stack: Frame[] = []
+  const stack: Array<{ nodes: XmlTextNodeSpan[]; rem: XmlRemovableTagSpan[]; text: string }> = []
   let tok: RegExpExecArray | null = scanRe.exec(xml)
   while (tok !== null) {
     if (tok[1] !== undefined) {
-      if (!tok[0].endsWith("/>")) stack.push({ nodes: [], removableTags: [], combined: "" })
+      if (!tok[0].endsWith("/>")) stack.push({ nodes: [], rem: [], text: "" })
     } else if (tok[2] !== undefined) {
-      const frame = stack.pop()
-      if (frame && frame.nodes.length > 0) {
+      const f = stack.pop()
+      if (f && f.nodes.length > 0) {
         containers.push({
-          text: frame.combined,
-          nodes: frame.nodes,
-          ...(frame.removableTags.length > 0 ? { removableTags: frame.removableTags } : {}),
+          text: f.text,
+          nodes: f.nodes,
+          ...(f.rem.length > 0 ? { removableTags: f.rem } : {}),
         })
       }
     } else if (tok[3] !== undefined || tok[7] !== undefined) {
       const top = stack[stack.length - 1]
-      const sepTag = stripPrefix(tok[3] ?? tok[7] ?? "")
       if (top) {
-        if (Object.hasOwn(remTags, sepTag)) {
-          const combinedStart = top.combined.length
-          top.combined += remTags[sepTag] ?? ""
-          top.removableTags.push({
+        let tag = tok[3] ?? tok[7] ?? ""
+        if (options?.allowPrefix) {
+          const ci = tag.indexOf(":")
+          if (ci >= 0) tag = tag.slice(ci + 1)
+        }
+        if (Object.hasOwn(rTags, tag)) {
+          const cs = top.text.length
+          top.text += rTags[tag] ?? ""
+          top.rem.push({
             start: tok.index,
             end: tok.index + tok[0].length,
-            combinedStart,
-            combinedEnd: top.combined.length,
+            combinedStart: cs,
+            combinedEnd: top.text.length,
           })
-        } else if (sepTags[sepTag]) {
-          top.combined += sepTags[sepTag]
-        }
+        } else if (sTags[tag]) top.text += sTags[tag]
       }
     } else if (tok[4] !== undefined) {
       const top = stack[stack.length - 1]
       if (top) {
         const openTag = `<${tok[4]}${tok[5] ?? ""}>`
-        const rawContent = tok[6] ?? ""
-        const unescaped = unescapeXml(rawContent)
-        const tagStart = tok.index
-        const contentStart = tagStart + openTag.length
-        const contentEnd = contentStart + rawContent.length
-        const combinedStart = top.combined.length
-        top.combined += unescaped
+        const raw = tok[6] ?? ""
+        const text = unescapeXml(raw)
+        const contentStart = tok.index + openTag.length
+        const cs = top.text.length
+        top.text += text
         top.nodes.push({
-          tagStart,
+          tagStart: tok.index,
           contentStart,
-          contentEnd,
+          contentEnd: contentStart + raw.length,
           openTag,
-          text: unescaped,
-          combinedStart,
-          combinedEnd: top.combined.length,
+          text,
+          combinedStart: cs,
+          combinedEnd: top.text.length,
         })
       }
     }
     tok = scanRe.exec(xml)
   }
-
   return containers
 }
 
@@ -300,65 +276,71 @@ function ensurePreserveSpace(openTag: string, nextText: string): string {
   return `${openTag.slice(0, -1)} xml:space="preserve">`
 }
 
+export function collectXmlContainerPatches(
+  containers: readonly XmlTextContainer[],
+  replacementsByContainer: ReadonlyMap<number, readonly TextReplacementSpan[]>,
+): RawPatch[] {
+  const patches: RawPatch[] = []
+  for (const [ci, spans] of replacementsByContainer.entries()) {
+    const c = containers[ci]
+    if (!c || spans.length === 0) continue
+    const nodes = c.nodes
+    const sorted = spans.length > 1 ? [...spans].sort((a, b) => a.start - b.start) : spans
+    const nextTexts = nodes.map((n) => n.text)
+    let ne = nodes.length - 1
+
+    for (let s = sorted.length - 1; s >= 0; s--) {
+      const sp = sorted[s]
+      if (!sp || sp.end <= sp.start) continue
+      while (ne + 1 < nodes.length && nodes[ne + 1]!.combinedStart < sp.end) ne++
+      while (ne >= 0 && nodes[ne]!.combinedStart >= sp.end) ne--
+      let ns = ne
+      while (ns > 0 && nodes[ns - 1]!.combinedEnd > sp.start) ns--
+      let placed = false
+      for (let n = Math.max(0, ns); n <= ne; n++) {
+        const node = nodes[n]!
+        const os = Math.max(sp.start, node.combinedStart)
+        const oe = Math.min(sp.end, node.combinedEnd)
+        if (oe <= os) continue
+        const cur = nextTexts[n] ?? ""
+        nextTexts[n] =
+          cur.slice(0, os - node.combinedStart) +
+          (placed ? "" : sp.replacement) +
+          cur.slice(oe - node.combinedStart)
+        placed = true
+      }
+      if (c.removableTags) {
+        for (const rt of c.removableTags) {
+          const hit =
+            rt.combinedEnd > rt.combinedStart
+              ? rt.combinedEnd > sp.start && rt.combinedStart < sp.end
+              : rt.combinedStart > sp.start && rt.combinedStart < sp.end
+          if (hit) patches.push({ start: rt.start, end: rt.end, replacement: "" })
+        }
+      }
+    }
+
+    for (let n = 0; n < nodes.length; n++) {
+      const node = nodes[n]!
+      const nt = nextTexts[n]
+      if (nt !== undefined && nt !== node.text) {
+        patches.push({
+          start: node.tagStart,
+          end: node.contentEnd,
+          replacement: `${ensurePreserveSpace(node.openTag, nt)}${escapeXml(nt)}`,
+        })
+      }
+    }
+  }
+  return patches
+}
+
 export function applyXmlContainerReplacements(
   xml: string,
   containers: readonly XmlTextContainer[],
   replacementsByContainer: ReadonlyMap<number, readonly TextReplacementSpan[]>,
 ): string {
-  const rawPatches: RawPatch[] = []
-
-  for (const [containerIndex, spans] of replacementsByContainer.entries()) {
-    if (spans.length === 0) continue
-    const container = containers[containerIndex]
-    if (!container) continue
-
-    const sortedSpans = [...spans].sort((a, b) => a.start - b.start)
-    const nextNodeTexts = container.nodes.map((node) => node.text)
-
-    for (let s = sortedSpans.length - 1; s >= 0; s--) {
-      const span = sortedSpans[s]
-      if (!span || span.end <= span.start) continue
-
-      let placedReplacement = false
-      for (let n = 0; n < container.nodes.length; n++) {
-        const node = container.nodes[n]
-        if (!node) continue
-        const overlapStart = Math.max(span.start, node.combinedStart)
-        const overlapEnd = Math.min(span.end, node.combinedEnd)
-        if (overlapEnd <= overlapStart) continue
-
-        const localStart = overlapStart - node.combinedStart
-        const localEnd = overlapEnd - node.combinedStart
-        const current = nextNodeTexts[n] ?? ""
-        const insert = placedReplacement ? "" : span.replacement
-        placedReplacement = true
-        nextNodeTexts[n] = current.slice(0, localStart) + insert + current.slice(localEnd)
-      }
-
-      if (container.removableTags) {
-        for (const rt of container.removableTags) {
-          const overlaps =
-            rt.combinedEnd > rt.combinedStart
-              ? rt.combinedEnd > span.start && rt.combinedStart < span.end
-              : rt.combinedStart > span.start && rt.combinedStart < span.end
-          if (overlaps) rawPatches.push({ start: rt.start, end: rt.end, replacement: "" })
-        }
-      }
-    }
-
-    for (let n = 0; n < container.nodes.length; n++) {
-      const node = container.nodes[n]
-      const nextText = nextNodeTexts[n]
-      if (!node || nextText === undefined || nextText === node.text) continue
-      rawPatches.push({
-        start: node.tagStart,
-        end: node.contentEnd,
-        replacement: `${ensurePreserveSpace(node.openTag, nextText)}${escapeXml(nextText)}`,
-      })
-    }
-  }
-
-  return applyRawPatches(xml, rawPatches)
+  return applyRawPatches(xml, collectXmlContainerPatches(containers, replacementsByContainer))
 }
 
 export function scrubXmlMetadata(
@@ -413,11 +395,79 @@ export function scrubXmlElementAttrs(
   return { xml: next, stripped }
 }
 
-type RedactLike = (
+type RedactionLike = { start: number; end: number; value: string; replacement: string }
+
+type RedactLike<R extends RedactionLike = RedactionLike> = (
   text: string,
 ) =>
-  | Promise<{ text: string; redactions: ReadonlyArray<{ value: string }> }>
-  | { text: string; redactions: ReadonlyArray<{ value: string }> }
+  | Promise<{ text: string; redactions: readonly R[] }>
+  | { text: string; redactions: readonly R[] }
+
+export function spliceRedactions<R extends { start: number; end: number; replacement: string }>(
+  val: string,
+  base: number,
+  sorted: readonly R[],
+  rStart: number,
+): { text: string; redactions: R[] } | null {
+  const end = base + val.length
+  let out = ""
+  let c = 0
+  let reds: R[] | null = null
+  for (let j = rStart; j < sorted.length; j++) {
+    const r = sorted[j]!
+    if (r.start >= end) break
+    const ls = Math.max(0, r.start - base)
+    const le = Math.min(val.length, r.end - base)
+    if (le <= ls || ls < c) continue
+    out += val.slice(c, ls) + r.replacement
+    c = le
+    if (!reds) reds = []
+    reds.push({ ...r, start: ls, end: le, value: val.slice(ls, le) })
+  }
+  return reds ? { text: out + val.slice(c), redactions: reds } : null
+}
+
+export async function redactBatchedStrings<R extends RedactionLike>(
+  items: readonly string[],
+  redactFn: RedactLike<R>,
+): Promise<Array<{ text: string; redactions: R[] } | null>> {
+  if (items.length === 0) return []
+  const unique: string[] = []
+  const seen = new Map<string, number>()
+  const itemIdx = items.map((v) => {
+    let u = seen.get(v)
+    if (u === undefined) {
+      u = unique.length
+      seen.set(v, u)
+      unique.push(v)
+    }
+    return u
+  })
+
+  const starts: number[] = []
+  let cur = 0
+  for (let i = 0; i < unique.length; i++) {
+    if (i > 0) cur += 2
+    starts.push(cur)
+    cur += unique[i]!.length
+  }
+
+  const res = await redactFn(unique.join("\n\n"))
+  if (res.redactions.length === 0) return items.map(() => null)
+
+  const sorted =
+    res.redactions.length > 1
+      ? [...res.redactions].sort((a, b) => a.start - b.start)
+      : res.redactions
+  const uOut: Array<{ text: string; redactions: R[] } | null> = new Array(unique.length).fill(null)
+  let rStart = 0
+  for (let u = 0; u < unique.length; u++) {
+    const st = starts[u]!
+    while (rStart < sorted.length && sorted[rStart]!.end <= st) rStart++
+    uOut[u] = spliceRedactions(unique[u]!, st, sorted, rStart)
+  }
+  return itemIdx.map((u) => uOut[u] ?? null)
+}
 
 export interface XmlAttributeRedactSpec {
   tag: string
@@ -434,56 +484,77 @@ export async function redactXmlAttributes(
   specs: readonly XmlAttributeRedactSpec[],
   redactFn: RedactLike,
 ): Promise<{ xml: string; originalValues: string[]; matchedTags: string[] }> {
-  const originalValues: string[] = []
-  const matchedTags = new Set<string>()
-  let nextXml = xml
+  const cands: Array<{
+    spec: XmlAttributeRedactSpec
+    tStart: number
+    tName: string
+    aStart: number
+    aEnd: number
+    q: string
+    orig: string
+    input: string
+  }> = []
 
   for (const spec of specs) {
-    if (!nextXml.includes(spec.attr) || (!spec.allowPrefix && !nextXml.includes(`<${spec.tag}`))) {
-      continue
-    }
-    const tagPat = spec.allowPrefix
-      ? `(?:[A-Za-z_][\\w.-]*:)?${escapeRegexLiteral(spec.tag)}`
-      : escapeRegexLiteral(spec.tag)
-    const attrEsc = escapeRegexLiteral(spec.attr)
+    if (!xml.includes(spec.attr) || (!spec.allowPrefix && !xml.includes(`<${spec.tag}`))) continue
+    const tagPat = `${spec.allowPrefix ? "(?:[A-Za-z_][\\w.-]*:)?" : ""}${escapeRegexLiteral(spec.tag)}`
     const tagRe = new RegExp(`<(${tagPat})\\b[^>]*>`, "g")
-    const attrRe = new RegExp(`\\b${attrEsc}=(?:"([^"]*)"|'([^']*)')`)
-    const patches: RawPatch[] = []
-
-    let m: RegExpExecArray | null = tagRe.exec(nextXml)
+    const attrRe = new RegExp(`\\b${escapeRegexLiteral(spec.attr)}=(?:"([^"]*)"|'([^']*)')`)
+    let m: RegExpExecArray | null = tagRe.exec(xml)
     while (m !== null) {
       const fullTag = m[0]
-      const matchedTagName = m[1] ?? spec.tag
       const am = attrRe.exec(fullTag)
       const rawVal = am?.[1] ?? am?.[2]
-      if (rawVal) {
-        const quote = am?.[1] !== undefined ? '"' : "'"
-        const unescaped = unescapeXml(rawVal)
-        if (unescaped.trim().length > 0 && (!spec.filter || spec.filter(fullTag, unescaped))) {
-          const input = spec.decode ? spec.decode(unescaped) : unescaped
-          const res = await redactFn(input)
-          if (res.redactions.length > 0) {
-            for (const r of res.redactions) originalValues.push(r.value)
-            matchedTags.add(`${spec.tag}@${spec.attr}`)
-            const finalVal = spec.sanitize ? spec.sanitize(res.text, unescaped) : res.text
-            const attrRepl = `${spec.attr}=${quote}${escapeXml(finalVal)}${quote}`
-            let updatedTag = fullTag.replace(attrRe, () => attrRepl)
-            if (spec.renameTagTo) {
-              const pfxIdx = matchedTagName.indexOf(":")
-              const pfx = pfxIdx >= 0 ? matchedTagName.slice(0, pfxIdx + 1) : ""
-              updatedTag = `<${pfx}${spec.renameTagTo}${updatedTag.slice(1 + matchedTagName.length)}`
-            }
-            patches.push({ start: m.index, end: m.index + fullTag.length, replacement: updatedTag })
-          }
+      if (am && rawVal) {
+        const orig = unescapeXml(rawVal)
+        if (orig.trim() && (!spec.filter || spec.filter(fullTag, orig))) {
+          cands.push({
+            spec,
+            tStart: m.index,
+            tName: m[1] ?? spec.tag,
+            aStart: m.index + am.index,
+            aEnd: m.index + am.index + am[0].length,
+            q: am[1] !== undefined ? '"' : "'",
+            orig,
+            input: spec.decode ? spec.decode(orig) : orig,
+          })
         }
       }
-      m = tagRe.exec(nextXml)
+      m = tagRe.exec(xml)
     }
-
-    nextXml = applyRawPatches(nextXml, patches)
   }
 
-  return { xml: nextXml, originalValues, matchedTags: [...matchedTags] }
+  if (cands.length === 0) return { xml, originalValues: [], matchedTags: [] }
+  const results = await redactBatchedStrings(
+    cands.map((c) => c.input),
+    redactFn,
+  )
+  const originalValues: string[] = []
+  const matchedTags = new Set<string>()
+  const patches: RawPatch[] = []
+
+  for (let i = 0; i < cands.length; i++) {
+    const hit = results[i]
+    if (!hit) continue
+    const c = cands[i]!
+    for (const r of hit.redactions) originalValues.push(r.value)
+    matchedTags.add(`${c.spec.tag}@${c.spec.attr}`)
+    const val = c.spec.sanitize ? c.spec.sanitize(hit.text, c.orig) : hit.text
+    patches.push({
+      start: c.aStart,
+      end: c.aEnd,
+      replacement: `${c.spec.attr}=${c.q}${escapeXml(val)}${c.q}`,
+    })
+    if (c.spec.renameTagTo) {
+      const pfx = c.tName.indexOf(":")
+      patches.push({
+        start: c.tStart + 1 + (pfx >= 0 ? pfx + 1 : 0),
+        end: c.tStart + 1 + c.tName.length,
+        replacement: c.spec.renameTagTo,
+      })
+    }
+  }
+  return { xml: applyRawPatches(xml, patches), originalValues, matchedTags: [...matchedTags] }
 }
 
 export async function redactXmlLeafElements(
@@ -491,28 +562,33 @@ export async function redactXmlLeafElements(
   redactFn: RedactLike,
   tagFilterRe?: RegExp,
 ): Promise<{ xml: string; originalValues: string[] }> {
-  const originalValues: string[] = []
   const leafRe = /<([A-Za-z_][\w:.-]*)(?:\s[^>/]*)?>([^<]+)<\/\1>/g
-  const patches: RawPatch[] = []
-
+  const cands: Array<{ openEnd: number; len: number; text: string }> = []
   let m: RegExpExecArray | null = leafRe.exec(xml)
   while (m !== null) {
-    const tag = m[1] ?? ""
-    const rawInner = m[2] ?? ""
-    if ((!tagFilterRe || tagFilterRe.test(tag)) && rawInner.trim().length > 0) {
-      const res = await redactFn(unescapeXml(rawInner))
-      if (res.redactions.length > 0) {
-        for (const r of res.redactions) originalValues.push(r.value)
-        const openEnd = m.index + m[0].indexOf(">") + 1
-        patches.push({
-          start: openEnd,
-          end: openEnd + rawInner.length,
-          replacement: escapeXml(res.text),
-        })
-      }
+    const raw = m[2] ?? ""
+    if ((!tagFilterRe || tagFilterRe.test(m[1] ?? "")) && raw.trim()) {
+      cands.push({
+        openEnd: m.index + m[0].indexOf(">") + 1,
+        len: raw.length,
+        text: unescapeXml(raw),
+      })
     }
     m = leafRe.exec(xml)
   }
-
+  if (cands.length === 0) return { xml, originalValues: [] }
+  const results = await redactBatchedStrings(
+    cands.map((c) => c.text),
+    redactFn,
+  )
+  const originalValues: string[] = []
+  const patches: RawPatch[] = []
+  for (let i = 0; i < cands.length; i++) {
+    const hit = results[i]
+    if (!hit) continue
+    const c = cands[i]!
+    for (const r of hit.redactions) originalValues.push(r.value)
+    patches.push({ start: c.openEnd, end: c.openEnd + c.len, replacement: escapeXml(hit.text) })
+  }
   return { xml: applyRawPatches(xml, patches), originalValues }
 }

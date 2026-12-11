@@ -24,6 +24,10 @@ function stats(samples: number[]) {
 }
 
 async function main() {
+  const transformers = await import("@huggingface/transformers")
+  const onnxWasm = transformers.env.backends.onnx?.wasm
+  if (onnxWasm) onnxWasm.wasmPaths = "/ort/"
+
   const t0 = performance.now()
   const recognizer = createNerRecognizer({
     model: modelMeta.directory,

@@ -1,4 +1,13 @@
+import { readFileSync } from "node:fs"
 import { defineConfig } from "tsup"
+
+const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")) as {
+  version: string
+}
+
+const DEFINE = {
+  __MASKERA_MCP_VERSION__: JSON.stringify(pkg.version),
+}
 
 const EXTERNAL = [
   "maskera",
@@ -21,6 +30,7 @@ export default defineConfig([
     sourcemap: true,
     treeshake: true,
     target: "node18",
+    define: DEFINE,
     external: EXTERNAL,
   },
   {
@@ -28,11 +38,12 @@ export default defineConfig([
     format: ["esm"],
     dts: false,
     clean: false,
+    splitting: true,
     sourcemap: true,
     treeshake: true,
     minify: true,
     target: "node18",
-    banner: { js: "#!/usr/bin/env node" },
+    define: DEFINE,
     external: EXTERNAL,
   },
 ])

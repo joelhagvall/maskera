@@ -23,12 +23,26 @@ declare module "@huggingface/transformers" {
     options?: TokenClassificationOptions,
   ) => Promise<TokenClassificationSingle[]>
 
+  export interface TensorLike {
+    readonly dims: number[]
+    readonly data: Float32Array | BigInt64Array | Int32Array
+    dispose?: () => void
+  }
+
+  export class Tensor implements TensorLike {
+    constructor(type: string, data: BigInt64Array | Float32Array | Int32Array, dims: number[])
+    readonly dims: number[]
+    readonly data: Float32Array | BigInt64Array | Int32Array
+    dispose?: () => void
+  }
+
   export interface PipelineOptions {
     dtype?: string
     device?: "wasm" | "webgpu" | "cpu" | "auto"
     cache_dir?: string
     revision?: string
     local_files_only?: boolean
+    session_options?: Record<string, unknown>
     progress_callback?: (progress: unknown) => void
   }
 

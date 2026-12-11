@@ -8,6 +8,7 @@ import { HeroStage } from "../src/components/HeroStage"
 import { INITIAL_RESTORE_DEMO_STATE, reduceRestoreDemo } from "../src/components/RestoreDemo"
 import { Services } from "../src/components/Services"
 import copy from "../src/i18n/sv.json"
+import { createInferenceQueue, type WorkerJobPriority } from "../src/nerWorkerQueue"
 import { AUTO_ADVANCE_MS, reduceAutoAdvance } from "../src/useAutoAdvance"
 import {
   createInitialNerState,
@@ -279,5 +280,63 @@ describe("DemoWorkspace restore visibility and RestoreDemo mode state machines",
       resolveCopy?.()
       await Promise.resolve()
     })
+  })
+})
+
+describe("nerWorkerQueue worker serialized priority state machine", () => {
+  it("enforces max-1 concurrency, user > rpc > prewarm priority, and stale user coalescing", async () => {
+    let inFlight = 0
+    let maxInFlight = 0
+    const started: Array<{ id: number; priority: WorkerJobPriority }> = []
+    const dropped: number[] = []
+    let release: (() => void) | null = null
+
+    const queue = createInferenceQueue({
+      run: async (job) => {
+        inFlight += 1
+        if (inFlight > maxInFlight) maxInFlight = inFlight
+        started.push({ id: job.id, priority: job.priority })
+        await new Promise<void>((resolve) => {
+          release = resolve
+        })
+        inFlight -= 1
+      },
+      onDropped: (job) => dropped.push(job.id),
+    })
+
+    const priorities: WorkerJobPriority[] = ["prewarm", "rpc", "user"]
+    let seed = 0x1357_2468
+    const nextRng = () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+      return seed / 0x100000000
+    }
+
+    let nextId = 1
+    let rpcCount = 0
+    let prewarmCount = 0
+    for (let step = 0; step < 60; step++) {
+      const burst = 1 + Math.floor(nextRng() * 4)
+      for (let k = 0; k < burst; k++) {
+        const priority = priorities[Math.floor(nextRng() * priorities.length)] as WorkerJobPriority
+        if (priority === "rpc") rpcCount += 1
+        if (priority === "prewarm") prewarmCount += 1
+        queue.enqueue({ id: nextId++, text: `job-${nextId}`, priority })
+      }
+      while (release) {
+        const fn = release
+        release = null
+        fn()
+        await Promise.resolve()
+        await Promise.resolve()
+      }
+    }
+
+    expect(maxInFlight).toBe(1)
+    expect(queue.isActive()).toBe(false)
+    expect(queue.pendingCount()).toBe(0)
+    // Every rpc and prewarm job must run (never dropped); only stale user jobs coalesce.
+    expect(started.filter((s) => s.priority === "rpc")).toHaveLength(rpcCount)
+    expect(started.filter((s) => s.priority === "prewarm")).toHaveLength(prewarmCount)
+    expect(started.length + dropped.length).toBe(nextId - 1)
   })
 })

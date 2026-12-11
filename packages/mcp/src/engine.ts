@@ -15,14 +15,18 @@ import {
   type PiiLabel,
   type RedactionProfile,
   type RedactResult,
-  redact,
   redactFromDetections,
   redactWithNer,
-  runDetectors,
 } from "maskera"
 
 export type MaskMode = "auto" | "rules"
 export type NerPhase = "idle" | "loading" | "ready" | "failed"
+
+export interface DetectedSpan {
+  readonly start: number
+  readonly end: number
+  readonly label: PiiLabel
+}
 
 export interface ModelLoadEvent {
   phase: "loading" | "ready" | "error"
@@ -66,6 +70,18 @@ export interface MaskeraEngine {
     fallbackReason?: string
   }>
   /**
+   * Returns validated, non-overlapping spans without constructing a throwaway
+   * `RedactResult` string/map when callers apply spans directly into `SessionVault`.
+   */
+  detectSpans?(
+    text: string,
+    options?: RedactInputOptions,
+  ): Promise<{
+    spans: readonly DetectedSpan[]
+    modeUsed: "hybrid" | "rules"
+    fallbackReason?: string
+  }>
+  /**
    * Starts loading the local ONNX NER model in the background when defaultMode
    * is `"auto"`. Safe to call on server startup: rejections are captured in
    * `status().nerError` and never cause unhandled promise rejections.
@@ -89,6 +105,21 @@ export interface MaskeraEngine {
 const WORD_CHAR = /[\p{L}\p{N}_]/u
 const DEFAULT_MAX_CACHE_ENTRIES = 512
 const MAX_CUSTOM_DETECTOR_CACHE = 64
+const COMPOUND_PACK_MAX_CHARS = 1200
+const EMPTY_SPANS: readonly DetectedSpan[] = Object.freeze([])
+const identityRestore = (s: string): string => s
+
+type FastDetectSpansFn = NonNullable<MaskeraEngine["detectSpans"]>
+const fastDetectSpansRegistry = new WeakMap<MaskeraEngine, FastDetectSpansFn>()
+
+/**
+ * Returns the fast span-only detector only when `engine` is the exact un-wrapped
+ * `createMaskeraEngine()` instance, ensuring decorator/spread wrappers that
+ * override `redact()` are never bypassed.
+ */
+export function getFastDetectSpans(engine: MaskeraEngine): FastDetectSpansFn | undefined {
+  return fastDetectSpansRegistry.get(engine)
+}
 
 /**
  * 1-to-1 Cyrillic confusable characters that look visually identical to Latin
@@ -188,17 +219,17 @@ const COMPOUND_WINDOW_RADIUS = 120
  * Detects proper-noun prefixes in Swedish hyphenated compounds such as
  * `Eriksson-ärendet` or `Lindqvist-kontot` when the base pass missed them.
  * Probes only minimal merged sentence/line context windows around uncovered
- * candidates (rather than re-running NER over the entire document), replaces
- * only the candidate `-` with a space (1-to-1 offset preserving), and keeps
- * only NAMN/ORG/PLATS spans covering the prefix.
+ * candidates, packs short windows into single batched `ner.detect()` calls,
+ * replaces only the candidate `-` with a space (1-to-1 offset preserving),
+ * and keeps only NAMN/ORG/PLATS spans covering the prefix.
  */
 async function detectHyphenatedCompoundPrefixes(
   text: string,
   ner: NerRecognizer,
-  detectors: readonly Detector[],
   profile: RedactionProfile | undefined,
   existing: readonly Detection[],
 ): Promise<Detection[]> {
+  if (!text.includes("-")) return []
   const candidates: Array<{ prefixStart: number; prefixEnd: number; hyphenIndex: number }> = []
   SWEDISH_HYPHEN_COMPOUND_RE.lastIndex = 0
   for (
@@ -222,6 +253,7 @@ async function detectHyphenatedCompoundPrefixes(
   type ProbeWindow = {
     start: number
     end: number
+    probeText: string
     items: Array<{ prefixStart: number; prefixEnd: number; hyphenIndex: number }>
   }
   const windows: ProbeWindow[] = []
@@ -236,34 +268,90 @@ async function detectHyphenatedCompoundPrefixes(
       prev.end = Math.max(prev.end, winEnd)
       prev.items.push(c)
     } else {
-      windows.push({ start: winStart, end: winEnd, items: [c] })
+      windows.push({ start: winStart, end: winEnd, probeText: "", items: [c] })
     }
   }
 
-  const extra: Detection[] = []
   for (const win of windows) {
     const slice = text.slice(win.start, win.end)
-    const chars = slice.split("")
+    let probe = ""
+    let last = 0
     for (const c of win.items) {
-      chars[c.hyphenIndex - win.start] = " "
+      const relHyphen = c.hyphenIndex - win.start
+      probe += `${slice.slice(last, relHyphen)} `
+      last = relHyphen + 1
     }
-    const probeText = chars.join("")
-    const probeRes = await redactWithNer(probeText, {
-      recognizer: ner,
-      detectors: [...detectors],
-      profile,
-    })
+    probe += slice.slice(last)
+    win.probeText = probe
+  }
 
-    for (const r of probeRes.redactions) {
-      if (!COMPOUND_NER_LABELS.has(r.label)) continue
-      const absStart = win.start + r.start
-      const absEnd = win.start + r.end
-      for (const c of win.items) {
+  // Pack multiple short probe windows separated by "\n\n" into one ner.detect() call
+  // whenever combined length fits comfortably in one ONNX forward window.
+  type PackedWindow = { win: ProbeWindow; batchStart: number; batchEnd: number }
+  const batches: Array<{ packedText: string; entries: PackedWindow[] }> = []
+  let currentEntries: PackedWindow[] = []
+  let currentParts: string[] = []
+  let currentLen = 0
+
+  const flushBatch = () => {
+    if (currentEntries.length === 0) return
+    batches.push({ packedText: currentParts.join("\n\n"), entries: currentEntries })
+    currentEntries = []
+    currentParts = []
+    currentLen = 0
+  }
+
+  for (const win of windows) {
+    const sepLen = currentEntries.length > 0 ? 2 : 0
+    if (
+      currentEntries.length > 0 &&
+      currentLen + sepLen + win.probeText.length > COMPOUND_PACK_MAX_CHARS
+    ) {
+      flushBatch()
+    }
+    const batchStart = currentEntries.length > 0 ? currentLen + 2 : 0
+    const batchEnd = batchStart + win.probeText.length
+    currentEntries.push({ win, batchStart, batchEnd })
+    currentParts.push(win.probeText)
+    currentLen = batchEnd
+  }
+  flushBatch()
+
+  const extra: Detection[] = []
+  const clinical = profile === "clinical"
+
+  for (const batch of batches) {
+    const rawDetections = await ner.detect(batch.packedText)
+    let entryIdx = 0
+    for (const d of rawDetections) {
+      if (!COMPOUND_NER_LABELS.has(d.label)) continue
+      while (
+        entryIdx < batch.entries.length &&
+        (batch.entries[entryIdx] as PackedWindow).batchEnd <= d.start
+      ) {
+        entryIdx += 1
+      }
+      const packed = batch.entries[entryIdx]
+      if (!packed || d.start < packed.batchStart || d.end > packed.batchEnd) continue
+      const localStart = d.start - packed.batchStart
+      const localEnd = d.end - packed.batchStart
+      if (clinical) {
+        const localDet: Detection = {
+          start: localStart,
+          end: localEnd,
+          label: d.label,
+          value: packed.win.probeText.slice(localStart, localEnd),
+        }
+        if (!clinicalPrecisionFilter(localDet, packed.win.probeText, "model")) continue
+      }
+      const absStart = packed.win.start + localStart
+      const absEnd = packed.win.start + localEnd
+      for (const c of packed.win.items) {
         if (absStart <= c.prefixStart && absEnd >= c.prefixEnd && absEnd <= c.hyphenIndex) {
           extra.push({
             start: c.prefixStart,
             end: c.prefixEnd,
-            label: r.label,
+            label: d.label,
             value: text.slice(c.prefixStart, c.prefixEnd),
           })
           break
@@ -274,14 +362,8 @@ async function detectHyphenatedCompoundPrefixes(
   return extra
 }
 
-interface CachedSpan {
-  readonly start: number
-  readonly end: number
-  readonly label: PiiLabel
-}
-
 interface SpanCacheEntry {
-  readonly spans: readonly CachedSpan[]
+  readonly spans: readonly DetectedSpan[]
   readonly modeUsed: "hybrid" | "rules"
 }
 
@@ -344,6 +426,92 @@ export function buildCustomTermsDetector(rawTerms: readonly string[]): Detector 
   }
 }
 
+function sameStringList(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false
+  }
+  return true
+}
+
+function runDetectorsOnCanonical(
+  originalText: string,
+  canonical: ReturnType<typeof canonicalize>,
+  targetText: string,
+  detectors: readonly Detector[],
+  profile: RedactionProfile | undefined,
+): Detection[] {
+  const clinical = profile === "clinical"
+  const out: Detection[] = []
+  for (let i = 0; i < detectors.length; i++) {
+    const detector = detectors[i] as Detector
+    const matches = detector.detect(targetText)
+    for (let j = 0; j < matches.length; j++) {
+      const m = matches[j] as Omit<Detection, "label">
+      if (canonical.identity) {
+        const det: Detection = { start: m.start, end: m.end, value: m.value, label: detector.label }
+        if (!clinical || clinicalPrecisionFilter(det, targetText, "rule")) {
+          out.push(det)
+        }
+      } else {
+        const detOnTarget: Detection = {
+          start: m.start,
+          end: m.end,
+          value: m.value,
+          label: detector.label,
+        }
+        if (clinical && !clinicalPrecisionFilter(detOnTarget, targetText, "rule")) continue
+        const [start, end] = canonical.span(m.start, m.end)
+        if (end > start) {
+          out.push({ start, end, label: detector.label, value: originalText.slice(start, end) })
+        }
+      }
+    }
+  }
+  return out
+}
+
+function fastNonOverlappingSpans(
+  text: string,
+  detections: Detection[],
+): readonly DetectedSpan[] | null {
+  if (detections.length === 0) return EMPTY_SPANS
+  if (detections.length === 1) {
+    const d = detections[0] as Detection
+    if (
+      Number.isInteger(d.start) &&
+      Number.isInteger(d.end) &&
+      d.start >= 0 &&
+      d.end <= text.length &&
+      d.start < d.end &&
+      !d.label.includes("[") &&
+      !d.label.includes("]")
+    ) {
+      return [{ start: d.start, end: d.end, label: d.label }]
+    }
+    return null
+  }
+  const sorted = [...detections].sort((a, b) => a.start - b.start || b.end - a.end)
+  let prevEnd = -1
+  for (let i = 0; i < sorted.length; i++) {
+    const d = sorted[i] as Detection
+    if (
+      !Number.isInteger(d.start) ||
+      !Number.isInteger(d.end) ||
+      d.start < 0 ||
+      d.end > text.length ||
+      d.start >= d.end ||
+      d.start < prevEnd ||
+      d.label.includes("[") ||
+      d.label.includes("]")
+    ) {
+      return null
+    }
+    prevEnd = d.end
+  }
+  return sorted.map((d) => ({ start: d.start, end: d.end, label: d.label }))
+}
+
 export function createMaskeraEngine(options: EngineOptions = {}): MaskeraEngine {
   const defaultMode: MaskMode = options.defaultMode ?? "auto"
   const model = options.nerOptions?.model ?? MASKERA_SV_NER_MODEL
@@ -376,6 +544,10 @@ export function createMaskeraEngine(options: EngineOptions = {}): MaskeraEngine 
   // prior conversation turns in <0.1ms instead of re-running ONNX every turn.
   const spanCache = new Map<string, SpanCacheEntry>()
   const customDetectorCache = new Map<string, Detector | null>()
+  const customTermsRefCache = new WeakMap<
+    readonly string[],
+    { snapshot: readonly string[]; value: { detector: Detector | null; termsKey: string } }
+  >()
   let cacheHits = 0
   let cacheMisses = 0
 
@@ -429,22 +601,33 @@ export function createMaskeraEngine(options: EngineOptions = {}): MaskeraEngine 
     termsKey: string
   } {
     if (!rawTerms || rawTerms.length === 0) return { detector: null, termsKey: "" }
+    const refCached = customTermsRefCache.get(rawTerms)
+    if (refCached && sameStringList(refCached.snapshot, rawTerms)) {
+      return refCached.value
+    }
     const sorted = normalizeCustomTerms(rawTerms)
-    if (sorted.length === 0) return { detector: null, termsKey: "" }
+    if (sorted.length === 0) {
+      const emptyVal = { detector: null, termsKey: "" }
+      customTermsRefCache.set(rawTerms, { snapshot: [...rawTerms], value: emptyVal })
+      return emptyVal
+    }
     const termsKey = sorted.map((t) => `${t.length}:${t.toLowerCase()}`).join("|")
+    let detector: Detector | null
     if (customDetectorCache.has(termsKey)) {
-      const hit = customDetectorCache.get(termsKey) ?? null
+      detector = customDetectorCache.get(termsKey) ?? null
       customDetectorCache.delete(termsKey)
-      customDetectorCache.set(termsKey, hit)
-      return { detector: hit, termsKey }
+      customDetectorCache.set(termsKey, detector)
+    } else {
+      detector = buildCustomTermsDetector(sorted)
+      if (customDetectorCache.size >= MAX_CUSTOM_DETECTOR_CACHE) {
+        const oldest = customDetectorCache.keys().next().value
+        if (oldest !== undefined) customDetectorCache.delete(oldest)
+      }
+      customDetectorCache.set(termsKey, detector)
     }
-    const detector = buildCustomTermsDetector(sorted)
-    if (customDetectorCache.size >= MAX_CUSTOM_DETECTOR_CACHE) {
-      const oldest = customDetectorCache.keys().next().value
-      if (oldest !== undefined) customDetectorCache.delete(oldest)
-    }
-    customDetectorCache.set(termsKey, detector)
-    return { detector, termsKey }
+    const value = { detector, termsKey }
+    customTermsRefCache.set(rawTerms, { snapshot: [...rawTerms], value })
+    return value
   }
 
   function makeCacheKey(
@@ -454,17 +637,213 @@ export function createMaskeraEngine(options: EngineOptions = {}): MaskeraEngine 
     text: string,
   ): string {
     return createHash("sha256")
-      .update(mode)
-      .update("\0")
-      .update(profile ?? "")
-      .update("\0")
-      .update(termsKey)
-      .update("\0")
+      .update(`${mode}\0${profile ?? ""}\0${termsKey}\0`)
       .update(text)
       .digest("base64url")
   }
 
-  return {
+  function storeSpanCache(
+    cacheKey: string,
+    spans: readonly DetectedSpan[],
+    modeUsed: "hybrid" | "rules",
+  ): void {
+    if (spanCache.size >= maxCacheEntries) {
+      const oldest = spanCache.keys().next().value
+      if (oldest !== undefined) spanCache.delete(oldest)
+    }
+    spanCache.set(cacheKey, { spans, modeUsed })
+  }
+
+  function buildResultFromSpans(text: string, spans: readonly DetectedSpan[]): RedactResult {
+    if (spans.length === 0) {
+      return { text, redactions: [], map: {}, restore: identityRestore }
+    }
+    return redactFromDetections(
+      text,
+      spans.map((s) => ({
+        start: s.start,
+        end: s.end,
+        label: s.label,
+        value: text.slice(s.start, s.end),
+      })),
+    )
+  }
+
+  async function detectSpansInternal(
+    text: string,
+    req: RedactInputOptions,
+    wantResult: boolean,
+  ): Promise<{
+    spans: readonly DetectedSpan[]
+    result?: RedactResult
+    modeUsed: "hybrid" | "rules"
+  }> {
+    const requestedMode = req.mode ?? defaultMode
+    const { detector: customDetector, termsKey } = getCustomDetector(req.customTerms)
+
+    const cacheKey =
+      maxCacheEntries > 0 && text.length > 0
+        ? makeCacheKey(requestedMode, req.profile, termsKey, text)
+        : null
+
+    if (cacheKey) {
+      const cached = spanCache.get(cacheKey)
+      if (cached) {
+        // Refresh LRU order.
+        spanCache.delete(cacheKey)
+        spanCache.set(cacheKey, cached)
+        cacheHits += 1
+        return {
+          spans: cached.spans,
+          ...(wantResult ? { result: buildResultFromSpans(text, cached.spans) } : {}),
+          modeUsed: cached.modeUsed,
+        }
+      }
+      cacheMisses += 1
+    }
+
+    const detectors = customDetector
+      ? [...hybridDefaultDetectors, customDetector]
+      : hybridDefaultDetectors
+
+    if (requestedMode === "rules") {
+      const canonical = canonicalize(text)
+      const homoglyph = normalizeMixedScriptHomoglyphs(canonical.text)
+      const targetText = homoglyph.changed ? homoglyph.text : canonical.text
+      const detections = runDetectorsOnCanonical(
+        text,
+        canonical,
+        targetText,
+        detectors,
+        req.profile,
+      )
+
+      if (detections.length === 0) {
+        if (cacheKey) storeSpanCache(cacheKey, EMPTY_SPANS, "rules")
+        return {
+          spans: EMPTY_SPANS,
+          ...(wantResult
+            ? { result: { text, redactions: [], map: {}, restore: identityRestore } }
+            : {}),
+          modeUsed: "rules",
+        }
+      }
+
+      if (!wantResult) {
+        const fastSpans = fastNonOverlappingSpans(text, detections)
+        if (fastSpans !== null) {
+          if (cacheKey) storeSpanCache(cacheKey, fastSpans, "rules")
+          return { spans: fastSpans, modeUsed: "rules" }
+        }
+      }
+
+      const result = redactFromDetections(text, detections)
+      const spans: DetectedSpan[] = result.redactions.map((r) => ({
+        start: r.start,
+        end: r.end,
+        label: r.label,
+      }))
+      if (cacheKey) storeSpanCache(cacheKey, spans, "rules")
+      return { spans, result, modeUsed: "rules" }
+    }
+
+    const ner = ensureRecognizerLoading()
+    try {
+      // Run NER on the canonicalized + mixed-script homoglyph-folded view so
+      // invisible characters (ZWSP, soft hyphens, bidi controls), non-NFKC
+      // forms, and Cyrillic confusables cannot split wordpieces and bypass
+      // Swedish NER, while mapping spans back to exact original UTF-16
+      // coordinates for lossless round-trip restoration.
+      const canonical = canonicalize(text)
+      const homoglyph = normalizeMixedScriptHomoglyphs(canonical.text)
+      const isIdentity = canonical.identity && !homoglyph.changed
+      const nerInput = isIdentity ? text : homoglyph.text
+      const baseRes = await redactWithNer(nerInput, {
+        recognizer: ner,
+        detectors,
+        profile: req.profile,
+      })
+      const baseDetections: Detection[] = baseRes.redactions.map((r) => ({
+        start: r.start,
+        end: r.end,
+        label: r.label,
+        value: nerInput.slice(r.start, r.end),
+      }))
+      const compoundExtras = await detectHyphenatedCompoundPrefixes(
+        nerInput,
+        ner,
+        req.profile,
+        baseDetections,
+      )
+      const combined =
+        compoundExtras.length > 0 ? [...baseDetections, ...compoundExtras] : baseDetections
+
+      let spans: readonly DetectedSpan[]
+      let result: RedactResult | undefined
+      if (isIdentity && compoundExtras.length === 0) {
+        result = baseRes
+        spans =
+          baseRes.redactions.length === 0
+            ? EMPTY_SPANS
+            : baseRes.redactions.map((r) => ({ start: r.start, end: r.end, label: r.label }))
+      } else {
+        const mapped = combined.flatMap((d) => {
+          const [start, end] = canonical.span(d.start, d.end)
+          return end > start ? [{ start, end, label: d.label, value: text.slice(start, end) }] : []
+        })
+        if (!wantResult) {
+          const fastSpans = fastNonOverlappingSpans(text, mapped)
+          if (fastSpans !== null) {
+            spans = fastSpans
+          } else {
+            result = redactFromDetections(text, mapped)
+            spans = result.redactions.map((r) => ({ start: r.start, end: r.end, label: r.label }))
+          }
+        } else {
+          result = redactFromDetections(text, mapped)
+          spans =
+            result.redactions.length === 0
+              ? EMPTY_SPANS
+              : result.redactions.map((r) => ({ start: r.start, end: r.end, label: r.label }))
+        }
+      }
+
+      if (lifecycle.phase === "loading") {
+        const elapsedMs = Date.now() - lifecycle.startedAt
+        lifecycle = { phase: "ready", recognizer: ner }
+        options.onModelStatus?.({ phase: "ready", model, elapsedMs })
+      } else if (lifecycle.phase !== "ready") {
+        lifecycle = { phase: "ready", recognizer: ner }
+      }
+      if (cacheKey) storeSpanCache(cacheKey, spans, "hybrid")
+      return {
+        spans,
+        ...(result ? { result } : {}),
+        modeUsed: "hybrid",
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      if (lifecycle.phase === "loading") {
+        const elapsedMs = Date.now() - lifecycle.startedAt
+        lifecycle = { phase: "failed", recognizer: ner, error: message }
+        options.onModelStatus?.({ phase: "error", model, elapsedMs, error: message })
+      } else {
+        lifecycle = { phase: "failed", recognizer: ner, error: message }
+      }
+      // Fail loudly in auto mode rather than silently dropping free-text
+      // names when the caller asked for full hybrid NER protection.
+      throw new Error(
+        `Hybrid NER failed to run (${message}). Pass mode="rules" explicitly if you only want deterministic structured redaction.`,
+      )
+    }
+  }
+
+  const detectSpans: FastDetectSpansFn = async (text: string, req: RedactInputOptions = {}) => {
+    const out = await detectSpansInternal(text, req, false)
+    return { spans: out.spans, modeUsed: out.modeUsed }
+  }
+
+  const engineObj: MaskeraEngine = {
     warmup() {
       if (defaultMode !== "auto") return
       if (lifecycle.phase === "loading" || lifecycle.phase === "ready") return
@@ -477,172 +856,13 @@ export function createMaskeraEngine(options: EngineOptions = {}): MaskeraEngine 
       cacheMisses = 0
     },
 
+    detectSpans,
+
     async redact(text: string, req: RedactInputOptions = {}) {
-      const requestedMode = req.mode ?? defaultMode
-      const { detector: customDetector, termsKey } = getCustomDetector(req.customTerms)
-
-      const cacheKey =
-        maxCacheEntries > 0 && text.length > 0
-          ? makeCacheKey(requestedMode, req.profile, termsKey, text)
-          : null
-
-      if (cacheKey) {
-        const cached = spanCache.get(cacheKey)
-        if (cached) {
-          // Refresh LRU order.
-          spanCache.delete(cacheKey)
-          spanCache.set(cacheKey, cached)
-          cacheHits += 1
-          const result =
-            cached.spans.length === 0
-              ? redactFromDetections(text, [])
-              : redactFromDetections(
-                  text,
-                  cached.spans.map((s) => ({
-                    start: s.start,
-                    end: s.end,
-                    label: s.label,
-                    value: text.slice(s.start, s.end),
-                  })),
-                )
-          return { result, modeUsed: cached.modeUsed }
-        }
-        cacheMisses += 1
-      }
-
-      const detectors = customDetector
-        ? [...hybridDefaultDetectors, customDetector]
-        : hybridDefaultDetectors
-
-      if (requestedMode === "rules") {
-        const canonical = canonicalize(text)
-        const homoglyph = normalizeMixedScriptHomoglyphs(canonical.text)
-        let result: RedactResult
-        if (canonical.identity && !homoglyph.changed) {
-          result =
-            req.profile === "clinical"
-              ? redactFromDetections(
-                  text,
-                  runDetectors(text, detectors).filter((d) =>
-                    clinicalPrecisionFilter(d, text, "rule"),
-                  ),
-                )
-              : redact(text, { detectors })
-        } else {
-          const detected = runDetectors(homoglyph.text, detectors)
-          const filtered =
-            req.profile === "clinical"
-              ? detected.filter((d) => clinicalPrecisionFilter(d, homoglyph.text, "rule"))
-              : detected
-          const mapped: Detection[] = []
-          for (const d of filtered) {
-            const [start, end] = canonical.span(d.start, d.end)
-            if (end > start) {
-              mapped.push({ start, end, label: d.label, value: text.slice(start, end) })
-            }
-          }
-          result = redactFromDetections(text, mapped)
-        }
-        if (cacheKey) {
-          if (spanCache.size >= maxCacheEntries) {
-            const oldest = spanCache.keys().next().value
-            if (oldest !== undefined) spanCache.delete(oldest)
-          }
-          spanCache.set(cacheKey, {
-            spans: result.redactions.map((r) => ({
-              start: r.start,
-              end: r.end,
-              label: r.label,
-            })),
-            modeUsed: "rules",
-          })
-        }
-        return {
-          result,
-          modeUsed: "rules",
-        }
-      }
-
-      const ner = ensureRecognizerLoading()
-      try {
-        // Run NER on the canonicalized + mixed-script homoglyph-folded view so
-        // invisible characters (ZWSP, soft hyphens, bidi controls), non-NFKC
-        // forms, and Cyrillic confusables cannot split wordpieces and bypass
-        // Swedish NER, while mapping spans back to exact original UTF-16
-        // coordinates for lossless round-trip restoration.
-        const canonical = canonicalize(text)
-        const homoglyph = normalizeMixedScriptHomoglyphs(canonical.text)
-        const isIdentity = canonical.identity && !homoglyph.changed
-        const nerInput = isIdentity ? text : homoglyph.text
-        const baseRes = await redactWithNer(nerInput, {
-          recognizer: ner,
-          detectors,
-          profile: req.profile,
-        })
-        const baseDetections: Detection[] = baseRes.redactions.map((r) => ({
-          start: r.start,
-          end: r.end,
-          label: r.label,
-          value: nerInput.slice(r.start, r.end),
-        }))
-        const compoundExtras = await detectHyphenatedCompoundPrefixes(
-          nerInput,
-          ner,
-          detectors,
-          req.profile,
-          baseDetections,
-        )
-        const combined =
-          compoundExtras.length > 0 ? [...baseDetections, ...compoundExtras] : baseDetections
-
-        const result =
-          isIdentity && compoundExtras.length === 0
-            ? baseRes
-            : redactFromDetections(
-                text,
-                combined.flatMap((d) => {
-                  const [start, end] = canonical.span(d.start, d.end)
-                  return end > start
-                    ? [{ start, end, label: d.label, value: text.slice(start, end) }]
-                    : []
-                }),
-              )
-        if (lifecycle.phase === "loading") {
-          const elapsedMs = Date.now() - lifecycle.startedAt
-          lifecycle = { phase: "ready", recognizer: ner }
-          options.onModelStatus?.({ phase: "ready", model, elapsedMs })
-        } else if (lifecycle.phase !== "ready") {
-          lifecycle = { phase: "ready", recognizer: ner }
-        }
-        if (cacheKey) {
-          if (spanCache.size >= maxCacheEntries) {
-            const oldest = spanCache.keys().next().value
-            if (oldest !== undefined) spanCache.delete(oldest)
-          }
-          spanCache.set(cacheKey, {
-            spans: result.redactions.map((r) => ({
-              start: r.start,
-              end: r.end,
-              label: r.label,
-            })),
-            modeUsed: "hybrid",
-          })
-        }
-        return { result, modeUsed: "hybrid" }
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err)
-        if (lifecycle.phase === "loading") {
-          const elapsedMs = Date.now() - lifecycle.startedAt
-          lifecycle = { phase: "failed", recognizer: ner, error: message }
-          options.onModelStatus?.({ phase: "error", model, elapsedMs, error: message })
-        } else {
-          lifecycle = { phase: "failed", recognizer: ner, error: message }
-        }
-        // Fail loudly in auto mode rather than silently dropping free-text
-        // names when the caller asked for full hybrid NER protection.
-        throw new Error(
-          `Hybrid NER failed to run (${message}). Pass mode="rules" explicitly if you only want deterministic structured redaction.`,
-        )
+      const out = await detectSpansInternal(text, req, true)
+      return {
+        result: out.result ?? buildResultFromSpans(text, out.spans),
+        modeUsed: out.modeUsed,
       }
     },
 
@@ -660,6 +880,8 @@ export function createMaskeraEngine(options: EngineOptions = {}): MaskeraEngine 
       }
     },
   }
+  fastDetectSpansRegistry.set(engineObj, detectSpans)
+  return engineObj
 }
 
 /**

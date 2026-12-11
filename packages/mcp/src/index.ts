@@ -23,6 +23,7 @@ export {
   buildCustomTermsDetector,
   createMaskeraEngine,
   createModelProgressLogger,
+  type DetectedSpan,
   type EngineOptions,
   type MaskeraEngine,
   type MaskMode,
@@ -128,7 +129,13 @@ export {
   type SurrogateReplacement,
   type SurrogateResult,
 } from "./surrogates"
-export { type SessionSummary, SessionVault } from "./vault"
+export {
+  CompiledRestorerTrie,
+  type CompiledTrieNode,
+  type SessionSummary,
+  SessionVault,
+  type VaultSpan,
+} from "./vault"
 export {
   openUrlInBrowser,
   runWrap,

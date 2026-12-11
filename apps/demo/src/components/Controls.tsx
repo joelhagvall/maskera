@@ -1,3 +1,4 @@
+import { memo } from "react"
 import copy from "../i18n"
 import { DOMAIN_ICONS } from "../icons"
 import { getScenarios, type Scenario } from "../scenarios"
@@ -105,7 +106,7 @@ function ModelStatus({
   }
 }
 
-export function Controls({
+export const Controls = memo(function Controls({
   activeId,
   onPick,
   phase,
@@ -158,4 +159,4 @@ export function Controls({
       />
     </div>
   )
-}
+})

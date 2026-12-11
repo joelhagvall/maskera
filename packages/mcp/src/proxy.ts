@@ -1,13 +1,19 @@
 import { createHash, randomUUID } from "node:crypto"
-import { appendFile, mkdir, readFile } from "node:fs/promises"
+import { type FileHandle, mkdir, open, readFile } from "node:fs/promises"
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http"
 import { dirname, posix } from "node:path"
+import { promisify } from "node:util"
 import * as zlib from "node:zlib"
-import { detectFileFormat, type RedactedFileResult, redactFile } from "@maskera/files"
+import type { RedactedFileResult } from "@maskera/files"
 import type { RedactionProfile } from "maskera"
 import { ApprovalBroker, type ApprovalMode } from "./approvals"
 import { runDoctor } from "./doctor"
-import { createMaskeraEngine, type MaskeraEngine, type MaskMode } from "./engine"
+import {
+  createMaskeraEngine,
+  getFastDetectSpans,
+  type MaskeraEngine,
+  type MaskMode,
+} from "./engine"
 import { runGuard } from "./guard"
 import {
   type InspectedRequest,
@@ -17,10 +23,18 @@ import {
   type RestoreOutcome,
   renderInspectorHtml,
 } from "./inspector"
-import { getSharedOcrProvider, terminateSharedOcrProvider } from "./ocr.js"
+import { getSharedOcrProviderAsync, terminateSharedOcrProvider } from "./ocr.js"
 import { C413ReceiptLedger, formatReceiptsCsv } from "./receipts"
 import { createMaskeraMcpServer, type MaskeraMcpPolicy } from "./server"
-import { SessionVault } from "./vault"
+import { CompiledRestorerTrie, type CompiledTrieNode, SessionVault } from "./vault"
+
+let filesPkgPromise: Promise<typeof import("@maskera/files")> | null = null
+function loadFilesPkg(): Promise<typeof import("@maskera/files")> {
+  if (!filesPkgPromise) {
+    filesPkgPromise = import("@maskera/files")
+  }
+  return filesPkgPromise
+}
 
 export interface ProxyOptions {
   /** Bind address. Defaults to loopback `127.0.0.1` for local safety. */
@@ -137,8 +151,6 @@ const HOP_BY_HOP_RESPONSE_HEADERS = new Set([
  * characters immediately so streaming stays low-latency without dropping
  * split placeholders.
  */
-type RestorerTrieNode = { v?: string; next: Map<string, RestorerTrieNode> }
-
 const PLACEHOLDER_TOKEN_RE = /\[[A-ZÅÄÖ][A-ZÅÄÖ0-9_]*_\d+\]/g
 const UNMATCHED_TAIL_MAX = 64
 
@@ -151,10 +163,14 @@ class UnmatchedPlaceholderScanner {
     this.excluded = excluded
   }
 
+  get hasTail(): boolean {
+    return this.tail.length > 0
+  }
+
   feed(chunk: string): void {
     if (!chunk) return
     if (!this.tail && !chunk.includes("[")) return
-    const combined = this.tail + chunk
+    const combined = this.tail ? this.tail + chunk : chunk
     PLACEHOLDER_TOKEN_RE.lastIndex = 0
     let lastEnd = 0
     for (;;) {
@@ -187,42 +203,47 @@ function addRestoreOutcome(target: RestoreOutcome | undefined, delta: RestoreOut
   target.unmatched += delta.unmatched
 }
 
+function ensureCompiledTrie(
+  mapOrTrie: Readonly<Record<string, string>> | CompiledRestorerTrie,
+): CompiledRestorerTrie {
+  return mapOrTrie instanceof CompiledRestorerTrie ? mapOrTrie : new CompiledRestorerTrie(mapOrTrie)
+}
+
 export class StreamingRestorer {
   private buffer = ""
-  private readonly root: RestorerTrieNode = { next: new Map() }
+  private readonly root: CompiledTrieNode
   private readonly hasTokens: boolean
+  private readonly escapeForJsonString: boolean
+  private readonly excludedTokens?: ReadonlySet<string>
+  private readonly skipRestoreTokens?: ReadonlySet<string>
+  private readonly hasExclusions: boolean
   private restoredCount = 0
   private readonly unmatchedScanner: UnmatchedPlaceholderScanner
 
   constructor(
-    map: Readonly<Record<string, string>>,
-    options: { escapeForJsonString?: boolean; excludedTokens?: ReadonlySet<string> } = {},
+    mapOrTrie: Readonly<Record<string, string>> | CompiledRestorerTrie,
+    options: {
+      escapeForJsonString?: boolean
+      excludedTokens?: ReadonlySet<string>
+      skipRestoreTokens?: ReadonlySet<string>
+    } = {},
   ) {
-    const esc = options.escapeForJsonString === true
-    let count = 0
-    for (const [token, value] of Object.entries(map)) {
-      if (!token) continue
-      count += 1
-      let node = this.root
-      for (let i = 0; i < token.length; i++) {
-        const ch = token[i] as string
-        let child = node.next.get(ch)
-        if (!child) {
-          child = { next: new Map() }
-          node.next.set(ch, child)
-        }
-        node = child
-      }
-      node.v = esc ? JSON.stringify(value).slice(1, -1) : value
-    }
-    this.hasTokens = count > 0
+    const trie = ensureCompiledTrie(mapOrTrie)
+    this.root = trie.root
+    this.hasTokens = trie.size > 0
+    this.escapeForJsonString = options.escapeForJsonString === true
+    this.excludedTokens = options.excludedTokens
+    this.skipRestoreTokens = options.skipRestoreTokens
+    this.hasExclusions =
+      (options.excludedTokens !== undefined && options.excludedTokens.size > 0) ||
+      (options.skipRestoreTokens !== undefined && options.skipRestoreTokens.size > 0)
     this.unmatchedScanner = new UnmatchedPlaceholderScanner(options.excludedTokens)
   }
 
   push(chunk: string): string {
     if (!chunk || !this.hasTokens) return chunk
     if (!this.buffer && !chunk.includes("[")) {
-      this.unmatchedScanner.feed(chunk)
+      if (this.unmatchedScanner.hasTail) this.unmatchedScanner.feed(chunk)
       return chunk
     }
     this.buffer += chunk
@@ -244,52 +265,68 @@ export class StreamingRestorer {
     let out = ""
     let cursor = 0
     const buf = this.buffer
+    const len = buf.length
+    const hasExclusions = this.hasExclusions
+    const excluded = this.excludedTokens
+    const skipRestore = this.skipRestoreTokens
+    const esc = this.escapeForJsonString
+    const root = this.root
+    const scanner = this.unmatchedScanner
 
-    while (cursor < buf.length) {
+    while (cursor < len) {
       const bracket = buf.indexOf("[", cursor)
       if (bracket < 0) {
-        const plain = buf.slice(cursor)
+        const plain = cursor === 0 ? buf : buf.slice(cursor)
         out += plain
-        this.unmatchedScanner.feed(plain)
-        cursor = buf.length
+        if (scanner.hasTail) scanner.feed(plain)
+        cursor = len
         break
       }
       if (bracket > cursor) {
         const plain = buf.slice(cursor, bracket)
         out += plain
-        this.unmatchedScanner.feed(plain)
+        if (scanner.hasTail) scanner.feed(plain)
         cursor = bracket
       }
 
-      let node: RestorerTrieNode | undefined = this.root
+      let node: CompiledTrieNode | undefined = root
       let j = cursor
       let matchEnd = -1
       let matchVal: string | undefined
-      while (node && j < buf.length) {
-        const nextNode: RestorerTrieNode | undefined = node.next.get(buf[j] as string)
-        node = nextNode
+      while (node && j < len) {
+        node = node.next.get(buf.charCodeAt(j))
         if (!node) break
         j += 1
         if (node.v !== undefined) {
-          matchEnd = j
-          matchVal = node.v
+          if (
+            !hasExclusions ||
+            (!excluded?.has(node.token as string) && !skipRestore?.has(node.token as string))
+          ) {
+            matchEnd = j
+            if (esc) {
+              if (node.jsonV === undefined) node.jsonV = escapeJsonStringValue(node.v)
+              matchVal = node.jsonV
+            } else {
+              matchVal = node.v
+            }
+          }
         }
       }
 
-      if (!final && node && (matchVal === undefined || node.next.size > 0)) break
+      if (!final && node && node.next.size > 0) break
       if (matchVal !== undefined) {
         out += matchVal
         this.restoredCount += 1
-        this.unmatchedScanner.resetBoundary()
+        scanner.resetBoundary()
         cursor = matchEnd
         continue
       }
       out += "["
-      this.unmatchedScanner.feed("[")
+      scanner.feed("[")
       cursor += 1
     }
 
-    this.buffer = cursor < buf.length ? buf.slice(cursor) : ""
+    this.buffer = cursor < len ? buf.slice(cursor) : ""
     return out
   }
 }
@@ -308,54 +345,71 @@ function escapeJsonStringValue(value: string): string {
   return JSON.stringify(value).slice(1, -1)
 }
 
-function restorePlainText(
+function restorePlainTextWithTrie(
   text: string,
-  map: Readonly<Record<string, string>>,
+  trie: CompiledRestorerTrie,
   stats?: RestoreOutcome,
   excludedTokens?: ReadonlySet<string>,
+  skipRestoreTokens?: ReadonlySet<string>,
 ): string {
-  if (!text?.includes("[") || Object.keys(map).length === 0) return text
-  const r = new StreamingRestorer(map, { excludedTokens })
+  if (!text?.includes("[") || trie.size === 0) return text
+  const r = new StreamingRestorer(trie, { excludedTokens, skipRestoreTokens })
   const out = r.push(text) + r.flush()
   addRestoreOutcome(stats, r.stats())
   return out
 }
 
-function restoreJsonEncodedText(
+function restoreJsonEncodedTextWithTrie(
   text: string,
-  map: Readonly<Record<string, string>>,
+  trie: CompiledRestorerTrie,
   stats?: RestoreOutcome,
   excludedTokens?: ReadonlySet<string>,
+  skipRestoreTokens?: ReadonlySet<string>,
 ): string {
-  if (!text?.includes("[") || Object.keys(map).length === 0) return text
+  if (!text?.includes("[") || trie.size === 0) return text
   // Try parsing as JSON first to restore string leaves cleanly without
   // breaking JSON syntax even if restored values contain quotes or newlines.
   try {
     const parsed = JSON.parse(text) as unknown
-    const restored = restoreJsonLeaves(parsed, map, stats, excludedTokens)
+    const restored = restoreJsonLeavesWithTrie(
+      parsed,
+      trie,
+      stats,
+      excludedTokens,
+      skipRestoreTokens,
+    )
     return JSON.stringify(restored)
   } catch {
-    const r = new StreamingRestorer(map, { escapeForJsonString: true, excludedTokens })
+    const r = new StreamingRestorer(trie, {
+      escapeForJsonString: true,
+      excludedTokens,
+      skipRestoreTokens,
+    })
     const out = r.push(text) + r.flush()
     addRestoreOutcome(stats, r.stats())
     return out
   }
 }
 
-function restoreJsonLeaves(
+function restoreJsonLeavesWithTrie(
   value: unknown,
-  map: Readonly<Record<string, string>>,
+  trie: CompiledRestorerTrie,
   stats?: RestoreOutcome,
   excludedTokens?: ReadonlySet<string>,
+  skipRestoreTokens?: ReadonlySet<string>,
 ): unknown {
-  if (typeof value === "string") return restorePlainText(value, map, stats, excludedTokens)
+  if (typeof value === "string") {
+    return restorePlainTextWithTrie(value, trie, stats, excludedTokens, skipRestoreTokens)
+  }
   if (Array.isArray(value)) {
-    return value.map((item) => restoreJsonLeaves(item, map, stats, excludedTokens))
+    return value.map((item) =>
+      restoreJsonLeavesWithTrie(item, trie, stats, excludedTokens, skipRestoreTokens),
+    )
   }
   if (isPlainObject(value)) {
     const out: Record<string, unknown> = {}
     for (const [k, v] of Object.entries(value)) {
-      out[k] = restoreJsonLeaves(v, map, stats, excludedTokens)
+      out[k] = restoreJsonLeavesWithTrie(v, trie, stats, excludedTokens, skipRestoreTokens)
     }
     return out
   }
@@ -670,21 +724,29 @@ function isEnglishSystemParagraph(paragraph: string): boolean {
   if (trimmed.startsWith("```") && trimmed.endsWith("```")) return true
   if (CLI_SYSTEM_HEADER_RE.test(trimmed)) return true
 
-  // Git status / commit log / file-path lists inside system context
-  const nonEmptyLines = trimmed
-    .split("\n")
-    .map((l) => l.trim())
-    .filter(Boolean)
-  if (
-    nonEmptyLines.length > 0 &&
-    nonEmptyLines.every(
-      (l) =>
-        GIT_STATUS_LINE_RE.test(l) ||
-        XML_TAG_ONLY_RE.test(l) ||
-        CLI_SYSTEM_HEADER_RE.test(l) ||
-        l.startsWith("(use "),
-    )
-  ) {
+  // Git status / commit log / file-path lists inside system context (single pass, no array alloc).
+  let nonEmptyLineCount = 0
+  let allGitOrHeader = true
+  let linePos = 0
+  const len = trimmed.length
+  while (linePos <= len) {
+    const nl = trimmed.indexOf("\n", linePos)
+    const rawLine = nl < 0 ? trimmed.slice(linePos) : trimmed.slice(linePos, nl)
+    linePos = nl < 0 ? len + 1 : nl + 1
+    const line = rawLine.trim()
+    if (!line) continue
+    nonEmptyLineCount += 1
+    if (
+      allGitOrHeader &&
+      !GIT_STATUS_LINE_RE.test(line) &&
+      !XML_TAG_ONLY_RE.test(line) &&
+      !CLI_SYSTEM_HEADER_RE.test(line) &&
+      !line.startsWith("(use ")
+    ) {
+      allGitOrHeader = false
+    }
+  }
+  if (nonEmptyLineCount > 0 && allGitOrHeader) {
     return true
   }
 
@@ -693,6 +755,7 @@ function isEnglishSystemParagraph(paragraph: string): boolean {
   let svTotal = 0
   let svDiacriticWords = 0
   const lower = trimmed.toLowerCase()
+  const hasDiacritics = SWEDISH_DIACRITIC_RE.test(lower)
   WORD_TOKEN_RE.lastIndex = 0
   for (let m = WORD_TOKEN_RE.exec(lower); m !== null; m = WORD_TOKEN_RE.exec(lower)) {
     const word = m[0]
@@ -700,7 +763,7 @@ function isEnglishSystemParagraph(paragraph: string): boolean {
     if (SWEDISH_STOP_WORDS.has(word)) {
       svTotal += 1
     }
-    if (SWEDISH_DIACRITIC_RE.test(word)) {
+    if (hasDiacritics && SWEDISH_DIACRITIC_RE.test(word)) {
       svDiacriticWords += 1
     }
     if (ENGLISH_BOILERPLATE_WORDS.has(word)) {
@@ -711,7 +774,7 @@ function isEnglishSystemParagraph(paragraph: string): boolean {
 
   // Short markdown headings without Swedish signals (e.g. "## Git", "## Code", "# gitStatus")
   if (
-    nonEmptyLines.length === 1 &&
+    nonEmptyLineCount === 1 &&
     MARKDOWN_HEADING_RE.test(trimmed) &&
     svTotal === 0 &&
     svDiacriticWords === 0 &&
@@ -751,11 +814,15 @@ export function isLikelyEnglishSystemPrompt(text: string): boolean {
   const trimmed = text.trim()
   if (!trimmed) return false
   if (trimmed.includes("\n\n")) {
-    const paragraphs = trimmed
-      .split(/\n{2,}/)
-      .map((p) => p.trim())
-      .filter(Boolean)
-    return paragraphs.length > 0 && paragraphs.every((p) => isEnglishSystemParagraph(p))
+    const paragraphs = trimmed.split(/\n{2,}/)
+    let seen = 0
+    for (let i = 0; i < paragraphs.length; i++) {
+      const p = (paragraphs[i] ?? "").trim()
+      if (!p) continue
+      seen += 1
+      if (!isEnglishSystemParagraph(p)) return false
+    }
+    return seen > 0
   }
   return isEnglishSystemParagraph(trimmed)
 }
@@ -764,35 +831,97 @@ async function redactSystemText(
   text: string,
   redactChunk: (chunk: string, forceRules: boolean, previewable: boolean) => Promise<string>,
 ): Promise<string> {
-  if (isLikelyEnglishSystemPrompt(text)) {
-    return redactChunk(text, true, false)
-  }
-  const redactSegment = async (segment: string): Promise<string> => {
-    if (!segment.trim()) return segment
-    if (segment.startsWith("```") && segment.endsWith("```")) {
-      return redactChunk(segment, true, false)
-    }
+  if (!text.trim()) return text
+
+  // Single-pass classification: split fenced code blocks and paragraphs ONCE,
+  // classify each non-empty unit once, and coalesce adjacent forceRules=true
+  // units (including their intervening whitespace/separators) into a single
+  // redactChunk() call.
+  type Unit = { text: string; kind: "sep" | "rules" | "ner" }
+  const units: Unit[] = []
+  let hasNer = false
+
+  const pushProseSegment = (segment: string): void => {
+    if (!segment) return
     if (!segment.includes("\n\n")) {
-      return redactChunk(segment, isEnglishSystemParagraph(segment), false)
+      if (!segment.trim()) {
+        units.push({ text: segment, kind: "sep" })
+        return
+      }
+      const isRules = isEnglishSystemParagraph(segment)
+      if (!isRules) hasNer = true
+      units.push({ text: segment, kind: isRules ? "rules" : "ner" })
+      return
     }
     const parts = segment.split(/(\n{2,})/)
-    for (let i = 0; i < parts.length; i += 2) {
-      const para = parts[i] ?? ""
-      if (!para.trim()) continue
-      parts[i] = await redactChunk(para, isEnglishSystemParagraph(para), false)
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i] ?? ""
+      if (!part) continue
+      if (i % 2 === 1 || !part.trim()) {
+        units.push({ text: part, kind: "sep" })
+        continue
+      }
+      const isRules = isEnglishSystemParagraph(part)
+      if (!isRules) hasNer = true
+      units.push({ text: part, kind: isRules ? "rules" : "ner" })
     }
-    return parts.join("")
   }
+
   if (!text.includes("```")) {
-    return redactSegment(text)
+    pushProseSegment(text)
+  } else {
+    const codeParts = text.split(FENCED_CODE_SPLIT_RE)
+    for (let i = 0; i < codeParts.length; i++) {
+      const part = codeParts[i] ?? ""
+      if (!part) continue
+      if (part.startsWith("```") && part.endsWith("```")) {
+        units.push({ text: part, kind: "rules" })
+      } else {
+        pushProseSegment(part)
+      }
+    }
   }
-  const codeParts = text.split(FENCED_CODE_SPLIT_RE)
-  for (let i = 0; i < codeParts.length; i += 1) {
-    const part = codeParts[i] ?? ""
-    if (!part.trim()) continue
-    codeParts[i] = await redactSegment(part)
+
+  if (!hasNer) {
+    return redactChunk(text, true, false)
   }
-  return codeParts.join("")
+
+  const out: string[] = []
+  let rulesBuf = ""
+  let trailingSep = ""
+
+  const flushRulesBuf = async (): Promise<void> => {
+    if (rulesBuf) {
+      out.push(await redactChunk(rulesBuf, true, false))
+      rulesBuf = ""
+    }
+    if (trailingSep) {
+      out.push(trailingSep)
+      trailingSep = ""
+    }
+  }
+
+  for (let i = 0; i < units.length; i++) {
+    const u = units[i] as Unit
+    if (u.kind === "sep") {
+      if (rulesBuf) {
+        trailingSep += u.text
+      } else {
+        out.push(u.text)
+      }
+    } else if (u.kind === "rules") {
+      if (trailingSep) {
+        rulesBuf += trailingSep
+        trailingSep = ""
+      }
+      rulesBuf += u.text
+    } else {
+      await flushRulesBuf()
+      out.push(await redactChunk(u.text, false, false))
+    }
+  }
+  await flushRulesBuf()
+  return out.join("")
 }
 
 async function redactMessageText(
@@ -964,14 +1093,28 @@ async function tryRedactBase64Document(
   fileName: string | undefined,
   redactDocument: ProxyDocumentRedactor | undefined,
   noteBinary: (kind: string) => void,
+  predecoded?: Buffer,
 ): Promise<string> {
   if (!redactDocument) {
     noteBinary(mediaType)
     return encoded
   }
   const declaredDoc = isDeclaredRedactableDocument(fileName, mediaType)
-  const bytes = decodeBoundedBase64(encoded, mediaType, declaredDoc, noteBinary)
+  let bytes: Uint8Array | null
+  if (predecoded) {
+    if (predecoded.byteLength === 0 || predecoded.byteLength > MAX_BODY_BYTES) {
+      if (declaredDoc) {
+        throw new Error(`Attachment ${mediaType} is empty or exceeds max size.`)
+      }
+      noteBinary(mediaType)
+      return encoded
+    }
+    bytes = new Uint8Array(predecoded.buffer, predecoded.byteOffset, predecoded.byteLength)
+  } else {
+    bytes = decodeBoundedBase64(encoded, mediaType, declaredDoc, noteBinary)
+  }
   if (!bytes) return encoded
+  const { detectFileFormat } = await loadFilesPkg()
   const detected = detectFileFormat(bytes, fileName, mediaType)
   if (detected.format !== "pdf" && detected.format !== "docx" && detected.format !== "xlsx") {
     if (declaredDoc) {
@@ -1000,8 +1143,9 @@ async function redactBase64Utf8(
   kind: RedactFieldKind,
   noteBinary: (kind: string) => void,
   mediaType: string,
+  predecoded?: Buffer,
 ): Promise<string> {
-  const rawBuf = Buffer.from(encoded, "base64")
+  const rawBuf = predecoded ?? Buffer.from(encoded, "base64")
   if (rawBuf.byteLength > MAX_BODY_BYTES) {
     noteBinary(`${mediaType} (oversized)`)
     return encoded
@@ -1079,6 +1223,7 @@ async function tryRedactBase64Image(
   const declaredRaster = DECLARED_RASTER_IMAGE_RE.test(mediaType.split(";")[0]?.trim() ?? "")
   const bytes = decodeBoundedBase64(encoded, mediaType, declaredRaster, noteBinary)
   if (!bytes) return null
+  const { detectFileFormat } = await loadFilesPkg()
   const detected = detectFileFormat(bytes, undefined, mediaType)
   if (detected.format !== "image") {
     if (declaredRaster) {
@@ -1126,11 +1271,20 @@ export async function redactLlmRequestBody(
     onBinaryAttachment?: (kind: string) => void
     redactDocument?: ProxyDocumentRedactor
     redactImage?: ProxyDocumentRedactor
+    onMutate?: () => void
   } = {},
 ): Promise<Record<string, unknown>> {
   const clone = options.mutate ? body : structuredClone(body)
   const noteBinary = (kind: string) => {
     options.onBinaryAttachment?.(kind)
+  }
+  const markMutated = () => {
+    options.onMutate?.()
+  }
+  const redactTextField = async (text: string, kind: RedactFieldKind): Promise<string> => {
+    const next = await redactString(text, kind)
+    if (next !== text) markMutated()
+    return next
   }
 
   async function redactContentBlocks(blocks: unknown[], kind: RedactFieldKind): Promise<void> {
@@ -1159,6 +1313,7 @@ export async function redactLlmRequestBody(
           if (redacted) {
             block.source.data = redacted.data
             block.source.media_type = redacted.mediaType
+            markMutated()
           }
         } else if (typeof block.image_url === "string" || isPlainObject(block.image_url)) {
           const urlStr = isPlainObject(block.image_url)
@@ -1175,6 +1330,7 @@ export async function redactLlmRequestBody(
           if (nextUrl) {
             if (isPlainObject(block.image_url)) block.image_url.url = nextUrl
             else block.image_url = nextUrl
+            markMutated()
           }
         } else {
           const mediaType =
@@ -1189,13 +1345,13 @@ export async function redactLlmRequestBody(
       if (typeof block.text === "string") {
         const blockKind: RedactFieldKind =
           kind === "message" && isToolCatalogJson(block.text) ? "tool_description" : kind
-        block.text = await redactString(block.text, blockKind)
+        block.text = await redactTextField(block.text, blockKind)
       }
       if (typeof block.refusal === "string") {
-        block.refusal = await redactString(block.refusal, kind)
+        block.refusal = await redactTextField(block.refusal, kind)
       }
       if (typeof block.thinking === "string") {
-        const redactedThinking = await redactString(block.thinking, "reasoning")
+        const redactedThinking = await redactTextField(block.thinking, "reasoning")
         if (redactedThinking !== block.thinking) {
           block.thinking = redactedThinking
           // Mutating a signed thinking block invalidates its signature; drop
@@ -1204,35 +1360,45 @@ export async function redactLlmRequestBody(
         }
       }
       if (typeof block.title === "string") {
-        block.title = await redactString(block.title, kind)
+        block.title = await redactTextField(block.title, kind)
       }
       if (typeof block.context === "string") {
-        block.context = await redactString(block.context, kind)
+        block.context = await redactTextField(block.context, kind)
       }
       if (typeof block.content === "string") {
         const blockKind: RedactFieldKind =
           blockType === "tool_result" && isToolCatalogJson(block.content)
             ? "tool_description"
             : kind
-        block.content = await redactString(block.content, blockKind)
+        block.content = await redactTextField(block.content, blockKind)
       } else if (Array.isArray(block.content)) {
         await redactContentBlocks(block.content, kind)
       }
       if (typeof block.output === "string") {
         const blockKind: RedactFieldKind =
           kind === "message" && isToolCatalogJson(block.output) ? "tool_description" : kind
-        block.output = await redactString(block.output, blockKind)
+        block.output = await redactTextField(block.output, blockKind)
       } else if (Array.isArray(block.output)) {
         await redactContentBlocks(block.output, kind)
       }
       if (typeof block.file_data === "string") {
         const fileName = typeof block.filename === "string" ? block.filename : undefined
-        const match = DATA_URI_TEXT_BASE64_RE.exec(block.file_data)
+        const prevFileData = block.file_data
+        const match = DATA_URI_TEXT_BASE64_RE.exec(prevFileData)
         if (match?.[1] && match[2]) {
-          const nextB64 = await redactBase64Utf8(match[2], redactString, kind, noteBinary, match[1])
-          block.file_data = `data:${match[1]};base64,${nextB64}`
-        } else if (block.file_data.startsWith("data:")) {
-          const anyMatch = DATA_URI_ANY_RE.exec(block.file_data)
+          const nextB64 = await redactBase64Utf8(
+            match[2],
+            redactTextField,
+            kind,
+            noteBinary,
+            match[1],
+          )
+          if (nextB64 !== match[2]) {
+            block.file_data = `data:${match[1]};base64,${nextB64}`
+            markMutated()
+          }
+        } else if (prevFileData.startsWith("data:")) {
+          const anyMatch = DATA_URI_ANY_RE.exec(prevFileData)
           const anyMime = anyMatch?.[1] ?? "application/octet-stream"
           const b64Payload = anyMatch?.[2]
           if (b64Payload) {
@@ -1245,6 +1411,7 @@ export async function redactLlmRequestBody(
               )
               if (redactedImg) {
                 block.file_data = `data:${redactedImg.mediaType};base64,${redactedImg.data}`
+                markMutated()
               }
             } else {
               const nextB64 = await tryRedactBase64Document(
@@ -1254,48 +1421,66 @@ export async function redactLlmRequestBody(
                 options.redactDocument,
                 noteBinary,
               )
-              block.file_data = `data:${anyMime};base64,${nextB64}`
+              if (nextB64 !== b64Payload) {
+                block.file_data = `data:${anyMime};base64,${nextB64}`
+                markMutated()
+              }
             }
           } else {
             noteBinary(anyMime)
           }
         } else {
-          const rawBuf = Buffer.from(block.file_data, "base64")
+          const rawBuf = Buffer.from(prevFileData, "base64")
           if (rawBuf.includes(0)) {
-            block.file_data = await tryRedactBase64Document(
-              block.file_data,
+            const nextFileData = await tryRedactBase64Document(
+              prevFileData,
               "application/octet-stream",
               fileName,
               options.redactDocument,
               noteBinary,
+              rawBuf,
             )
+            if (nextFileData !== prevFileData) {
+              block.file_data = nextFileData
+              markMutated()
+            }
           } else {
-            block.file_data = await redactBase64Utf8(
-              block.file_data,
-              redactString,
+            const nextFileData = await redactBase64Utf8(
+              prevFileData,
+              redactTextField,
               kind,
               noteBinary,
               "text/plain",
+              rawBuf,
             )
+            if (nextFileData !== prevFileData) {
+              block.file_data = nextFileData
+              markMutated()
+            }
           }
         }
       }
       if (isPlainObject(block.source)) {
         if (block.source.type === "text" && typeof block.source.data === "string") {
-          block.source.data = await redactString(block.source.data, kind)
+          block.source.data = await redactTextField(block.source.data, kind)
         } else if (
           block.source.type === "base64" &&
           typeof block.source.data === "string" &&
           typeof block.source.media_type === "string" &&
           TEXT_BASE64_MEDIA_RE.test(block.source.media_type)
         ) {
-          block.source.data = await redactBase64Utf8(
-            block.source.data,
-            redactString,
+          const prevData = block.source.data
+          const nextData = await redactBase64Utf8(
+            prevData,
+            redactTextField,
             kind,
             noteBinary,
             block.source.media_type,
           )
+          if (nextData !== prevData) {
+            block.source.data = nextData
+            markMutated()
+          }
         } else if (
           block.source.type === "base64" &&
           blockType !== "image" &&
@@ -1307,19 +1492,24 @@ export async function redactLlmRequestBody(
               : "application/octet-stream"
           if (typeof block.source.data === "string") {
             const docTitle = typeof block.title === "string" ? block.title : undefined
-            block.source.data = await tryRedactBase64Document(
-              block.source.data,
+            const prevData = block.source.data
+            const nextData = await tryRedactBase64Document(
+              prevData,
               mediaType,
               docTitle,
               options.redactDocument,
               noteBinary,
             )
+            if (nextData !== prevData) {
+              block.source.data = nextData
+              markMutated()
+            }
           } else {
             noteBinary(mediaType)
           }
         }
         if (typeof block.source.content === "string") {
-          block.source.content = await redactString(block.source.content, kind)
+          block.source.content = await redactTextField(block.source.content, kind)
         } else if (Array.isArray(block.source.content)) {
           await redactContentBlocks(block.source.content, kind)
         }
@@ -1336,14 +1526,17 @@ export async function redactLlmRequestBody(
   }
 
   async function redactObjectStrings(value: unknown, kind: RedactFieldKind): Promise<unknown> {
-    if (typeof value === "string") return redactString(value, kind)
+    if (typeof value === "string") return redactTextField(value, kind)
     if (
       typeof value === "number" &&
       Number.isSafeInteger(value) &&
       Math.abs(value) >= 1_000_000_000
     ) {
       const asText = String(value)
-      const redacted = await redactString(asText, kind)
+      // Numeric scalars (timestamps, numeric IDs, 10/12-digit PNRs) only contain
+      // digits and never free-text proper nouns, so route them through rules-only
+      // instead of ONNX NER.
+      const redacted = await redactTextField(asText, "tool_description")
       return redacted !== asText ? redacted : value
     }
     if (Array.isArray(value)) {
@@ -1364,39 +1557,69 @@ export async function redactLlmRequestBody(
   async function redactJsonStringOrText(raw: string, kind: RedactFieldKind): Promise<string> {
     try {
       const parsed = JSON.parse(raw) as unknown
-      const redacted = await redactObjectStrings(parsed, kind)
+      let leafChanged = false
+      const trackAndRedact = async (v: unknown): Promise<unknown> => {
+        if (typeof v === "string") {
+          const next = await redactString(v, kind)
+          if (next !== v) leafChanged = true
+          return next
+        }
+        if (typeof v === "number" && Number.isSafeInteger(v) && Math.abs(v) >= 1_000_000_000) {
+          const asText = String(v)
+          const next = await redactString(asText, "tool_description")
+          if (next !== asText) {
+            leafChanged = true
+            return next
+          }
+          return v
+        }
+        if (Array.isArray(v)) {
+          const out = []
+          for (const item of v) out.push(await trackAndRedact(item))
+          return out
+        }
+        if (isPlainObject(v)) {
+          const out: Record<string, unknown> = {}
+          for (const [k, val] of Object.entries(v)) out[k] = await trackAndRedact(val)
+          return out
+        }
+        return v
+      }
+      const redacted = await trackAndRedact(parsed)
+      if (!leafChanged) return raw
+      markMutated()
       return JSON.stringify(redacted)
     } catch {
-      return redactString(raw, kind)
+      return redactTextField(raw, kind)
     }
   }
 
   // Anthropic `system` / OpenAI Responses `instructions`
   if (typeof clone.system === "string") {
-    clone.system = await redactString(clone.system, "system")
+    clone.system = await redactTextField(clone.system, "system")
   } else if (Array.isArray(clone.system)) {
     await redactContentBlocks(clone.system, "system")
   }
 
   if (typeof clone.instructions === "string") {
-    clone.instructions = await redactString(clone.instructions, "system")
+    clone.instructions = await redactTextField(clone.instructions, "system")
   }
 
   // OpenAI legacy `/v1/completions` `prompt` (string or string[])
   if (typeof clone.prompt === "string") {
-    clone.prompt = await redactString(clone.prompt, "message")
+    clone.prompt = await redactTextField(clone.prompt, "message")
   } else if (Array.isArray(clone.prompt)) {
     for (let i = 0; i < clone.prompt.length; i++) {
       const entry = clone.prompt[i]
       if (typeof entry === "string") {
-        clone.prompt[i] = await redactString(entry, "message")
+        clone.prompt[i] = await redactTextField(entry, "message")
       }
     }
   }
 
   // OpenAI `user` and Anthropic `metadata.user_id` (often carry emails/identifiers)
   if (typeof clone.user === "string") {
-    clone.user = await redactString(clone.user, "tool_description")
+    clone.user = await redactTextField(clone.user, "tool_description")
   }
   if (isPlainObject(clone.metadata)) {
     clone.metadata = await redactObjectStrings(clone.metadata, "tool_description")
@@ -1411,6 +1634,7 @@ export async function redactLlmRequestBody(
           onBinaryAttachment: options.onBinaryAttachment,
           redactDocument: options.redactDocument,
           redactImage: options.redactImage,
+          onMutate: options.onMutate,
         })
       }
     }
@@ -1422,10 +1646,10 @@ export async function redactLlmRequestBody(
     for (const tool of entries) {
       if (!isPlainObject(tool)) continue
       if (typeof tool.description === "string") {
-        tool.description = await redactString(tool.description, "tool_description")
+        tool.description = await redactTextField(tool.description, "tool_description")
       }
       if (isPlainObject(tool.function) && typeof tool.function.description === "string") {
-        tool.function.description = await redactString(
+        tool.function.description = await redactTextField(
           tool.function.description,
           "tool_description",
         )
@@ -1446,23 +1670,23 @@ export async function redactLlmRequestBody(
       const msgKind: RedactFieldKind =
         msg.role === "system" || msg.role === "developer" ? "system" : "message"
       if (typeof msg.name === "string") {
-        msg.name = await redactString(msg.name, "tool_description")
+        msg.name = await redactTextField(msg.name, "tool_description")
       }
       if (typeof msg.content === "string") {
         const contentKind: RedactFieldKind =
           msg.role === "tool" && isToolCatalogJson(msg.content) ? "tool_description" : msgKind
-        msg.content = await redactString(msg.content, contentKind)
+        msg.content = await redactTextField(msg.content, contentKind)
       } else if (Array.isArray(msg.content)) {
         await redactContentBlocks(msg.content, msgKind)
       }
       if (typeof msg.reasoning_content === "string") {
-        msg.reasoning_content = await redactString(msg.reasoning_content, "reasoning")
+        msg.reasoning_content = await redactTextField(msg.reasoning_content, "reasoning")
       }
       if (typeof msg.reasoning === "string") {
-        msg.reasoning = await redactString(msg.reasoning, "reasoning")
+        msg.reasoning = await redactTextField(msg.reasoning, "reasoning")
       }
       if (typeof msg.refusal === "string") {
-        msg.refusal = await redactString(msg.refusal, msgKind)
+        msg.refusal = await redactTextField(msg.refusal, msgKind)
       }
       if (isPlainObject(msg.function_call) && typeof msg.function_call.arguments === "string") {
         msg.function_call.arguments = await redactJsonStringOrText(
@@ -1487,18 +1711,18 @@ export async function redactLlmRequestBody(
 
   // OpenAI Responses API `input` & `/v1/embeddings` `input`
   if (typeof clone.input === "string") {
-    clone.input = await redactString(clone.input, "message")
+    clone.input = await redactTextField(clone.input, "message")
   } else if (Array.isArray(clone.input)) {
     for (let i = 0; i < clone.input.length; i++) {
       const item = clone.input[i]
       if (typeof item === "string") {
-        clone.input[i] = await redactString(item, "message")
+        clone.input[i] = await redactTextField(item, "message")
       } else if (isPlainObject(item)) {
         const itemKind: RedactFieldKind =
           item.role === "system" || item.role === "developer" ? "system" : "message"
-        if (typeof item.text === "string") item.text = await redactString(item.text, itemKind)
+        if (typeof item.text === "string") item.text = await redactTextField(item.text, itemKind)
         if (typeof item.content === "string") {
-          item.content = await redactString(item.content, itemKind)
+          item.content = await redactTextField(item.content, itemKind)
         } else if (Array.isArray(item.content)) {
           await redactContentBlocks(item.content, itemKind)
         }
@@ -1507,7 +1731,7 @@ export async function redactLlmRequestBody(
             item.type === "function_call_output" && isToolCatalogJson(item.output)
               ? "tool_description"
               : itemKind
-          item.output = await redactString(item.output, outKind)
+          item.output = await redactTextField(item.output, outKind)
         } else if (Array.isArray(item.output)) {
           await redactContentBlocks(item.output, itemKind)
         }
@@ -1517,13 +1741,13 @@ export async function redactLlmRequestBody(
           item.input = await redactObjectStrings(item.input, itemKind)
         }
         if (typeof item.reasoning_content === "string") {
-          item.reasoning_content = await redactString(item.reasoning_content, "reasoning")
+          item.reasoning_content = await redactTextField(item.reasoning_content, "reasoning")
         }
         if (typeof item.reasoning === "string") {
-          item.reasoning = await redactString(item.reasoning, "reasoning")
+          item.reasoning = await redactTextField(item.reasoning, "reasoning")
         }
         if (typeof item.refusal === "string") {
-          item.refusal = await redactString(item.refusal, itemKind)
+          item.refusal = await redactTextField(item.refusal, itemKind)
         }
         if (Array.isArray(item.summary)) {
           await redactContentBlocks(item.summary, itemKind)
@@ -1538,55 +1762,52 @@ export async function redactLlmRequestBody(
   return clone
 }
 
-function filterMapExcluding(
-  map: Readonly<Record<string, string>>,
-  excluded?: ReadonlySet<string>,
-): Readonly<Record<string, string>> {
-  if (!excluded || excluded.size === 0) return map
-  const out: Record<string, string> = {}
-  for (const [token, value] of Object.entries(map)) {
-    if (!excluded.has(token)) out[token] = value
-  }
-  return out
-}
-
 /**
  * Restores Maskera placeholders in a non-streaming Anthropic or OpenAI JSON
  * response without touching IDs, model names, or usage metadata.
  */
 export function restoreLlmResponseBody(
   body: unknown,
-  map: Readonly<Record<string, string>>,
+  mapOrTrie: Readonly<Record<string, string>> | CompiledRestorerTrie,
   options: {
     mutate?: boolean
     reasoningExcludedTokens?: ReadonlySet<string>
+    skipRestoreTokens?: ReadonlySet<string>
     stats?: RestoreOutcome
   } = {},
 ): unknown {
-  if (!isPlainObject(body) || Object.keys(map).length === 0) return body
+  if (!isPlainObject(body)) return body
+  const trie = ensureCompiledTrie(mapOrTrie)
+  if (trie.size === 0) return body
   const clone = options.mutate ? body : structuredClone(body)
-  const reasoningMap = filterMapExcluding(map, options.reasoningExcludedTokens)
   const stats = options.stats
   const reasoningExcluded = options.reasoningExcludedTokens
+  const skipRestore = options.skipRestoreTokens
 
   // Anthropic Messages: `content: [{ type: "text", text }, { type: "tool_use", input }]`
   if (Array.isArray(clone.content)) {
     for (const block of clone.content) {
       if (!isPlainObject(block)) continue
       if (typeof block.text === "string") {
-        block.text = restorePlainText(block.text, map, stats)
+        block.text = restorePlainTextWithTrie(block.text, trie, stats, undefined, skipRestore)
       }
       if (typeof block.thinking === "string" && typeof block.signature !== "string") {
-        block.thinking = restorePlainText(block.thinking, reasoningMap, stats, reasoningExcluded)
+        block.thinking = restorePlainTextWithTrie(
+          block.thinking,
+          trie,
+          stats,
+          reasoningExcluded,
+          skipRestore,
+        )
       }
       if (isPlainObject(block.input)) {
-        const skipRestore =
+        const skipToolRestore =
           isMaskeraVaultToolName(block.name) ||
           (block.name === "execute" &&
             typeof block.input.code === "string" &&
             MASKERA_VAULT_CODE_RE.test(block.input.code))
-        if (!skipRestore) {
-          block.input = restoreJsonLeaves(block.input, map, stats)
+        if (!skipToolRestore) {
+          block.input = restoreJsonLeavesWithTrie(block.input, trie, stats, undefined, skipRestore)
         }
       }
     }
@@ -1599,18 +1820,25 @@ export function restoreLlmResponseBody(
       const msg = choice.message
       if (isPlainObject(msg)) {
         if (typeof msg.content === "string") {
-          msg.content = restorePlainText(msg.content, map, stats)
+          msg.content = restorePlainTextWithTrie(msg.content, trie, stats, undefined, skipRestore)
         }
         if (typeof msg.reasoning_content === "string") {
-          msg.reasoning_content = restorePlainText(
+          msg.reasoning_content = restorePlainTextWithTrie(
             msg.reasoning_content,
-            reasoningMap,
+            trie,
             stats,
             reasoningExcluded,
+            skipRestore,
           )
         }
         if (typeof msg.reasoning === "string") {
-          msg.reasoning = restorePlainText(msg.reasoning, reasoningMap, stats, reasoningExcluded)
+          msg.reasoning = restorePlainTextWithTrie(
+            msg.reasoning,
+            trie,
+            stats,
+            reasoningExcluded,
+            skipRestore,
+          )
         }
         if (Array.isArray(msg.tool_calls)) {
           for (const call of msg.tool_calls) {
@@ -1619,10 +1847,12 @@ export function restoreLlmResponseBody(
                 typeof call.function.arguments === "string" &&
                 !shouldSkipToolArgRestore(call.function.name, call.function.arguments)
               ) {
-                call.function.arguments = restoreJsonEncodedText(
+                call.function.arguments = restoreJsonEncodedTextWithTrie(
                   call.function.arguments,
-                  map,
+                  trie,
                   stats,
+                  undefined,
+                  skipRestore,
                 )
               }
             }
@@ -1630,14 +1860,20 @@ export function restoreLlmResponseBody(
         }
       }
       if (typeof choice.text === "string") {
-        choice.text = restorePlainText(choice.text, map, stats)
+        choice.text = restorePlainTextWithTrie(choice.text, trie, stats, undefined, skipRestore)
       }
     }
   }
 
   // OpenAI Responses API: `output[].content[].text`, `output[].arguments`, `output_text`
   if (typeof clone.output_text === "string") {
-    clone.output_text = restorePlainText(clone.output_text, map, stats)
+    clone.output_text = restorePlainTextWithTrie(
+      clone.output_text,
+      trie,
+      stats,
+      undefined,
+      skipRestore,
+    )
   }
   if (Array.isArray(clone.output)) {
     for (const item of clone.output) {
@@ -1646,24 +1882,30 @@ export function restoreLlmResponseBody(
         typeof item.arguments === "string" &&
         !shouldSkipToolArgRestore(item.name, item.arguments)
       ) {
-        item.arguments = restoreJsonEncodedText(item.arguments, map, stats)
+        item.arguments = restoreJsonEncodedTextWithTrie(
+          item.arguments,
+          trie,
+          stats,
+          undefined,
+          skipRestore,
+        )
       }
       if (typeof item.input === "string" && !shouldSkipToolArgRestore(item.name, item.input)) {
-        item.input = restorePlainText(item.input, map, stats)
+        item.input = restorePlainTextWithTrie(item.input, trie, stats, undefined, skipRestore)
       } else if (isPlainObject(item.input) && !isMaskeraVaultToolName(item.name)) {
-        item.input = restoreJsonLeaves(item.input, map, stats)
+        item.input = restoreJsonLeavesWithTrie(item.input, trie, stats, undefined, skipRestore)
       }
       if (Array.isArray(item.content)) {
         for (const part of item.content) {
           if (isPlainObject(part) && typeof part.text === "string") {
-            part.text = restorePlainText(part.text, map, stats)
+            part.text = restorePlainTextWithTrie(part.text, trie, stats, undefined, skipRestore)
           }
         }
       }
       if (Array.isArray(item.summary)) {
         for (const part of item.summary) {
           if (isPlainObject(part) && typeof part.text === "string") {
-            part.text = restorePlainText(part.text, map, stats)
+            part.text = restorePlainTextWithTrie(part.text, trie, stats, undefined, skipRestore)
           }
         }
       }
@@ -1702,26 +1944,6 @@ type ActiveSseChannel =
 interface SseFrameState {
   buffer: string
   pendingCr: boolean
-}
-
-function channelKey(d: SseChannelDescriptor): string {
-  switch (d.protocol) {
-    case "anthropic":
-      return `anthropic:${d.kind}:${d.index}`
-    case "openai_chat":
-      return d.kind === "tool_args"
-        ? `openai_chat:tool_args:${d.choiceIndex}:${d.toolIndex}`
-        : `openai_chat:${d.kind}:${d.choiceIndex}`
-    case "openai_responses":
-      switch (d.kind) {
-        case "text":
-          return `openai_responses:text:${d.outputIndex}:${d.contentIndex}`
-        case "reasoning":
-          return `openai_responses:reasoning:${d.outputIndex}:${d.summaryIndex}`
-        case "tool_args":
-          return `openai_responses:tool_args:${d.outputIndex}`
-      }
-  }
 }
 
 function formatChannelEvent(descriptor: SseChannelDescriptor, payload: string): string {
@@ -1806,30 +2028,36 @@ function formatChannelEvent(descriptor: SseChannelDescriptor, payload: string): 
  * incrementally restoring Maskera placeholders even when split across chunks.
  */
 export function createSseRestorer(
-  map: Readonly<Record<string, string>>,
-  options: { reasoningExcludedTokens?: ReadonlySet<string> } = {},
+  mapOrTrie: Readonly<Record<string, string>> | CompiledRestorerTrie,
+  options: {
+    reasoningExcludedTokens?: ReadonlySet<string>
+    skipRestoreTokens?: ReadonlySet<string>
+  } = {},
 ) {
-  const reasoningMap = filterMapExcluding(map, options.reasoningExcludedTokens)
+  const trie = ensureCompiledTrie(mapOrTrie)
+  const reasoningExcluded = options.reasoningExcludedTokens
+  const skipRestore = options.skipRestoreTokens
   const channels = new Map<string, ActiveSseChannel>()
   const frame: SseFrameState = { buffer: "", pendingCr: false }
   const streamStats: RestoreOutcome = { restored: 0, unmatched: 0 }
   const snapshotStats: RestoreOutcome = { restored: 0, unmatched: 0 }
   let usedStreamingChannel = false
 
-  function pushStream(
-    descriptor: StreamChannelDescriptor,
+  function pushStreamByKey(
+    key: string,
     chunk: string,
+    makeDescriptor: () => StreamChannelDescriptor,
     useReasoningMap = false,
   ): string {
     usedStreamingChannel = true
-    const key = channelKey(descriptor)
     let entry = channels.get(key)
     if (entry?.category !== "stream") {
       entry = {
         category: "stream",
-        descriptor,
-        restorer: new StreamingRestorer(useReasoningMap ? reasoningMap : map, {
-          excludedTokens: useReasoningMap ? options.reasoningExcludedTokens : undefined,
+        descriptor: makeDescriptor(),
+        restorer: new StreamingRestorer(trie, {
+          excludedTokens: useReasoningMap ? reasoningExcluded : undefined,
+          skipRestoreTokens: skipRestore,
         }),
       }
       channels.set(key, entry)
@@ -1837,14 +2065,13 @@ export function createSseRestorer(
     return entry.restorer.push(chunk)
   }
 
-  function closeStream(descriptor: StreamChannelDescriptor): string {
-    const key = channelKey(descriptor)
+  function closeStreamByKey(key: string): { tail: string; descriptor?: StreamChannelDescriptor } {
     const entry = channels.get(key)
-    if (entry?.category !== "stream") return ""
+    if (entry?.category !== "stream") return { tail: "" }
     channels.delete(key)
     const tail = entry.restorer.flush()
     addRestoreOutcome(streamStats, entry.restorer.stats())
-    return tail
+    return { tail, descriptor: entry.descriptor }
   }
 
   function createToolState(toolName: string): ToolChannelState {
@@ -1857,35 +2084,47 @@ export function createSseRestorer(
     return {
       mode: "streaming",
       toolName,
-      restorer: new StreamingRestorer(map, { escapeForJsonString: true }),
+      restorer: new StreamingRestorer(trie, {
+        escapeForJsonString: true,
+        skipRestoreTokens: skipRestore,
+      }),
     }
   }
 
-  function setToolName(descriptor: ToolChannelDescriptor, toolName: string): void {
-    const key = channelKey(descriptor)
+  function setToolNameByKey(
+    key: string,
+    makeDescriptor: () => ToolChannelDescriptor,
+    toolName: string,
+  ): void {
     const existing = channels.get(key)
     if (existing?.category === "tool" && existing.state.toolName === toolName) {
       return
     }
     channels.set(key, {
       category: "tool",
-      descriptor,
+      descriptor: makeDescriptor(),
       state: createToolState(toolName),
     })
   }
 
-  function pushToolDelta(descriptor: ToolChannelDescriptor, delta: string): string {
+  function pushToolDeltaByKey(
+    key: string,
+    delta: string,
+    makeDescriptor: () => ToolChannelDescriptor,
+  ): string {
     usedStreamingChannel = true
-    const key = channelKey(descriptor)
     let entry = channels.get(key)
     if (entry?.category !== "tool") {
       entry = {
         category: "tool",
-        descriptor,
+        descriptor: makeDescriptor(),
         state: {
           mode: "streaming",
           toolName: null,
-          restorer: new StreamingRestorer(map, { escapeForJsonString: true }),
+          restorer: new StreamingRestorer(trie, {
+            escapeForJsonString: true,
+            skipRestoreTokens: skipRestore,
+          }),
         },
       }
       channels.set(key, entry)
@@ -1912,7 +2151,7 @@ export function createSseRestorer(
         if (!state.raw) return ""
         return shouldSkipToolArgRestore(state.toolName, state.raw)
           ? state.raw
-          : restoreJsonEncodedText(state.raw, map, streamStats)
+          : restoreJsonEncodedTextWithTrie(state.raw, trie, streamStats, undefined, skipRestore)
       case "streaming": {
         const tail = state.restorer.flush()
         addRestoreOutcome(streamStats, state.restorer.stats())
@@ -1921,25 +2160,24 @@ export function createSseRestorer(
     }
   }
 
-  function closeTool(
-    descriptor: ToolChannelDescriptor,
+  function closeToolByKey(
+    key: string,
     retainNameUntilItemDone = false,
-  ): { tail: string; toolName: string | null } {
-    const key = channelKey(descriptor)
+  ): { tail: string; toolName: string | null; descriptor?: ToolChannelDescriptor } {
     const entry = channels.get(key)
     if (entry?.category !== "tool") return { tail: "", toolName: null }
     const toolName = entry.state.toolName
     const tail = flushToolState(entry.state)
+    const descriptor = entry.descriptor
     if (retainNameUntilItemDone) {
       entry.state = { mode: "closed", toolName }
     } else {
       channels.delete(key)
     }
-    return { tail, toolName }
+    return { tail, toolName, descriptor }
   }
 
-  function consumeToolName(descriptor: ToolChannelDescriptor): string | null {
-    const key = channelKey(descriptor)
+  function consumeToolNameByKey(key: string): string | null {
     const entry = channels.get(key)
     if (entry?.category !== "tool") return null
     const name = entry.state.toolName
@@ -1948,6 +2186,7 @@ export function createSseRestorer(
   }
 
   function drainRemainingStreams(): string[] {
+    if (channels.size === 0) return []
     const toolEvents: string[] = []
     const streamEvents: string[] = []
     for (const [key, entry] of [...channels.entries()]) {
@@ -1995,6 +2234,8 @@ export function createSseRestorer(
         continue
       }
 
+      let mutated = false
+
       // 1) Anthropic Messages SSE events
       if (parsed.type === "content_block_start" && isPlainObject(parsed.content_block)) {
         const index = typeof parsed.index === "number" ? parsed.index : 0
@@ -2002,63 +2243,81 @@ export function createSseRestorer(
           parsed.content_block.type === "tool_use" &&
           typeof parsed.content_block.name === "string"
         ) {
-          setToolName(
-            { protocol: "anthropic", kind: "tool_json", index },
+          setToolNameByKey(
+            `anthropic:tool_json:${index}`,
+            () => ({ protocol: "anthropic", kind: "tool_json", index }),
             parsed.content_block.name,
           )
         }
-        outLines.push(`data: ${JSON.stringify(parsed)}`)
+        outLines.push(line)
         continue
       }
 
       if (parsed.type === "content_block_delta" && isPlainObject(parsed.delta)) {
         const index = typeof parsed.index === "number" ? parsed.index : 0
         if (parsed.delta.type === "text_delta" && typeof parsed.delta.text === "string") {
-          parsed.delta.text = pushStream(
-            { protocol: "anthropic", kind: "text", index },
-            parsed.delta.text,
-          )
+          const orig = parsed.delta.text
+          const next = pushStreamByKey(`anthropic:text:${index}`, orig, () => ({
+            protocol: "anthropic",
+            kind: "text",
+            index,
+          }))
+          if (next !== orig) {
+            parsed.delta.text = next
+            mutated = true
+          }
         } else if (
           parsed.delta.type === "thinking_delta" &&
           typeof parsed.delta.thinking === "string"
         ) {
-          parsed.delta.thinking = pushStream(
-            { protocol: "anthropic", kind: "thinking", index },
-            parsed.delta.thinking,
+          const orig = parsed.delta.thinking
+          const next = pushStreamByKey(
+            `anthropic:thinking:${index}`,
+            orig,
+            () => ({ protocol: "anthropic", kind: "thinking", index }),
             true,
           )
+          if (next !== orig) {
+            parsed.delta.thinking = next
+            mutated = true
+          }
         } else if (
           parsed.delta.type === "input_json_delta" &&
           typeof parsed.delta.partial_json === "string"
         ) {
-          parsed.delta.partial_json = pushToolDelta(
-            { protocol: "anthropic", kind: "tool_json", index },
-            parsed.delta.partial_json,
-          )
+          const orig = parsed.delta.partial_json
+          const next = pushToolDeltaByKey(`anthropic:tool_json:${index}`, orig, () => ({
+            protocol: "anthropic",
+            kind: "tool_json",
+            index,
+          }))
+          if (next !== orig) {
+            parsed.delta.partial_json = next
+            mutated = true
+          }
         }
-        outLines.push(`data: ${JSON.stringify(parsed)}`)
+        outLines.push(mutated ? `data: ${JSON.stringify(parsed)}` : line)
         continue
       }
 
       if (parsed.type === "content_block_stop") {
         const index = typeof parsed.index === "number" ? parsed.index : 0
-        const textDesc: StreamChannelDescriptor = { protocol: "anthropic", kind: "text", index }
-        const textTail = closeStream(textDesc)
-        if (textTail) extraEvents.push(formatChannelEvent(textDesc, textTail))
-
-        const thinkingDesc: StreamChannelDescriptor = {
-          protocol: "anthropic",
-          kind: "thinking",
-          index,
+        const textClosed = closeStreamByKey(`anthropic:text:${index}`)
+        if (textClosed.tail && textClosed.descriptor) {
+          extraEvents.push(formatChannelEvent(textClosed.descriptor, textClosed.tail))
         }
-        const thinkingTail = closeStream(thinkingDesc)
-        if (thinkingTail) extraEvents.push(formatChannelEvent(thinkingDesc, thinkingTail))
 
-        const toolDesc: ToolChannelDescriptor = { protocol: "anthropic", kind: "tool_json", index }
-        const { tail: jsonTail } = closeTool(toolDesc)
-        if (jsonTail) extraEvents.push(formatChannelEvent(toolDesc, jsonTail))
+        const thinkingClosed = closeStreamByKey(`anthropic:thinking:${index}`)
+        if (thinkingClosed.tail && thinkingClosed.descriptor) {
+          extraEvents.push(formatChannelEvent(thinkingClosed.descriptor, thinkingClosed.tail))
+        }
 
-        outLines.push(`data: ${JSON.stringify(parsed)}`)
+        const toolClosed = closeToolByKey(`anthropic:tool_json:${index}`)
+        if (toolClosed.tail && toolClosed.descriptor) {
+          extraEvents.push(formatChannelEvent(toolClosed.descriptor, toolClosed.tail))
+        }
+
+        outLines.push(line)
         continue
       }
 
@@ -2070,74 +2329,103 @@ export function createSseRestorer(
           const delta = choice.delta
           if (isPlainObject(delta)) {
             if (typeof delta.content === "string") {
-              delta.content = pushStream(
-                { protocol: "openai_chat", kind: "text", choiceIndex },
-                delta.content,
-              )
+              const orig = delta.content
+              const next = pushStreamByKey(`openai_chat:text:${choiceIndex}`, orig, () => ({
+                protocol: "openai_chat",
+                kind: "text",
+                choiceIndex,
+              }))
+              if (next !== orig) {
+                delta.content = next
+                mutated = true
+              }
             }
             if (typeof delta.reasoning_content === "string") {
-              delta.reasoning_content = pushStream(
-                { protocol: "openai_chat", kind: "reasoning", choiceIndex },
-                delta.reasoning_content,
+              const orig = delta.reasoning_content
+              const next = pushStreamByKey(
+                `openai_chat:reasoning:${choiceIndex}`,
+                orig,
+                () => ({ protocol: "openai_chat", kind: "reasoning", choiceIndex }),
                 true,
               )
+              if (next !== orig) {
+                delta.reasoning_content = next
+                mutated = true
+              }
             }
             if (typeof delta.reasoning === "string") {
-              delta.reasoning = pushStream(
-                { protocol: "openai_chat", kind: "reasoning_plain", choiceIndex },
-                delta.reasoning,
+              const orig = delta.reasoning
+              const next = pushStreamByKey(
+                `openai_chat:reasoning_plain:${choiceIndex}`,
+                orig,
+                () => ({ protocol: "openai_chat", kind: "reasoning_plain", choiceIndex }),
                 true,
               )
+              if (next !== orig) {
+                delta.reasoning = next
+                mutated = true
+              }
             }
             if (Array.isArray(delta.tool_calls)) {
               for (const call of delta.tool_calls) {
                 if (!isPlainObject(call)) continue
                 const toolIndex = typeof call.index === "number" ? call.index : 0
-                const toolDesc: ToolChannelDescriptor = {
-                  protocol: "openai_chat",
-                  kind: "tool_args",
-                  choiceIndex,
-                  toolIndex,
-                }
+                const toolKey = `openai_chat:tool_args:${choiceIndex}:${toolIndex}`
                 if (isPlainObject(call.function)) {
                   if (typeof call.function.name === "string" && call.function.name) {
-                    setToolName(toolDesc, call.function.name)
+                    setToolNameByKey(
+                      toolKey,
+                      () => ({
+                        protocol: "openai_chat",
+                        kind: "tool_args",
+                        choiceIndex,
+                        toolIndex,
+                      }),
+                      call.function.name,
+                    )
                   }
                   if (typeof call.function.arguments === "string") {
-                    call.function.arguments = pushToolDelta(toolDesc, call.function.arguments)
+                    const orig = call.function.arguments
+                    const next = pushToolDeltaByKey(toolKey, orig, () => ({
+                      protocol: "openai_chat",
+                      kind: "tool_args",
+                      choiceIndex,
+                      toolIndex,
+                    }))
+                    if (next !== orig) {
+                      call.function.arguments = next
+                      mutated = true
+                    }
                   }
                 }
               }
             }
           }
           if (typeof choice.finish_reason === "string" && choice.finish_reason.length > 0) {
-            const textTail = closeStream({ protocol: "openai_chat", kind: "text", choiceIndex })
+            const { tail: textTail } = closeStreamByKey(`openai_chat:text:${choiceIndex}`)
             if (textTail) {
               if (!isPlainObject(choice.delta)) choice.delta = {}
               const d = choice.delta as Record<string, unknown>
               d.content = (typeof d.content === "string" ? d.content : "") + textTail
+              mutated = true
             }
-            const reasoningTail = closeStream({
-              protocol: "openai_chat",
-              kind: "reasoning",
-              choiceIndex,
-            })
+            const { tail: reasoningTail } = closeStreamByKey(`openai_chat:reasoning:${choiceIndex}`)
             if (reasoningTail) {
               if (!isPlainObject(choice.delta)) choice.delta = {}
               const d = choice.delta as Record<string, unknown>
               d.reasoning_content =
                 (typeof d.reasoning_content === "string" ? d.reasoning_content : "") + reasoningTail
+              mutated = true
             }
-            const reasoningPlainTail = closeStream({
-              protocol: "openai_chat",
-              kind: "reasoning_plain",
-              choiceIndex,
-            })
+            const { tail: reasoningPlainTail } = closeStreamByKey(
+              `openai_chat:reasoning_plain:${choiceIndex}`,
+            )
             if (reasoningPlainTail) {
               if (!isPlainObject(choice.delta)) choice.delta = {}
               const d = choice.delta as Record<string, unknown>
               d.reasoning =
                 (typeof d.reasoning === "string" ? d.reasoning : "") + reasoningPlainTail
+              mutated = true
             }
             for (const [key, entry] of [...channels.entries()]) {
               if (
@@ -2152,7 +2440,7 @@ export function createSseRestorer(
             }
           }
         }
-        outLines.push(`data: ${JSON.stringify(parsed)}`)
+        outLines.push(mutated ? `data: ${JSON.stringify(parsed)}` : line)
         continue
       }
 
@@ -2160,39 +2448,47 @@ export function createSseRestorer(
       if (parsed.type === "response.output_item.added" && isPlainObject(parsed.item)) {
         if (parsed.item.type === "function_call" && typeof parsed.item.name === "string") {
           const outputIndex = typeof parsed.output_index === "number" ? parsed.output_index : 0
-          setToolName(
-            { protocol: "openai_responses", kind: "tool_args", outputIndex },
+          setToolNameByKey(
+            `openai_responses:tool_args:${outputIndex}`,
+            () => ({ protocol: "openai_responses", kind: "tool_args", outputIndex }),
             parsed.item.name,
           )
         }
-        outLines.push(`data: ${JSON.stringify(parsed)}`)
+        outLines.push(line)
         continue
       }
       if (parsed.type === "response.output_text.delta" && typeof parsed.delta === "string") {
         const outputIndex = typeof parsed.output_index === "number" ? parsed.output_index : 0
         const contentIndex = typeof parsed.content_index === "number" ? parsed.content_index : 0
-        parsed.delta = pushStream(
-          { protocol: "openai_responses", kind: "text", outputIndex, contentIndex },
-          parsed.delta,
+        const orig = parsed.delta
+        const next = pushStreamByKey(
+          `openai_responses:text:${outputIndex}:${contentIndex}`,
+          orig,
+          () => ({ protocol: "openai_responses", kind: "text", outputIndex, contentIndex }),
         )
-        outLines.push(`data: ${JSON.stringify(parsed)}`)
+        if (next !== orig) {
+          parsed.delta = next
+          mutated = true
+        }
+        outLines.push(mutated ? `data: ${JSON.stringify(parsed)}` : line)
         continue
       }
       if (parsed.type === "response.output_text.done") {
         const outputIndex = typeof parsed.output_index === "number" ? parsed.output_index : 0
         const contentIndex = typeof parsed.content_index === "number" ? parsed.content_index : 0
-        const desc: StreamChannelDescriptor = {
-          protocol: "openai_responses",
-          kind: "text",
-          outputIndex,
-          contentIndex,
+        const closed = closeStreamByKey(`openai_responses:text:${outputIndex}:${contentIndex}`)
+        if (closed.tail && closed.descriptor) {
+          extraEvents.push(formatChannelEvent(closed.descriptor, closed.tail))
         }
-        const tail = closeStream(desc)
-        if (tail) extraEvents.push(formatChannelEvent(desc, tail))
         if (typeof parsed.text === "string") {
-          parsed.text = restorePlainText(parsed.text, map)
+          const orig = parsed.text
+          const next = restorePlainTextWithTrie(orig, trie, undefined, undefined, skipRestore)
+          if (next !== orig) {
+            parsed.text = next
+            mutated = true
+          }
         }
-        outLines.push(`data: ${JSON.stringify(parsed)}`)
+        outLines.push(mutated ? `data: ${JSON.stringify(parsed)}` : line)
         continue
       }
       if (
@@ -2201,28 +2497,35 @@ export function createSseRestorer(
       ) {
         const outputIndex = typeof parsed.output_index === "number" ? parsed.output_index : 0
         const summaryIndex = typeof parsed.summary_index === "number" ? parsed.summary_index : 0
-        parsed.delta = pushStream(
-          { protocol: "openai_responses", kind: "reasoning", outputIndex, summaryIndex },
-          parsed.delta,
+        const orig = parsed.delta
+        const next = pushStreamByKey(
+          `openai_responses:reasoning:${outputIndex}:${summaryIndex}`,
+          orig,
+          () => ({ protocol: "openai_responses", kind: "reasoning", outputIndex, summaryIndex }),
         )
-        outLines.push(`data: ${JSON.stringify(parsed)}`)
+        if (next !== orig) {
+          parsed.delta = next
+          mutated = true
+        }
+        outLines.push(mutated ? `data: ${JSON.stringify(parsed)}` : line)
         continue
       }
       if (parsed.type === "response.reasoning_summary_text.done") {
         const outputIndex = typeof parsed.output_index === "number" ? parsed.output_index : 0
         const summaryIndex = typeof parsed.summary_index === "number" ? parsed.summary_index : 0
-        const desc: StreamChannelDescriptor = {
-          protocol: "openai_responses",
-          kind: "reasoning",
-          outputIndex,
-          summaryIndex,
+        const closed = closeStreamByKey(`openai_responses:reasoning:${outputIndex}:${summaryIndex}`)
+        if (closed.tail && closed.descriptor) {
+          extraEvents.push(formatChannelEvent(closed.descriptor, closed.tail))
         }
-        const tail = closeStream(desc)
-        if (tail) extraEvents.push(formatChannelEvent(desc, tail))
         if (typeof parsed.text === "string") {
-          parsed.text = restorePlainText(parsed.text, map)
+          const orig = parsed.text
+          const next = restorePlainTextWithTrie(orig, trie, undefined, undefined, skipRestore)
+          if (next !== orig) {
+            parsed.text = next
+            mutated = true
+          }
         }
-        outLines.push(`data: ${JSON.stringify(parsed)}`)
+        outLines.push(mutated ? `data: ${JSON.stringify(parsed)}` : line)
         continue
       }
       if (
@@ -2230,87 +2533,113 @@ export function createSseRestorer(
         typeof parsed.delta === "string"
       ) {
         const outputIndex = typeof parsed.output_index === "number" ? parsed.output_index : 0
-        parsed.delta = pushToolDelta(
-          { protocol: "openai_responses", kind: "tool_args", outputIndex },
-          parsed.delta,
-        )
-        outLines.push(`data: ${JSON.stringify(parsed)}`)
+        const orig = parsed.delta
+        const next = pushToolDeltaByKey(`openai_responses:tool_args:${outputIndex}`, orig, () => ({
+          protocol: "openai_responses",
+          kind: "tool_args",
+          outputIndex,
+        }))
+        if (next !== orig) {
+          parsed.delta = next
+          mutated = true
+        }
+        outLines.push(mutated ? `data: ${JSON.stringify(parsed)}` : line)
         continue
       }
       if (parsed.type === "response.function_call_arguments.done") {
         const outputIndex = typeof parsed.output_index === "number" ? parsed.output_index : 0
-        const desc: ToolChannelDescriptor = {
-          protocol: "openai_responses",
-          kind: "tool_args",
-          outputIndex,
+        const closed = closeToolByKey(`openai_responses:tool_args:${outputIndex}`, true)
+        if (closed.tail && closed.descriptor) {
+          extraEvents.push(formatChannelEvent(closed.descriptor, closed.tail))
         }
-        const { tail, toolName } = closeTool(desc, true)
-        if (tail) extraEvents.push(formatChannelEvent(desc, tail))
         if (
           typeof parsed.arguments === "string" &&
-          !shouldSkipToolArgRestore(toolName, parsed.arguments)
+          !shouldSkipToolArgRestore(closed.toolName, parsed.arguments)
         ) {
-          parsed.arguments = restoreJsonEncodedText(parsed.arguments, map)
+          const orig = parsed.arguments
+          const next = restoreJsonEncodedTextWithTrie(orig, trie, undefined, undefined, skipRestore)
+          if (next !== orig) {
+            parsed.arguments = next
+            mutated = true
+          }
         }
-        outLines.push(`data: ${JSON.stringify(parsed)}`)
+        outLines.push(mutated ? `data: ${JSON.stringify(parsed)}` : line)
         continue
       }
       if (parsed.type === "error") {
         // Flush any buffered deltas BEFORE the terminal error event so nothing
         // is appended after `event: error`.
         extraEvents.push(...drainRemainingStreams())
-        outLines.push(`data: ${JSON.stringify(parsed)}`)
+        outLines.push(line)
         continue
       }
       if (parsed.type === "response.content_part.done" && isPlainObject(parsed.part)) {
         if (typeof parsed.part.text === "string") {
-          parsed.part.text = restorePlainText(parsed.part.text, map)
+          const orig = parsed.part.text
+          const next = restorePlainTextWithTrie(orig, trie, undefined, undefined, skipRestore)
+          if (next !== orig) {
+            parsed.part.text = next
+            mutated = true
+          }
         }
-        outLines.push(`data: ${JSON.stringify(parsed)}`)
+        outLines.push(mutated ? `data: ${JSON.stringify(parsed)}` : line)
         continue
       }
       if (parsed.type === "response.output_item.done" && isPlainObject(parsed.item)) {
         const item = parsed.item
         const outputIndex = typeof parsed.output_index === "number" ? parsed.output_index : 0
-        const trackedName = consumeToolName({
-          protocol: "openai_responses",
-          kind: "tool_args",
-          outputIndex,
-        })
+        const trackedName = consumeToolNameByKey(`openai_responses:tool_args:${outputIndex}`)
         const name = typeof item.name === "string" ? item.name : trackedName
         if (typeof item.arguments === "string" && !shouldSkipToolArgRestore(name, item.arguments)) {
-          item.arguments = restoreJsonEncodedText(item.arguments, map)
+          const orig = item.arguments
+          const next = restoreJsonEncodedTextWithTrie(orig, trie, undefined, undefined, skipRestore)
+          if (next !== orig) {
+            item.arguments = next
+            mutated = true
+          }
         }
         if (Array.isArray(item.content)) {
           for (const part of item.content) {
             if (isPlainObject(part) && typeof part.text === "string") {
-              part.text = restorePlainText(part.text, map)
+              const orig = part.text
+              const next = restorePlainTextWithTrie(orig, trie, undefined, undefined, skipRestore)
+              if (next !== orig) {
+                part.text = next
+                mutated = true
+              }
             }
           }
         }
         if (Array.isArray(item.summary)) {
           for (const part of item.summary) {
             if (isPlainObject(part) && typeof part.text === "string") {
-              part.text = restorePlainText(part.text, map)
+              const orig = part.text
+              const next = restorePlainTextWithTrie(orig, trie, undefined, undefined, skipRestore)
+              if (next !== orig) {
+                part.text = next
+                mutated = true
+              }
             }
           }
         }
-        outLines.push(`data: ${JSON.stringify(parsed)}`)
+        outLines.push(mutated ? `data: ${JSON.stringify(parsed)}` : line)
         continue
       }
       if (
         (parsed.type === "response.completed" || parsed.type === "response.incomplete") &&
         isPlainObject(parsed.response)
       ) {
-        parsed.response = restoreLlmResponseBody(parsed.response, map, {
-          reasoningExcludedTokens: options.reasoningExcludedTokens,
+        parsed.response = restoreLlmResponseBody(parsed.response, trie, {
+          mutate: true,
+          reasoningExcludedTokens: reasoningExcluded,
+          skipRestoreTokens: skipRestore,
           stats: usedStreamingChannel ? undefined : snapshotStats,
         })
         outLines.push(`data: ${JSON.stringify(parsed)}`)
         continue
       }
 
-      outLines.push(`data: ${JSON.stringify(parsed)}`)
+      outLines.push(line)
     }
 
     const joined = outLines.join("\n")
@@ -2322,14 +2651,22 @@ export function createSseRestorer(
       let text = frame.pendingCr ? `\r${chunk}` : chunk
       frame.pendingCr = text.endsWith("\r")
       if (frame.pendingCr) text = text.slice(0, -1)
-      frame.buffer += text.replace(/\r\n/g, "\n").replace(/\r/g, "\n")
+      if (text.includes("\r")) {
+        text = text.replace(/\r\n/g, "\n").replace(/\r/g, "\n")
+      }
+      frame.buffer += text
       let out = ""
+      let pos = 0
+      const buf = frame.buffer
       for (;;) {
-        const sep = frame.buffer.indexOf("\n\n")
+        const sep = buf.indexOf("\n\n", pos)
         if (sep < 0) break
-        const block = frame.buffer.slice(0, sep)
-        frame.buffer = frame.buffer.slice(sep + 2)
+        const block = buf.slice(pos, sep)
+        pos = sep + 2
         out += `${processEventBlock(block)}\n\n`
+      }
+      if (pos > 0) {
+        frame.buffer = pos < buf.length ? buf.slice(pos) : ""
       }
       return out
     },
@@ -2483,54 +2820,83 @@ class UnsupportedContentEncodingError extends Error {
   readonly statusCode = 415
 }
 
-const zstdDecompressSync = (
+const gunzipAsync = promisify(zlib.gunzip)
+const inflateAsync = promisify(zlib.inflate)
+const brotliDecompressAsync = promisify(zlib.brotliDecompress)
+const rawZstdDecompress = (
   zlib as unknown as {
-    zstdDecompressSync?: (buf: Buffer, opts?: { maxOutputLength?: number }) => Buffer
+    zstdDecompress?: (
+      buf: Buffer,
+      opts: { maxOutputLength?: number },
+      cb: (err: Error | null, res: Buffer) => void,
+    ) => void
   }
-).zstdDecompressSync
+).zstdDecompress
+const zstdDecompressAsync =
+  typeof rawZstdDecompress === "function" ? promisify(rawZstdDecompress) : undefined
 
-function decodeRequestBody(rawBody: Buffer, encodingHeader: string | undefined): Buffer {
+async function decodeRequestBody(
+  rawBody: Buffer,
+  encodingHeader: string | undefined,
+): Promise<Buffer> {
   const enc = (encodingHeader ?? "").trim().toLowerCase()
   if (!enc || enc === "identity") return rawBody
   if (enc === "gzip") {
-    return zlib.gunzipSync(rawBody, { maxOutputLength: MAX_BODY_BYTES })
+    return gunzipAsync(rawBody, { maxOutputLength: MAX_BODY_BYTES })
   }
   if (enc === "deflate") {
-    return zlib.inflateSync(rawBody, { maxOutputLength: MAX_BODY_BYTES })
+    return inflateAsync(rawBody, { maxOutputLength: MAX_BODY_BYTES })
   }
   if (enc === "br") {
-    return zlib.brotliDecompressSync(rawBody, { maxOutputLength: MAX_BODY_BYTES })
+    return brotliDecompressAsync(rawBody, { maxOutputLength: MAX_BODY_BYTES })
   }
-  if (enc === "zstd" && typeof zstdDecompressSync === "function") {
-    return zstdDecompressSync(rawBody, { maxOutputLength: MAX_BODY_BYTES })
+  if (enc === "zstd" && zstdDecompressAsync) {
+    return zstdDecompressAsync(rawBody, { maxOutputLength: MAX_BODY_BYTES })
   }
   throw new UnsupportedContentEncodingError(`Unsupported content-encoding: "${enc}".`)
+}
+
+interface ParsedUpstreamBase {
+  baseUrl: string
+  origin: string | null
+}
+
+function parseUpstreamBase(rawUrl: string): ParsedUpstreamBase {
+  const baseUrl = rawUrl.replace(/\/$/, "")
+  try {
+    return { baseUrl, origin: new URL(baseUrl).origin }
+  } catch {
+    return { baseUrl, origin: null }
+  }
 }
 
 function resolveUpstreamTarget(
   urlPath: string,
   headers: IncomingMessage["headers"],
   options: {
-    explicitUpstream?: string
-    anthropicUpstream: string
-    openaiUpstream: string
+    explicitUpstream?: ParsedUpstreamBase
+    anthropicUpstream: ParsedUpstreamBase
+    openaiUpstream: ParsedUpstreamBase
   },
-): { baseUrl: string; forwardPath: string } {
+): { baseUrl: string; baseOrigin: string | null; forwardPath: string } {
   if (urlPath.startsWith("/anthropic/")) {
     return {
-      baseUrl: options.anthropicUpstream.replace(/\/$/, ""),
+      baseUrl: options.anthropicUpstream.baseUrl,
+      baseOrigin: options.anthropicUpstream.origin,
       forwardPath: urlPath.slice("/anthropic".length),
     }
   }
   if (urlPath.startsWith("/openai/")) {
     return {
-      baseUrl: options.openaiUpstream.replace(/\/$/, ""),
+      baseUrl: options.openaiUpstream.baseUrl,
+      baseOrigin: options.openaiUpstream.origin,
       forwardPath: urlPath.slice("/openai".length),
     }
   }
   if (options.explicitUpstream) {
     return {
-      baseUrl: options.explicitUpstream.replace(/\/$/, ""),
+      baseUrl: options.explicitUpstream.baseUrl,
+      baseOrigin: options.explicitUpstream.origin,
       forwardPath: urlPath,
     }
   }
@@ -2540,8 +2906,10 @@ function resolveUpstreamTarget(
     typeof headers["anthropic-version"] === "string" ||
     typeof headers["anthropic-beta"] === "string" ||
     typeof headers["x-api-key"] === "string"
+  const picked = isAnthropic ? options.anthropicUpstream : options.openaiUpstream
   return {
-    baseUrl: (isAnthropic ? options.anthropicUpstream : options.openaiUpstream).replace(/\/$/, ""),
+    baseUrl: picked.baseUrl,
+    baseOrigin: picked.origin,
     forwardPath: urlPath,
   }
 }
@@ -2697,8 +3065,11 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
     inspector.publishApprovals(snapshot)
   })
   const restoreResponses = options.restoreResponses !== false
-  const anthropicUpstream = options.anthropicUpstream ?? DEFAULT_ANTHROPIC_UPSTREAM
-  const openaiUpstream = options.openaiUpstream ?? DEFAULT_OPENAI_UPSTREAM
+  const explicitUpstreamParsed = options.upstream ? parseUpstreamBase(options.upstream) : undefined
+  const anthropicUpstreamParsed = parseUpstreamBase(
+    options.anthropicUpstream ?? DEFAULT_ANTHROPIC_UPSTREAM,
+  )
+  const openaiUpstreamParsed = parseUpstreamBase(options.openaiUpstream ?? DEFAULT_OPENAI_UPSTREAM)
   const auditLogPath = options.auditLogPath
   const log = options.onLog ?? (() => {})
   const baseMcpPolicy: ScopedMcpPolicy = {
@@ -2713,8 +3084,29 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
     mcpServerInstance?.clearOwner(owner)
   })
   const receiptLedger = new C413ReceiptLedger()
+  const MAX_TRACKED_PROXY_SESSIONS = 200
   const messageTokensBySession = new Map<string, Set<string>>()
   const externalToolTokensBySession = new Map<string, Set<string>>()
+  const unsubscribeVaultEvict = vault.onEvict((evictedSessionId, evictedOwner) => {
+    if (evictedOwner === "proxy") {
+      messageTokensBySession.delete(evictedSessionId)
+      externalToolTokensBySession.delete(evictedSessionId)
+    }
+  })
+
+  function setBoundedSessionTokenSet(
+    store: Map<string, Set<string>>,
+    key: string,
+    set: Set<string>,
+  ): void {
+    if (store.has(key)) {
+      store.delete(key)
+    } else if (store.size >= MAX_TRACKED_PROXY_SESSIONS) {
+      const oldest = store.keys().next().value
+      if (oldest !== undefined) store.delete(oldest)
+    }
+    store.set(key, set)
+  }
 
   let totalRequests = 0
   let totalRedactions = 0
@@ -2726,11 +3118,12 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
   let boundPort = requestedPort
   let boundUrl = `http://${host}:${requestedPort}`
   let auditChain = Promise.resolve()
+  let auditFileHandle: FileHandle | null = null
   let mcpServerInstance: ReturnType<typeof createMaskeraMcpServer> | null = null
 
   if (auditLogPath) {
     await mkdir(dirname(auditLogPath), { recursive: true })
-    await appendFile(auditLogPath, "", { encoding: "utf8", mode: 0o600 })
+    auditFileHandle = await open(auditLogPath, "a", 0o600)
     try {
       const existing = await readFile(auditLogPath, "utf8")
       if (existing.trim()) {
@@ -2815,7 +3208,7 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
       totalRedactions: entry.redactions,
       countsByLabel: entry.counts,
     })
-    if (auditLogPath) {
+    if (auditFileHandle) {
       // Strictly metadata, counts, and zero-PII signed receipt on disk (never raw text).
       const auditLine = JSON.stringify({
         timestamp: entry.timestamp,
@@ -2833,8 +3226,10 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
         ...(entry.warnings && entry.warnings.length > 0 ? { warnings: entry.warnings } : {}),
         c413Receipt: receipt,
       })
+      const handle = auditFileHandle
       auditChain = auditChain.then(() =>
-        appendFile(auditLogPath, `${auditLine}\n`, { encoding: "utf8", mode: 0o600 }).catch(
+        handle.write(`${auditLine}\n`, null, "utf8").then(
+          () => undefined,
           (err) => {
             log(
               `[maskera-proxy] audit log write error: ${err instanceof Error ? err.message : String(err)}`,
@@ -3342,10 +3737,10 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
       return
     }
 
-    const { baseUrl, forwardPath } = resolveUpstreamTarget(urlPath, req.headers, {
-      explicitUpstream: options.upstream,
-      anthropicUpstream,
-      openaiUpstream,
+    const { baseUrl, baseOrigin, forwardPath } = resolveUpstreamTarget(urlPath, req.headers, {
+      explicitUpstream: explicitUpstreamParsed,
+      anthropicUpstream: anthropicUpstreamParsed,
+      openaiUpstream: openaiUpstreamParsed,
     })
     if (!forwardPath.startsWith("/") || forwardPath.startsWith("//")) {
       res.writeHead(400, { "content-type": "application/json; charset=utf-8" })
@@ -3365,7 +3760,7 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
     }
     const upstreamUrl = `${baseUrl}${forwardPath}`
     try {
-      if (new URL(upstreamUrl).origin !== new URL(baseUrl).origin) {
+      if (baseOrigin === null || new URL(upstreamUrl).origin !== baseOrigin) {
         res.writeHead(400, { "content-type": "application/json; charset=utf-8" })
         res.end(JSON.stringify({ error: { message: "Upstream origin mismatch." } }))
         return
@@ -3378,7 +3773,7 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
 
     const rawBody = method === "GET" || method === "HEAD" ? undefined : await readRequestBody(req)
 
-    let sessionId = deriveProxySessionId(req.headers)
+    let sessionId: string
     const proxyVaultOwner = "proxy"
     const blockBinary = options.blockBinary === true
 
@@ -3414,7 +3809,7 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
       }
       let decodedBody: Buffer
       try {
-        decodedBody = decodeRequestBody(rawBody, contentEncoding)
+        decodedBody = await decodeRequestBody(rawBody, contentEncoding)
       } catch (err) {
         if (err instanceof UnsupportedContentEncodingError) {
           res.writeHead(415, { "content-type": "application/json; charset=utf-8" })
@@ -3445,12 +3840,17 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
       if (incomingToolTokens.size > 0) {
         if (!externalTokensForSession) {
           externalTokensForSession = new Set<string>()
-          externalToolTokensBySession.set(sessionId, externalTokensForSession)
+          setBoundedSessionTokenSet(
+            externalToolTokensBySession,
+            sessionId,
+            externalTokensForSession,
+          )
         }
         for (const tok of incomingToolTokens) externalTokensForSession.add(tok)
       }
       let messageTokensForSession = messageTokensBySession.get(sessionId)
       let redactedObj: Record<string, unknown>
+      let bodyMutated = false
       const maskStartedAt = Date.now()
       let sawHybrid = false
       let sawRules = false
@@ -3473,29 +3873,45 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
       try {
         const messagePreviews: string[] = []
         const fallbackPreviews: string[] = []
+        const fastDetect = getFastDetectSpans(engine)
         const redactChunk = async (
           chunk: string,
           forceRules: boolean,
           previewable: boolean,
         ): Promise<string> => {
           if (!chunk.trim()) return chunk
-          const {
-            result,
-            modeUsed: chunkMode,
-            fallbackReason,
-          } = await engine.redact(chunk, {
-            mode: forceRules ? "rules" : undefined,
-            profile: options.profile,
-            customTerms: options.customTerms,
-          })
-          recordEngineMode(chunkMode, fallbackReason)
-          const applied = vault.apply(chunk, result, sessionId, proxyVaultOwner)
+          let applied: ReturnType<SessionVault["applySpans"]>
+          if (fastDetect) {
+            const {
+              spans,
+              modeUsed: chunkMode,
+              fallbackReason,
+            } = await fastDetect(chunk, {
+              mode: forceRules ? "rules" : undefined,
+              profile: options.profile,
+              customTerms: options.customTerms,
+            })
+            recordEngineMode(chunkMode, fallbackReason)
+            applied = vault.applySpans(chunk, spans, sessionId, proxyVaultOwner)
+          } else {
+            const {
+              result,
+              modeUsed: chunkMode,
+              fallbackReason,
+            } = await engine.redact(chunk, {
+              mode: forceRules ? "rules" : undefined,
+              profile: options.profile,
+              customTerms: options.customTerms,
+            })
+            recordEngineMode(chunkMode, fallbackReason)
+            applied = vault.apply(chunk, result, sessionId, proxyVaultOwner)
+          }
           stats.redactions += applied.totalRedactions
           mergeCounts(stats.counts, applied.counts)
           if (previewable && applied.totalRedactions > 0) {
             if (!messageTokensForSession) {
               messageTokensForSession = new Set<string>()
-              messageTokensBySession.set(sessionId, messageTokensForSession)
+              setBoundedSessionTokenSet(messageTokensBySession, sessionId, messageTokensForSession)
             }
             for (const tok of Object.keys(applied.map)) {
               messageTokensForSession.add(tok)
@@ -3512,26 +3928,46 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
           }
           return applied.redacted
         }
-        const redactAttachment: ProxyDocumentRedactor = async (bytes, info) =>
-          redactFile(
+        const redactAttachment: ProxyDocumentRedactor = async (bytes, info) => {
+          const { redactFile } = await loadFilesPkg()
+          const ocrProvider = options.ocr === true ? await getSharedOcrProviderAsync() : undefined
+          return redactFile(
             bytes,
             async (text) => {
-              const {
-                result,
-                modeUsed: fileMode,
-                fallbackReason,
-              } = await engine.redact(text, {
-                profile: options.profile,
-                customTerms: options.customTerms,
-              })
-              recordEngineMode(fileMode, fallbackReason)
-              const applied = vault.apply(text, result, sessionId, proxyVaultOwner)
+              let applied: ReturnType<SessionVault["applySpans"]>
+              if (fastDetect) {
+                const {
+                  spans,
+                  modeUsed: fileMode,
+                  fallbackReason,
+                } = await fastDetect(text, {
+                  profile: options.profile,
+                  customTerms: options.customTerms,
+                })
+                recordEngineMode(fileMode, fallbackReason)
+                applied = vault.applySpans(text, spans, sessionId, proxyVaultOwner)
+              } else {
+                const {
+                  result,
+                  modeUsed: fileMode,
+                  fallbackReason,
+                } = await engine.redact(text, {
+                  profile: options.profile,
+                  customTerms: options.customTerms,
+                })
+                recordEngineMode(fileMode, fallbackReason)
+                applied = vault.apply(text, result, sessionId, proxyVaultOwner)
+              }
               stats.redactions += applied.totalRedactions
               mergeCounts(stats.counts, applied.counts)
               if (applied.totalRedactions > 0) {
                 if (!messageTokensForSession) {
                   messageTokensForSession = new Set<string>()
-                  messageTokensBySession.set(sessionId, messageTokensForSession)
+                  setBoundedSessionTokenSet(
+                    messageTokensBySession,
+                    sessionId,
+                    messageTokensForSession,
+                  )
                 }
                 for (const tok of Object.keys(applied.map)) {
                   messageTokensForSession.add(tok)
@@ -3555,12 +3991,60 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
             {
               fileName: info.fileName,
               mimeType: info.mimeType,
-              ...(options.ocr === true
-                ? { ocrProvider: getSharedOcrProvider(), ocrScannedPdfPages: true }
-                : {}),
+              ...(ocrProvider ? { ocrProvider, ocrScannedPdfPages: true } : {}),
               verify: true,
             },
           )
+        }
+        // Pre-warm spanCache for multi-message hybrid requests concurrently so
+        // maskera's microtask batch coalescer runs ONNX in 1-2 batched passes
+        // before redactLlmRequestBody assigns vault tokens in exact deterministic order.
+        if (
+          fastDetect &&
+          engine.status().defaultMode !== "rules" &&
+          parsed &&
+          typeof parsed === "object"
+        ) {
+          const prewarm: string[] = []
+          const seenPrewarm = new Set<string>()
+          const collectText = (v: unknown) => {
+            if (typeof v === "string") {
+              if (
+                v.trim() &&
+                v.length <= 16_384 &&
+                !v.includes("<system-reminder>") &&
+                !seenPrewarm.has(v)
+              ) {
+                seenPrewarm.add(v)
+                prewarm.push(v)
+              }
+            } else if (Array.isArray(v)) {
+              for (const item of v) {
+                if (item && typeof item === "object") {
+                  const rec = item as Record<string, unknown>
+                  if (typeof rec.text === "string") collectText(rec.text)
+                  else if (typeof rec.content === "string" || Array.isArray(rec.content))
+                    collectText(rec.content)
+                  else if (Array.isArray(rec.parts)) collectText(rec.parts)
+                }
+              }
+            }
+          }
+          const bodyRec = parsed as Record<string, unknown>
+          if (Array.isArray(bodyRec.messages)) collectText(bodyRec.messages)
+          else if (Array.isArray(bodyRec.input)) collectText(bodyRec.input)
+          else if (Array.isArray(bodyRec.contents)) collectText(bodyRec.contents)
+          if (prewarm.length >= 2) {
+            await Promise.all(
+              prewarm.map((chunk) =>
+                fastDetect(chunk, {
+                  profile: options.profile,
+                  customTerms: options.customTerms,
+                }).catch(() => {}),
+              ),
+            )
+          }
+        }
         redactedObj = await redactLlmRequestBody(
           parsed,
           async (text, kind) => {
@@ -3585,6 +4069,9 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
             },
             redactDocument: redactAttachment,
             ...(options.ocr === true ? { redactImage: redactAttachment } : {}),
+            onMutate: () => {
+              bodyMutated = true
+            },
           },
         )
         redactedPreview.push(...(messagePreviews.length > 0 ? messagePreviews : fallbackPreviews))
@@ -3652,8 +4139,15 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
           return
         }
       }
-      outgoingBody = Buffer.from(JSON.stringify(redactedObj), "utf8")
-      rewroteRequestBody = true
+      if (bodyMutated) {
+        outgoingBody = Buffer.from(JSON.stringify(redactedObj), "utf8")
+        rewroteRequestBody = true
+      } else if (decodedBody !== rawBody) {
+        outgoingBody = decodedBody
+        rewroteRequestBody = true
+      }
+    } else {
+      sessionId = deriveProxySessionId(req.headers)
     }
 
     const connectionHopHeaders = new Set<string>()
@@ -3700,7 +4194,9 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
       upstreamRes = await fetch(upstreamUrl, {
         method,
         headers: forwardHeaders,
-        body: outgoingBody ? new Uint8Array(outgoingBody) : undefined,
+        body: outgoingBody
+          ? new Uint8Array(outgoingBody.buffer, outgoingBody.byteOffset, outgoingBody.byteLength)
+          : undefined,
         redirect: "manual",
         signal: abortController.signal,
       })
@@ -3739,25 +4235,29 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
       outHeaders["x-maskera-warning"] = "uninspectable-binary-attachment"
     }
 
-    const rawSessionMap = restoreResponses ? vault.getMap(sessionId, proxyVaultOwner) : {}
+    const sessionTrie = restoreResponses ? vault.getRestorerTrie(sessionId, proxyVaultOwner) : null
     const externalTokens = externalToolTokensBySession.get(sessionId)
     const messageTokens = messageTokensBySession.get(sessionId)
-    let sessionMap: Record<string, string> = rawSessionMap
-    if (externalTokens && externalTokens.size > 0) {
-      sessionMap = {}
-      for (const [token, value] of Object.entries(rawSessionMap)) {
-        if (externalTokens.has(token) && !messageTokens?.has(token)) continue
-        sessionMap[token] = value
+    let skipRestoreTokens: Set<string> | undefined
+    if (sessionTrie && externalTokens && externalTokens.size > 0) {
+      for (const tok of externalTokens) {
+        if (!messageTokens?.has(tok)) {
+          if (!skipRestoreTokens) skipRestoreTokens = new Set<string>()
+          skipRestoreTokens.add(tok)
+        }
       }
     }
-    const hasMap = Object.keys(sessionMap).length > 0
+    const hasMap = sessionTrie !== null && sessionTrie.size > 0
     const resContentType = (upstreamRes.headers.get("content-type") ?? "").toLowerCase()
     const isSse = resContentType.includes("text/event-stream")
 
     if (isSse && upstreamRes.body) {
       res.writeHead(upstreamRes.status, outHeaders)
       const sse = hasMap
-        ? createSseRestorer(sessionMap, { reasoningExcludedTokens: externalTokens })
+        ? createSseRestorer(sessionTrie, {
+            reasoningExcludedTokens: externalTokens,
+            skipRestoreTokens,
+          })
         : null
       const decoder = sse ? new TextDecoder() : null
       const reader = upstreamRes.body.getReader()
@@ -3833,9 +4333,10 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
       try {
         const parsed = JSON.parse(resBuf.toString("utf8")) as unknown
         const restoreOutcome: RestoreOutcome = { restored: 0, unmatched: 0 }
-        const restored = restoreLlmResponseBody(parsed, sessionMap, {
+        const restored = restoreLlmResponseBody(parsed, sessionTrie, {
           mutate: true,
           reasoningExcludedTokens: externalTokens,
+          skipRestoreTokens,
           stats: restoreOutcome,
         })
         const restoredBuf = Buffer.from(JSON.stringify(restored), "utf8")
@@ -3978,11 +4479,17 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
       const closingPromise = (async () => {
         try {
           unsubscribeApprovals()
+          unsubscribeVaultEvict()
           inspector.closeAll()
           await new Promise<void>((resolveClose, rejectClose) => {
             server.close((err) => (err ? rejectClose(err) : resolveClose()))
           })
           await auditChain
+          if (auditFileHandle) {
+            const handle = auditFileHandle
+            auditFileHandle = null
+            await handle.close().catch(() => {})
+          }
           if (options.ocr === true) {
             await terminateSharedOcrProvider()
           }

@@ -89,9 +89,18 @@ function escapeRe(s: string) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }
 
-// Full names first (longest match wins), then standalone first/last names.
-const fullNames = FIRST_NAMES.flatMap((f) => LAST_NAMES.map((l) => `${f} ${l}`))
-const nameAlternation = [...fullNames, ...FIRST_NAMES, ...LAST_NAMES, ...UPPERCASE_NAMES]
+// Factored alternation (longest first per group): matches full "First Last"
+// eagerly as one span, falling back to standalone first/last or uppercase names,
+// while shrinking the compiled pattern from ~11.6 KB (852 branches) to ~680 B.
+const firstAlt = [...FIRST_NAMES]
+  .sort((a, b) => b.length - a.length)
+  .map(escapeRe)
+  .join("|")
+const lastAlt = [...LAST_NAMES]
+  .sort((a, b) => b.length - a.length)
+  .map(escapeRe)
+  .join("|")
+const upperAlt = [...UPPERCASE_NAMES]
   .sort((a, b) => b.length - a.length)
   .map(escapeRe)
   .join("|")
@@ -100,7 +109,10 @@ const nameAlternation = [...fullNames, ...FIRST_NAMES, ...LAST_NAMES, ...UPPERCA
 // matches "Berg" inside "Bergåsen". Unicode lookarounds treat åäö as letters.
 export const namn: Detector = regexDetector(
   "NAMN",
-  new RegExp(`(?<!\\p{L})(${nameAlternation})(?!\\p{L})`, "gu"),
+  new RegExp(
+    `(?<!\\p{L})((?:${firstAlt})(?: (?:${lastAlt}))?|${lastAlt}|${upperAlt})(?!\\p{L})`,
+    "gu",
+  ),
 )
 
 /**

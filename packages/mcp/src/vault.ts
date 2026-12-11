@@ -9,15 +9,113 @@ export interface SessionSummary {
   updatedAt: string
 }
 
+export interface VaultSpan {
+  readonly start: number
+  readonly end: number
+  readonly label: PiiLabel
+  readonly value?: string
+}
+
+export interface CompiledTrieNode {
+  v?: string
+  jsonV?: string
+  token?: string
+  next: Map<number, CompiledTrieNode>
+}
+
+/**
+ * Immutable, charCode-indexed Trie compiled once per session map version and
+ * shared across streaming and non-streaming restorers.
+ */
+export class CompiledRestorerTrie {
+  readonly root: CompiledTrieNode = { next: new Map() }
+  readonly size: number
+  readonly sharedLead: string | null
+
+  constructor(map: Readonly<Record<string, string>>) {
+    let count = 0
+    let sharedLead: string | null = null
+    let leadInitialized = false
+    for (const token in map) {
+      if (!Object.hasOwn(map, token) || !token) continue
+      const value = map[token]
+      if (value === undefined) continue
+      count += 1
+      const firstChar = token[0] as string
+      if (!leadInitialized) {
+        sharedLead = firstChar
+        leadInitialized = true
+      } else if (sharedLead !== null && firstChar !== sharedLead) {
+        sharedLead = null
+      }
+      let node = this.root
+      for (let i = 0; i < token.length; i++) {
+        const code = token.charCodeAt(i)
+        let child = node.next.get(code)
+        if (!child) {
+          child = { next: new Map() }
+          node.next.set(code, child)
+        }
+        node = child
+      }
+      node.v = value
+      node.token = token
+    }
+    this.size = count
+    this.sharedLead = sharedLead
+  }
+
+  restoreText(text: string): string {
+    if (this.size === 0 || !text) return text
+    const lead = this.sharedLead
+    let out = ""
+    let last = 0
+    let i = 0
+    const len = text.length
+    while (i < len) {
+      if (lead !== null) {
+        const nextPos = text.indexOf(lead, i)
+        if (nextPos < 0) break
+        i = nextPos
+      }
+      let node = this.root.next.get(text.charCodeAt(i))
+      let matchEnd = -1
+      let matchValue: string | undefined
+      let j = i
+      while (node) {
+        j += 1
+        if (node.v !== undefined) {
+          matchEnd = j
+          matchValue = node.v
+        }
+        node = j < len ? node.next.get(text.charCodeAt(j)) : undefined
+      }
+      if (matchValue === undefined) {
+        i += 1
+        continue
+      }
+      out += text.slice(last, i) + matchValue
+      i = matchEnd
+      last = i
+    }
+    return last === 0 ? text : out + text.slice(last)
+  }
+}
+
 interface SessionEntry {
   id: string
   owner: string
   createdAt: string
   updatedAt: string
+  /** Monotonic version incremented only when `map` keys mutate. */
+  version: number
   /** Length-prefixed `${label.length}:${label}:${value}` -> placeholder */
   tokenByKey: Map<string, string>
   /** Placeholder -> original value (for restore) */
   map: Record<string, string>
+  /** Cached version-stamped Trie for fast restore without rebuilding. */
+  restorerTrie: CompiledRestorerTrie | null
+  restorerTrieVersion: number
   /** Literal `[LABEL_N]` tokens already seen unmapped in session inputs; never allocated later. */
   reservedTokens: Set<string>
   /** Per-label monotonic counter */
@@ -68,6 +166,7 @@ export class SessionVault {
   private readonly sessions = new Map<string, SessionEntry>()
   private readonly maxSessions: number
   private readonly maxEntitiesPerSession: number
+  private readonly evictListeners = new Set<(sessionId: string, owner: string) => void>()
 
   constructor(
     maxSessions = DEFAULT_MAX_SESSIONS,
@@ -75,6 +174,19 @@ export class SessionVault {
   ) {
     this.maxSessions = Math.max(1, maxSessions)
     this.maxEntitiesPerSession = Math.max(1, maxEntitiesPerSession)
+  }
+
+  onEvict(listener: (sessionId: string, owner: string) => void): () => void {
+    this.evictListeners.add(listener)
+    return () => {
+      this.evictListeners.delete(listener)
+    }
+  }
+
+  private notifyEvicted(entry: SessionEntry): void {
+    for (const listener of this.evictListeners) {
+      listener(entry.id, entry.owner)
+    }
   }
 
   private getOrCreate(sessionId?: string, owner?: string): SessionEntry {
@@ -90,8 +202,11 @@ export class SessionVault {
       return existing
     }
     if (this.sessions.size >= this.maxSessions) {
-      const oldestKey = this.sessions.keys().next().value
-      if (oldestKey !== undefined) this.sessions.delete(oldestKey)
+      const oldest = this.sessions.entries().next().value
+      if (oldest !== undefined) {
+        this.sessions.delete(oldest[0])
+        this.notifyEvicted(oldest[1])
+      }
     }
     const now = new Date().toISOString()
     const created: SessionEntry = {
@@ -99,14 +214,27 @@ export class SessionVault {
       owner: resolvedOwner,
       createdAt: now,
       updatedAt: now,
+      version: 0,
       tokenByKey: new Map(),
       map: Object.create(null) as Record<string, string>,
+      restorerTrie: null,
+      restorerTrieVersion: -1,
       reservedTokens: new Set(),
       counters: new Map(),
       countsByLabel: {},
     }
     this.sessions.set(storageKey, created)
     return created
+  }
+
+  private getSessionTrie(session: SessionEntry): CompiledRestorerTrie {
+    if (session.restorerTrie && session.restorerTrieVersion === session.version) {
+      return session.restorerTrie
+    }
+    const compiled = new CompiledRestorerTrie(session.map)
+    session.restorerTrie = compiled
+    session.restorerTrieVersion = session.version
+    return compiled
   }
 
   /**
@@ -127,24 +255,46 @@ export class SessionVault {
     map: Record<string, string>
     redactions: Redaction[]
   } {
-    const session = this.getOrCreate(sessionId, owner)
+    return this.applySpans(originalInput, result.redactions, sessionId, owner)
+  }
 
-    // Pre-index literal `[LABEL_N]` tokens once in O(N) so collision checks stay O(1).
-    // Track all tokens from the current input without cap so large inputs never collide,
-    // and remember up to `maxReserved` unmapped literal tokens across turns in the session
-    // so a later document cannot allocate a placeholder that collides with an earlier one.
-    const existingTokens = new Set<string>()
+  /**
+   * Applies validated non-overlapping spans directly into a persistent session,
+   * skipping any intermediate RedactResult construction on span-cache hits.
+   */
+  applySpans(
+    originalInput: string,
+    spans: readonly VaultSpan[],
+    sessionId?: string,
+    owner?: string,
+  ): {
+    sessionId: string
+    redacted: string
+    counts: Record<string, number>
+    totalRedactions: number
+    map: Record<string, string>
+    redactions: Redaction[]
+  } {
+    const session = this.getOrCreate(sessionId, owner)
     const maxReserved = this.maxEntitiesPerSession * 2
-    if (originalInput.includes("[")) {
-      for (const literal of originalInput.match(EXISTING_TOKEN_RE) ?? []) {
-        existingTokens.add(literal)
-        if (!hasOwn(session.map, literal) && session.reservedTokens.size < maxReserved) {
-          session.reservedTokens.add(literal)
+
+    if (spans.length === 0) {
+      // Skip allocating existingTokens Set; still record unmapped literal
+      // `[LABEL_N]` tokens into session.reservedTokens so later turns never collide.
+      if (session.reservedTokens.size < maxReserved && originalInput.includes("[")) {
+        EXISTING_TOKEN_RE.lastIndex = 0
+        for (
+          let m = EXISTING_TOKEN_RE.exec(originalInput);
+          m !== null;
+          m = EXISTING_TOKEN_RE.exec(originalInput)
+        ) {
+          const literal = m[0]
+          if (!hasOwn(session.map, literal)) {
+            session.reservedTokens.add(literal)
+            if (session.reservedTokens.size >= maxReserved) break
+          }
         }
       }
-    }
-
-    if (result.redactions.length === 0) {
       return {
         sessionId: session.id,
         redacted: originalInput,
@@ -154,14 +304,36 @@ export class SessionVault {
         redactions: [],
       }
     }
+
+    // Pre-index literal `[LABEL_N]` tokens once in O(N) so collision checks stay O(1).
+    // Track all tokens from the current input without cap so large inputs never collide,
+    // and remember up to `maxReserved` unmapped literal tokens across turns in the session
+    // so a later document cannot allocate a placeholder that collides with an earlier one.
+    const existingTokens = new Set<string>()
+    if (originalInput.includes("[")) {
+      EXISTING_TOKEN_RE.lastIndex = 0
+      for (
+        let m = EXISTING_TOKEN_RE.exec(originalInput);
+        m !== null;
+        m = EXISTING_TOKEN_RE.exec(originalInput)
+      ) {
+        const literal = m[0]
+        existingTokens.add(literal)
+        if (!hasOwn(session.map, literal) && session.reservedTokens.size < maxReserved) {
+          session.reservedTokens.add(literal)
+        }
+      }
+    }
+
     const counts: Record<string, number> = {}
     const localMap: Record<string, string> = {}
     const appliedRedactions: Redaction[] = []
 
     let redacted = ""
     let cursor = 0
-    for (const r of result.redactions) {
-      const key = valueKey(r.label, r.value)
+    for (const r of spans) {
+      const value = r.value ?? originalInput.slice(r.start, r.end)
+      const key = valueKey(r.label, value)
       let token = session.tokenByKey.get(key)
       if (token) {
         // Refresh per-session entity LRU order.
@@ -196,12 +368,19 @@ export class SessionVault {
         }
         session.counters.set(r.label, next)
         session.tokenByKey.set(key, token)
-        session.map[token] = r.value
+        session.map[token] = value
         session.countsByLabel[r.label] = (session.countsByLabel[r.label] ?? 0) + 1
+        session.version += 1
       }
-      localMap[token] = r.value
+      localMap[token] = value
       counts[r.label] = (counts[r.label] ?? 0) + 1
-      appliedRedactions.push({ ...r, replacement: token })
+      appliedRedactions.push({
+        start: r.start,
+        end: r.end,
+        label: r.label,
+        value,
+        replacement: token,
+      })
       redacted += originalInput.slice(cursor, r.start) + token
       cursor = r.end
     }
@@ -211,7 +390,7 @@ export class SessionVault {
       sessionId: session.id,
       redacted,
       counts,
-      totalRedactions: result.redactions.length,
+      totalRedactions: spans.length,
       map: localMap,
       redactions: appliedRedactions,
     }
@@ -238,9 +417,9 @@ export class SessionVault {
       throw new Error(`Unknown session_id "${normalizedId}".`)
     }
     return {
-      restored: restore(text, session.map),
+      restored: this.getSessionTrie(session).restoreText(text),
       sessionId: session.id,
-      knownPlaceholders: Object.keys(session.map).length,
+      knownPlaceholders: session.tokenByKey.size,
     }
   }
 
@@ -262,13 +441,20 @@ export class SessionVault {
           : "No local session exists yet. Read the source with maskera_read_file or maskera_redact first, then pass its session_id.",
       )
     }
-    const restorations = new Set(candidates.map((s) => restore(text, s.map)))
-    if (restorations.size > 1) {
-      throw new Error(
-        `The placeholders match ${candidates.length} sessions that restore them differently (${candidates
-          .map((s) => s.id)
-          .join(", ")}). Pass the session_id from the maskera_read_file result.`,
-      )
+    if (candidates.length > 1 && tokens.length > 0) {
+      const first = candidates[0] as SessionEntry
+      for (let i = 1; i < candidates.length; i++) {
+        const other = candidates[i] as SessionEntry
+        for (const tok of tokens) {
+          if (other.map[tok] !== first.map[tok]) {
+            throw new Error(
+              `The placeholders match ${candidates.length} sessions that restore them differently (${candidates
+                .map((s) => s.id)
+                .join(", ")}). Pass the session_id from the maskera_read_file result.`,
+            )
+          }
+        }
+      }
     }
     const latest = candidates[candidates.length - 1]
     if (!latest) throw new Error("No local session can restore this text.")
@@ -279,6 +465,31 @@ export class SessionVault {
     const resolvedOwner = normalizeOwner(owner)
     const session = this.sessions.get(ownerStorageKey(resolvedOwner, sessionId.trim()))
     return session ? { ...session.map } : {}
+  }
+
+  /**
+   * Returns a cached, version-stamped immutable Trie for `sessionId` without
+   * cloning `session.map`, or `null` when the session has no mapped tokens.
+   */
+  getRestorerTrie(sessionId: string, owner?: string): CompiledRestorerTrie | null {
+    const resolvedOwner = normalizeOwner(owner)
+    const session = this.sessions.get(ownerStorageKey(resolvedOwner, sessionId.trim()))
+    if (!session || session.tokenByKey.size === 0) return null
+    return this.getSessionTrie(session)
+  }
+
+  /**
+   * Returns a read-only view of the session map plus its monotonic version so
+   * callers can cache derived compiled matchers without cloning the map.
+   */
+  getReadonlyMapWithVersion(
+    sessionId: string,
+    owner?: string,
+  ): { map: Readonly<Record<string, string>>; version: number; size: number } | null {
+    const resolvedOwner = normalizeOwner(owner)
+    const session = this.sessions.get(ownerStorageKey(resolvedOwner, sessionId.trim()))
+    if (!session) return null
+    return { map: session.map, version: session.version, size: session.tokenByKey.size }
   }
 
   entries(): Array<{ sessionId: string; token: string; value: string }> {
@@ -301,6 +512,7 @@ export class SessionVault {
     for (const [key, entry] of this.sessions.entries()) {
       if (entry.owner === resolvedOwner) {
         this.sessions.delete(key)
+        this.notifyEvicted(entry)
         removed += 1
       }
     }
@@ -314,7 +526,7 @@ export class SessionVault {
       if (resolvedOwner !== undefined && s.owner !== resolvedOwner) continue
       out.push({
         sessionId: s.id,
-        entityCount: Object.keys(s.map).length,
+        entityCount: s.tokenByKey.size,
         countsByLabel: { ...s.countsByLabel },
         createdAt: s.createdAt,
         updatedAt: s.updatedAt,
@@ -325,7 +537,12 @@ export class SessionVault {
 
   clear(sessionId: string, owner?: string): boolean {
     const resolvedOwner = normalizeOwner(owner)
-    return this.sessions.delete(ownerStorageKey(resolvedOwner, sessionId.trim()))
+    const storageKey = ownerStorageKey(resolvedOwner, sessionId.trim())
+    const entry = this.sessions.get(storageKey)
+    if (!entry) return false
+    this.sessions.delete(storageKey)
+    this.notifyEvicted(entry)
+    return true
   }
 
   sizeForOwner(owner?: string): number {

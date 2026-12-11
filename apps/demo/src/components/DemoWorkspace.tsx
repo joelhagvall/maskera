@@ -1,6 +1,14 @@
 import type { Redaction } from "@maskera/core"
 import type { ImageRedactionBoxInfo, ManualRedactionBox } from "@maskera/files"
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react"
+import {
+  type RefObject,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react"
 import { DEMO_ANCHOR } from "../constants"
 import type { LoadedDemoFile } from "../fileRedaction"
 import { invalidPersonnummer } from "../hints"
@@ -13,7 +21,7 @@ import { useWhenNear } from "../useWhenNear"
 import { Controls } from "./Controls"
 import { Header } from "./Header"
 import { HomeClosing, HomeProof, HomeTracks, HomeTrust } from "./HomeTracks"
-import { InputCard } from "./InputCard"
+import { type AttachedFileInfo, InputCard } from "./InputCard"
 import { OutputCard, type OutputMode } from "./OutputCard"
 import { RestoreDemo } from "./RestoreDemo"
 
@@ -48,18 +56,24 @@ export interface DemoWorkspaceProps {
   onRequestedScenarioConsumed: () => void
 }
 
+interface DemoSandboxProps {
+  onCoverage: () => void
+  requestedScenarioId: string | null
+  onRequestedScenarioConsumed: () => void
+  activateModelRef: RefObject<(() => void) | null>
+}
+
 /**
- * Interactive local-masking demo view, code-split into its own chunk so
- * content pages (/tjanster, /traffsakerhet, /docs, etc.) never download
- * the rules engine or NER worker glue unless the visitor enters the demo.
+ * Self-contained interactive sandbox: owns text, file upload, and NER worker
+ * state so typing and model download progress never re-render the surrounding
+ * Header/HeroStage, HomeProof, HomeTracks, HomeTrust, or HomeClosing sections.
  */
-export function DemoWorkspace({
-  go,
-  goSection,
+function DemoSandbox({
   onCoverage,
   requestedScenarioId,
   onRequestedScenarioConsumed,
-}: DemoWorkspaceProps) {
+  activateModelRef,
+}: DemoSandboxProps) {
   const scenarios = getScenarios()
   const [activeId, setActiveId] = useState(() => {
     if (requestedScenarioId && scenarios.some((s) => s.id === requestedScenarioId)) {
@@ -92,8 +106,9 @@ export function DemoWorkspace({
       }
     }
   }, [])
-  // Dormant until the visitor heads for the demo: the model (about 40 MB) is
-  // only fetched when the demo comes within 200 px of the viewport or is used.
+
+  // Dormant until the visitor heads for the demo: the model is only fetched
+  // when the demo comes within 200 px of the viewport or is used.
   // The demo sits about 1 500 px down, so a 1080p or 1440p window does not
   // trigger it on load.
   const [modelActivation, setModelActivation] = useState<ModelActivation>({ status: "dormant" })
@@ -104,6 +119,13 @@ export function DemoWorkspace({
       ),
     [],
   )
+  useEffect(() => {
+    activateModelRef.current = activateModel
+    return () => {
+      activateModelRef.current = null
+    }
+  }, [activateModel, activateModelRef])
+
   const demoRef = useWhenNear(activateModel, "200px 0px")
 
   const deferredText = useDeferredValue(text)
@@ -155,59 +177,68 @@ export function DemoWorkspace({
     onRequestedScenarioConsumed()
   }, [requestedScenarioId, scenarios, onRequestedScenarioConsumed])
 
-  function pick(s: Scenario) {
-    fileLoadSeqRef.current += 1
-    setFileLoading(false)
-    setActiveId(s.id)
-    setText(s.text)
-    setLoadedFile(null)
-    setManualBoxes([])
-    setFileError(null)
-    setDownloadError(null)
-    activateModel()
-  }
-
-  function edit(next: string) {
-    setText(next)
-    if (next === "") {
+  const pick = useCallback(
+    (s: Scenario) => {
       fileLoadSeqRef.current += 1
       setFileLoading(false)
+      setActiveId(s.id)
+      setText(s.text)
       setLoadedFile(null)
       setManualBoxes([])
       setFileError(null)
       setDownloadError(null)
-    }
-    activateModel()
-  }
+      activateModel()
+    },
+    [activateModel],
+  )
 
-  async function handleSelectFile(file: File) {
-    const reqId = fileLoadSeqRef.current + 1
-    fileLoadSeqRef.current = reqId
-    setFileLoading(true)
-    setLoadedFile(null)
-    setFileError(null)
-    setDownloadError(null)
-    setManualBoxes([])
-    activateModel()
-    try {
-      const mod = await import("../fileRedaction")
-      computeBoxesFnRef.current = mod.computeImagePreviewBoxes
-      const extracted = await mod.loadBrowserFile(file)
-      if (fileLoadSeqRef.current !== reqId) return
-      setLoadedFile(extracted)
-      setText(extracted.text)
-    } catch {
-      if (fileLoadSeqRef.current !== reqId) return
-      setLoadedFile(null)
-      setFileError(copy.inputCard.fileError)
-    } finally {
-      if (fileLoadSeqRef.current === reqId) {
+  const edit = useCallback(
+    (next: string) => {
+      setText(next)
+      if (next === "") {
+        fileLoadSeqRef.current += 1
         setFileLoading(false)
+        setLoadedFile(null)
+        setManualBoxes([])
+        setFileError(null)
+        setDownloadError(null)
       }
-    }
-  }
+      activateModel()
+    },
+    [activateModel],
+  )
 
-  function handleClearFile() {
+  const handleSelectFile = useCallback(
+    async (file: File) => {
+      const reqId = fileLoadSeqRef.current + 1
+      fileLoadSeqRef.current = reqId
+      setFileLoading(true)
+      setLoadedFile(null)
+      setFileError(null)
+      setDownloadError(null)
+      setManualBoxes([])
+      activateModel()
+      try {
+        const mod = await import("../fileRedaction")
+        computeBoxesFnRef.current = mod.computeImagePreviewBoxes
+        const extracted = await mod.loadBrowserFile(file)
+        if (fileLoadSeqRef.current !== reqId) return
+        setLoadedFile(extracted)
+        setText(extracted.text)
+      } catch {
+        if (fileLoadSeqRef.current !== reqId) return
+        setLoadedFile(null)
+        setFileError(copy.inputCard.fileError)
+      } finally {
+        if (fileLoadSeqRef.current === reqId) {
+          setFileLoading(false)
+        }
+      }
+    },
+    [activateModel],
+  )
+
+  const handleClearFile = useCallback(() => {
     fileLoadSeqRef.current += 1
     setFileLoading(false)
     setLoadedFile(null)
@@ -216,7 +247,7 @@ export function DemoWorkspace({
     setDownloadError(null)
     setActiveId(OWN_TEXT_ID)
     setText("")
-  }
+  }, [])
 
   const autoPreviewBoxes = useMemo(() => {
     if (loadedFile?.format !== "image" || !computeBoxesFnRef.current) return []
@@ -235,6 +266,10 @@ export function DemoWorkspace({
     setManualBoxes([])
   }, [])
 
+  const handleToggleMap = useCallback(() => {
+    setMapOpen((v) => !v)
+  }, [])
+
   const waitingForModel =
     loadedFile !== null &&
     ner.status !== "error" &&
@@ -243,13 +278,39 @@ export function DemoWorkspace({
   const scannedPagesForFile = loadedFile !== null && loadedFile.scannedPages.length > 0
   const fileDownloadBlocked = modelFailedForFile || scannedPagesForFile
 
-  async function handleDownloadFile() {
+  const downloadStateRef = useRef({
+    loadedFile,
+    fileLoading,
+    waitingForModel,
+    fileDownloadBlocked,
+    nerStatus: ner.status,
+    nerPending: ner.pending,
+    nerResult: ner.result,
+    redactText: ner.redactText,
+    text,
+    manualBoxes,
+  })
+  downloadStateRef.current = {
+    loadedFile,
+    fileLoading,
+    waitingForModel,
+    fileDownloadBlocked,
+    nerStatus: ner.status,
+    nerPending: ner.pending,
+    nerResult: ner.result,
+    redactText: ner.redactText,
+    text,
+    manualBoxes,
+  }
+
+  const handleDownloadFile = useCallback(async () => {
+    const cur = downloadStateRef.current
     if (
-      !loadedFile ||
-      fileLoading ||
-      waitingForModel ||
-      fileDownloadBlocked ||
-      ner.status !== "ready"
+      !cur.loadedFile ||
+      cur.fileLoading ||
+      cur.waitingForModel ||
+      cur.fileDownloadBlocked ||
+      cur.nerStatus !== "ready"
     )
       return
     const reqId = fileLoadSeqRef.current
@@ -257,12 +318,12 @@ export function DemoWorkspace({
     setDownloadError(null)
     try {
       const mod = await import("../fileRedaction")
-      const precomputed = text === loadedFile.text && !ner.pending ? ner.result : null
+      const precomputed = cur.text === cur.loadedFile.text && !cur.nerPending ? cur.nerResult : null
       const output = await mod.buildRedactedBrowserFile(
-        loadedFile,
-        ner.redactText,
+        cur.loadedFile,
+        cur.redactText,
         precomputed,
-        manualBoxes,
+        cur.manualBoxes,
       )
       if (fileLoadSeqRef.current !== reqId) return
       if (lastDownloadUrlRef.current) {
@@ -285,99 +346,143 @@ export function DemoWorkspace({
         setDownloadingFile(false)
       }
     }
-  }
+  }, [])
 
-  function retryModel() {
+  const retryModel = useCallback(() => {
     setModelActivation((current) => ({
       status: "active",
       attempt: current.status === "active" ? current.attempt + 1 : 1,
     }))
-  }
+  }, [])
+
+  const attachedFile = useMemo<AttachedFileInfo | null>(
+    () =>
+      loadedFile
+        ? {
+            name: loadedFile.name,
+            format: loadedFile.format,
+            totalPages: loadedFile.totalPages,
+            scannedPages: loadedFile.scannedPages,
+            ocrApplied: loadedFile.ocrApplied,
+          }
+        : null,
+    [loadedFile],
+  )
+
+  const imagePreview = useMemo(
+    () =>
+      loadedFile && loadedFile.format === "image"
+        ? {
+            bytes: loadedFile.bytes,
+            mimeType: loadedFile.mimeType,
+            autoBoxes: autoPreviewBoxes,
+            manualBoxes,
+            onAddManualBox: handleAddManualBox,
+            onUndoManualBox: handleUndoManualBox,
+            onClearManualBoxes: handleClearManualBoxes,
+          }
+        : null,
+    [
+      loadedFile,
+      autoPreviewBoxes,
+      manualBoxes,
+      handleAddManualBox,
+      handleUndoManualBox,
+      handleClearManualBoxes,
+    ],
+  )
 
   return (
     <>
-      <Header go={go} goSection={goSection} onPrefetchDemo={activateModel} />
+      <div className="home-try-head" ref={demoRef}>
+        <h2 id={DEMO_ANCHOR}>{copy.demo.tryTitle}</h2>
+        {/* The examples are Swedish; say why where English readers meet them. */}
+        {activeLocale === "en" ? <p>{copy.demo.languageNote}</p> : null}
+      </div>
+      <Controls
+        activeId={loadedFile || fileLoading ? "" : activeId}
+        onPick={pick}
+        phase={ner.phase}
+        status={ner.status}
+        progress={ner.progress}
+        analyzing={ner.analyzing}
+        onRetryModel={retryModel}
+      />
+      <ol className="try-steps">
+        <InputCard
+          text={text}
+          redactions={ner.result.redactions}
+          onChange={edit}
+          attachedFile={attachedFile}
+          fileLoading={fileLoading}
+          fileError={fileError}
+          onSelectFile={handleSelectFile}
+          onClearFile={handleClearFile}
+        />
+        <OutputCard
+          result={ner.result}
+          analyzing={ner.analyzing}
+          invalidPnrs={invalidPnrs}
+          showMap={mapOpen}
+          onToggleMap={handleToggleMap}
+          onCoverage={onCoverage}
+          outputMode={outputMode}
+          onChangeOutputMode={setOutputMode}
+          surrogateResult={surrogateResult}
+          canDownloadFile={loadedFile !== null}
+          downloadingFile={downloadingFile}
+          waitingForModel={waitingForModel}
+          downloadBlocked={fileDownloadBlocked}
+          downloadError={
+            downloadError ?? (modelFailedForFile ? copy.outputCard.downloadModelRequired : null)
+          }
+          onDownloadFile={handleDownloadFile}
+          imagePreview={imagePreview}
+        />
+        {showRestore && (
+          // A file gets the generic reply, woven from its own placeholders;
+          // the scenario replies only fit their own example texts.
+          <RestoreDemo
+            key={`${loadedFile ? "file" : active.id}-${outputMode}`}
+            result={ner.result}
+            scenarioId={loadedFile ? undefined : active.id}
+            surrogateResult={surrogateResult}
+          />
+        )}
+      </ol>
+    </>
+  )
+}
+
+/**
+ * Interactive local-masking demo view, code-split into its own chunk so
+ * content pages (/tjanster, /traffsakerhet, /docs, etc.) never download
+ * the rules engine or NER worker glue unless the visitor enters the demo.
+ */
+export function DemoWorkspace({
+  go,
+  goSection,
+  onCoverage,
+  requestedScenarioId,
+  onRequestedScenarioConsumed,
+}: DemoWorkspaceProps) {
+  const activateModelRef = useRef<(() => void) | null>(null)
+  const prefetchDemo = useCallback(() => {
+    activateModelRef.current?.()
+  }, [])
+
+  return (
+    <>
+      <Header go={go} goSection={goSection} onPrefetchDemo={prefetchDemo} />
       <main id="main-content">
         <HomeProof go={go} />
         <HomeTracks goSection={goSection} />
-        <div className="home-try-head" ref={demoRef}>
-          <h2 id={DEMO_ANCHOR}>{copy.demo.tryTitle}</h2>
-          {/* The examples are Swedish; say why where English readers meet them. */}
-          {activeLocale === "en" ? <p>{copy.demo.languageNote}</p> : null}
-        </div>
-        <Controls
-          activeId={loadedFile || fileLoading ? "" : activeId}
-          onPick={pick}
-          phase={ner.phase}
-          status={ner.status}
-          progress={ner.progress}
-          analyzing={ner.analyzing}
-          onRetryModel={retryModel}
+        <DemoSandbox
+          onCoverage={onCoverage}
+          requestedScenarioId={requestedScenarioId}
+          onRequestedScenarioConsumed={onRequestedScenarioConsumed}
+          activateModelRef={activateModelRef}
         />
-        <ol className="try-steps">
-          <InputCard
-            text={text}
-            redactions={ner.result.redactions}
-            onChange={edit}
-            attachedFile={
-              loadedFile
-                ? {
-                    name: loadedFile.name,
-                    format: loadedFile.format,
-                    totalPages: loadedFile.totalPages,
-                    scannedPages: loadedFile.scannedPages,
-                    ocrApplied: loadedFile.ocrApplied,
-                  }
-                : null
-            }
-            fileLoading={fileLoading}
-            fileError={fileError}
-            onSelectFile={handleSelectFile}
-            onClearFile={handleClearFile}
-          />
-          <OutputCard
-            result={ner.result}
-            analyzing={ner.analyzing}
-            invalidPnrs={invalidPnrs}
-            showMap={mapOpen}
-            onToggleMap={() => setMapOpen((v) => !v)}
-            onCoverage={onCoverage}
-            outputMode={outputMode}
-            onChangeOutputMode={setOutputMode}
-            surrogateResult={surrogateResult}
-            canDownloadFile={loadedFile !== null}
-            downloadingFile={downloadingFile}
-            waitingForModel={waitingForModel}
-            downloadBlocked={fileDownloadBlocked}
-            downloadError={
-              downloadError ?? (modelFailedForFile ? copy.outputCard.downloadModelRequired : null)
-            }
-            onDownloadFile={handleDownloadFile}
-            imagePreview={
-              loadedFile && loadedFile.format === "image"
-                ? {
-                    bytes: loadedFile.bytes,
-                    mimeType: loadedFile.mimeType,
-                    autoBoxes: autoPreviewBoxes,
-                    manualBoxes,
-                    onAddManualBox: handleAddManualBox,
-                    onUndoManualBox: handleUndoManualBox,
-                    onClearManualBoxes: handleClearManualBoxes,
-                  }
-                : null
-            }
-          />
-          {showRestore && (
-            // A file gets the generic reply, woven from its own placeholders;
-            // the scenario replies only fit their own example texts.
-            <RestoreDemo
-              key={`${loadedFile ? "file" : active.id}-${outputMode}`}
-              result={ner.result}
-              scenarioId={loadedFile ? undefined : active.id}
-              surrogateResult={surrogateResult}
-            />
-          )}
-        </ol>
         <p className="exnote">
           {copy.demo.testDataNote}{" "}
           <a href={viewPaths.testdata} onClick={navClick(() => go("testdata"))}>

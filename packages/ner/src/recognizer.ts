@@ -8,9 +8,21 @@ import {
   splitParagraphSpans,
   splitPoint,
 } from "./chunking"
-import { DEFAULT_DENYLIST, defaultLabelMap, type LabelMap, LETTER } from "./constants"
+import {
+  DEFAULT_DENYLIST,
+  defaultLabelMap,
+  hasMoreThanOneCodePoint,
+  type LabelMap,
+  LETTER,
+} from "./constants"
 import { MASKERA_SV_NER_SHA256 } from "./model-hashes"
-import { applyDenylist, enrichWithOffsets, reconstruct } from "./reconstruct"
+import {
+  applyDenylist,
+  decodeTokenCached,
+  enrichWithOffsets,
+  type RawToken,
+  reconstruct,
+} from "./reconstruct"
 
 export interface NerProgressEvent {
   status: string
@@ -53,6 +65,8 @@ export interface NerOptions {
   verifyModelIntegrity?: boolean
   /** Max entries in zero-PII chunk span cache. Default: `256`. `0` disables caching. */
   maxCacheEntries?: number
+  /** ONNX Runtime session options forwarded to Transformers.js. */
+  sessionOptions?: Record<string, unknown>
 }
 
 export interface NerRecognizer {
@@ -67,13 +81,81 @@ const DTYPE_ONNX_FILE: Readonly<Record<string, string>> = {
   q8: "onnx/model_quantized.onnx",
   fp32: "onnx/model.onnx",
 }
-
 const MAX_TOKENS = 480
+const MIN_PARA_CHARS = 32
+const MAX_BATCH_SIZE = 12
+const MAX_BATCH_TOKENS = 1024
+const verifiedFileStats = new Map<string, { size: number; mtimeMs: number }>()
 
-type CachedChunkSpan = { readonly start: number; readonly end: number; readonly label: PiiLabel }
+type CachedSpan = { readonly start: number; readonly end: number; readonly label: PiiLabel }
 type PipeTokenizer = {
   encode?: (s: string) => ArrayLike<number>
   decode?: (ids: number[], options?: { skip_special_tokens?: boolean }) => string
+  pad_token_id?: number
+  model_input_names?: readonly string[]
+}
+type DirectModelFn = ((
+  inputs: Record<string, import("@huggingface/transformers").TensorLike>,
+) => Promise<{ logits?: import("@huggingface/transformers").TensorLike }>) & {
+  config?: { id2label?: Record<string | number, string>; pad_token_id?: number }
+  sessions?: { model?: { inputNames?: readonly string[] } }
+}
+type DirectRunner = {
+  model: DirectModelFn
+  Tensor: typeof import("@huggingface/transformers").Tensor
+  decode: (ids: number[], options?: { skip_special_tokens?: boolean }) => string
+  labels: string[]
+  oIdx: number
+  padId: bigint
+  useMask: boolean
+  useTypes: boolean
+  sIds: BigInt64Array
+  sMask: BigInt64Array
+  zeros: BigInt64Array
+}
+type LeafTask = {
+  chunk: string
+  ids: ArrayLike<number> | undefined
+  offsets: number[]
+  key: string | null
+}
+
+function buildDirectRunner(
+  pipe: import("@huggingface/transformers").TokenClassificationPipeline,
+  Tensor: typeof import("@huggingface/transformers").Tensor | undefined,
+): DirectRunner | null {
+  if (typeof Tensor !== "function") return null
+  const { model, tokenizer } = pipe as unknown as {
+    model?: DirectModelFn
+    tokenizer?: PipeTokenizer
+  }
+  const id2label = model?.config?.id2label
+  if (typeof model !== "function" || !tokenizer?.encode || !tokenizer?.decode || !id2label)
+    return null
+  const labels: string[] = []
+  let oIdx = -1
+  for (const [k, v] of Object.entries(id2label)) {
+    const i = Number(k)
+    if (Number.isInteger(i) && i >= 0 && typeof v === "string") {
+      labels[i] = v
+      if (v === "O") oIdx = i
+    }
+  }
+  if (labels.length === 0) return null
+  const names = model.sessions?.model?.inputNames ?? tokenizer.model_input_names
+  return {
+    model,
+    Tensor,
+    decode: tokenizer.decode.bind(tokenizer),
+    labels,
+    oIdx,
+    padId: BigInt(tokenizer.pad_token_id ?? model.config?.pad_token_id ?? 0),
+    useMask: !names || names.includes("attention_mask"),
+    useTypes: !names || names.includes("token_type_ids"),
+    sIds: new BigInt64Array(MAX_TOKENS),
+    sMask: new BigInt64Array(MAX_TOKENS).fill(1n),
+    zeros: new BigInt64Array(MAX_BATCH_TOKENS),
+  }
 }
 
 export function createNerRecognizerWithDefaults(
@@ -81,15 +163,17 @@ export function createNerRecognizerWithDefaults(
   pinnedRevision: string,
   options: NerOptions = {},
 ): NerRecognizer {
-  const runtimeProcess = (
-    globalThis as typeof globalThis & { process?: { versions?: { node?: string } } }
+  const proc = (
+    globalThis as typeof globalThis & {
+      process?: { versions?: { node?: string }; cwd?: () => string }
+    }
   ).process
-  const defaultDevice = runtimeProcess?.versions?.node ? "cpu" : "auto"
+  const isNodeRuntime = typeof proc?.versions?.node === "string"
   const {
     model = defaultModel,
     revision = model === defaultModel ? pinnedRevision : undefined,
     dtype = "q4",
-    device = defaultDevice,
+    device = isNodeRuntime ? "cpu" : "auto",
     minScore = 0.5,
     labelMap = defaultLabelMap,
     denylist = DEFAULT_DENYLIST,
@@ -101,120 +185,96 @@ export function createNerRecognizerWithDefaults(
     nativeLocalProgress = false,
     verifyModelIntegrity = true,
     maxCacheEntries = 256,
+    sessionOptions,
   } = options
   const cacheLimit = Math.max(0, Math.floor(maxCacheEntries))
 
   if (!Number.isFinite(minScore) || minScore < 0 || minScore > 1) {
     throw new Error(`maskera: minScore must be a finite number between 0 and 1, got ${minScore}`)
   }
-
   if (
     revision !== undefined &&
     (!/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(revision) ||
       revision.includes("..") ||
       revision.includes("\\"))
   ) {
-    throw new Error(
-      `maskera: invalid revision "${revision}": expected a Hub commit sha, tag or branch name ` +
-        `(letters, digits, ".", "_", "-", "/"; no ".." or "\\", no leading "/").`,
-    )
+    throw new Error(`maskera: invalid revision "${revision}"`)
   }
 
-  const denySet = denylist === null ? null : new Set(Array.from(denylist, (w) => w.toLowerCase()))
+  const denySet =
+    denylist === null
+      ? null
+      : denylist === DEFAULT_DENYLIST
+        ? DEFAULT_DENYLIST
+        : new Set(Array.from(denylist, (w) => w.toLowerCase()))
   let pipePromise: Promise<import("@huggingface/transformers").TokenClassificationPipeline> | null =
     null
+  let direct: DirectRunner | null = null
 
-  const withCause = (message: string, cause: unknown): Error => {
-    const error = new Error(`${message}\n${String(cause)}`) as Error & { cause?: unknown }
-    error.cause = cause
-    return error
-  }
-
-  const configureCache = (transformersEnv: Record<string, unknown>): void => {
-    if (cacheDir !== undefined) {
-      transformersEnv.cacheDir = cacheDir
-      return
-    }
-    const current = transformersEnv.cacheDir
-    const normalized = typeof current === "string" ? current.replaceAll("\\", "/") : ""
-    const isVirtualReadOnly =
-      normalized.startsWith("/node_modules/") || normalized.includes(".zip/node_modules/")
-    const proc = (globalThis as typeof globalThis & { process?: { cwd?: () => string } }).process
-    const cwd = proc?.cwd?.()
-    if (isVirtualReadOnly && cwd) {
-      transformersEnv.cacheDir = `${cwd.replace(/[\\/]$/, "")}/.cache/transformers`
-    }
-  }
+  const withCause = (msg: string, cause: unknown): Error =>
+    Object.assign(new Error(`${msg}\n${String(cause)}`), { cause })
 
   const integrityApplies =
     verifyModelIntegrity &&
     model === defaultModel &&
     revision === pinnedRevision &&
     localModelPath === undefined
+  const activeOnnx = DTYPE_ONNX_FILE[dtype]
+  let nodeSha256: ((s: string) => string) | null = null
+  const hashText = (s: string) => (nodeSha256 ? nodeSha256(s) : sha256Hex(s))
 
-  const activeOnnxFile = DTYPE_ONNX_FILE[dtype]
-  const verifiedFileStats = new Map<string, { size: number; mtimeMs: number }>()
-  let nodeSha256: ((input: string) => string) | null = null
-
-  const verifyCachedModelFiles = async (
-    transformersEnv: Record<string, unknown>,
-  ): Promise<string | null> => {
-    if (!integrityApplies) return null
-    if (typeof runtimeProcess?.versions?.node !== "string") return null
-    const base = typeof cacheDir === "string" ? cacheDir : transformersEnv.cacheDir
-    if (typeof base !== "string" || base === "") return null
-
-    const [path, fs, { createHash }] = await Promise.all([
+  const verifyCachedModelFiles = async (env: Record<string, unknown>): Promise<string | null> => {
+    if (!integrityApplies || !isNodeRuntime) return null
+    const base = typeof cacheDir === "string" ? cacheDir : env.cacheDir
+    if (typeof base !== "string" || !base) return null
+    const [path, fsp, { createReadStream }, { createHash }] = await Promise.all([
       import(/* @vite-ignore */ "node:path"),
       import(/* @vite-ignore */ "node:fs/promises"),
+      import(/* @vite-ignore */ "node:fs"),
       import(/* @vite-ignore */ "node:crypto"),
     ])
-    if (!nodeSha256) {
-      nodeSha256 = (s: string) => createHash("sha256").update(s).digest("hex")
-    }
-
-    const revisionDir = path.resolve(base, model, revision)
-    const requiredFiles = activeOnnxFile
-      ? new Set(["config.json", "tokenizer.json", "tokenizer_config.json", activeOnnxFile])
-      : null
-    const entries = Object.entries(MASKERA_SV_NER_SHA256).filter(
-      ([file]) => !activeOnnxFile || !file.startsWith("onnx/") || file === activeOnnxFile,
-    )
-    const verifiedPresent = new Set<string>()
+    nodeSha256 ??= (s: string) => createHash("sha256").update(s).digest("hex")
+    const revDir = path.resolve(base, model, revision)
+    const verified = new Set<string>()
     await Promise.all(
-      entries.map(async ([file, expected]) => {
-        const fullPath = path.join(revisionDir, ...file.split("/"))
-        let st: { size: number; mtimeMs: number }
-        try {
-          st = await fs.stat(fullPath)
-        } catch {
-          return
-        }
-        const prev = verifiedFileStats.get(fullPath)
-        if (prev && prev.size === st.size && prev.mtimeMs === st.mtimeMs) {
-          verifiedPresent.add(file)
-          return
-        }
-        const content = await fs.readFile(fullPath)
-        const actual = createHash("sha256").update(content).digest("hex")
-        if (actual !== expected) {
-          throw new Error(
-            `maskera: model integrity check failed for "${file}" of ${model}@${revision}.\n` +
-              `Expected sha256 ${expected}, got ${actual}. The cached file at "${fullPath}" does ` +
-              `not match the weights this release pins. Delete the cache directory and let it ` +
-              `re-download, and keep it writable only by this process's user. ` +
-              `Set verifyModelIntegrity: false to bypass this check (not recommended).`,
-          )
-        }
-        verifiedFileStats.set(fullPath, { size: st.size, mtimeMs: st.mtimeMs })
-        verifiedPresent.add(file)
-      }),
+      Object.entries(MASKERA_SV_NER_SHA256)
+        .filter(([f]) => !activeOnnx || !f.startsWith("onnx/") || f === activeOnnx)
+        .map(async ([file, expected]) => {
+          const fullPath = path.join(revDir, ...file.split("/"))
+          let st: { size: number; mtimeMs: number }
+          try {
+            st = await fsp.stat(fullPath)
+          } catch {
+            return
+          }
+          const k = `${fullPath}\0${expected}`
+          const prev = verifiedFileStats.get(k)
+          if (prev && prev.size === st.size && prev.mtimeMs === st.mtimeMs) {
+            verified.add(file)
+            return
+          }
+          const actual = await new Promise<string>((resolve, reject) => {
+            const h = createHash("sha256")
+            createReadStream(fullPath)
+              .on("data", (c) => h.update(c))
+              .on("end", () => resolve(h.digest("hex")))
+              .on("error", reject)
+          })
+          if (actual !== expected) {
+            throw new Error(
+              `maskera: model integrity check failed for "${file}" of ${model}@${revision}: expected sha256 ${expected}, got ${actual} ("${fullPath}").`,
+            )
+          }
+          verifiedFileStats.set(k, { size: st.size, mtimeMs: st.mtimeMs })
+          verified.add(file)
+        }),
     )
-    if (!requiredFiles) return null
-    for (const req of requiredFiles) {
-      if (!verifiedPresent.has(req)) return null
-    }
-    return revisionDir
+    return activeOnnx &&
+      ["config.json", "tokenizer.json", "tokenizer_config.json", activeOnnx].every((r) =>
+        verified.has(r),
+      )
+      ? revDir
+      : null
   }
 
   const load = () => {
@@ -230,53 +290,71 @@ export function createNerRecognizerWithDefaults(
           if (localModelPath !== undefined) t.env.localModelPath = localModelPath
           if (allowRemoteModels !== undefined) t.env.allowRemoteModels = allowRemoteModels
           if (allowLocalModels !== undefined) t.env.allowLocalModels = allowLocalModels
-          configureCache(t.env)
-
-          const coarseLocalProgress =
-            localModelPath !== undefined && onProgress !== undefined && !nativeLocalProgress
-          if (coarseLocalProgress) {
-            onProgress({ status: "initiate", name: model, progress: 0 })
+          if (cacheDir !== undefined) t.env.cacheDir = cacheDir
+          else {
+            const norm =
+              typeof t.env.cacheDir === "string" ? t.env.cacheDir.replaceAll("\\", "/") : ""
+            const cwd = proc?.cwd?.()
+            if ((norm.startsWith("/node_modules/") || norm.includes(".zip/node_modules/")) && cwd)
+              t.env.cacheDir = `${cwd.replace(/[\\/]$/, "")}/.cache/transformers`
           }
 
-          const cachedRevisionDir = await verifyCachedModelFiles(t.env)
+          const coarse =
+            localModelPath !== undefined && onProgress !== undefined && !nativeLocalProgress
+          if (coarse) onProgress({ status: "initiate", name: model, progress: 0 })
+          const cachedRevDir = await verifyCachedModelFiles(t.env)
 
           try {
-            const isNode = typeof runtimeProcess?.versions?.node === "string"
-            if (isNode && !nodeSha256) {
+            if (isNodeRuntime && !nodeSha256) {
               try {
                 const { createHash } = await import(/* @vite-ignore */ "node:crypto")
                 nodeSha256 = (s: string) => createHash("sha256").update(s).digest("hex")
-              } catch {
-                // Fall back to pure-JS sha256Hex.
-              }
+              } catch {}
             }
-            const useCachedDir = cachedRevisionDir !== null && t.env.allowLocalModels !== false
-            const loadTarget = useCachedDir ? cachedRevisionDir : model
-            const pipelineOptions = (targetDevice: "wasm" | "webgpu" | "cpu" | "auto") => ({
+            let defSess: Record<string, unknown> | undefined
+            if (isNodeRuntime && device === "cpu") {
+              try {
+                const os = await import(/* @vite-ignore */ "node:os")
+                const cores = os.availableParallelism?.() ?? os.cpus().length
+                defSess = {
+                  interOpNumThreads: 1,
+                  intraOpNumThreads: Math.min(8, Math.max(1, (cores * 3) >> 2)),
+                }
+              } catch {}
+            }
+            const sessOpts =
+              defSess || sessionOptions ? { ...defSess, ...sessionOptions } : undefined
+            const useCached = cachedRevDir !== null && t.env.allowLocalModels !== false
+            const target = useCached ? cachedRevDir : model
+            const pipeOpts = (dev: "wasm" | "webgpu" | "cpu" | "auto") => ({
               dtype,
-              device: targetDevice,
+              device: dev,
               cache_dir: cacheDir,
               revision,
-              ...(useCachedDir ? { local_files_only: true } : {}),
+              ...(useCached ? { local_files_only: true } : {}),
+              ...(sessOpts ? { session_options: sessOpts } : {}),
               progress_callback:
                 onProgress && (localModelPath === undefined || nativeLocalProgress)
                   ? (p: unknown) => onProgress(p as NerProgressEvent)
                   : undefined,
             })
             let pipe: import("@huggingface/transformers").TokenClassificationPipeline
-            if (!isNode && device === "auto") {
+            if (!isNodeRuntime && device === "auto") {
               try {
-                pipe = await t.pipeline("token-classification", loadTarget, pipelineOptions("auto"))
+                pipe = await t.pipeline("token-classification", target, pipeOpts("auto"))
               } catch {
-                pipe = await t.pipeline("token-classification", loadTarget, pipelineOptions("wasm"))
+                pipe = await t.pipeline("token-classification", target, pipeOpts("wasm"))
               }
-            } else {
-              pipe = await t.pipeline("token-classification", loadTarget, pipelineOptions(device))
+            } else pipe = await t.pipeline("token-classification", target, pipeOpts(device))
+            let TC: typeof import("@huggingface/transformers").Tensor | undefined
+            if (typeof (pipe as unknown as { model?: unknown }).model === "function") {
+              try {
+                if ("Tensor" in t) TC = t.Tensor
+              } catch {}
             }
-            if (coarseLocalProgress) {
-              onProgress({ status: "ready", name: model, progress: 100 })
-            }
-            await verifyCachedModelFiles(t.env)
+            direct = buildDirectRunner(pipe, TC)
+            if (coarse) onProgress({ status: "ready", name: model, progress: 100 })
+            if (!useCached) await verifyCachedModelFiles(t.env)
             return pipe
           } catch (err) {
             throw withCause(`maskera: failed to load model "${model}".`, err)
@@ -284,122 +362,345 @@ export function createNerRecognizerWithDefaults(
         })
         .catch((err) => {
           pipePromise = null
+          direct = null
           throw err
         })
     }
     return pipePromise
   }
 
-  const chunkCache = new Map<string, readonly CachedChunkSpan[]>()
-  const decodedTokenCache = new Map<number, string>()
+  const spanCache = new Map<string, readonly CachedSpan[]>()
+  const decodedCache = new Map<number, string>()
 
-  const runLeafChunk = async (
+  const lruGet = (key: string) => {
+    const v = spanCache.get(key)
+    if (v) {
+      spanCache.delete(key)
+      spanCache.set(key, v)
+    }
+    return v
+  }
+  const lruSet = (key: string, spans: readonly CachedSpan[]) => {
+    if (spanCache.size >= cacheLimit) {
+      const oldest = spanCache.keys().next().value
+      if (oldest !== undefined) spanCache.delete(oldest)
+    }
+    spanCache.set(key, spans)
+  }
+  const emitCached = (
+    spans: readonly CachedSpan[],
+    text: string,
+    offset: number,
+    out: Detection[],
+  ) => {
+    for (const s of spans) {
+      out.push({
+        start: s.start + offset,
+        end: s.end + offset,
+        label: s.label,
+        value: text.slice(s.start, s.end),
+      })
+    }
+  }
+
+  const finalizeLeaf = (
+    leaf: LeafTask,
+    raw: RawToken[],
+    decode: PipeTokenizer["decode"],
+  ): Detection[] => {
+    enrichWithOffsets(decode, leaf.ids, leaf.chunk, raw, decodedCache)
+    const dets = reconstruct(leaf.chunk, raw, labelMap, minScore)
+    if (leaf.key)
+      lruSet(
+        leaf.key,
+        dets.map((d) => ({ start: d.start, end: d.end, label: d.label })),
+      )
+    return dets
+  }
+
+  const emitDets = (dets: readonly Detection[], offsets: readonly number[], out: Detection[]) => {
+    for (const off of offsets) {
+      for (const d of dets) {
+        out.push({ start: d.start + off, end: d.end + off, value: d.value, label: d.label })
+      }
+    }
+  }
+
+  const runDirectBatch = async (
+    r: DirectRunner,
+    batch: readonly LeafTask[],
+  ): Promise<Detection[][]> => {
+    const bs = batch.length
+    let sl = 0
+    for (const it of batch) {
+      const n = it.ids?.length ?? 0
+      if (n > sl) sl = n
+    }
+    if (!sl) return batch.map(() => [])
+
+    const tot = bs * sl
+    let iBuf: BigInt64Array, mBuf: BigInt64Array
+    if (bs === 1 && sl <= MAX_TOKENS) {
+      iBuf = r.sIds.subarray(0, sl)
+      const ids = (batch[0] as LeafTask).ids as ArrayLike<number>
+      for (let j = 0; j < sl; j++) iBuf[j] = BigInt(ids[j] as number)
+      mBuf = r.sMask.subarray(0, sl)
+    } else {
+      iBuf = new BigInt64Array(tot)
+      if (r.padId !== 0n) iBuf.fill(r.padId)
+      mBuf = new BigInt64Array(tot)
+      for (let b = 0; b < bs; b++) {
+        const ids = (batch[b] as LeafTask).ids as ArrayLike<number>,
+          base = b * sl
+        for (let j = 0; j < ids.length; j++) {
+          iBuf[base + j] = BigInt(ids[j] as number)
+          mBuf[base + j] = 1n
+        }
+      }
+    }
+
+    const mk = (b: BigInt64Array) => new r.Tensor("int64", b, [bs, sl])
+    const inp: Record<string, import("@huggingface/transformers").TensorLike> = {
+      input_ids: mk(iBuf),
+    }
+    if (r.useMask) inp.attention_mask = mk(mBuf)
+    if (r.useTypes) {
+      if (tot > r.zeros.length) r.zeros = new BigInt64Array(tot)
+      inp.token_type_ids = mk(r.zeros.subarray(0, tot))
+    }
+
+    const logits = (await r.model(inp)).logits
+    if (!logits) return batch.map(() => [])
+    try {
+      const data = logits.data as Float32Array
+      const st = logits.dims[1] as number
+      const nl = logits.dims[2] as number
+      return batch.map((it, b) => {
+        const ids = it.ids as ArrayLike<number>
+        const len = Math.min(ids.length, st)
+        const raw: RawToken[] = []
+        const bb = b * st * nl
+        for (let j = 0; j < len; j++) {
+          const o = bb + j * nl
+          let best = 0
+          let bv = data[o] as number
+          for (let c = 1; c < nl; c++) {
+            const v = data[o + c] as number
+            if (v > bv) {
+              bv = v
+              best = c
+            }
+          }
+          if (best === r.oIdx) continue
+          const entity = r.labels[best] ?? `LABEL_${best}`
+          if (entity === "O") continue
+          const word = decodeTokenCached(r.decode, ids[j] as number, decodedCache)
+          if (!word) continue
+          let sum = 0
+          for (let c = 0; c < nl; c++) sum += Math.exp((data[o + c] as number) - bv)
+          raw.push({ entity, score: 1 / sum, index: j, word })
+        }
+        return finalizeLeaf(it, raw, r.decode)
+      })
+    } finally {
+      logits.dispose?.()
+    }
+  }
+
+  type QItem = { leaf: LeafTask; out: Detection[]; ok: () => void; err: (e: unknown) => void }
+  const qP: QItem[] = []
+  let qOn = false
+
+  const drainDirect = async (r: DirectRunner) => {
+    try {
+      while (qP.length) {
+        const gs: Array<{ leaf: LeafTask; w: QItem[] }> = []
+        const byK = new Map<string, { leaf: LeafTask; w: QItem[] }>()
+        for (const it of qP.splice(0)) {
+          const k = it.leaf.key
+          if (k) {
+            const hit = lruGet(k)
+            if (hit) {
+              for (const off of it.leaf.offsets) emitCached(hit, it.leaf.chunk, off, it.out)
+              it.ok()
+              continue
+            }
+            const g = byK.get(k)
+            if (g) {
+              g.w.push(it)
+              continue
+            }
+            const ng = { leaf: it.leaf, w: [it] }
+            byK.set(k, ng)
+            gs.push(ng)
+          } else gs.push({ leaf: it.leaf, w: [it] })
+        }
+        if (gs.length > 1) gs.sort((a, b) => (a.leaf.ids?.length ?? 0) - (b.leaf.ids?.length ?? 0))
+        for (let i = 0; i < gs.length; ) {
+          const f = gs[i++] as { leaf: LeafTask; w: QItem[] },
+            sub = [f],
+            ml = Math.ceil((f.leaf.ids?.length ?? 0) * 1.25)
+          while (i < gs.length && sub.length < MAX_BATCH_SIZE) {
+            const c = gs[i] as { leaf: LeafTask; w: QItem[] },
+              n = c.leaf.ids?.length ?? 0
+            if (n > ml || n * (sub.length + 1) > MAX_BATCH_TOKENS) break
+            sub.push(c)
+            i++
+          }
+          try {
+            const outs = await runDirectBatch(
+              r,
+              sub.map((g) => g.leaf),
+            )
+            for (let b = 0; b < sub.length; b++) {
+              const dets = outs[b] as Detection[]
+              for (const w of (sub[b] as { w: QItem[] }).w) {
+                emitDets(dets, w.leaf.offsets, w.out)
+                w.ok()
+              }
+            }
+          } catch (e) {
+            for (const g of sub) for (const w of g.w) w.err(e)
+          }
+        }
+      }
+    } finally {
+      qOn = false
+      if (qP.length && direct) {
+        qOn = true
+        queueMicrotask(() => void drainDirect(direct as DirectRunner))
+      }
+    }
+  }
+
+  const inferLeaves = async (
     pipe: import("@huggingface/transformers").TokenClassificationPipeline,
-    tokenizer: PipeTokenizer | undefined,
+    tok: PipeTokenizer | undefined,
+    leaves: LeafTask[],
+    out: Detection[],
+  ) => {
+    if (!leaves.length) return
+    const r = direct
+    if (!r || !leaves.every((l) => l.ids && l.ids.length > 0 && l.ids.length <= MAX_TOKENS)) {
+      const dec = tok?.decode ? tok.decode.bind(tok) : undefined
+      for (const l of leaves) {
+        emitDets(
+          finalizeLeaf(l, await pipe(l.chunk, { aggregation_strategy: "none" }), dec),
+          l.offsets,
+          out,
+        )
+      }
+      return
+    }
+    await new Promise<void>((resolve, reject) => {
+      let rem = leaves.length,
+        bad = false
+      const ok = () => {
+        if (!bad && --rem === 0) resolve()
+      }
+      const err = (e: unknown) => {
+        if (!bad) {
+          bad = true
+          reject(e)
+        }
+      }
+      for (const leaf of leaves) qP.push({ leaf, out, ok, err })
+      if (!qOn) {
+        qOn = true
+        queueMicrotask(() => void drainDirect(r))
+      }
+    })
+  }
+
+  const cacheHit = (
+    k: string | null,
+    chunk: string,
+    off: number,
+    out: Detection[],
+    byKey: Map<string, LeafTask>,
+  ) => {
+    if (!k) return false
+    const hit = lruGet(k)
+    if (hit) {
+      emitCached(hit, chunk, off, out)
+      return true
+    }
+    const dup = byKey.get(k)
+    if (dup) {
+      dup.offsets.push(off)
+      return true
+    }
+    return false
+  }
+
+  const queueLeaf = (
     chunk: string,
     ids: ArrayLike<number> | undefined,
     offset: number,
     out: Detection[],
-  ): Promise<void> => {
+    leaves: LeafTask[],
+    byKey: Map<string, LeafTask>,
+  ) => {
     if (chunk.length < 2 || !LETTER.test(chunk)) return
-
-    let cacheKey: string | null = null
-    if (cacheLimit > 0) {
-      cacheKey = nodeSha256 ? nodeSha256(chunk) : sha256Hex(chunk)
-      const cached = chunkCache.get(cacheKey)
-      if (cached) {
-        chunkCache.delete(cacheKey)
-        chunkCache.set(cacheKey, cached)
-        for (const s of cached) {
-          out.push({
-            start: s.start + offset,
-            end: s.end + offset,
-            label: s.label,
-            value: chunk.slice(s.start, s.end),
-          })
-        }
-        return
-      }
-    }
-
-    const raw = await pipe(chunk, { aggregation_strategy: "none" })
-    const boundDecode = tokenizer?.decode ? tokenizer.decode.bind(tokenizer) : undefined
-    enrichWithOffsets(boundDecode, ids, chunk, raw, decodedTokenCache)
-    const reconstructed = reconstruct(chunk, raw, labelMap, minScore)
-    if (cacheKey) {
-      if (chunkCache.size >= cacheLimit) {
-        const oldest = chunkCache.keys().next().value
-        if (oldest !== undefined) chunkCache.delete(oldest)
-      }
-      chunkCache.set(
-        cacheKey,
-        reconstructed.map((d) => ({ start: d.start, end: d.end, label: d.label })),
-      )
-    }
-    for (const d of reconstructed) {
-      out.push({ ...d, start: d.start + offset, end: d.end + offset })
-    }
+    const key = cacheLimit > 0 ? hashText(chunk) : null
+    if (cacheHit(key, chunk, offset, out, byKey)) return
+    const leaf: LeafTask = { chunk, ids, offsets: [offset], key }
+    leaves.push(leaf)
+    if (key) byKey.set(key, leaf)
   }
 
   const runOverLimitBlock = async (
     pipe: import("@huggingface/transformers").TokenClassificationPipeline,
-    tokenizer: PipeTokenizer & { encode: (s: string) => ArrayLike<number> },
+    tok: PipeTokenizer & { encode: (s: string) => ArrayLike<number> },
     block: string,
     offset: number,
     out: Detection[],
-  ): Promise<void> => {
-    const OVERLAP = 100
-    let cursor = 0
-    while (cursor < block.length) {
-      const remaining = block.length - cursor
-      if (remaining <= MAX_TOKENS * 5) {
-        const tail = block.slice(cursor)
-        const tailIds = tokenizer.encode(tail)
-        if (tailIds.length <= MAX_TOKENS) {
-          await runLeafChunk(pipe, tokenizer, tail, tailIds, offset + cursor, out)
+    leaves: LeafTask[],
+    byKey: Map<string, LeafTask>,
+  ) => {
+    let cur = 0,
+      cpt = 0
+    while (cur < block.length) {
+      const rem = block.length - cur
+      if (rem <= MAX_TOKENS * 5) {
+        const tail = block.slice(cur),
+          tIds = tok.encode(tail)
+        if (tIds.length <= MAX_TOKENS) {
+          queueLeaf(tail, tIds, offset + cur, out, leaves, byKey)
           return
         }
-        if (tailIds.length <= MAX_TOKENS * 2) {
+        if (tIds.length <= MAX_TOKENS * 2) {
           const { leftEnd, rightStart } = splitPoint(tail)
-          await runChunk(pipe, tail.slice(0, leftEnd), offset + cursor, out)
-          await runChunk(pipe, tail.slice(rightStart), offset + cursor + rightStart, out)
+          await runChunk(pipe, tail.slice(0, leftEnd), offset + cur, out)
+          await runChunk(pipe, tail.slice(rightStart), offset + cur + rightStart, out)
           return
         }
       }
-
-      const sampleEnd = Math.min(block.length, cursor + 400)
-      const sampleIds = tokenizer.encode(block.slice(cursor, sampleEnd))
-      const charsPerToken = (sampleEnd - cursor) / Math.max(1, sampleIds.length - 2)
-      const targetLen = Math.min(
-        remaining,
-        Math.max(64, Math.floor((MAX_TOKENS - 16) * Math.min(charsPerToken, 6))),
-      )
-      let end = snapChunkEnd(block, cursor, cursor + targetLen)
-      let slice = block.slice(cursor, end)
-      let ids = tokenizer.encode(slice)
-
-      while (ids.length > MAX_TOKENS && end - cursor > 1) {
-        const ratio = (MAX_TOKENS - 8) / ids.length
-        const nextLen = Math.max(1, Math.min(end - cursor - 1, Math.floor((end - cursor) * ratio)))
-        end = snapChunkEnd(block, cursor, cursor + nextLen)
-        if (end <= cursor) end = cursor + nextLen
-        slice = block.slice(cursor, end)
-        ids = tokenizer.encode(slice)
+      if (!cpt) {
+        const se = Math.min(block.length, cur + 400)
+        cpt = (se - cur) / Math.max(1, tok.encode(block.slice(cur, se)).length - 2)
       }
-
-      await runLeafChunk(pipe, tokenizer, slice, ids, offset + cursor, out)
+      const tgt = Math.min(rem, Math.max(64, Math.floor((MAX_TOKENS - 16) * Math.min(cpt, 6))))
+      let end = snapChunkEnd(block, cur, cur + tgt),
+        sl = block.slice(cur, end),
+        ids = tok.encode(sl)
+      while (ids.length > MAX_TOKENS && end - cur > 1) {
+        const nl = Math.max(
+          1,
+          Math.min(end - cur - 1, Math.floor(((end - cur) * (MAX_TOKENS - 8)) / ids.length)),
+        )
+        end = snapChunkEnd(block, cur, cur + nl)
+        if (end <= cur) end = cur + nl
+        sl = block.slice(cur, end)
+        ids = tok.encode(sl)
+      }
+      cpt = cpt * 0.5 + ((end - cur) / Math.max(1, ids.length - 2)) * 0.5
+      queueLeaf(sl, ids, offset + cur, out, leaves, byKey)
       if (end >= block.length) return
-
-      const chunkLen = end - cursor
-      const cleanSentenceCut = endsAtSentenceBoundary(block, end)
-      let nextCursor = cleanSentenceCut
+      const nxt = endsAtSentenceBoundary(block, end)
         ? skipSpaces(block, end)
-        : end - Math.min(OVERLAP, Math.floor(chunkLen / 4))
-      if (!cleanSentenceCut) {
-        nextCursor = snapOverlapStart(block, cursor + 1, nextCursor)
-      }
-      if (nextCursor <= cursor) nextCursor = end
-      cursor = nextCursor
+        : snapOverlapStart(block, cur + 1, end - Math.min(100, (end - cur) >> 2))
+      cur = nxt <= cur ? end : nxt
     }
   }
 
@@ -408,85 +709,53 @@ export function createNerRecognizerWithDefaults(
     chunk: string,
     offset: number,
     out: Detection[],
-  ): Promise<void> => {
+  ) => {
     if (chunk.length < 2 || !LETTER.test(chunk)) return
-    const tokenizer = (pipe as unknown as { tokenizer?: PipeTokenizer }).tokenizer
-    if (!tokenizer?.encode) {
-      await runLeafChunk(pipe, tokenizer, chunk, undefined, offset, out)
+    const tok = (pipe as unknown as { tokenizer?: PipeTokenizer }).tokenizer
+    const leaves: LeafTask[] = []
+    const byKey = new Map<string, LeafTask>()
+    if (!tok?.encode) {
+      queueLeaf(chunk, undefined, offset, out, leaves, byKey)
+      await inferLeaves(pipe, tok, leaves, out)
       return
     }
-    const encTok = tokenizer as PipeTokenizer & { encode: (s: string) => ArrayLike<number> }
-
-    if (chunk.length <= MAX_TOKENS * 5) {
-      const ids = encTok.encode(chunk)
-      if (ids.length <= MAX_TOKENS) {
-        await runLeafChunk(pipe, encTok, chunk, ids, offset, out)
-        return
+    const encTok = tok as PipeTokenizer & { encode: (s: string) => ArrayLike<number> }
+    const rawParas = splitParagraphSpans(chunk)
+    const spans: Array<{ start: number; end: number }> = []
+    if (rawParas.length > 1) {
+      for (let i = 0; i < rawParas.length; ) {
+        let { start, end } = rawParas[i++]!
+        while (
+          end - start < MIN_PARA_CHARS &&
+          i < rawParas.length &&
+          rawParas[i]!.end - start <= MAX_TOKENS * 4
+        )
+          end = rawParas[i++]!.end
+        const prev = spans[spans.length - 1]
+        if (end - start < MIN_PARA_CHARS && prev && end - prev.start <= MAX_TOKENS * 4)
+          prev.end = end
+        else spans.push({ start, end })
       }
-    }
+    } else spans.push({ start: 0, end: chunk.length })
 
-    const paragraphs = splitParagraphSpans(chunk)
-    if (paragraphs.length > 1) {
-      let groupStart = -1
-      let groupEnd = -1
-      let groupTokens = 0
-      let groupIds: ArrayLike<number> | undefined
-      const flushGroup = async () => {
-        if (groupStart < 0) return
-        const start = groupStart
-        const slice = chunk.slice(start, groupEnd)
-        const ids = groupIds ?? encTok.encode(slice)
-        groupStart = -1
-        groupEnd = -1
-        groupTokens = 0
-        groupIds = undefined
+    for (const s of spans) {
+      const slice = s.start === 0 && s.end === chunk.length ? chunk : chunk.slice(s.start, s.end)
+      if (slice.length < 2 || !LETTER.test(slice)) continue
+      const off = offset + s.start
+      if (slice.length <= MAX_TOKENS * 5) {
+        const key = cacheLimit > 0 ? hashText(slice) : null
+        if (cacheHit(key, slice, off, out, byKey)) continue
+        const ids = encTok.encode(slice)
         if (ids.length <= MAX_TOKENS) {
-          await runLeafChunk(pipe, encTok, slice, ids, offset + start, out)
-        } else {
-          await runOverLimitBlock(pipe, encTok, slice, offset + start, out)
+          const leaf: LeafTask = { chunk: slice, ids, offsets: [off], key }
+          leaves.push(leaf)
+          if (key) byKey.set(key, leaf)
+          continue
         }
       }
-      for (const para of paragraphs) {
-        const paraSlice = chunk.slice(para.start, para.end)
-        const paraIds = paraSlice.length <= MAX_TOKENS * 5 ? encTok.encode(paraSlice) : undefined
-        if (!paraIds || paraIds.length > MAX_TOKENS) {
-          await flushGroup()
-          await runOverLimitBlock(pipe, encTok, paraSlice, offset + para.start, out)
-          continue
-        }
-        if (groupStart < 0) {
-          groupStart = para.start
-          groupEnd = para.end
-          groupTokens = paraIds.length
-          groupIds = paraIds
-          continue
-        }
-        const paraBodyTokens = Math.max(0, paraIds.length - 2)
-        if (groupTokens + paraBodyTokens + 4 <= MAX_TOKENS) {
-          groupEnd = para.end
-          groupTokens += paraBodyTokens
-          groupIds = undefined
-          continue
-        }
-        const merged = chunk.slice(groupStart, para.end)
-        const mergedIds = encTok.encode(merged)
-        if (mergedIds.length <= MAX_TOKENS) {
-          groupEnd = para.end
-          groupTokens = mergedIds.length
-          groupIds = mergedIds
-          continue
-        }
-        await flushGroup()
-        groupStart = para.start
-        groupEnd = para.end
-        groupTokens = paraIds.length
-        groupIds = paraIds
-      }
-      await flushGroup()
-      return
+      await runOverLimitBlock(pipe, encTok, slice, off, out, leaves, byKey)
     }
-
-    await runOverLimitBlock(pipe, encTok, chunk, offset, out)
+    await inferLeaves(pipe, encTok, leaves, out)
   }
 
   return {
@@ -495,24 +764,39 @@ export function createNerRecognizerWithDefaults(
     },
     async detect(text: string): Promise<Detection[]> {
       const pipe = await load()
+      if (text.length < 2 || !LETTER.test(text)) return []
+      const docKey = cacheLimit > 0 ? `d:${hashText(text)}` : null
+      const cachedDoc = docKey ? lruGet(docKey) : undefined
+      if (cachedDoc) {
+        const out: Detection[] = []
+        emitCached(cachedDoc, text, 0, out)
+        return out
+      }
       const collected: Detection[] = []
       await runChunk(pipe, text, 0, collected)
       collected.sort((a, b) => a.start - b.start || b.end - a.end)
       const merged: Detection[] = []
       for (const d of collected) {
-        const prev = merged[merged.length - 1]
-        if (prev && d.start < prev.end) {
-          if (d.end > prev.end) {
-            prev.end = d.end
-            prev.value = text.slice(prev.start, prev.end)
+        const p = merged[merged.length - 1]
+        if (p && d.start < p.end) {
+          if (d.end > p.end) {
+            p.end = d.end
+            p.value = text.slice(p.start, p.end)
           }
-          continue
-        }
-        merged.push({ ...d })
+        } else merged.push({ ...d })
       }
-      const detections = merged.filter((d) => [...d.value].length > 1)
-      if (!denySet) return detections
-      return detections.flatMap((d) => applyDenylist(d, denySet))
+      const res: Detection[] = []
+      for (const d of merged) {
+        if (!hasMoreThanOneCodePoint(d.value)) continue
+        if (denySet) res.push(...applyDenylist(d, denySet))
+        else res.push(d)
+      }
+      if (docKey)
+        lruSet(
+          docKey,
+          res.map((d) => ({ start: d.start, end: d.end, label: d.label })),
+        )
+      return res
     },
   }
 }

@@ -1,5 +1,5 @@
 import type { Detection } from "@maskera/core"
-import { DIGIT, LETTER, prevCodePoint } from "./constants"
+import { DIGIT, hasMoreThanOneCodePoint, LETTER, prevCodePoint } from "./constants"
 
 /** Whether a hybrid detection came from the deterministic or model layer. */
 export type HybridDetectionSource = "rule" | "model"
@@ -13,16 +13,11 @@ export type HybridDetectionFilter = (
   source: HybridDetectionSource,
 ) => boolean
 
-const CLINICAL_NON_PII = new Set([
-  "diabetes",
-  "dietist",
-  "hemrehab",
-  "ordinera hemrehab",
-  "penicillin",
-  "pneumoni",
-  "vaken",
-  "vfu huvudtrauma",
-])
+const CLINICAL_NON_PII = new Set(
+  "diabetes,dietist,hemrehab,ordinera hemrehab,penicillin,pneumoni,vaken,vfu huvudtrauma".split(
+    ",",
+  ),
+)
 
 const CLINICAL_MEASUREMENT =
   /^(?:af|blodtryck|bt|crp|gcs|glukos|hb|kalium|kreatinin|mottagning|na|natrium|p-glukos|puls|sat|saturation|spo2|temp|temperatur|troponin|vårdas\s+avd)\b[\s:=/-]*(?:x?\d)/iu
@@ -34,59 +29,29 @@ const CLINICAL_UNIT_AFTER = /^\s*(?:g|ie|mg|mg\/ml|mikrogram|ml|mmhg|mmol\/l|µg
 /** Opt-in precision policy for clinical text. Always preserves deterministic rules. */
 export const clinicalPrecisionFilter: HybridDetectionFilter = (detection, input, source) => {
   if (source === "rule") return true
-  const value = detection.value.trim().toLowerCase()
-  if (CLINICAL_NON_PII.has(value)) return false
-  if (CLINICAL_MEASUREMENT.test(value)) return false
-  if (CLINICAL_IDENTIFIER_LABEL.test(value)) return false
+  const trimmed = detection.value.trim()
+  const value = trimmed.toLowerCase()
   if (
-    MEDICATION_WITH_DOSE.test(detection.value.trim()) &&
-    CLINICAL_UNIT_AFTER.test(input.slice(detection.end, detection.end + 24))
+    CLINICAL_NON_PII.has(value) ||
+    CLINICAL_MEASUREMENT.test(value) ||
+    CLINICAL_IDENTIFIER_LABEL.test(value)
   ) {
     return false
   }
-  return true
+  return !(
+    MEDICATION_WITH_DOSE.test(trimmed) &&
+    CLINICAL_UNIT_AFTER.test(input.slice(detection.end, detection.end + 24))
+  )
 }
 
-const LOWERCASE_SWEDISH_LOCALITIES = new Set([
-  "alingsås",
-  "borlänge",
-  "borås",
-  "eskilstuna",
-  "falun",
-  "gävle",
-  "göteborg",
-  "halmstad",
-  "helsingborg",
-  "hudiksvall",
-  "härnösand",
-  "jönköping",
-  "kalmar",
-  "karlskrona",
-  "karlstad",
-  "kiruna",
-  "kristianstad",
-  "linköping",
-  "luleå",
-  "lund",
-  "malmö",
-  "motala",
-  "norrköping",
-  "nyköping",
-  "skellefteå",
-  "stockholm",
-  "sundsvall",
-  "södertälje",
-  "trollhättan",
-  "uddevalla",
-  "umeå",
-  "uppsala",
-  "visby",
-  "västerås",
-  "växjö",
-  "örebro",
-  "örnsköldsvik",
-  "östersund",
-])
+const LOWERCASE_SWEDISH_LOCALITIES = new Set(
+  (
+    "alingsås borlänge borås eskilstuna falun gävle göteborg halmstad helsingborg hudiksvall " +
+    "härnösand jönköping kalmar karlskrona karlstad kiruna kristianstad linköping luleå lund " +
+    "malmö motala norrköping nyköping skellefteå stockholm sundsvall södertälje trollhättan " +
+    "uddevalla umeå uppsala visby västerås växjö örebro örnsköldsvik östersund"
+  ).split(" "),
+)
 
 const STREET_NAME_SURFACE =
   /(?:allén|backen|gata|gatan|gränd|gränden|gången|kajen|leden|plan|stigen|stranden|stråket|terrassen|torg|torget|väg|vägen)$/iu
@@ -111,7 +76,7 @@ export function normalizeModelDetection(input: string, detection: Detection): De
       normalized.label === "ORGANISATION") &&
     STREET_NAME_SURFACE.test(normalized.value)
   ) {
-    const tail = input.slice(normalized.end).match(HOUSE_NUMBER_AFTER)?.[1]
+    const tail = input.slice(normalized.end, normalized.end + 32).match(HOUSE_NUMBER_AFTER)?.[1]
     if (tail) {
       const end = normalized.end + tail.length
       normalized = {
@@ -122,163 +87,40 @@ export function normalizeModelDetection(input: string, detection: Detection): De
       }
     }
   } else if (normalized.label === "ADRESS" && DIGIT.test(prevCodePoint(input, normalized.end))) {
-    const unit = input.slice(normalized.end).match(CADASTRAL_UNIT_AFTER)?.[0]
+    const unit = input.slice(normalized.end, normalized.end + 16).match(CADASTRAL_UNIT_AFTER)?.[0]
     if (unit) {
       const end = normalized.end + unit.length
-      normalized = {
-        ...normalized,
-        end,
-        value: input.slice(normalized.start, end),
-      }
+      normalized = { ...normalized, end, value: input.slice(normalized.start, end) }
     }
   }
   return normalized
 }
 
-const POSSESSIVE_HANS_NEXT: ReadonlySet<string> = new Set([
-  "bror",
-  "broder",
-  "syster",
-  "sambo",
-  "fru",
-  "hustru",
-  "make",
-  "maka",
-  "man",
-  "partner",
-  "fästmö",
-  "fästman",
-  "son",
-  "dotter",
-  "barn",
-  "mamma",
-  "pappa",
-  "mor",
-  "far",
-  "föräldrar",
-  "förälder",
-  "familj",
-  "släkting",
-  "släktingar",
-  "kusin",
-  "moster",
-  "faster",
-  "morbror",
-  "farbror",
-  "mormor",
-  "morfar",
-  "farmor",
-  "farfar",
-  "barnbarn",
-  "svärfar",
-  "svärmor",
-  "svåger",
-  "svägerska",
-  "vän",
-  "kompis",
-  "advokat",
-  "ombud",
-  "jurist",
-  "chef",
-  "kollega",
-  "kollegor",
-  "läkare",
-  "psykolog",
-  "terapeut",
-  "kurator",
-  "handläggare",
-  "kontaktperson",
-  "förvaltare",
-  "förmyndare",
-  "granne",
-  "hyresvärd",
-  "arbetsgivare",
-  "klient",
-  "kund",
-  "patient",
-  "lärare",
-  "rektor",
-  "bankkonto",
-  "kontonummer",
-  "konto",
-  "telefon",
-  "telefonnummer",
-  "mobil",
-  "mobilnummer",
-  "nummer",
-  "adress",
-  "bostad",
-  "lägenhet",
-  "hus",
-  "fastighet",
-  "bil",
-  "fordon",
-  "namn",
-  "efternamn",
-  "förnamn",
-  "personnummer",
-  "samordningsnummer",
-  "mejl",
-  "mail",
-  "e-post",
-  "epost",
-  "ärende",
-  "avtal",
-  "kontrakt",
-  "hyresavtal",
-  "ansökan",
-  "anmälan",
-  "journal",
-  "diagnos",
-  "sjukskrivning",
-  "intyg",
-  "inkomst",
-  "lön",
-  "skuld",
-  "skulder",
-  "försäkring",
-  "uppgifter",
-  "svar",
-  "brev",
-  "meddelande",
-  "version",
-  "berättelse",
-  "påstående",
-  "krav",
-  "önskemål",
-  "behov",
-  "hälsa",
-  "tillstånd",
-  "situation",
-  "arbete",
-  "jobb",
-  "skola",
-  "företag",
-  "bolag",
-  "egna",
-  "eget",
-  "egen",
-  "nya",
-  "ny",
-  "nytt",
-  "gamla",
-  "tidigare",
-  "nuvarande",
-  "enda",
-  "första",
-  "andra",
-  "senaste",
-  "närmaste",
-  "äldsta",
-  "yngsta",
-])
+const POSSESSIVE_HANS_NEXT: ReadonlySet<string> = new Set(
+  (
+    "bror broder syster sambo fru hustru make maka man partner fästmö fästman son dotter barn " +
+    "mamma pappa mor far föräldrar förälder familj släkting släktingar kusin moster faster " +
+    "morbror farbror mormor morfar farmor farfar barnbarn svärfar svärmor svåger svägerska " +
+    "vän kompis advokat ombud jurist chef kollega kollegor läkare psykolog terapeut kurator " +
+    "handläggare kontaktperson förvaltare förmyndare granne hyresvärd arbetsgivare klient kund " +
+    "patient lärare rektor bankkonto kontonummer konto telefon telefonnummer mobil mobilnummer " +
+    "nummer adress bostad lägenhet hus fastighet bil fordon namn efternamn förnamn personnummer " +
+    "samordningsnummer mejl mail e-post epost ärende avtal kontrakt hyresavtal ansökan anmälan " +
+    "journal diagnos sjukskrivning intyg inkomst lön skuld skulder försäkring uppgifter svar " +
+    "brev meddelande version berättelse påstående krav önskemål behov hälsa tillstånd situation " +
+    "arbete jobb skola företag bolag egna eget egen nya ny nytt gamla tidigare nuvarande enda " +
+    "första andra senaste närmaste äldsta yngsta"
+  ).split(" "),
+)
 
 function isSentenceStartPossessiveHans(input: string, detection: Detection): boolean {
   if (detection.label !== "NAMN" || detection.value !== "Hans") return false
-  const atSentenceStart =
-    detection.start === 0 ||
-    /(?:[.!?…]\s+|\n\s*)$/u.test(input.slice(Math.max(0, detection.start - 16), detection.start))
-  if (!atSentenceStart) return false
+  if (
+    detection.start !== 0 &&
+    !/(?:[.!?…]\s+|\n\s*)$/u.test(input.slice(Math.max(0, detection.start - 16), detection.start))
+  ) {
+    return false
+  }
   const nextWord = input
     .slice(detection.end, detection.end + 32)
     .match(/^[ \t]+([a-zåäö-]+)\b/u)?.[1]
@@ -287,115 +129,135 @@ function isSentenceStartPossessiveHans(input: string, detection: Detection): boo
 
 /** Drop sentence-initial possessive "Hans <noun>" unless a real person named Hans appears. */
 export function filterPossessiveHans(input: string, detections: Detection[]): Detection[] {
-  const hasRealHans = detections.some((d) => {
-    if (d.label !== "NAMN") return false
-    const lower = d.value.toLowerCase()
-    if (lower.startsWith("hans ")) return true
-    if (lower === "hans" && !isSentenceStartPossessiveHans(input, d)) return true
-    return false
-  })
-  if (hasRealHans) return detections
-  return detections.filter((d) => !isSentenceStartPossessiveHans(input, d))
+  let drop: Set<number> | null = null
+  for (let i = 0; i < detections.length; i++) {
+    const d = detections[i] as Detection
+    if (d.label !== "NAMN") continue
+    const v = d.value
+    const c0 = v.charCodeAt(0)
+    if (c0 !== 72 && c0 !== 104) continue
+    if (v.length === 4 && (v === "Hans" || v.toLowerCase() === "hans")) {
+      if (v === "Hans" && isSentenceStartPossessiveHans(input, d)) {
+        if (!drop) drop = new Set()
+        drop.add(i)
+      } else {
+        return detections
+      }
+    } else if (v.length > 4 && v.charCodeAt(4) === 32 && v.slice(0, 4).toLowerCase() === "hans") {
+      return detections
+    }
+  }
+  return drop ? detections.filter((_, i) => !drop.has(i)) : detections
 }
 
-const ACCENT_FOLD: Readonly<Record<string, string>> = {
-  á: "a",
-  à: "a",
-  â: "a",
-  ã: "a",
-  ç: "c",
-  é: "e",
-  è: "e",
-  ê: "e",
-  ë: "e",
-  í: "i",
-  ì: "i",
-  î: "i",
-  ï: "i",
-  ñ: "n",
-  ó: "o",
-  ò: "o",
-  ô: "o",
-  õ: "o",
-  ú: "u",
-  ù: "u",
-  û: "u",
-  ü: "u",
-  ý: "y",
-  ÿ: "y",
-}
+const ACCENT_FROM = "áàâãçéèêëíìîïñóòôõúùûüýÿ"
+const ACCENT_TO = "aaaaceeeeiiiinoooouuuuyy"
+const NON_SWEDISH_LATIN = /[^\x20-\x7eåäö]/
 
 function foldNameKey(value: string): string {
   const lower = value.trim().toLowerCase().replace(/\s+/g, " ")
+  if (!NON_SWEDISH_LATIN.test(lower)) return lower
   let out = ""
   for (const ch of lower) {
-    out += ACCENT_FOLD[ch] ?? ch
+    const idx = ACCENT_FROM.indexOf(ch)
+    out += idx >= 0 ? (ACCENT_TO[idx] as string) : ch
   }
   return out
 }
 
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+const isMixedCase = (value: string): boolean =>
+  value !== value.toUpperCase() && value !== value.toLowerCase()
+const preferCanonicalDisplay = (cur: string, cand: string): string =>
+  isMixedCase(cand) && !isMixedCase(cur) ? cand : cur
+
+/** Merge detection spans into sorted disjoint `[start, end]` intervals. */
+export function mergeIntervals(detections: readonly Detection[]): Array<[number, number]> {
+  if (detections.length === 0) return []
+  const sorted = [...detections].sort((a, b) => a.start - b.start || a.end - b.end)
+  const merged: Array<[number, number]> = []
+  let s = (sorted[0] as Detection).start
+  let e = (sorted[0] as Detection).end
+  for (let i = 1; i < sorted.length; i++) {
+    const d = sorted[i] as Detection
+    if (d.start <= e) {
+      if (d.end > e) e = d.end
+    } else {
+      merged.push([s, e])
+      s = d.start
+      e = d.end
+    }
+  }
+  merged.push([s, e])
+  return merged
 }
 
-function isMixedCase(value: string): boolean {
-  return value !== value.toUpperCase() && value !== value.toLowerCase()
-}
-
-function preferCanonicalDisplay(current: string, candidate: string): string {
-  if (isMixedCase(candidate) && !isMixedCase(current)) return candidate
-  return current
+function overlapsIntervals(
+  intervals: readonly (readonly [number, number])[],
+  start: number,
+  end: number,
+): boolean {
+  let lo = 0
+  let hi = intervals.length
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1
+    if ((intervals[mid] as readonly [number, number])[1] <= start) lo = mid + 1
+    else hi = mid
+  }
+  return lo < intervals.length && (intervals[lo] as readonly [number, number])[0] < end
 }
 
 /** Propagate exact full-name and `<FirstName> <LastInitial>` aliases within one document. */
 export function propagateNameAliases(input: string, existing: Detection[]): Detection[] {
-  const added: Detection[] = []
-  const occupied = [...existing]
-  const overlapsAny = (start: number, end: number) =>
-    occupied.some((d) => d.start < end && d.end > start)
+  const seen = new Set<string>()
+  const patterns: string[] = []
+  const addPattern = (pat: string) => {
+    const k = pat.toLowerCase()
+    if (!seen.has(k)) {
+      seen.add(k)
+      patterns.push(pat)
+    }
+  }
 
-  const seenPatterns = new Set<string>()
   for (const d of existing) {
     if (d.label !== "NAMN") continue
-    const words = d.value.trim().split(/\s+/).filter(Boolean)
+    const trimmed = d.value.trim()
+    if (!/\s/.test(trimmed)) continue
+    const words = trimmed.split(/\s+/)
     if (words.length < 2) continue
     const first = words[0] as string
     const last = words[words.length - 1] as string
+    addPattern(words.map(escapeRegExp).join("\\s+"))
+    if (
+      first.length >= 3 &&
+      (first.length >= 6 || [...first].length >= 3) &&
+      LETTER.test(last[0] ?? "")
+    ) {
+      addPattern(`${escapeRegExp(first)}\\s+${escapeRegExp(last[0] as string)}`)
+    }
+  }
+  if (patterns.length === 0) return []
 
-    const fullPattern = words.map(escapeRegExp).join("\\s+")
-    if (!seenPatterns.has(`full:${fullPattern.toLowerCase()}`)) {
-      seenPatterns.add(`full:${fullPattern.toLowerCase()}`)
-      const re = new RegExp(`(?<!\\p{L})(${fullPattern})(?!\\p{L})`, "giu")
-      for (const m of input.matchAll(re)) {
-        if (m.index === undefined) continue
-        const start = m.index
-        const end = start + m[0].length
-        if (overlapsAny(start, end)) continue
-        const det: Detection = { start, end, value: input.slice(start, end), label: "NAMN" }
-        added.push(det)
-        occupied.push(det)
+  patterns.sort((a, b) => b.length - a.length)
+  const added: Detection[] = []
+  let occupied = mergeIntervals(existing)
+
+  for (let off = 0; off < patterns.length; off += 64) {
+    const re = new RegExp(
+      `(?<!\\p{L})(?:${patterns.slice(off, off + 64).join("|")})(?!\\p{L})`,
+      "giu",
+    )
+    const prevCount = added.length
+    for (const m of input.matchAll(re)) {
+      if (m.index === undefined) continue
+      const start = m.index
+      const end = start + m[0].length
+      if (!overlapsIntervals(occupied, start, end)) {
+        added.push({ start, end, value: input.slice(start, end), label: "NAMN" })
       }
     }
-
-    if ([...first].length >= 3 && LETTER.test(last[0] ?? "")) {
-      const initial = last[0] as string
-      const aliasKey = `init:${first.toLowerCase()} ${initial.toLowerCase()}`
-      if (!seenPatterns.has(aliasKey)) {
-        seenPatterns.add(aliasKey)
-        const re = new RegExp(
-          `(?<!\\p{L})(${escapeRegExp(first)}\\s+${escapeRegExp(initial)})(?=$|[^\\p{L}])`,
-          "giu",
-        )
-        for (const m of input.matchAll(re)) {
-          if (m.index === undefined) continue
-          const start = m.index
-          const end = start + m[0].length
-          if (overlapsAny(start, end)) continue
-          const det: Detection = { start, end, value: input.slice(start, end), label: "NAMN" }
-          added.push(det)
-          occupied.push(det)
-        }
-      }
+    if (added.length > prevCount && off + 64 < patterns.length) {
+      occupied = mergeIntervals([...existing, ...added])
     }
   }
   return added
@@ -427,79 +289,78 @@ export function resolveNameCoreference(
     const folded = foldNameKey(d.value)
     const words = folded.split(" ").filter(Boolean)
     if (words.length >= 2) {
-      const lastWord = words[words.length - 1] as string
-      if ([...lastWord].length <= 1) continue
+      const last = words[words.length - 1] as string
+      if (!hasMoreThanOneCodePoint(last)) continue
       const existing = clustersByKey.get(folded)
       if (existing) {
         existing.canonical = preferCanonicalDisplay(existing.canonical, d.value)
       } else {
         const first = words[0] as string
-        const hyphenParts = first.split("-")
-        const firstHyphenHead =
-          hyphenParts.length > 1 && [...(hyphenParts[0] ?? "")].length >= 3
-            ? (hyphenParts[0] as string)
-            : null
+        const hi = first.indexOf("-")
+        const head = hi > 0 ? first.slice(0, hi) : ""
         clustersByKey.set(folded, {
           key: folded,
           canonical: d.value,
           first,
-          firstHyphenHead,
-          last: lastWord,
-          lastInitial: lastWord[0] ?? "",
+          firstHyphenHead:
+            head.length >= 3 && (head.length >= 6 || [...head].length >= 3) ? head : null,
+          last,
+          lastInitial: last[0] ?? "",
         })
       }
     } else if (words.length === 1) {
-      const existing = standaloneDisplay.get(folded)
-      standaloneDisplay.set(folded, existing ? preferCanonicalDisplay(existing, d.value) : d.value)
+      const prev = standaloneDisplay.get(folded)
+      standaloneDisplay.set(folded, prev ? preferCanonicalDisplay(prev, d.value) : d.value)
     }
   }
 
-  const clusters = [...clustersByKey.values()]
+  const byFirstInit = new Map<string, NameCluster | null>()
+  const bySingleWord = new Map<string, NameCluster | null>()
+  const putUnique = (map: Map<string, NameCluster | null>, key: string, c: NameCluster) => {
+    const prev = map.get(key)
+    if (prev === undefined) map.set(key, c)
+    else if (prev !== c) map.set(key, null)
+  }
+  for (const c of clustersByKey.values()) {
+    putUnique(byFirstInit, `${c.first}\0${c.lastInitial}`, c)
+    putUnique(bySingleWord, c.first, c)
+    putUnique(bySingleWord, c.last, c)
+    if (c.firstHyphenHead) {
+      putUnique(byFirstInit, `${c.firstHyphenHead}\0${c.lastInitial}`, c)
+      putUnique(bySingleWord, c.firstHyphenHead, c)
+    }
+  }
 
   const matchUniqueCluster = (folded: string): NameCluster | null => {
     const exact = clustersByKey.get(folded)
     if (exact) return exact
-
-    const words = folded.split(" ").filter(Boolean)
-    if (words.length === 2 && [...(words[1] as string)].length === 1) {
-      const [first, initial] = words as [string, string]
-      const hits = clusters.filter(
-        (c) => (c.first === first || c.firstHyphenHead === first) && c.lastInitial === initial,
-      )
-      return hits.length === 1 ? (hits[0] as NameCluster) : null
+    const sp = folded.indexOf(" ")
+    if (sp < 0) return hasMoreThanOneCodePoint(folded) ? (bySingleWord.get(folded) ?? null) : null
+    if (folded.indexOf(" ", sp + 1) < 0) {
+      const init = folded.slice(sp + 1)
+      if (init.length > 0 && !hasMoreThanOneCodePoint(init)) {
+        return byFirstInit.get(`${folded.slice(0, sp)}\0${init}`) ?? null
+      }
     }
-
-    if (words.length === 1 && [...(words[0] as string)].length >= 2) {
-      const word = words[0] as string
-      const hits = clusters.filter(
-        (c) => c.first === word || c.firstHyphenHead === word || c.last === word,
-      )
-      return hits.length === 1 ? (hits[0] as NameCluster) : null
-    }
-
     return null
   }
 
   const adjusted: Detection[] = []
   const binding = new Map<string, { key: string; display: string }>()
-
   for (const d of detections) {
     if (d.label !== "NAMN") {
       adjusted.push(d)
       continue
     }
-
     let current = d
     let folded = foldNameKey(current.value)
     let cluster = matchUniqueCluster(folded)
-
     if (
       !cluster &&
       current.value.length >= 3 &&
       (current.value.endsWith("s") || current.value.endsWith("S"))
     ) {
-      const stem = current.value.slice(0, -1)
-      const foldedStem = foldNameKey(stem)
+      const foldedStem = foldNameKey(current.value.slice(0, -1))
       const stemCluster = matchUniqueCluster(foldedStem)
       if (stemCluster || standaloneDisplay.has(foldedStem)) {
         const end = current.end - 1
@@ -508,32 +369,24 @@ export function resolveNameCoreference(
         cluster = stemCluster
       }
     }
-
     adjusted.push(current)
-    const spanId = `${current.start}:${current.end}:${current.label}`
-    if (cluster) {
-      binding.set(spanId, { key: cluster.key, display: cluster.canonical })
-    } else {
-      const display = standaloneDisplay.get(folded) ?? current.value
-      binding.set(spanId, { key: folded, display })
-    }
+    binding.set(
+      `${current.start}:${current.end}:${current.label}`,
+      cluster
+        ? { key: cluster.key, display: cluster.canonical }
+        : { key: folded, display: standaloneDisplay.get(folded) ?? current.value },
+    )
   }
 
   return {
     detections: adjusted,
-    canonicalKey: (detection) => {
-      if (detection.label !== "NAMN") return detection.value
-      return (
-        binding.get(`${detection.start}:${detection.end}:${detection.label}`)?.key ??
-        foldNameKey(detection.value)
-      )
-    },
-    canonicalValue: (detection) => {
-      if (detection.label !== "NAMN") return detection.value
-      return (
-        binding.get(`${detection.start}:${detection.end}:${detection.label}`)?.display ??
-        detection.value
-      )
-    },
+    canonicalKey: (d) =>
+      d.label !== "NAMN"
+        ? d.value
+        : (binding.get(`${d.start}:${d.end}:${d.label}`)?.key ?? foldNameKey(d.value)),
+    canonicalValue: (d) =>
+      d.label !== "NAMN"
+        ? d.value
+        : (binding.get(`${d.start}:${d.end}:${d.label}`)?.display ?? d.value),
   }
 }

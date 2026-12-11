@@ -2,7 +2,7 @@
 import { act, renderHook } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { NerWorkerMsg } from "../src/ner.worker"
-import { useSwedishNer, WORKER_JOB_TIMEOUT_MS } from "../src/useSwedishNer"
+import { PREWARM_DELAY_MS, useSwedishNer, WORKER_JOB_TIMEOUT_MS } from "../src/useSwedishNer"
 
 class FakeWorker {
   static instances: FakeWorker[] = []
@@ -229,12 +229,15 @@ describe("useSwedishNer model activation", () => {
     })
     answer(worker, 0, { "[NAMN_1]": "Dag" })
 
-    // Then the examples, one at a time.
+    // Then the examples, one at a time, after the idle prewarm delay.
+    expect(worker.postMessage).toHaveBeenCalledTimes(1)
+    act(() => vi.advanceTimersByTime(PREWARM_DELAY_MS))
     expect(worker.postMessage).toHaveBeenNthCalledWith(2, {
       id: expect.any(Number),
       text: examples[0],
     })
     answer(worker, 1, { "[NAMN_1]": "Bo" })
+    act(() => vi.advanceTimersByTime(PREWARM_DELAY_MS))
     expect(worker.postMessage).toHaveBeenNthCalledWith(3, {
       id: expect.any(Number),
       text: examples[1],
@@ -246,6 +249,31 @@ describe("useSwedishNer model activation", () => {
     expect(result.current.result.map).toEqual({ "[NAMN_1]": "Liv" })
     act(() => vi.advanceTimersByTime(1000))
     expect(worker.postMessage).toHaveBeenCalledTimes(3)
+    unmount()
+  })
+
+  it("cancels scheduled prewarm when the user starts typing during the idle delay", () => {
+    vi.useFakeTimers()
+    const examples = ["Bo ska bo i Boden.", "Liv jobbar på Karolinska."]
+    const { rerender, unmount } = renderHook(({ text }) => useSwedishNer(text, 1, examples), {
+      initialProps: { text: "" },
+    })
+    act(() => vi.advanceTimersByTime(40))
+    const worker = FakeWorker.instances[0]
+    act(() => worker.emit({ type: "ready" }))
+
+    // Prewarm does not immediately hog the worker on ready.
+    expect(worker.postMessage).not.toHaveBeenCalled()
+
+    // User types before PREWARM_DELAY_MS elapses: user text preempts prewarm.
+    act(() => vi.advanceTimersByTime(PREWARM_DELAY_MS - 100))
+    rerender({ text: "Anna Karlsson" })
+    act(() => vi.advanceTimersByTime(100))
+    expect(worker.postMessage).toHaveBeenCalledTimes(1)
+    expect(worker.postMessage).toHaveBeenCalledWith({
+      id: expect.any(Number),
+      text: "Anna Karlsson",
+    })
     unmount()
   })
 

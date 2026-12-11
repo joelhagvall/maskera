@@ -512,7 +512,16 @@ describe("adress detector (heuristic)", () => {
   it.each([
     ["street with no house number", "vi sågs på Påhittsgatan igår"],
     ["lowercase non-name use", "en lång väg hem till nummer 12"],
+    ["bare uppercase suffix without stem", "GATAN 12"],
+    ["camelCase glue before suffix", "AbCdprovgatan 12"],
+    ["multi-uppercase prefix before lowercase suffix", "STOprovgatan 12"],
   ])("rejects %s: %s", (_label, s) => expectMiss(adress, s))
+
+  it("keeps street match when optional first word fails left boundary", () => {
+    expect(adress.detect("12Norra Maskeragatan 101")).toEqual([
+      { start: 8, end: 24, value: "Maskeragatan 101" },
+    ])
+  })
 })
 
 describe("lagenhetsnummer detector (heuristic)", () => {
