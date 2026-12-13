@@ -7,6 +7,7 @@ export default defineConfig({
   clean: true,
   sourcemap: true,
   treeshake: true,
+  minifySyntax: true,
   target: "es2022",
   external: ["@maskera/core", "fflate", "pdf-lib", "pdfjs-dist", "@napi-rs/canvas", "tesseract.js"],
 })

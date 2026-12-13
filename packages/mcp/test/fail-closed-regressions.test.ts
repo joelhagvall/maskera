@@ -58,6 +58,7 @@ describe("@maskera/mcp fail-closed & XSS regression tests", () => {
     const blocks = [
       { type: "input_file", file_data: Buffer.from(controls).toString("base64") },
       { type: "document", source: { type: "text", data: controls } },
+      { type: "document", source: { type: "content", content: String.fromCharCode(0x81) } },
       {
         type: "document",
         source: { type: "content", content: [{ type: "text", text: controls }] },

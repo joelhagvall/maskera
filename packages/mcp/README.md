@@ -150,7 +150,7 @@ npx skills add joelhagvall/maskera
 Beyond `[NAMN_1]` placeholders, `@maskera/mcp` exports three local modules:
 
 - **Fictional Swedish details (`applySurrogates`):** swaps placeholders for coherent fictional names, emails, and shifted dates (preserving shared surnames, genitive `-s`, and exact day intervals) and restores AI replies locally.
-- **Signed C-413/23 masking proofs (`C413ReceiptLedger`, `verifyC413Receipt`, `verifyC413Ledger`):** every request forwarded by `maskera-mcp proxy` that receives an upstream response, including an error response, creates an Ed25519-signed, hash-chained proof with no personal data (attached to `--audit-log` JSONL and readable on loopback at `GET /_maskera/receipts`).
+- **Signed C-413/23 masking proofs (`C413ReceiptLedger`, `verifyC413Receipt`, `verifyC413Ledger`):** every request forwarded by `maskera-mcp proxy` that receives a complete upstream response, including an error response, creates an Ed25519-signed, hash-chained proof with no personal data (attached to `--audit-log` JSONL and readable on loopback at `GET /_maskera/receipts`).
 - **Smuggling defense (`AntiSmugglingGuard`):** catches active `SessionVault` secrets smuggled out via raw text, base64/base64url, hex, URL encoding, delimiter splitting, reversal, ROT13, or split JSON fields.
 
 ```bash
@@ -176,7 +176,7 @@ Query parameters on `/mcp` (`?no_raw_restore=1`, `?read_only=1`, `?approval_mode
 - `--no-raw-restore`, `MASKERA_MCP_NO_RAW_RESTORE=1`, or `?no_raw_restore=1`: Hides and blocks `maskera_restore` and `include_map: true`; agents can still write restored output directly to disk via `maskera_write_file`.
 - `--read-only`, `MASKERA_MCP_READ_ONLY=1`, or `?read_only=1`: Hides and blocks `maskera_write_file` and `maskera_clear_session`.
 - `--approval-mode automatic|browser|native`, `MASKERA_MCP_APPROVAL_MODE`, or `?approval_mode=browser`: Gates raw PII exports behind browser approval in `/_maskera` or native MCP form elicitation (`elicitation/create`).
-- `--ocr` or `MASKERA_OCR=1` enables local recognition of scanned PDF pages for inspection. The proxy refuses binary attachments even with OCR enabled. Supported text attachments follow the same masking rules as chat text. Text without detected matches can pass through unchanged. This does not certify that it contains no personal data.
+- `--ocr` or `MASKERA_OCR=1` enables local recognition of scanned PDF pages for inspection. The proxy refuses binary attachments even with OCR enabled. Supported text attachments follow the same masking rules as chat text. The proxy rejects control characters other than tabs and line endings, including form feeds. Text without detected matches can pass through unchanged. This does not certify that it contains no personal data.
 - The proxy refuses nonempty request bodies on routes it cannot inspect, including `/v1/images/generations`. It returns HTTP 415 and records the block without a request URL or a signed receipt.
 - `--port <n>` / `--host <addr>` / `--upstream <url>` / `--no-restore`: Proxy options.
 - `--root <dir>` (repeatable) or `MASKERA_MCP_ROOTS`: Allowed file roots for MCP file tools (works on both `mcp` and `proxy`).
