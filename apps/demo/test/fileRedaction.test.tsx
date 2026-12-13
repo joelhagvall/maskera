@@ -496,6 +496,8 @@ describe("demo file & PDF support", () => {
         />,
       ))
 
+      fireEvent.click(screen.getByRole("button", { name: /Visa intyg|Show proof/i }))
+      expect(screen.getByText(/Redo att skicka|Ready to share/i)).toBeTruthy()
       const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement
       await act(async () => {
         fireEvent.change(fileInput, {
@@ -514,6 +516,21 @@ describe("demo file & PDF support", () => {
       expect(pressedTabs).toHaveLength(0)
       // The first scenario's canned reply ("Parkinsons ...") must not answer a file.
       expect(document.body.textContent).not.toContain("Parkinsons")
+      let failLoad!: () => void
+      loadSpy.mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            failLoad = () => reject(new Error("Cannot read replacement"))
+          }),
+      )
+      await act(async () => {
+        fireEvent.change(fileInput, { target: { files: [new File(["x"], "invalid.pdf")] } })
+      })
+      expect(screen.queryByText(/Redo att skicka|Ready to share/i)).toBeNull()
+      await act(async () => failLoad())
+      expect(screen.getByText("egen.png")).toBeTruthy()
+      expect(screen.queryByText(/Redo att skicka|Ready to share/i)).toBeNull()
+      expect(document.querySelector(".try-actions .copy")).toBeNull()
     } finally {
       unmount?.()
       loadSpy.mockRestore()

@@ -213,23 +213,22 @@ function DemoSandbox({
     async (file: File) => {
       const reqId = fileLoadSeqRef.current + 1
       fileLoadSeqRef.current = reqId
+      // Preserve the current file and its restrictions until its replacement has loaded.
       setFileLoading(true)
       setDownloadingFile(false)
-      setLoadedFile(null)
       setFileError(null)
       setDownloadError(null)
-      setManualBoxes([])
       activateModel()
       try {
         const mod = await import("../fileRedaction")
         computeBoxesFnRef.current = mod.computeImagePreviewBoxes
         const extracted = await mod.loadBrowserFile(file)
         if (fileLoadSeqRef.current !== reqId) return
+        setManualBoxes([])
         setLoadedFile(extracted)
         setText(extracted.text)
       } catch {
         if (fileLoadSeqRef.current !== reqId) return
-        setLoadedFile(null)
         setFileError(copy.inputCard.fileError)
       } finally {
         if (fileLoadSeqRef.current === reqId) {
@@ -280,6 +279,8 @@ function DemoSandbox({
   const scannedPagesForFile = loadedFile !== null && loadedFile.scannedPages.length > 0
   const previewOnly = loadedFile !== null && loadedFile.format !== "text"
   const fileDownloadBlocked =
+    fileLoading ||
+    fileError !== null ||
     modelFailedForFile ||
     scannedPagesForFile ||
     previewOnly ||
@@ -440,6 +441,7 @@ function DemoSandbox({
           surrogateResult={surrogateResult}
           canDownloadFile={loadedFile?.format === "text"}
           previewOnly={previewOnly}
+          textPending={text !== deferredText}
           downloadingFile={downloadingFile}
           waitingForModel={waitingForModel}
           downloadBlocked={fileDownloadBlocked}

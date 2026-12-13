@@ -1103,7 +1103,7 @@ async function redactBase64Utf8(
   if (decoded.includes("\0") || decoded.includes("%PDF-")) throw new UnverifiedAttachmentError()
   // Never swallow redaction/NER errors on decoded text: fail closed.
   const redacted = await redactString(decoded, kind)
-  if (redacted === decoded) throw new UnverifiedAttachmentError()
+  if (redacted === decoded) return encoded
   if (encoding === "utf-16le") {
     const body = Buffer.from(redacted, "utf16le")
     return Buffer.concat([Buffer.from([0xff, 0xfe]), body]).toString("base64")
@@ -1244,9 +1244,7 @@ export async function redactLlmRequestBody(
       }
       if (isPlainObject(block.source)) {
         if (block.source.type === "text" && typeof block.source.data === "string") {
-          const next = await redactTextField(block.source.data, kind)
-          if (next === block.source.data) noteBinary("unchanged document")
-          block.source.data = next
+          block.source.data = await redactTextField(block.source.data, kind)
         } else if (
           block.source.type === "base64" &&
           typeof block.source.data === "string" &&
@@ -2977,13 +2975,16 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
       totalFallbacks += 1
     }
     inspector.record(entry)
-    const receipt = receiptLedger.issue({
-      sessionId: entry.sessionId || "proxy",
-      redactedText: entry.redactedPreview.join("\n"),
-      upstreamHost: entry.upstream,
-      totalRedactions: entry.redactions,
-      countsByLabel: entry.counts,
-    })
+    const receipt =
+      entry.status >= 400
+        ? undefined
+        : receiptLedger.issue({
+            sessionId: entry.sessionId || "proxy",
+            redactedText: entry.redactedPreview.join("\n"),
+            upstreamHost: entry.upstream,
+            totalRedactions: entry.redactions,
+            countsByLabel: entry.counts,
+          })
     if (auditFileHandle) {
       // Strictly metadata, counts, and zero-PII signed receipt on disk (never raw text).
       const auditLine = JSON.stringify({
@@ -3573,9 +3574,9 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
       recordAuditAndInspector({
         timestamp: new Date().toISOString(),
         method,
-        path: forwardPath,
+        path: "/blocked",
         upstream: baseUrl,
-        sessionId: deriveProxySessionId(req.headers),
+        sessionId: "proxy",
         redactedPreview,
         status: 415,
         streamed: false,
@@ -3812,9 +3813,9 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
         recordAuditAndInspector({
           timestamp: new Date().toISOString(),
           method,
-          path: forwardPath,
+          path: "/blocked",
           upstream: baseUrl,
-          sessionId,
+          sessionId: "proxy",
           status: blocked ? 415 : 502,
           streamed: false,
           durationMs: Date.now() - startedAt,

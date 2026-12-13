@@ -91,6 +91,7 @@ export const OutputCard = memo(function OutputCard({
   surrogateResult = null,
   canDownloadFile,
   previewOnly,
+  textPending,
   downloadingFile,
   waitingForModel,
   downloadBlocked,
@@ -111,6 +112,7 @@ export const OutputCard = memo(function OutputCard({
   surrogateResult?: SurrogateResult | null
   canDownloadFile?: boolean
   previewOnly?: boolean
+  textPending?: boolean
   downloadingFile?: boolean
   waitingForModel?: boolean
   downloadBlocked?: boolean
@@ -132,7 +134,7 @@ export const OutputCard = memo(function OutputCard({
   const useSurrogates = outputMode === "surrogates" && surrogateResult !== null
   const displayText = useSurrogates ? surrogateResult.text : result.text
   const fileResult = canDownloadFile || previewOnly || imagePreview
-  const showActions = displayText && !fileResult
+  const showActions = displayText && !fileResult && !textPending
   const activeMap = useSurrogates ? surrogateResult.map : result.map
 
   useEffect(() => {

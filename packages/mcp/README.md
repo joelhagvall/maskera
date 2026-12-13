@@ -176,8 +176,8 @@ Query parameters on `/mcp` (`?no_raw_restore=1`, `?read_only=1`, `?approval_mode
 - `--no-raw-restore`, `MASKERA_MCP_NO_RAW_RESTORE=1`, or `?no_raw_restore=1`: Hides and blocks `maskera_restore` and `include_map: true`; agents can still write restored output directly to disk via `maskera_write_file`.
 - `--read-only`, `MASKERA_MCP_READ_ONLY=1`, or `?read_only=1`: Hides and blocks `maskera_write_file` and `maskera_clear_session`.
 - `--approval-mode automatic|browser|native`, `MASKERA_MCP_APPROVAL_MODE`, or `?approval_mode=browser`: Gates raw PII exports behind browser approval in `/_maskera` or native MCP form elicitation (`elicitation/create`).
-- `--ocr` or `MASKERA_OCR=1` enables local recognition of scanned PDF pages for inspection. The proxy refuses binary attachments even with OCR enabled. It also blocks text file data that masking would forward unchanged.
-- The proxy refuses nonempty request bodies on routes it cannot inspect, including `/v1/images/generations`. It returns HTTP 415 and records the block in the inspector.
+- `--ocr` or `MASKERA_OCR=1` enables local recognition of scanned PDF pages for inspection. The proxy refuses binary attachments even with OCR enabled. Supported text attachments follow the same masking rules as chat text. Text without detected matches can pass through unchanged. This does not certify that it contains no personal data.
+- The proxy refuses nonempty request bodies on routes it cannot inspect, including `/v1/images/generations`. It returns HTTP 415 and records the block without a request URL or a signed receipt.
 - `--port <n>` / `--host <addr>` / `--upstream <url>` / `--no-restore`: Proxy options.
 - `--root <dir>` (repeatable) or `MASKERA_MCP_ROOTS`: Allowed file roots for MCP file tools (works on both `mcp` and `proxy`).
 - `MASKERA_MODEL_PATH` + `MASKERA_MODEL_ID` + `MASKERA_ALLOW_REMOTE_MODELS=0`: Load a local ONNX model directory offline.

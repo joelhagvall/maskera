@@ -1240,14 +1240,19 @@ describe("guard (harness-agnostic pre-prompt / pre-tool / pipe check)", () => {
       ],
     })
 
+    const dir = await mkdtemp(join(tmpdir(), "maskera-blocked-"))
+    cleanups.push(() => rm(dir, { recursive: true, force: true }))
+    const auditLogPath = join(dir, "audit.jsonl")
     const warnProxy = await startMaskeraProxy({
+      auditLogPath,
       port: 0,
       upstream: upstream.url,
       defaultMode: "rules",
     })
-    cleanups.push(() => warnProxy.close())
+    const closeProxy = () => warnProxy.close()
+    cleanups.push(closeProxy)
 
-    const warnRes = await fetch(`${warnProxy.url}/v1/messages`, {
+    const warnRes = await fetch(`${warnProxy.url}/v1/messages?note=private-marker`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: payload,
@@ -1255,18 +1260,21 @@ describe("guard (harness-agnostic pre-prompt / pre-tool / pipe check)", () => {
     expect(warnRes.status).toBe(415)
     expect(warnRes.headers.get("x-maskera-warning")).toBe("uninspectable-binary-attachment")
     expect(warnProxy.inspector.list()[0]?.warnings?.[0]).toContain("Unverified")
-    const unsupported = await fetch(`${warnProxy.url}/v1/images/generations`, {
+    const unsupported = await fetch(`${warnProxy.url}/v1/images/generations?note=private-marker`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ prompt: "example" }),
     })
     expect(unsupported.status).toBe(415)
-    expect(
-      warnProxy.inspector
-        .list()
-        .some((entry) => entry.path === "/v1/images/generations" && entry.status === 415),
-    ).toBe(true)
+    expect(warnProxy.receiptLedger.list()).toHaveLength(0)
+    expect(warnProxy.inspector.list().map((entry) => entry.path)).toEqual(["/blocked", "/blocked"])
     expect(upstream.seen).toHaveLength(0)
+    await closeProxy()
+    cleanups.splice(cleanups.indexOf(closeProxy), 1)
+    const audit = await readFile(auditLogPath, "utf8")
+    expect(audit.trim().split("\n")).toHaveLength(2)
+    expect(audit).not.toContain("private-marker")
+    expect(audit).not.toContain("c413Receipt")
 
     const strictProxy = await startMaskeraProxy({
       port: 0,

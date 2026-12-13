@@ -77,15 +77,23 @@ describe("@maskera/mcp fail-closed & XSS regression tests", () => {
     }
   })
 
-  it("blocks unchanged text files and still masks ordinary prompt variables", async () => {
+  it("treats readable text consistently across document formats and masks prompt variables", async () => {
     const data = Buffer.from("sample").toString("base64")
     for (const block of [
       { type: "document", source: { type: "text", data: "sample" } },
+      { type: "document", source: { type: "content", content: "sample" } },
+      {
+        type: "document",
+        source: { type: "content", content: [{ type: "text", text: "sample" }] },
+      },
       { type: "input_file", file_data: data },
       { type: "document", source: { type: "base64", media_type: "text/plain", data } },
     ]) {
       const body = { prompt: { variables: { attachment: block } } }
-      await expect(redactLlmRequestBody(body, async (text) => text)).rejects.toThrow(/unverified/i)
+      expect(await redactLlmRequestBody(body, async (text) => text)).toEqual(body)
+      const redacted = await redactLlmRequestBody(body, async () => "[MASKED]")
+      expect(JSON.stringify(redacted)).not.toContain("sample")
+      expect(JSON.stringify(redacted)).not.toContain(data)
     }
     const prompt = { id: "sample", variables: { query: "sample" } }
     expect(await redactLlmRequestBody({ prompt }, async () => "[MASKED]")).toEqual({
