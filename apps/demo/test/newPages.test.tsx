@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { Faq } from "../src/components/Faq"
 import { Industries } from "../src/components/Industries"
 import copy from "../src/i18n/sv.json"
-import { renderRouteHtml } from "../src/meta"
+import { renderRouteHtml } from "../src/routeHtml"
 
 afterEach(cleanup)
 

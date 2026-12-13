@@ -1,22 +1,21 @@
 import { readdirSync, readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { describe, expect, it } from "vitest"
+import type { View } from "../src/paths"
+import { jsonLdFor, renderRouteHtml } from "../src/routeHtml"
 import {
   getViewMeta,
-  jsonLdFor,
   MAX_DESCRIPTION_LENGTH,
   MAX_TITLE_LENGTH,
   MIN_DESCRIPTION_LENGTH,
   ogImagePath,
   ROBOTS_DIRECTIVE,
-  renderRouteHtml,
   routeHtmlViews,
   TITLE_SUFFIX,
   viewMeta,
   viewPaths,
   viewUrl,
-} from "../src/meta"
-import type { View } from "../src/paths"
+} from "../src/routeMeta"
 
 /**
  * The static sub-page shells are generated from viewMeta, the same data
@@ -88,7 +87,7 @@ describe("renderRouteHtml", () => {
   it("has rendered every preview card from the current titles, descriptions and sample", async () => {
     const { CARDS_LOCK, cardHash, socialCards } = await import("../scripts/social-cards.mjs")
     const modules = {
-      meta: await import("../src/meta"),
+      meta: await import("../src/routeMeta"),
       scenes: await import("../src/heroScenes"),
       labels: await import("../src/labels"),
       i18n: await import("../src/i18n"),

@@ -22,22 +22,6 @@ export function getSharedOcrProviderAsync(): Promise<OcrProvider> {
   return resolveSharedOcrProvider()
 }
 
-/**
- * Synchronous lazy wrapper around the shared Tesseract OCR worker (`swe+eng`)
- * that defers importing `@maskera/files` until OCR is actually invoked.
- */
-export function getSharedOcrProvider(): OcrProvider {
-  return {
-    async recognize(imagePngBytes, info) {
-      const provider = await resolveSharedOcrProvider()
-      return provider.recognize(imagePngBytes, info)
-    },
-    async terminate() {
-      await terminateSharedOcrProvider()
-    },
-  }
-}
-
 export async function terminateSharedOcrProvider(): Promise<void> {
   const current = sharedProvider
   sharedProvider = null

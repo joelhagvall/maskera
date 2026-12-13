@@ -50,7 +50,7 @@ function setMetaContent(selector: string, content: string) {
   if (element) element.content = content
 }
 
-export function applyViewMeta(view: View, locale = activeLocale) {
+function applyViewMeta(view: View, locale = activeLocale) {
   const meta = getViewMeta(locale)[view]
   const url = viewUrl(view, locale)
 

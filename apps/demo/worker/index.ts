@@ -164,7 +164,7 @@ function hasUnsafePathSyntax(rawPathname: string): boolean {
   return false
 }
 
-export function normalizePathname(rawPathname: string): string {
+function normalizePathname(rawPathname: string): string {
   return rawPathname.replace(/\/{2,}/g, "/").replace(/\/+$/, "") || "/"
 }
 

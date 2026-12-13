@@ -4,7 +4,7 @@
  * scripts/social-cards.lock.json, so a changed title or description fails until the
  * cards are rendered again). Pure apart from reading fonts and the favicon.
  *
- * `modules` are the app's own src/meta.ts, src/heroScenes.ts, src/labels.ts
+ * `modules` are the app's own src/routeMeta.ts, src/heroScenes.ts, src/labels.ts
  * and src/i18n/index.ts, loaded by Vite in the script and by Vitest in tests.
  */
 import { createHash } from "node:crypto"

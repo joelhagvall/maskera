@@ -454,7 +454,7 @@ export function transitionNerMachine(
   }
 }
 
-export function deriveNerStatus(phase: ModelPhase): NerStatus {
+function deriveNerStatus(phase: ModelPhase): NerStatus {
   switch (phase.tag) {
     case "idle":
       return "idle"
@@ -468,7 +468,7 @@ export function deriveNerStatus(phase: ModelPhase): NerStatus {
   }
 }
 
-export function deriveNerProgress(phase: ModelPhase): number {
+function deriveNerProgress(phase: ModelPhase): number {
   switch (phase.tag) {
     case "downloading":
       return phase.progress

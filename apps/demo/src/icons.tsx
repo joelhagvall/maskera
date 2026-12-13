@@ -55,14 +55,14 @@ export function MaskeraMark({ size = 22, ...rest }: IconProps) {
 
 // --- domain icons -------------------------------------------------------
 
-export const HealthIcon = (p: IconProps) => (
+const HealthIcon = (p: IconProps) => (
   <Svg {...p}>
     <circle cx="12" cy="12" r="9" />
     <path d="M12 8v8M8 12h8" />
   </Svg>
 )
 
-export const LawIcon = (p: IconProps) => (
+const LawIcon = (p: IconProps) => (
   <Svg {...p}>
     <path d="M12 4v16M9 20h6" />
     <path d="M6 7h12" />
@@ -71,7 +71,7 @@ export const LawIcon = (p: IconProps) => (
   </Svg>
 )
 
-export const HrIcon = (p: IconProps) => (
+const HrIcon = (p: IconProps) => (
   <Svg {...p}>
     <rect x="3" y="7" width="18" height="12" rx="2" />
     <path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
@@ -79,7 +79,7 @@ export const HrIcon = (p: IconProps) => (
   </Svg>
 )
 
-export const SupportIcon = (p: IconProps) => (
+const SupportIcon = (p: IconProps) => (
   <Svg {...p}>
     <path d="M5 13v-2a7 7 0 0 1 14 0v2" />
     <rect x="3" y="13" width="3.5" height="6" rx="1.5" />
@@ -88,7 +88,7 @@ export const SupportIcon = (p: IconProps) => (
   </Svg>
 )
 
-export const MailAlertIcon = (p: IconProps) => (
+const MailAlertIcon = (p: IconProps) => (
   <Svg {...p}>
     <path d="M3 6h13v12H3z" />
     <path d="m3 7 6.5 5L16 7" />
@@ -96,7 +96,7 @@ export const MailAlertIcon = (p: IconProps) => (
   </Svg>
 )
 
-export const LandmarkIcon = (p: IconProps) => (
+const LandmarkIcon = (p: IconProps) => (
   <Svg {...p}>
     <path d="M12 3 21 8H3z" />
     <path d="M4 21h16" />
@@ -145,7 +145,7 @@ export const CheckIcon = (p: IconProps) => (
   </Svg>
 )
 
-export const ChatIcon = (p: IconProps) => (
+const ChatIcon = (p: IconProps) => (
   <Svg {...p}>
     <path d="M4 5h16v11H9l-4 4v-4H4z" />
     <path d="M8 10h8M8 13h5" />
@@ -186,21 +186,21 @@ export const ReceiptIcon = (p: IconProps) => (
   </Svg>
 )
 
-export const BrowserWindowIcon = (p: IconProps) => (
+const BrowserWindowIcon = (p: IconProps) => (
   <Svg {...p}>
     <rect x="3" y="4" width="18" height="16" rx="2" />
     <path d="M3 9h18M7 6.5h.01M10 6.5h.01" />
   </Svg>
 )
 
-export const TerminalIcon = (p: IconProps) => (
+const TerminalIcon = (p: IconProps) => (
   <Svg {...p}>
     <rect x="3" y="4" width="18" height="16" rx="2" />
     <path d="m8 10 3 2.5L8 15M13 15h4" />
   </Svg>
 )
 
-export const CodeBracesIcon = (p: IconProps) => (
+const CodeBracesIcon = (p: IconProps) => (
   <Svg {...p}>
     <path d="m8 7-4 5 4 5M16 7l4 5-4 5M13.5 5l-3 14" />
   </Svg>

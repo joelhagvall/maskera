@@ -181,4 +181,3 @@ export const routeHtmlViews = [
   "vsAvidentifiera",
   "guideChatgptGdpr",
 ] as const
-export type RouteHtmlView = (typeof routeHtmlViews)[number]

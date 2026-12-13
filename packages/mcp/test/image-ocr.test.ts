@@ -9,7 +9,7 @@ import { createCanvas } from "@napi-rs/canvas"
 import { redact } from "maskera"
 import { afterEach, describe, expect, it } from "vitest"
 import { createMaskeraEngine } from "../src/engine.js"
-import { getSharedOcrProvider } from "../src/ocr.js"
+import { getSharedOcrProviderAsync } from "../src/ocr.js"
 import { redactLlmRequestBody, startMaskeraProxy } from "../src/proxy.js"
 import { createMaskeraMcpServer } from "../src/server.js"
 
@@ -94,7 +94,7 @@ describe("@maskera/mcp local image OCR redaction", () => {
     expect(extractImageMetadata(maskedBytes)).toEqual({})
     const reRead = await extractFileText(maskedBytes, {
       fileName: outputPath,
-      ocrProvider: getSharedOcrProvider(),
+      ocrProvider: await getSharedOcrProviderAsync(),
     })
     expect(reRead.text).not.toContain("19900101-2385")
     expect(reRead.text).not.toContain("070-174 06 58")
@@ -165,7 +165,7 @@ describe("@maskera/mcp local image OCR redaction", () => {
     const forwardedPng = preview.bytes
     const reExtracted = await extractFileText(forwardedPng, {
       fileName: "forwarded.png",
-      ocrProvider: getSharedOcrProvider(),
+      ocrProvider: await getSharedOcrProviderAsync(),
     })
     expect(reExtracted.text).not.toContain("19900101-2385")
     expect(reExtracted.text).not.toContain("070-174 06 58")

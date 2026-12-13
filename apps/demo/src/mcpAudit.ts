@@ -27,14 +27,12 @@ export const PUBLIC_GATES = [
   "offline-operation",
   "real-client-e2e",
 ] as const
-export type PublicGateId = (typeof PUBLIC_GATES)[number]
 
 export type CheckStatus = "PASS" | "FAIL" | "BLOCKED" | "NOT_TESTED"
 export type Verdict = "PRODUCTION READY" | "CONDITIONALLY READY" | "NOT READY"
 
 /** The real CLI agents the clients suite drives, in the order the page names them. */
-export const AUDITED_CLIENTS = ["claude", "codex", "opencode"] as const
-export type AuditedClient = (typeof AUDITED_CLIENTS)[number]
+const AUDITED_CLIENTS = ["claude", "codex", "opencode"] as const
 
 interface Check {
   id: string

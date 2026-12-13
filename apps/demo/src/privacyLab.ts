@@ -1,6 +1,5 @@
 export {
   applySurrogates,
-  type SurrogateOptions,
   type SurrogateReplacement,
   type SurrogateResult,
 } from "../../../packages/mcp/src/surrogates.ts"

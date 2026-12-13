@@ -14,23 +14,22 @@ import { buildIndexNowPayload } from "../scripts/submit-indexnow.mjs"
 import { renderRoute } from "../src/entry-server"
 import { summary as independentSummary } from "../src/independentBench"
 import {
-  getViewMeta,
-  jsonLdFor,
-  MAX_DESCRIPTION_LENGTH,
-  MAX_TITLE_LENGTH,
-  MIN_DESCRIPTION_LENGTH,
-  ROBOTS_DIRECTIVE,
-  renderRouteHtml,
-  routeHtmlViews,
-  viewUrl,
-} from "../src/meta"
-import {
   markdownPathFor,
   PAGE_PATHS,
   pathsByLocale,
   type View,
   WELL_KNOWN_FILES,
 } from "../src/paths"
+import { jsonLdFor, renderRouteHtml } from "../src/routeHtml"
+import {
+  getViewMeta,
+  MAX_DESCRIPTION_LENGTH,
+  MAX_TITLE_LENGTH,
+  MIN_DESCRIPTION_LENGTH,
+  ROBOTS_DIRECTIVE,
+  routeHtmlViews,
+  viewUrl,
+} from "../src/routeMeta"
 
 const DEMO_ROOT = resolve(__dirname, "..")
 const read = (relPath: string) => readFileSync(resolve(DEMO_ROOT, relPath), "utf8")

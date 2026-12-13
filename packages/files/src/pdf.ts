@@ -35,8 +35,6 @@ interface PdfTextItemLike {
 
 interface PdfTextStyleLike {
   fontFamily?: string
-  ascent?: number
-  descent?: number
 }
 
 interface TrackedPdfItem {

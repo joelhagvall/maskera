@@ -4,7 +4,7 @@ import { resolve } from "node:path"
 import { act, renderHook } from "@testing-library/react"
 import type { MouseEvent } from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { viewMeta } from "../src/meta"
+import { viewMeta } from "../src/routeMeta"
 import { navClick, useRoute, viewFromPath } from "../src/routing"
 
 /**

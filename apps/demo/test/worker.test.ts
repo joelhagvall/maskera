@@ -1,7 +1,6 @@
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { describe, expect, it } from "vitest"
-import { ogImagePath } from "../src/meta"
 import modelMeta from "../src/model-meta.json"
 import {
   ALIAS_REDIRECTS,
@@ -11,6 +10,7 @@ import {
   pathsByLocale,
   type View,
 } from "../src/paths"
+import { ogImagePath } from "../src/routeMeta"
 import {
   IMMUTABLE_CACHE_CONTROL,
   ORT_CACHE_CONTROL,

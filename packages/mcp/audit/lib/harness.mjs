@@ -10,7 +10,6 @@ import { fileURLToPath } from "node:url"
 const here = dirname(fileURLToPath(import.meta.url))
 export const pkgRoot = resolve(here, "../..")
 export const repoRoot = resolve(pkgRoot, "../..")
-export const distIndexPath = resolve(pkgRoot, "dist/index.js")
 export const distCliPath = resolve(pkgRoot, "dist/cli.js")
 export const localModelsDir = resolve(repoRoot, "apps/demo/public/models")
 

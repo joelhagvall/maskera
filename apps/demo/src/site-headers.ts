@@ -36,7 +36,7 @@ const CONTENT_SIGNAL_EXACT_PATHS: ReadonlySet<string> = new Set([
   "/benchmark-release.schema.json",
 ])
 
-export function isContentSignalPath(pathname: string): boolean {
+function isContentSignalPath(pathname: string): boolean {
   return (
     pathname.endsWith(".md") ||
     pathname.startsWith("/.well-known/") ||
@@ -82,7 +82,7 @@ const MIME_BY_EXTENSION: Readonly<Record<string, string>> = {
   ".gz": "application/gzip",
 }
 
-export function isImmutablePath(pathname: string): boolean {
+function isImmutablePath(pathname: string): boolean {
   return IMMUTABLE_PREFIXES.some((prefix) => pathname.startsWith(prefix))
 }
 
@@ -93,7 +93,7 @@ export function isCrossOriginEmbedPath(pathname: string): boolean {
   )
 }
 
-export function resourcePolicyForPath(pathname: string): "same-origin" | "cross-origin" {
+function resourcePolicyForPath(pathname: string): "same-origin" | "cross-origin" {
   return isCrossOriginEmbedPath(pathname) ? "cross-origin" : "same-origin"
 }
 

@@ -23,7 +23,6 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 
 export const SENDER_EMAIL = "hej@maskera.dev"
-export const SENDER_HEADER = `Joel Hägvall <${SENDER_EMAIL}>`
 
 export const SWEDISH_SIGNATURE = [
   "Vänliga hälsningar,",

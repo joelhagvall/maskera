@@ -8,7 +8,7 @@
  * - og/<locale>/<view>.png (1200x630): one card per other page with its own
  *   title and description, so a shared link previews the page it points to.
  *   Titles, descriptions, paths and placeholder colours are loaded from
- *   src/meta.ts, src/heroScenes.ts and src/labels.ts through Vite, so a card
+ *   src/routeMeta.ts, src/heroScenes.ts and src/labels.ts through Vite, so a card
  *   cannot drift from the page. Rerun after changing a title or description;
  *   test/meta.test.ts fails while a card is missing.
  * - icon-192.png / icon-512.png: the favicon glyph, for the manifest.
@@ -40,7 +40,7 @@ const vite = await createServer({
   appType: "custom",
 })
 const [meta, scenes, labels, i18n] = await Promise.all([
-  vite.ssrLoadModule("/src/meta.ts"),
+  vite.ssrLoadModule("/src/routeMeta.ts"),
   vite.ssrLoadModule("/src/heroScenes.ts"),
   vite.ssrLoadModule("/src/labels.ts"),
   vite.ssrLoadModule("/src/i18n/index.ts"),

@@ -133,7 +133,3 @@ export function registerViews(components: Partial<ViewComponents>) {
 export function getLoadedView<K extends View>(view: K): ViewComponents[K] | undefined {
   return registry.getLoaded(view)
 }
-
-export function getViewLoadState<K extends View>(view: K): ViewLoadState<K> {
-  return registry.getState(view)
-}

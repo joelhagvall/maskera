@@ -11,7 +11,7 @@ import {
   SUPPORTED_EXTENSION_BROWSERS,
 } from "../src/extensionBrowsers"
 import * as i18n from "../src/i18n"
-import { jsonLdFor, renderRouteHtml } from "../src/meta"
+import { jsonLdFor, renderRouteHtml } from "../src/routeHtml"
 
 /**
  * Product facts the site repeats in prose, checked against the one place

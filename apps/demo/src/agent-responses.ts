@@ -32,7 +32,7 @@ function escapeHtml(value: string): string {
 }
 
 /** Keeps a requested path safe to echo: printable, bounded, no markup. */
-export function displayPath(pathname: string): string {
+function displayPath(pathname: string): string {
   let decoded = pathname
   try {
     decoded = decodeURIComponent(pathname)

@@ -36,14 +36,7 @@ const FORMAT_MIME: Record<Exclude<FileFormat, "text">, string> = {
   image: "image/png",
 }
 
-const FORMAT_EXT: Record<Exclude<FileFormat, "text">, string> = {
-  pdf: ".pdf",
-  docx: ".docx",
-  xlsx: ".xlsx",
-  image: ".png",
-}
-
-export function extractExtension(fileName?: string): string {
+function extractExtension(fileName?: string): string {
   if (!fileName) return ""
   const base = fileName.split(/[\\/]/).pop() ?? ""
   const dot = base.lastIndexOf(".")
@@ -131,14 +124,6 @@ export function mimeTypeForFormat(format: FileFormat, fileName?: string): string
   return format === "text"
     ? (TEXT_MIME_BY_EXT[extractExtension(fileName)] ?? "text/plain")
     : FORMAT_MIME[format]
-}
-
-export function extensionForFormat(format: FileFormat, fallbackExt = ""): string {
-  return format === "text" ? fallbackExt || ".txt" : FORMAT_EXT[format]
-}
-
-export function isSupportedFileFormat(format: string): format is FileFormat {
-  return format === "text" || format in FORMAT_MIME
 }
 
 /**

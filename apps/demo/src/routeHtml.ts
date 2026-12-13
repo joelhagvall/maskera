@@ -140,8 +140,6 @@ export function organizationJsonLd(locale: Locale) {
   } as const
 }
 
-export const ORGANIZATION_JSON_LD = organizationJsonLd("en")
-
 function websiteJsonLd(locale: Locale) {
   return {
     "@type": "WebSite",

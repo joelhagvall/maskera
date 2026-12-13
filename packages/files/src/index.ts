@@ -1,8 +1,6 @@
 import {
   detectFileFormat,
   detectFileFormatWithText,
-  extensionForFormat,
-  isSupportedFileFormat,
   MAX_DEFAULT_FILE_BYTES,
   mimeTypeForFormat,
 } from "./detect"
@@ -78,10 +76,8 @@ export {
   configurePdfWorker,
   createTesseractOcrProvider,
   detectFileFormat,
-  extensionForFormat,
   extractImageMetadata,
   inspectImageHeaderDimensions,
-  isSupportedFileFormat,
   MAX_DEFAULT_FILE_BYTES,
   mimeTypeForFormat,
   normalizeManualBoxesToPixels,
