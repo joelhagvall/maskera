@@ -972,21 +972,24 @@ async function main(): Promise<void> {
   }
 
   // Default: MCP stdio server with bidirectional elicitation support.
-  const [{ createInterface }, { createMaskeraMcpServer }, { createStdioMcpTransport }, engine] =
-    await Promise.all([
-      import("node:readline"),
-      import("./server"),
-      import("./stdio"),
-      buildEngine(args),
-    ])
+  const [{ createMaskeraMcpServer }, { consumeStdio, createStdioMcpTransport }, engine] =
+    await Promise.all([import("./server"), import("./stdio"), buildEngine(args)])
 
+  let backpressure = false
   const transport = createStdioMcpTransport({
     writeStdout: (line) => {
-      process.stdout.write(line)
+      backpressure = !process.stdout.write(line)
     },
     writeStderr: (line) => {
       process.stderr.write(line)
     },
+    drain: () =>
+      backpressure
+        ? new Promise<void>((resolveDrain) => {
+            backpressure = false
+            process.stdout.once("drain", resolveDrain)
+          })
+        : Promise.resolve(),
   })
 
   const server = createMaskeraMcpServer({
@@ -1001,16 +1004,11 @@ async function main(): Promise<void> {
   })
   // Warm up ONNX in the background while the MCP client completes initialize/tools/list.
   engine.warmup()
-  const rl = createInterface({ input: process.stdin, crlfDelay: Number.POSITIVE_INFINITY })
-
-  rl.on("line", (line) => {
-    transport.handleLine(line, (msg) => server.handleMessage(msg))
-  })
-
-  rl.on("close", () => {
-    transport.close()
-    void import("./ocr.js").then((m) => m.terminateSharedOcrProvider())
-  })
+  try {
+    await consumeStdio(process.stdin, transport, (msg) => server.handleMessage(msg))
+  } finally {
+    await import("./ocr.js").then((m) => m.terminateSharedOcrProvider())
+  }
 }
 
 const isGuardCommand = process.argv[2] === "guard"

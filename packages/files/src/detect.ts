@@ -1,5 +1,5 @@
-import { unzipSync } from "fflate"
 import { isBmp, isGif, isJpeg, isPng, isWebp } from "./image"
+import { inspectArchive, type OfficeArchive } from "./officeArchive"
 import type { DetectedFile, FileFormat } from "./types"
 
 export const MAX_DEFAULT_FILE_BYTES = 25 * 1024 * 1024 // 25 MiB
@@ -7,13 +7,31 @@ export const MAX_DEFAULT_FILE_BYTES = 25 * 1024 * 1024 // 25 MiB
 const UTF8_DECODER = new TextDecoder("utf-8", { fatal: true })
 
 const BINARY_CONTAINER_EXTENSIONS = new Set(
-  ".pdf .docx .xlsx .pptx .doc .xls .ppt .odt .ods .zip .gz .tar .7z .rar .png .jpg .jpeg .gif .webp .heic .heif .avif .tiff .tif .bmp .ico".split(
-    " ",
-  ),
+  (
+    ".pdf .xps .oxps .fdf .xfdf .epub .rtf .rtfd .mht .mhtml .eml .msg .emlx .oft " +
+    ".doc .docx .docm .dot .dotx .dotm .xls .xlsb .xlsx .xlsm .xlt .xltm .xltx .xlam " +
+    ".ppt .pptm .pptx .potm .potx .pps .ppsm .ppsx .sldx .sldm .pages .numbers .key " +
+    ".odt .odg .odp .ods .ott .ots .fodt .fods .fodp .fodg .zip .gz .tar .7z .rar " +
+    ".svg .svgz .png .jpg .jpeg .gif .webp .heic .heif .avif .tiff .tif .bmp .ico"
+  ).split(" "),
 )
 
-const BINARY_CONTAINER_MIME_RE =
-  /^(?:image\/(?!svg)|application\/(?:pdf|zip|x-zip|gzip|octet-stream|vnd\.openxmlformats-))/i
+function isDocumentMediaType(value: string) {
+  return /^(?:(?:image|audio|video|message|multipart)\/|text\/(?:rtf|richtext)|application\/(?:pdf|x-pdf|zip|x-zip|gzip|rtf|octet-stream|msword|postscript|epub|vnd\.(?:ms-|openxmlformats-|oasis\.|apple\.)))/iu.test(
+    value.trim(),
+  )
+}
+
+function isDocumentName(name: string) {
+  if (name.length > 4096) return true
+  const value = name.normalize("NFKC").replace(/\p{Cf}/gu, "")
+  let end = value.length
+  while (end > 0 && (value[end - 1] === "." || value[end - 1] === " ")) end--
+  const base = value.slice(Math.max(value.lastIndexOf("/"), value.lastIndexOf("\\")) + 1, end)
+  if (/\.unverified(?:[ -]?(?:\(\d+\)|\d+))?\.txt$/iu.test(base)) return true
+  const dot = base.lastIndexOf(".")
+  return dot >= 0 && BINARY_CONTAINER_EXTENSIONS.has(base.slice(dot).toLowerCase())
+}
 
 const TEXT_MIME_BY_EXT: Record<string, string> = {
   ".md": "text/markdown",
@@ -38,7 +56,7 @@ const FORMAT_MIME: Record<Exclude<FileFormat, "text">, string> = {
 
 function extractExtension(fileName?: string): string {
   if (!fileName) return ""
-  const base = fileName.split(/[\\/]/).pop() ?? ""
+  const base = fileName.slice(Math.max(fileName.lastIndexOf("/"), fileName.lastIndexOf("\\")) + 1)
   const dot = base.lastIndexOf(".")
   if (dot <= 0) return ""
   return base.slice(dot).toLowerCase()
@@ -96,30 +114,6 @@ function detectImageHeader(bytes: Uint8Array): { mimeType: string; extension: st
   return null
 }
 
-function detectOfficeZipFormat(bytes: Uint8Array): "docx" | "xlsx" | null {
-  try {
-    let isDocx = false
-    let isXlsx = false
-    let entriesSeen = 0
-    unzipSync(bytes, {
-      filter(file) {
-        entriesSeen += 1
-        if (entriesSeen > 2_000) return false
-        const name = file.name.toLowerCase()
-        if (name === "word/document.xml") isDocx = true
-        if (name === "xl/workbook.xml") isXlsx = true
-        // Skip decompressing entries; we only inspect archive filenames.
-        return false
-      },
-    })
-    if (isDocx) return "docx"
-    if (isXlsx) return "xlsx"
-    return null
-  } catch {
-    return null
-  }
-}
-
 export function mimeTypeForFormat(format: FileFormat, fileName?: string): string {
   return format === "text"
     ? (TEXT_MIME_BY_EXT[extractExtension(fileName)] ?? "text/plain")
@@ -128,13 +122,14 @@ export function mimeTypeForFormat(format: FileFormat, fileName?: string): string
 
 /**
  * Detects file format from magic bytes first (never trusting filename alone),
- * falling back to strict UTF-8 text validation and returning decoded text for reuse.
+ * falling back to strict UTF-8 text validation and returning decoded text or a
+ * pre-validated OfficeArchive handle for reuse without double-parsing.
  */
-export function detectFileFormatWithText(
+export function inspectFileInput(
   bytes: Uint8Array,
   fileName?: string,
   mimeType?: string,
-): { detected: DetectedFile; text?: string } {
+): { detected: DetectedFile; text?: string; office?: OfficeArchive; rejection?: Error } {
   const ext = extractExtension(fileName)
   const normalizedMime = mimeType?.split(";")[0]?.trim().toLowerCase() ?? ""
 
@@ -159,17 +154,28 @@ export function detectFileFormatWithText(
   }
 
   if (hasZipHeader(bytes)) {
-    const office = detectOfficeZipFormat(bytes)
-    if (office) {
+    try {
+      const office = inspectArchive(bytes)
+      const format = office.format
+      if (format) {
+        return {
+          detected: { format, mimeType: mimeTypeForFormat(format), extension: `.${format}` },
+          office,
+        }
+      }
+    } catch (error) {
+      // Public sniffing still returns "binary". The strict file APIs retain the
+      // actual refusal without parsing the archive a second time.
       return {
-        detected: { format: office, mimeType: mimeTypeForFormat(office), extension: `.${office}` },
+        ...bin("application/zip", ext || ".zip"),
+        rejection: error instanceof Error ? error : new Error("Invalid ZIP record."),
       }
     }
     return bin("application/zip", ext || ".zip")
   }
 
   // Never silently downgrade a corrupt or misnamed binary/container file into plain text.
-  if (BINARY_CONTAINER_EXTENSIONS.has(ext) || BINARY_CONTAINER_MIME_RE.test(normalizedMime)) {
+  if (isDocumentName(fileName ?? "") || isDocumentMediaType(normalizedMime)) {
     return bin()
   }
 
@@ -194,6 +200,19 @@ export function detectFileFormatWithText(
 }
 
 /**
+ * Return text for reuse by plain-text callers. The private archive reader
+ * belongs to the one extraction, never to the public format result.
+ */
+export function detectFileFormatWithText(
+  bytes: Uint8Array,
+  fileName?: string,
+  mimeType?: string,
+): { detected: DetectedFile; text?: string } {
+  const { detected, text } = inspectFileInput(bytes, fileName, mimeType)
+  return text === undefined ? { detected } : { detected, text }
+}
+
+/**
  * Detects file format from magic bytes first (never trusting filename alone),
  * falling back to strict UTF-8 text validation.
  */
@@ -202,5 +221,5 @@ export function detectFileFormat(
   fileName?: string,
   mimeType?: string,
 ): DetectedFile {
-  return detectFileFormatWithText(bytes, fileName, mimeType).detected
+  return inspectFileInput(bytes, fileName, mimeType).detected
 }

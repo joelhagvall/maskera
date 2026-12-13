@@ -14,7 +14,7 @@ import type {
 } from "./types"
 import { countByLabel, decodeUtf8, encodeUtf8 } from "./xml"
 
-const MAX_IMAGE_DIMENSION = 12_000
+export const MAX_IMAGE_DIMENSION = 12_000
 const MAX_IMAGE_PIXELS = 40_000_000
 const MAX_METADATA_CHUNKS = 4_096
 const MAX_OCR_PIXELS = 9_000_000

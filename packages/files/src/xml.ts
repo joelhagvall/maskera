@@ -1,9 +1,5 @@
-import { type Unzipped, unzipSync, type Zippable, zipSync } from "fflate"
-
-const MAX_ZIP_ENTRIES = 2_000
-const MAX_ZIP_UNCOMPRESSED_BYTES = 100 * 1024 * 1024 // 100 MiB zip-bomb ceiling
-const MAX_ZIP_COMPRESSION_RATIO = 200
-const MIN_RATIO_CHECK_BYTES = 1024 * 1024 // 1 MiB threshold before ratio check applies
+import { type Unzipped, type Zippable, zipSync } from "fflate"
+import { inspectArchive, type OfficeArchive } from "./officeArchive"
 
 const UTF8_DECODER = new TextDecoder("utf-8", { fatal: false })
 const UTF8_ENCODER = new TextEncoder()
@@ -51,50 +47,25 @@ export function applyRawPatches(text: string, patches: readonly RawPatch[]): str
   return parts.join("")
 }
 
-export function unzipSafely(bytes: Uint8Array, entryFilter?: (name: string) => boolean): Unzipped {
-  let count = 0
-  let total = 0
-  const maxBytesErr = `Archive exceeds max allowed uncompressed size (${MAX_ZIP_UNCOMPRESSED_BYTES} bytes).`
+export function unzipSafely(
+  source: Uint8Array | OfficeArchive,
+  entryFilter?: (name: string) => boolean,
+): Unzipped {
+  const zip = ArrayBuffer.isView(source) ? inspectArchive(source) : source
+  return zip.read(entryFilter)
+}
 
-  const files = unzipSync(bytes, {
-    filter(file) {
-      if (
-        file.name.includes("\0") ||
-        file.name.startsWith("/") ||
-        file.name.startsWith("\\") ||
-        file.name.split(/[\\/]/).includes("..")
-      ) {
-        throw new Error(`Archive contains unsafe entry path: ${file.name}`)
-      }
-      if (++count > MAX_ZIP_ENTRIES) {
-        throw new Error(`Archive exceeds max allowed entry count (${MAX_ZIP_ENTRIES}).`)
-      }
-      total += file.originalSize
-      if (total > MAX_ZIP_UNCOMPRESSED_BYTES) throw new Error(maxBytesErr)
-      if (
-        file.originalSize > MIN_RATIO_CHECK_BYTES &&
-        file.originalSize > Math.max(file.size, 1) * MAX_ZIP_COMPRESSION_RATIO
-      ) {
-        throw new Error(
-          `Archive entry exceeds max compression ratio (${MAX_ZIP_COMPRESSION_RATIO}:1).`,
-        )
-      }
-      return entryFilter ? entryFilter(file.name) : true
-    },
-  })
-
-  let actual = 0
-  for (const data of Object.values(files)) {
-    actual += data.byteLength
-    if (actual > MAX_ZIP_UNCOMPRESSED_BYTES) throw new Error(maxBytesErr)
+const XML_DECODER = new TextDecoder("utf-8", { fatal: true })
+export function decodeOfficeXml(raw: Uint8Array): string {
+  const text = XML_DECODER.decode(raw)
+  if (text.includes("\0")) throw new Error("Unsupported XML encoding.")
+  if (text.startsWith("<?xml")) {
+    const end = text.indexOf("?>")
+    if (end < 0 || end > 512) throw new Error("Invalid XML declaration.")
+    const encoding = /\bencoding\s*=\s*['"]([^'"]+)['"]/iu.exec(text.slice(0, end))?.[1]
+    if (encoding && encoding.toLowerCase() !== "utf-8") throw new Error("Unsupported XML encoding.")
   }
-  if (
-    actual > MIN_RATIO_CHECK_BYTES &&
-    actual > Math.max(bytes.byteLength, 1) * MAX_ZIP_COMPRESSION_RATIO
-  ) {
-    throw new Error(`Archive exceeds max decompression ratio (${MAX_ZIP_COMPRESSION_RATIO}:1).`)
-  }
-  return files
+  return text
 }
 
 const PRECOMPRESSED_EXT_RE = /\.(?:png|jpe?g|gif|webp|zip|mp4|woff2)$/i

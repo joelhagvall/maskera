@@ -1,7 +1,7 @@
 import { extractImageMetadata, isPng } from "./image"
 import { extractPdf } from "./pdf"
 import type { FileFormat, FileVerification, FileVerificationResult } from "./types"
-import { decodeUtf8, encodeUtf8, unescapeXml, unzipSafely } from "./xml"
+import { decodeOfficeXml, decodeUtf8, encodeUtf8, unescapeXml, unzipSafely } from "./xml"
 
 const normLeak = (v: string) => v.replace(/\s+/g, " ").trim().toLowerCase()
 const lowerL1 = (b: number) =>
@@ -205,37 +205,41 @@ export async function verifyRedactedFile(
     return diagnostic({ state: "unverified", reason: "no-values", ...counts })
 
   const leaks: string[] = []
-  if (format === "text") {
-    const hay = normLeak(decodeUtf8(bytes))
-    for (const c of candidates) if (hay.includes(c.norm)) leaks.push(c.raw)
-  } else if (format === "docx" || format === "xlsx") {
-    const archive = unzipSafely(bytes, (name) => /\.(?:xml|rels)$/i.test(name))
-    const found = new Set<string>()
-    const rem = new Set(candidates)
-    for (const data of Object.values(archive)) {
-      if (rem.size === 0) break
-      const xml = decodeUtf8(data)
-      const h1 = normLeak(unescapeXml(xml))
-      const h2 = normLeak(unescapeXml(xml.replace(/<[^>]+>/g, "")))
-      for (const c of rem) {
-        if (h1.includes(c.norm) || h2.includes(c.norm)) {
-          found.add(c.norm)
-          rem.delete(c)
+  try {
+    if (format === "text") {
+      const hay = normLeak(decodeUtf8(bytes))
+      for (const c of candidates) if (hay.includes(c.norm)) leaks.push(c.raw)
+    } else if (format === "docx" || format === "xlsx") {
+      const archive = unzipSafely(bytes, (name) => /\.(?:xml|rels)$/i.test(name))
+      const found = new Set<string>()
+      const rem = new Set(candidates)
+      for (const data of Object.values(archive)) {
+        if (rem.size === 0) break
+        const xml = decodeOfficeXml(data)
+        const h1 = normLeak(unescapeXml(xml))
+        const h2 = normLeak(unescapeXml(xml.replace(/<[^>]+>/g, "")))
+        for (const c of rem) {
+          if (h1.includes(c.norm) || h2.includes(c.norm)) {
+            found.add(c.norm)
+            rem.delete(c)
+          }
         }
       }
+      for (const c of candidates) if (found.has(c.norm)) leaks.push(c.raw)
+    } else if (format === "pdf") {
+      const ext = await extractPdf(bytes, {
+        pdfWorkerSrc: options?.pdfWorkerSrc,
+        skipScannedDetection: true,
+      })
+      const hay = normLeak(`${ext.text}\n${Object.values(ext.metadata).join("\n")}`)
+      for (const c of candidates) {
+        if (hay.includes(c.norm) || rawBytesHaveSecret(bytes, c.norm)) leaks.push(c.raw)
+      }
+    } else {
+      for (const c of candidates) if (rawBytesHaveSecret(bytes, c.norm)) leaks.push(c.raw)
     }
-    for (const c of candidates) if (found.has(c.norm)) leaks.push(c.raw)
-  } else if (format === "pdf") {
-    const ext = await extractPdf(bytes, {
-      pdfWorkerSrc: options?.pdfWorkerSrc,
-      skipScannedDetection: true,
-    })
-    const hay = normLeak(`${ext.text}\n${Object.values(ext.metadata).join("\n")}`)
-    for (const c of candidates) {
-      if (hay.includes(c.norm) || rawBytesHaveSecret(bytes, c.norm)) leaks.push(c.raw)
-    }
-  } else {
-    for (const c of candidates) if (rawBytesHaveSecret(bytes, c.norm)) leaks.push(c.raw)
+  } catch {
+    return diagnostic({ state: "failed", reason: "invalid-output", ...counts })
   }
 
   if (leaks.length) return diagnostic({ state: "failed", reason: "residual", ...counts }, leaks)

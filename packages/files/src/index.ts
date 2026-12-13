@@ -1,6 +1,8 @@
+import { snapshotFileBytes } from "./byteView"
 import {
   detectFileFormat,
   detectFileFormatWithText,
+  inspectFileInput,
   MAX_DEFAULT_FILE_BYTES,
   mimeTypeForFormat,
 } from "./detect"
@@ -24,6 +26,7 @@ import {
   restoreDocx,
   restoreXlsx,
 } from "./office"
+import type { OfficeArchive } from "./officeArchive"
 import { configurePdfWorker, extractPdf, redactPdf } from "./pdf"
 import type {
   DetectedFile,
@@ -76,11 +79,13 @@ export {
   configurePdfWorker,
   createTesseractOcrProvider,
   detectFileFormat,
+  detectFileFormatWithText,
   extractImageMetadata,
   inspectImageHeaderDimensions,
   MAX_DEFAULT_FILE_BYTES,
   mimeTypeForFormat,
   normalizeManualBoxesToPixels,
+  snapshotFileBytes,
   stripPngMetadataChunks,
   verifyRedactedFile,
 }
@@ -148,30 +153,39 @@ function withUnicodeDashNormalization(redactFn: TextRedactor): TextRedactor {
 }
 
 function detectInput(
-  bytes: Uint8Array,
+  input: Uint8Array,
   options: { maxBytes?: number; fileName?: string; mimeType?: string },
   binMsg: string,
-): { detected: DetectedFile & { format: FileFormat }; text?: string } {
-  const maxBytes = options.maxBytes ?? MAX_DEFAULT_FILE_BYTES
+): {
+  detected: DetectedFile & { format: FileFormat }
+  text?: string
+  bytes: Uint8Array
+  office?: OfficeArchive
+} {
   const label = options.fileName ? `"${options.fileName}"` : "File"
-  if (bytes.byteLength > maxBytes) {
-    throw new Error(`${label} is ${bytes.byteLength} bytes (max ${maxBytes} bytes).`)
-  }
-  const res = detectFileFormatWithText(bytes, options.fileName, options.mimeType)
+  const bytes = snapshotFileBytes(input, options.maxBytes ?? MAX_DEFAULT_FILE_BYTES, label)
+  const res = inspectFileInput(bytes, options.fileName, options.mimeType)
+  if (res.rejection) throw res.rejection
   if (res.detected.format === "binary") {
     throw new Error(`${label} ${binMsg} (${res.detected.mimeType}).`)
   }
-  return res as { detected: DetectedFile & { format: FileFormat }; text?: string }
+  return { ...res, bytes, detected: res.detected as DetectedFile & { format: FileFormat } }
 }
 
 const SUPPORTED_EXTRACT_MSG =
   "appears to be an unsupported binary file. Supported formats: UTF-8 text, PDF, DOCX, XLSX, PNG/JPEG/WebP/GIF/BMP images"
 
 export async function extractFileText(
-  bytes: Uint8Array,
+  input: Uint8Array,
   options: ExtractFileOptions = {},
 ): Promise<ExtractedFile> {
-  const { detected, text: decodedText } = detectInput(bytes, options, SUPPORTED_EXTRACT_MSG)
+  options.signal?.throwIfAborted()
+  const {
+    bytes,
+    detected,
+    text: decodedText,
+    office,
+  } = detectInput(input, options, SUPPORTED_EXTRACT_MSG)
 
   if (detected.format === "text") {
     const text = decodedText ?? decodeUtf8(bytes)
@@ -187,11 +201,11 @@ export async function extractFileText(
   }
 
   if (detected.format === "docx") {
-    return extractDocx(bytes)
+    return extractDocx(office ?? bytes)
   }
 
   if (detected.format === "xlsx") {
-    return extractXlsx(bytes)
+    return extractXlsx(office ?? bytes)
   }
 
   if (detected.format === "image") {
@@ -202,6 +216,7 @@ export async function extractFileText(
   }
 
   return extractPdf(bytes, {
+    signal: options.signal,
     pdfWorkerSrc: options.pdfWorkerSrc,
     ocrProvider: options.ocrProvider,
     canvasProvider: options.canvasProvider,
@@ -227,11 +242,17 @@ export function localTextDraft(result: RedactedFileResult): Uint8Array {
 
 /** Redact locally for inspection. No result authorizes automatic sharing. */
 export async function redactFile(
-  bytes: Uint8Array,
+  input: Uint8Array,
   redactFn: TextRedactor,
   options: RedactFileOptions = {},
 ): Promise<RedactedFileResult> {
-  const { detected, text: decodedText } = detectInput(bytes, options, SUPPORTED_EXTRACT_MSG)
+  options.signal?.throwIfAborted()
+  const {
+    bytes,
+    detected,
+    text: decodedText,
+    office,
+  } = detectInput(input, options, SUPPORTED_EXTRACT_MSG)
 
   const shouldVerify = options.verify !== false
   const normalizedRedactFn = withUnicodeDashNormalization(redactFn)
@@ -282,10 +303,11 @@ export async function redactFile(
           precomputedOcr: options.precomputedOcr,
         })
       : detected.format === "docx"
-        ? await redactDocx(bytes, normalizedRedactFn)
+        ? await redactDocx(office ?? bytes, normalizedRedactFn)
         : detected.format === "xlsx"
-          ? await redactXlsx(bytes, normalizedRedactFn)
+          ? await redactXlsx(office ?? bytes, normalizedRedactFn)
           : await redactPdf(bytes, normalizedRedactFn, {
+              signal: options.signal,
               pdfStyle: options.pdfStyle,
               canvasProvider: options.canvasProvider,
               pdfWorkerSrc: options.pdfWorkerSrc,
@@ -340,12 +362,17 @@ export async function redactFile(
  * in place.
  */
 export async function restoreFile(
-  bytes: Uint8Array,
+  input: Uint8Array,
   restoreFn: TextRestorer,
   options: RestoreFileOptions = {},
 ): Promise<RestoredFileResult> {
-  const { detected, text: decodedText } = detectInput(
+  const {
     bytes,
+    detected,
+    text: decodedText,
+    office,
+  } = detectInput(
+    input,
     options,
     "is not a supported restorable file. Supported: UTF-8 text, DOCX, XLSX",
   )
@@ -377,7 +404,7 @@ export async function restoreFile(
   }
 
   if (detected.format === "docx") {
-    const restored = await restoreDocx(bytes, restoreFn)
+    const restored = await restoreDocx(office ?? bytes, restoreFn)
     return {
       format: "docx",
       mimeType: detected.mimeType,
@@ -386,7 +413,7 @@ export async function restoreFile(
     }
   }
 
-  const restored = await restoreXlsx(bytes, restoreFn)
+  const restored = await restoreXlsx(office ?? bytes, restoreFn)
   return {
     format: "xlsx",
     mimeType: detected.mimeType,

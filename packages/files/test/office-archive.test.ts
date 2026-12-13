@@ -1,0 +1,153 @@
+import { strToU8, zipSync } from "fflate"
+import { describe, expect, it, vi } from "vitest"
+import {
+  detectFileFormat,
+  detectFileFormatWithText,
+  extractFileText,
+  redactFile,
+  restoreFile,
+  verifyRedactedFile,
+} from "../src/index"
+import * as archive from "../src/officeArchive"
+import { unzipSafely } from "../src/xml"
+
+const main = "word/document.xml"
+const text = "<w:document><w:p><w:r><w:t>Åtgärd</w:t></w:r></w:p></w:document>"
+const payload = strToU8(text)
+const one = (level: 0 | 6 = 0) => zipSync({ [main]: payload }, { level })
+const view = (input: Uint8Array) => new DataView(input.buffer, input.byteOffset, input.length)
+const directory = (input: Uint8Array) => view(input).getUint32(input.length - 6, true)
+const mutate = (fn: (v: DataView, central: number, len: number) => void, level: 0 | 6 = 0) => {
+  const input = one(level)
+  fn(view(input), directory(input), input.length)
+  return input
+}
+function streaming(signed: boolean) {
+  const zip = one(6)
+  const central = directory(zip)
+  const width = signed ? 16 : 12
+  const stream = new Uint8Array(zip.length + width)
+  stream.set(zip.subarray(0, central))
+  stream.set(zip.subarray(central), central + width)
+  const v = view(stream)
+  v.setUint16(6, 8, true)
+  v.setUint16(central + width + 8, 8, true)
+  v.setUint32(stream.length - 6, central + width, true)
+  if (signed) v.setUint32(central, 0x08074b50, true)
+  stream.set(zip.subarray(14, 26), central + width - 12)
+  stream.fill(0, 14, 26)
+  return stream
+}
+
+describe("diagnostic Office archive contract", () => {
+  it("uses one validated index per input and a new one only for the output diagnostic", async () => {
+    const index = vi.spyOn(archive, "inspectArchive")
+    try {
+      const passthrough = async (value: string) => ({
+        text: value,
+        redactions: [],
+        map: {},
+        counts: {},
+        totalRedactions: 0,
+      })
+      const input = one(6)
+      await extractFileText(input)
+      expect(index).toHaveBeenCalledTimes(1)
+      await restoreFile(input, async (value) => value)
+      expect(index).toHaveBeenCalledTimes(2)
+      await redactFile(input, passthrough, { verify: false })
+      expect(index).toHaveBeenCalledTimes(3)
+      await verifyRedactedFile(input, "docx", ["offentligt"])
+      expect(index).toHaveBeenCalledTimes(4)
+    } finally {
+      index.mockRestore()
+    }
+  })
+
+  it("reads stored, deflated and both ZIP32 descriptor encodings", async () => {
+    for (const raw of [one(), one(6), streaming(false), streaming(true)]) {
+      const padded = new Uint8Array(raw.length + 10)
+      padded.set(raw, 6)
+      const input = padded.subarray(6, 6 + raw.length)
+      expect(unzipSafely(input)[main]).toEqual(payload)
+      expect(Object.keys(detectFileFormatWithText(input))).toEqual(["detected"])
+      expect((await extractFileText(input)).text).toContain("Åtgärd")
+    }
+    for (const signed of [true, false]) {
+      const raw = streaming(signed)
+      raw[directory(raw) - 1] = 1
+      expect(() => unzipSafely(raw)).toThrow()
+    }
+  })
+
+  it("rejects aliases and mixed roots even when the offending entry would be filtered", async () => {
+    for (const key of [
+      "Word/Document.xml",
+      "word/./document.xml",
+      "word//document.xml",
+      "word\\document.xml",
+      "word/document.xml.",
+      "word/%64ocument.xml",
+      "word/\u200bdocument.xml",
+      "word/ｄocument.xml",
+      "xl/workbook.xml",
+      "__proto__/part.xml",
+    ]) {
+      const raw = zipSync({ [main]: payload, [key]: strToU8("<root/>") })
+      expect(() => unzipSafely(raw, () => false)).toThrow()
+      expect(detectFileFormat(raw).format).toBe("binary")
+      const callback = vi.fn()
+      await expect(redactFile(raw, callback)).rejects.toThrow()
+      expect(callback).not.toHaveBeenCalled()
+    }
+  })
+
+  it("checks both indexes, flags, names, descriptor pointers, placement and total coverage", async () => {
+    const malformed = [
+      mutate((v) => v.setUint8(30, 0x78)),
+      mutate((v) => v.setUint32(14, 0, true)),
+      mutate((v) => v.setUint16(6, 1, true)),
+      mutate((v, c) => {
+        v.setUint16(6, 1, true)
+        v.setUint16(c + 8, 1, true)
+      }),
+      mutate((v, c) => v.setUint32(c + 42, 1, true)),
+      mutate((v, c) => v.setUint32(c + 24, 0, true)),
+      mutate((v, c) => v.setUint16(c + 34, 1, true)),
+      mutate((v, c) => v.setUint16(c + 28, 1025, true)),
+      mutate((v, c) => v.setUint32(c, 0, true)),
+      mutate((v, _c, n) => v.setUint32(n - 10, 0, true)),
+      mutate((v, c) => {
+        v.setUint32(18, 1, true)
+        v.setUint32(c + 20, 1, true)
+      }, 6),
+      mutate((v, c) => {
+        v.setUint32(22, 1, true)
+        v.setUint32(c + 24, 1, true)
+      }, 6),
+      new Uint8Array([...one(), 0]),
+    ]
+    for (const raw of malformed) {
+      expect(() => unzipSafely(raw)).toThrow()
+      expect((await verifyRedactedFile(raw, "docx", ["Privat"])).verification.state).toBe("failed")
+    }
+  })
+
+  it("denies mismatched checksums and unsupported XML encodings before text callbacks", async () => {
+    const records = [
+      mutate((v, c) => v.setUint8(c - 1, 31)),
+      zipSync({ [main]: new Uint8Array([0xc3, 0x28]) }),
+      zipSync({ [main]: strToU8(`<?xml version="1.0" encoding="UTF-16"?>${text}`) }),
+      zipSync({ [main]: strToU8("<root>\0</root>") }),
+    ]
+    for (const input of records) {
+      const callback = vi.fn()
+      await expect(extractFileText(input)).rejects.toThrow()
+      await expect(redactFile(input, callback)).rejects.toThrow()
+      expect(callback).not.toHaveBeenCalled()
+      expect((await verifyRedactedFile(input, "docx", ["Privat"])).verification.state).toBe(
+        "failed",
+      )
+    }
+  })
+})

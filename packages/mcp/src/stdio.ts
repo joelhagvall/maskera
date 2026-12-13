@@ -1,6 +1,11 @@
 import type { ElicitationRequest, ElicitationResponse, JsonRpcResponse } from "./server"
+import { MAX_BODY_BYTES, MessageBuffer, parseBoundedJson } from "./wire"
 
 export type StdioTransportPhase = "open" | "closed"
+
+const MAX_QUEUED_BYTES = MAX_BODY_BYTES
+const MAX_QUEUED_FRAMES = 64
+const MAX_QUEUED_NODES = 400_000
 
 type PendingElicitation = (value: ElicitationResponse) => void
 
@@ -15,6 +20,8 @@ type StdioTransportState =
 export interface StdioMcpTransportOptions {
   writeStdout: (line: string) => void
   writeStderr: (line: string) => void
+  /** Wait for a slow output stream before dispatching the next frame. */
+  drain?: () => Promise<void>
 }
 
 export interface StdioMcpTransport {
@@ -26,10 +33,11 @@ export interface StdioMcpTransport {
 }
 
 function parseElicitationResponse(resp: {
+  jsonrpc?: unknown
   result?: unknown
   error?: { message?: string }
 }): ElicitationResponse {
-  if (resp.error) return { action: "cancel" }
+  if (resp.jsonrpc !== "2.0" || "error" in resp || !("result" in resp)) return { action: "cancel" }
   const resultObj =
     resp.result && typeof resp.result === "object" ? (resp.result as Record<string, unknown>) : {}
   const action =
@@ -59,6 +67,49 @@ export function createStdioMcpTransport(options: StdioMcpTransportOptions): Stdi
     pending: new Map(),
   }
   let chain: Promise<void> = Promise.resolve()
+  let queued = 0
+  let bytes = 0
+  let nodes = 0
+
+  function close() {
+    if (state.phase === "closed") return
+    const { pending } = state
+    state = { phase: "closed" }
+    for (const resolve of pending.values()) resolve({ action: "cancel" })
+    pending.clear()
+  }
+
+  function overflow() {
+    close()
+    options.writeStderr("[maskera-mcp] stdio input limit exceeded\n")
+  }
+
+  function enqueue(size: number, cost: number, run: () => void | Promise<void>) {
+    if (
+      queued >= MAX_QUEUED_FRAMES ||
+      bytes + size > MAX_QUEUED_BYTES ||
+      nodes + cost > MAX_QUEUED_NODES
+    ) {
+      overflow()
+      return
+    }
+    queued++
+    bytes += size
+    nodes += cost
+    chain = chain.then(async () => {
+      try {
+        await run()
+        if (options.drain) await options.drain()
+      } catch {
+        close()
+        options.writeStderr("[maskera-mcp] output unavailable\n")
+      } finally {
+        queued--
+        bytes -= size
+        nodes -= cost
+      }
+    })
+  }
 
   return {
     get phase(): StdioTransportPhase {
@@ -66,7 +117,7 @@ export function createStdioMcpTransport(options: StdioMcpTransportOptions): Stdi
     },
 
     requestElicitation(req: ElicitationRequest): Promise<ElicitationResponse> {
-      if (state.phase === "closed") {
+      if (state.phase === "closed" || state.pending.size >= MAX_QUEUED_FRAMES) {
         return Promise.resolve({ action: "cancel" })
       }
       const id = `maskera_elicit_${state.nextServerReqId++}`
@@ -89,14 +140,23 @@ export function createStdioMcpTransport(options: StdioMcpTransportOptions): Stdi
       handleMessage: (raw: unknown) => Promise<JsonRpcResponse | null>,
     ): void {
       if (state.phase === "closed") return
-      const trimmed = line.trim()
-      if (!trimmed) return
+      const size = Buffer.byteLength(line)
+      if (size > MAX_QUEUED_BYTES) {
+        overflow()
+        return
+      }
+      if (!line.trim()) return
 
       let parsed: unknown
+      let cost = 0
       try {
-        parsed = JSON.parse(trimmed)
+        parsed = parseBoundedJson(line, (count) => {
+          cost = count
+        })
       } catch {
-        chain = chain.then(() => {
+        for (const resolve of state.pending.values()) resolve({ action: "cancel" })
+        state.pending.clear()
+        enqueue(size, cost, () => {
           options.writeStdout(
             `${JSON.stringify({
               jsonrpc: "2.0",
@@ -117,7 +177,12 @@ export function createStdioMcpTransport(options: StdioMcpTransportOptions): Stdi
         !("method" in parsed) &&
         typeof (parsed as { id?: unknown }).id === "string"
       ) {
-        const resp = parsed as { id: string; result?: unknown; error?: { message?: string } }
+        const resp = parsed as {
+          jsonrpc?: unknown
+          id: string
+          result?: unknown
+          error?: { message?: string }
+        }
         const resolvePending = state.pending.get(resp.id)
         if (resolvePending) {
           state.pending.delete(resp.id)
@@ -126,15 +191,14 @@ export function createStdioMcpTransport(options: StdioMcpTransportOptions): Stdi
         }
       }
 
-      chain = chain.then(async () => {
+      enqueue(size, cost, async () => {
         try {
           const response = await handleMessage(parsed)
           if (response) {
             options.writeStdout(`${JSON.stringify(response)}\n`)
           }
-        } catch (err) {
-          const message = err instanceof Error ? err.message : String(err)
-          options.writeStderr(`[maskera-mcp] internal error: ${message}\n`)
+        } catch {
+          options.writeStderr("[maskera-mcp] internal error\n")
           const maybeId =
             parsed && typeof parsed === "object" && !Array.isArray(parsed)
               ? (parsed as { id?: unknown }).id
@@ -152,18 +216,48 @@ export function createStdioMcpTransport(options: StdioMcpTransportOptions): Stdi
       })
     },
 
-    close(): void {
-      if (state.phase === "closed") return
-      const pendingResolvers = [...state.pending.values()]
-      state.pending.clear()
-      state = { phase: "closed" }
-      for (const resolvePending of pendingResolvers) {
-        resolvePending({ action: "cancel" })
-      }
-    },
+    close,
 
     whenIdle(): Promise<void> {
       return chain
     },
+  }
+}
+
+/** Frame raw bytes before decoding. A stream of short chunks must not keep an
+ * unbounded list of buffers alive. UTF-8 failure or overflow closes the
+ * channel, cancels elicitations and never dispatches a prefix or suffix. */
+export async function consumeStdio(
+  input: AsyncIterable<Uint8Array>,
+  transport: StdioMcpTransport,
+  handleMessage: (raw: unknown) => Promise<JsonRpcResponse | null>,
+): Promise<void> {
+  const decoder = new TextDecoder("utf-8", { fatal: true })
+  const message = new MessageBuffer()
+
+  function dispatch() {
+    const raw = message.view()
+    if (!raw.length) return
+    const line = decoder.decode(raw)
+    message.clear()
+    transport.handleLine(line, handleMessage)
+    if (transport.phase !== "open") throw new Error("STDIO_CLOSED")
+  }
+
+  try {
+    for await (const chunk of input) {
+      let start = 0
+      while (start < chunk.byteLength) {
+        const nl = chunk.indexOf(10, start)
+        const end = nl === -1 ? chunk.byteLength : nl
+        message.append(chunk.subarray(start, end))
+        if (nl !== -1) dispatch()
+        start = end + 1
+      }
+    }
+    dispatch()
+  } finally {
+    transport.close()
+    await transport.whenIdle()
   }
 }

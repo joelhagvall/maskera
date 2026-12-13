@@ -1,11 +1,12 @@
 import type { Redaction } from "@maskera/core"
+import type { OfficeArchive } from "./officeArchive"
 import type { ExtractedFile, ExtractedSection, TextRedactor, TextRestorer } from "./types"
 import {
   applyRawPatches,
   applyXmlContainerReplacements,
   collectXmlContainerPatches,
   countByLabel,
-  decodeUtf8,
+  decodeOfficeXml,
   encodeUtf8,
   escapeXml,
   extractXmlTextContainers,
@@ -168,7 +169,7 @@ function scrubOfficeAttrsByPattern(
   const stripped: string[] = []
   for (const [entryName, raw] of Object.entries(archive)) {
     if (!pattern.test(entryName)) continue
-    const res = scrubXmlElementAttrs(decodeUtf8(raw), tagPattern, attrs)
+    const res = scrubXmlElementAttrs(decodeOfficeXml(raw), tagPattern, attrs)
     if (res.stripped.length > 0) {
       archive[entryName] = encodeUtf8(res.xml)
       cleared.push(`${entryName}:${tagSuffix}`)
@@ -188,7 +189,7 @@ async function redactOfficePartsByPattern(
   const originalValues: string[] = []
   for (const [entryName, raw] of Object.entries(archive)) {
     if (!pattern.test(entryName)) continue
-    const xml = decodeUtf8(raw)
+    const xml = decodeOfficeXml(raw)
     const res = mode.attrs
       ? await redactXmlAttributes(xml, mode.attrs, redactFn)
       : await redactXmlLeafElements(xml, redactFn, mode.leafTagRe)
@@ -229,7 +230,7 @@ async function redactXlsxWorkbook(
   const usedNames = new Set<string>()
   const cleared: string[] = []
   const originalValues: string[] = []
-  const xml = decodeUtf8(archive[wbKey])
+  const xml = decodeOfficeXml(archive[wbKey])
   // Seed non-redacted sheet names to avoid collisions when sanitizing redacted ones.
   for (const m of xml.matchAll(
     /<(?:[A-Za-z_][\w.-]*:)?sheet\b[^>]*\bname=(?:"([^"]*)"|'([^']*)')/g,
@@ -414,7 +415,7 @@ function extractOfficeMetadata(
   for (const [pathLower, tags] of targets) {
     const key = Object.keys(archive).find((k) => k.toLowerCase() === pathLower)
     if (key && archive[key]) {
-      const rawXml = decodeUtf8(archive[key])
+      const rawXml = decodeOfficeXml(archive[key])
       const res = scrubXmlMetadata(rawXml, tags)
       Object.assign(metadata, res.found)
       cleared.push(...res.cleared)
@@ -514,7 +515,7 @@ function pushSection(
   if (text) sections.push({ id, label, text })
 }
 
-export function extractDocx(bytes: Uint8Array): ExtractedFile {
+export function extractDocx(bytes: Uint8Array | OfficeArchive): ExtractedFile {
   const archive = unzipSafely(bytes, (n) => DOCX_TEXT_PART_RE.test(n) || DOC_PROPS_RE.test(n))
   const sections: ExtractedSection[] = []
 
@@ -525,7 +526,7 @@ export function extractDocx(bytes: Uint8Array): ExtractedFile {
       sections,
       partPath,
       partPath.replace(/^word\//i, "").replace(/\.xml$/i, ""),
-      extractDocxPartContainers(decodeUtf8(raw)).map((c) => c.text),
+      extractDocxPartContainers(decodeOfficeXml(raw)).map((c) => c.text),
     )
   }
 
@@ -542,7 +543,7 @@ export function extractDocx(bytes: Uint8Array): ExtractedFile {
 }
 
 export async function redactDocx(
-  bytes: Uint8Array,
+  bytes: Uint8Array | OfficeArchive,
   redactFn: TextRedactor,
 ): Promise<OfficeRedactResult> {
   const archive = unzipSafely(bytes)
@@ -565,7 +566,7 @@ export async function redactDocx(
   for (const partPath of listDocxTextParts(Object.keys(arch))) {
     const raw = arch[partPath]
     if (!raw) continue
-    const rawXml = decodeUtf8(raw)
+    const rawXml = decodeOfficeXml(raw)
     const { xml, stripped } = scrubDocxReviewAuthors(rawXml)
     if (stripped.length > 0) {
       metadataCleared.push(`${partPath}:w:author`)
@@ -636,7 +637,7 @@ export async function redactDocx(
 }
 
 export async function restoreDocx(
-  bytes: Uint8Array,
+  bytes: Uint8Array | OfficeArchive,
   restoreFn: TextRestorer,
 ): Promise<{ bytes: Uint8Array; restoredCount: number }> {
   const updatedArchive: Record<string, Uint8Array> = { ...unzipSafely(bytes) }
@@ -646,7 +647,7 @@ export async function restoreDocx(
   for (const partPath of listDocxTextParts(Object.keys(updatedArchive))) {
     const raw = updatedArchive[partPath]
     if (!raw) continue
-    const xml = decodeUtf8(raw)
+    const xml = decodeOfficeXml(raw)
     const res = await restoreContainers(xml, extractDocxPartContainers(xml), restoreFn, cache)
     if (res.restoredCount > 0) {
       updatedArchive[partPath] = encodeUtf8(res.xml)
@@ -714,7 +715,7 @@ function extractXlsxCachedFormulaStrings(
   return out
 }
 
-export function extractXlsx(bytes: Uint8Array): ExtractedFile {
+export function extractXlsx(bytes: Uint8Array | OfficeArchive): ExtractedFile {
   const archive = unzipSafely(
     bytes,
     (n) =>
@@ -731,7 +732,7 @@ export function extractXlsx(bytes: Uint8Array): ExtractedFile {
       sections,
       sharedStrings,
       "sharedStrings",
-      extractXmlTextContainers(decodeUtf8(archive[sharedStrings]), "si", ["t"], {
+      extractXmlTextContainers(decodeOfficeXml(archive[sharedStrings]), "si", ["t"], {
         allowPrefix: true,
       }).map((c) => c.text),
     )
@@ -740,7 +741,7 @@ export function extractXlsx(bytes: Uint8Array): ExtractedFile {
   for (const sheetPath of sheets) {
     const raw = archive[sheetPath]
     if (!raw) continue
-    const xml = decodeUtf8(raw)
+    const xml = decodeOfficeXml(raw)
     const inlineTexts =
       xml.includes("<is") || xml.includes(":is")
         ? extractXmlTextContainers(xml, "is", ["t"], { allowPrefix: true }).map((c) => c.text)
@@ -760,7 +761,7 @@ export function extractXlsx(bytes: Uint8Array): ExtractedFile {
       sections,
       commentPath,
       commentPath.replace(/^xl\//i, "").replace(/\.xml$/i, ""),
-      extractXmlTextContainers(decodeUtf8(raw), "text", ["t"], { allowPrefix: true }).map(
+      extractXmlTextContainers(decodeOfficeXml(raw), "text", ["t"], { allowPrefix: true }).map(
         (c) => c.text,
       ),
     )
@@ -779,7 +780,7 @@ export function extractXlsx(bytes: Uint8Array): ExtractedFile {
 }
 
 export async function redactXlsx(
-  bytes: Uint8Array,
+  bytes: Uint8Array | OfficeArchive,
   redactFn: TextRedactor,
 ): Promise<OfficeRedactResult> {
   const archive = unzipSafely(bytes)
@@ -811,12 +812,12 @@ export async function redactXlsx(
   }
 
   if (sharedStrings && arch[sharedStrings])
-    addPart(sharedStrings, decodeUtf8(arch[sharedStrings]), "si")
+    addPart(sharedStrings, decodeOfficeXml(arch[sharedStrings]), "si")
 
   for (const sp of sheets) {
     const raw = arch[sp]
     if (!raw) continue
-    const xml = decodeUtf8(raw)
+    const xml = decodeOfficeXml(raw)
     if (xml.includes("<is") || xml.includes(":is")) addPart(sp, xml, "is")
     else parts.push({ partPath: sp, xml, containers: [], containerOffsets: [] })
     const fs = extractXlsxCachedFormulaStrings(xml)
@@ -835,7 +836,7 @@ export async function redactXlsx(
   for (const cp of comments) {
     const raw = arch[cp]
     if (!raw) continue
-    const rawXml = decodeUtf8(raw)
+    const rawXml = decodeOfficeXml(raw)
     const aRes = scrubXmlMetadata(rawXml, ["author"])
     if (aRes.cleared.length > 0) {
       metadataCleared.push(`${cp}:author`)
@@ -846,7 +847,7 @@ export async function redactXlsx(
 
   for (const name of Object.keys(arch)) {
     if (XLSX_DRAWING_CHART_RE.test(name) && arch[name]) {
-      addPart(name, decodeUtf8(arch[name]), "a:p", ["a:t"], false)
+      addPart(name, decodeOfficeXml(arch[name]), "a:p", ["a:t"], false)
     }
   }
 
@@ -957,7 +958,7 @@ export async function redactXlsx(
 }
 
 export async function restoreXlsx(
-  bytes: Uint8Array,
+  bytes: Uint8Array | OfficeArchive,
   restoreFn: TextRestorer,
 ): Promise<{ bytes: Uint8Array; restoredCount: number }> {
   const updatedArchive: Record<string, Uint8Array> = { ...unzipSafely(bytes) }
@@ -968,7 +969,7 @@ export async function restoreXlsx(
   const restorePart = async (partPath: string, containerTag: string) => {
     const raw = updatedArchive[partPath]
     if (!raw) return
-    const xml = decodeUtf8(raw)
+    const xml = decodeOfficeXml(raw)
     if (containerTag === "is" && !xml.includes("<is") && !xml.includes(":is")) return
     const containers = extractXmlTextContainers(xml, containerTag, ["t"], { allowPrefix: true })
     const res = await restoreContainers(xml, containers, restoreFn, cache)

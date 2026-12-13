@@ -1,16 +1,7 @@
-import {
-  lstat,
-  mkdir,
-  open,
-  readdir,
-  readFile,
-  readlink,
-  realpath,
-  stat,
-  writeFile,
-} from "node:fs/promises"
+import { lstat, mkdir, open, readdir, readFile, readlink, realpath, stat } from "node:fs/promises"
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
-import type { FileFormat } from "@maskera/files"
+import { type FileFormat, snapshotFileBytes } from "@maskera/files"
+import { writeLocalFile } from "./localFiles.js"
 import { getSharedOcrProviderAsync } from "./ocr.js"
 
 const MAX_FILE_BYTES = 2 * 1024 * 1024 // 2 MiB plain-text ceiling
@@ -157,7 +148,9 @@ function clampInt(value: number | undefined, fallback: number, min: number, max:
  * escapes and rejecting binary or oversized files.
  */
 export function createFileGuard(roots: readonly string[] = [process.cwd()]): FileGuard {
-  const rawRoots = roots.length > 0 ? roots : [process.cwd()]
+  const rawRoots = Object.freeze(
+    (roots.length > 0 ? roots : [process.cwd()]).map((root) => resolve(root)),
+  )
   let canonicalRootsPromise: Promise<string[]> | null = null
 
   function getCanonicalRoots(): Promise<string[]> {
@@ -361,6 +354,9 @@ export function createFileGuard(roots: readonly string[] = [process.cwd()]): Fil
     data: Uint8Array | string,
     options: { overwrite?: boolean; maxBytes: number; encoding?: "utf8" },
   ): Promise<{ resolvedPath: string; bytes: number }> {
+    // Pin the caller's bytes synchronously before yielding so later buffer
+    // mutations cannot alter what gets written.
+    if (typeof data !== "string") data = snapshotFileBytes(data, options.maxBytes, "Output")
     const rootsList = await getCanonicalRoots()
     const candidate = resolveAgainstBase(filePath)
     const targetReal = await resolveCanonicalTarget(candidate)
@@ -390,21 +386,19 @@ export function createFileGuard(roots: readonly string[] = [process.cwd()]): Fil
         `Access denied: "${filePath}" is outside allowed workspace roots (${rootsList.join(", ")}).`,
       )
     }
-    await writeFile(targetReal, data, {
-      ...(options.encoding ? { encoding: options.encoding } : {}),
-      flag: options.overwrite ? "w" : "wx",
-      mode: 0o600,
-    }).catch((err: NodeJS.ErrnoException) => {
-      if (err.code === "EEXIST") {
-        throw new Error(`File already exists: "${filePath}". Pass overwrite=true to replace it.`)
-      }
-      throw err
-    })
+    await writeLocalFile(targetReal, data, Boolean(options.overwrite)).catch(
+      (err: NodeJS.ErrnoException) => {
+        if (err.code === "EEXIST") {
+          throw new Error(`File already exists: "${filePath}". Pass overwrite=true to replace it.`)
+        }
+        throw err
+      },
+    )
     return { resolvedPath: targetReal, bytes }
   }
 
   return {
-    allowedRoots: rawRoots.map((r) => resolve(r)),
+    allowedRoots: rawRoots,
 
     async readText(filePath: string) {
       const { resolvedPath, buffer } = await resolveReadableFile(filePath, MAX_FILE_BYTES)

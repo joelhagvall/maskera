@@ -157,6 +157,8 @@ export interface ExtractFileOptions {
    * Defaults to `true` when `ocrProvider` is supplied.
    */
   ocrScannedPdfPages?: boolean
+  /** Optional abort signal to cancel PDF/image inspection before allocation or rendering. */
+  signal?: AbortSignal
 }
 
 export interface RedactFileOptions extends ExtractFileOptions {
