@@ -9,7 +9,11 @@ import {
   linkedStoreUrls,
   verifyStoreUrl,
 } from "../../apps/demo/scripts/check-extension-download.mjs"
-import { buildAdversarial50kbCorpus, summarizeSamples } from "./check-performance.mjs"
+import {
+  buildAdversarial50kbCorpus,
+  findStaticNativeImport,
+  summarizeSamples,
+} from "./check-performance.mjs"
 import { scanTextForSecrets } from "./check-secrets.mjs"
 import { runDeepFuzz } from "./deep-fuzz.mjs"
 import {
@@ -73,6 +77,21 @@ test("package.json exposes every required standard QA release-gate command", () 
   ]) {
     assert.equal(typeof pkg.scripts[script], "string", `Missing root script ${script}`)
   }
+})
+
+test("findStaticNativeImport catches folded @napi-rs/canvas imports and allows dynamic join", () => {
+  assert.equal(
+    findStaticNativeImport("let m = await import('@napi-rs/canvas')"),
+    "import('@napi-rs/canvas')",
+  )
+  assert.equal(
+    findStaticNativeImport('let m = await import("@napi-rs/canvas")'),
+    'import("@napi-rs/canvas")',
+  )
+  assert.equal(
+    findStaticNativeImport('let m = await import(["@napi-rs", "canvas"].join("/"))'),
+    null,
+  )
 })
 
 test("summarizeSamples computes exact median, p95, p99, max and rejects empty arrays", () => {

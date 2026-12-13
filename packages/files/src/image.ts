@@ -426,7 +426,9 @@ export async function resolveDefaultImageCanvasProvider(): Promise<ImageCanvasPr
       decodeImage: (b, m) => decodeBlobWithImageBitmap(bytesToBlob(b, m)),
     }
   }
-  const canvasPkg = "@napi-rs/canvas"
+  // Build the optional Node-only package specifier dynamically so minifiers cannot fold it
+  // into a static import literal that browser bundlers or Vite optimizeDeps try to resolve.
+  const canvasPkg = ["@napi-rs", "canvas"].join("/")
   const mod = (await import(/* @vite-ignore */ canvasPkg)) as {
     createCanvas: (
       w: number,

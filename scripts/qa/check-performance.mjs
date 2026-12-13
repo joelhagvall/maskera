@@ -30,6 +30,12 @@ function roundMs(ms) {
   return Number(ms.toFixed(2))
 }
 
+/** Reject static native canvas imports that minifiers fold into browser-consumed bundles. */
+export function findStaticNativeImport(bundleSource) {
+  const match = bundleSource.match(/\bimport\s*\(\s*["']@napi-rs\/canvas["']\s*\)/)
+  return match ? match[0] : null
+}
+
 /** Pure nearest-rank percentile summary (non-vacuous: rejects empty sample lists). */
 export function summarizeSamples(samples) {
   if (!Array.isArray(samples) || samples.length === 0) {
@@ -197,6 +203,14 @@ async function main() {
       continue
     }
     record(`bundle.${rel}`, kb(statSync(abs).size), BASELINES.bundleBudgetsKb[rel], "KB")
+    if (rel === "packages/files/dist/index.js") {
+      const staticNative = findStaticNativeImport(readFileSync(abs, "utf8"))
+      if (staticNative) {
+        failures.push(
+          `${rel} contains static native import "${staticNative}" (breaks Vite optimizeDeps/browser bundlers; keep specifier dynamic)`,
+        )
+      }
+    }
   }
 
   // Demo main JS & CSS entry chunks (if apps/demo/dist is built)
