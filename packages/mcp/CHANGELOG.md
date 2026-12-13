@@ -1,5 +1,11 @@
 # @maskera/mcp
 
+## 0.6.4
+
+### Patch Changes
+
+- Keep document verification diagnostic-only (`verified: false`) and block unverified binary document exports across the CLI, MCP server, and proxy. Reject control bytes in document payloads and omit receipts for locally blocked requests.
+
 ## 0.6.3
 
 ### Patch Changes
