@@ -98,44 +98,147 @@ def merge_adjacent(text: str, spans: list[dict]) -> list[dict]:
     return out
 
 
-def load_exclusion_sets():
+def load_exclusion_sets(repo_root: Path = REPO, allow_missing: bool = False):
     exact = set()
     prefixes = set()
-    for d in [
-        REPO / "tmp/indep/corpora",
-        REPO / "tmp/indep/sealed_corpora",
-        REPO / "tmp/indep/final_blind_corpora",
-        REPO / "tmp/indep/final_blind_v24_corpora",
-        REPO / "tmp/indep/final_blind_v25_corpora",
-    ]:
+    missing = []
+    checked = []
+    required_dirs = [
+        (
+            repo_root / "tmp/indep/corpora",
+            ["ai4privacy-sv.jsonl", "multiconer-sv.jsonl", "sic2-sv.jsonl", "suc3-test-cased.jsonl", "suc3-test-lower.jsonl"],
+        ),
+        (
+            repo_root / "tmp/indep/sealed_corpora",
+            ["uner-sv-talbanken-cased.jsonl", "uner-sv-pud-cased.jsonl", "wikiann-sv.jsonl", "swener-1800.jsonl", "swedish-medical-1177.jsonl"],
+        ),
+        (
+            repo_root / "tmp/indep/final_blind_corpora",
+            ["swenerc-cased.jsonl", "swenerc-lower.jsonl", "lakartidningen-2k.jsonl"],
+        ),
+        (
+            repo_root / "tmp/indep/final_blind_v24_corpora",
+            ["uner-talbanken-virgin-cased.jsonl", "wikiann-virgin-sv.jsonl", "lakartidningen-v24-2k.jsonl", "med-wiki-1500.jsonl"],
+        ),
+        (
+            repo_root / "tmp/indep/final_blind_v25_corpora",
+            ["suc3-dev-virgin-cased.jsonl", "wikiann-v25-virgin-sv.jsonl", "multiconer-v25-virgin-sv.jsonl", "lakartidningen-v25-2k.jsonl", "med-wiki-v25-1500.jsonl"],
+        ),
+    ]
+    for d, expected_files in required_dirs:
+        rel_d = str(d.relative_to(repo_root))
         if not d.exists():
+            missing.append(rel_d)
             continue
-        for f in sorted(d.glob("*.jsonl")):
+        files = sorted(d.glob("*.jsonl"))
+        if not files:
+            missing.append(f"{rel_d} (no .jsonl files)")
+            continue
+        present_names = {f.name for f in files}
+        absent = [name for name in expected_files if name not in present_names]
+        if absent:
+            missing.append(f"{rel_d} (missing: {', '.join(absent)})")
+            continue
+        manifest_path = d / "manifest.json"
+        manifest_ok = True
+        if manifest_path.exists():
+            mdata = json.loads(manifest_path.read_text(encoding="utf-8"))
+            if not isinstance(mdata, dict) or not mdata:
+                missing.append(f"{rel_d}/manifest.json (empty or invalid manifest)")
+                manifest_ok = False
+            else:
+                expected_stems = {Path(name).stem for name in expected_files}
+                for req_stem in sorted(expected_stems):
+                    meta = mdata.get(req_stem)
+                    if not isinstance(meta, dict) or not isinstance(meta.get("sha256"), str) or not re.fullmatch(r"[0-9a-f]{64}", meta["sha256"]):
+                        missing.append(f"{rel_d}/{req_stem}.jsonl (missing valid 64-hex sha256 in manifest)")
+                        manifest_ok = False
+                for stem, meta in mdata.items():
+                    if not isinstance(meta, dict) or "sha256" not in meta:
+                        continue
+                    if not isinstance(meta["sha256"], str) or not re.fullmatch(r"[0-9a-f]{64}", meta["sha256"]):
+                        missing.append(f"{rel_d}/{stem}.jsonl (invalid sha256 in manifest)")
+                        manifest_ok = False
+                        continue
+                    target = d / f"{stem}.jsonl"
+                    if not target.exists():
+                        missing.append(f"{rel_d}/{stem}.jsonl (listed in manifest but absent)")
+                        manifest_ok = False
+                        continue
+                    actual_sha = hashlib.sha256(target.read_bytes()).hexdigest()
+                    if actual_sha != meta["sha256"]:
+                        missing.append(f"{rel_d}/{stem}.jsonl (manifest sha256 mismatch)")
+                        manifest_ok = False
+        if not manifest_ok:
+            continue
+        dir_rows = 0
+        empty_files = []
+        for f in files:
+            file_rows = 0
             for ln in f.open(encoding="utf-8"):
                 if not ln.strip():
                     continue
                 t = norm(json.loads(ln)["text"])
-                exact.add(t)
-                if len(t) >= 30:
-                    prefixes.add(alnum_prefix(t))
-    for train_file in [
-        REPO / "training/data/train.jsonl",
-        REPO / "training/data/v28f_freeform_consensus.jsonl",
-        REPO / "training/data/v28i_freeform_clean.jsonl",
-    ]:
-        if train_file.exists():
-            for ln in train_file.open(encoding="utf-8"):
-                if not ln.strip():
-                    continue
-                row = json.loads(ln)
-                toks = row.get("tokens")
-                t = norm(" ".join(toks) if isinstance(toks, list) else row.get("text", ""))
                 if not t:
                     continue
                 exact.add(t)
                 if len(t) >= 30:
                     prefixes.add(alnum_prefix(t))
-    return exact, prefixes
+                file_rows += 1
+            if file_rows == 0:
+                empty_files.append(f.name)
+            dir_rows += file_rows
+        if empty_files or dir_rows == 0:
+            missing.append(f"{rel_d} (empty files: {', '.join(empty_files) or 'all'})")
+            continue
+        checked.append({"source": rel_d, "files": len(files), "rows": dir_rows})
+
+    required_train_files = [
+        repo_root / "training/data/train.jsonl",
+        repo_root / "training/data/v28f_freeform_consensus.jsonl",
+        repo_root / "training/data/v28i_freeform_clean.jsonl",
+    ]
+    for train_file in required_train_files:
+        rel_f = str(train_file.relative_to(repo_root))
+        if not train_file.exists():
+            missing.append(rel_f)
+            continue
+        file_rows = 0
+        for ln in train_file.open(encoding="utf-8"):
+            if not ln.strip():
+                continue
+            row = json.loads(ln)
+            candidates_t = []
+            raw_text = row.get("text")
+            if isinstance(raw_text, str) and raw_text.strip():
+                candidates_t.append(norm(raw_text))
+            toks = row.get("tokens")
+            if isinstance(toks, list) and toks:
+                joined = norm(" ".join(toks))
+                if joined:
+                    candidates_t.append(joined)
+                    detok = re.sub(r"\s+([.,:;!?)\]}])", r"\1", joined)
+                    detok = re.sub(r"([(\[{])\s+", r"\1", detok)
+                    if detok != joined:
+                        candidates_t.append(detok)
+            if not candidates_t:
+                continue
+            for t in candidates_t:
+                exact.add(t)
+                if len(t) >= 30:
+                    prefixes.add(alnum_prefix(t))
+            file_rows += 1
+        if file_rows == 0:
+            missing.append(f"{rel_f} (0 usable rows)")
+            continue
+        checked.append({"source": rel_f, "files": 1, "rows": file_rows})
+
+    if missing and not allow_missing:
+        raise RuntimeError(
+            "Refusing to build virgin blind holdout with missing or empty exclusion sources "
+            f"(pass --allow-missing-exclusions to override): {', '.join(missing)}"
+        )
+    return exact, prefixes, checked, missing
 
 
 def write_jsonl(name: str, rows: list[dict], manifest: dict):
@@ -305,12 +408,15 @@ def build_medical_v28_virgin(exact_excl: set[str], prefix_excl: set[str], manife
 
 
 if __name__ == "__main__":
+    allow_missing = "--allow-missing-exclusions" in sys.argv[1:]
     if OUT.exists():
         raise SystemExit(f"Refusing to overwrite existing virgin blind set at {OUT}")
-    ex, px = load_exclusion_sets()
+    ex, px, checked_sources, missing_sources = load_exclusion_sets(allow_missing=allow_missing)
+    orig_exact_count = len(ex)
+    orig_prefix_count = len(px)
     print(
-        f"Exclusion index: {len(ex)} exact texts, {len(px)} alnum-35 prefixes "
-        "(primary + sealed + final_blind_v22/v24/v25 + train + v28 freeform)"
+        f"Exclusion index: {orig_exact_count} exact texts, {orig_prefix_count} alnum-35 prefixes "
+        f"from {len(checked_sources)} verified sources (missing={len(missing_sources)})"
     )
     manifest = {}
     build_suc3_train_v28(ex, px, manifest)
@@ -318,5 +424,18 @@ if __name__ == "__main__":
     build_ai4privacy_v28_virgin(ex, px, manifest)
     build_medical_v28_virgin(ex, px, manifest)
     (OUT / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    (OUT / "exclusions_meta.json").write_text(
+        json.dumps(
+            {
+                "exclusionsChecked": checked_sources,
+                "exclusionsMissing": missing_sources,
+                "originalExactCount": orig_exact_count,
+                "originalPrefixCount": orig_prefix_count,
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
     total = sum(v["texts"] for v in manifest.values())
     print(f"\nLocked virgin Tier-4d v28 blind set: {total} texts across {len(manifest)} corpora -> {OUT}")

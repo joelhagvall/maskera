@@ -12,6 +12,7 @@
 import { readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { basename, resolve } from "node:path"
 import { assertNotLockedBlindCorpus } from "./blind-lock.mjs"
+import { alignPredictions, isFullyCovered, METRIC_VERSION } from "./candidate-eval.mjs"
 
 const args = process.argv.slice(2)
 const flag = (name, fallback) => {
@@ -42,47 +43,71 @@ const systems = readdirSync(predsDir, { withFileTypes: true })
   .sort()
 
 const summary = {}
+const completenessByCorpus = {}
+let allComplete = Object.keys(corpora).length > 0 && systems.length > 0
 for (const [cname, rows] of Object.entries(corpora)) {
   summary[cname] = {}
+  completenessByCorpus[cname] = {}
   for (const sys of systems) {
     const pfile = resolve(predsDir, sys, `${cname}.jsonl`)
-    let predMap
+    let predRows
     try {
-      predMap = new Map(
-        readFileSync(pfile, "utf8")
-          .split("\n")
-          .filter(Boolean)
-          .map((line) => {
-            const obj = JSON.parse(line)
-            return [obj.id, obj.preds]
-          }),
-      )
+      predRows = readFileSync(pfile, "utf8")
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line))
     } catch {
+      completenessByCorpus[cname][sys] = { complete: false, missingFile: true }
+      allComplete = false
       continue
     }
+
+    const { aligned, completeness } = alignPredictions(rows, predRows)
+    completenessByCorpus[cname][sys] = completeness
+    if (!completeness.complete) allComplete = false
 
     const byType = {}
     let cleanTotal = 0
     let cleanHit = 0
-    for (const row of rows) {
-      const preds = predMap.get(row.id) ?? []
+    let docsWithGold = 0
+    let docsWithAnyLeak = 0
+    for (let idx = 0; idx < rows.length; idx++) {
+      const row = rows[idx]
+      const preds = aligned[idx] ?? []
       if (row.clean) {
         cleanTotal++
         if (preds.length > 0) cleanHit++
       }
-      for (const g of row.gold ?? []) {
-        byType[g.type] ??= { masked: 0, total: 0 }
+      const gold = row.gold ?? []
+      if (gold.length > 0) docsWithGold++
+      let docLeaked = false
+      for (const g of gold) {
+        byType[g.type] ??= { masked: 0, fullMasked: 0, total: 0 }
         byType[g.type].total++
-        if (preds.some((p) => overlap(g, p))) byType[g.type].masked++
+        const anyOverlap = preds.some((p) => overlap(g, p))
+        if (anyOverlap) byType[g.type].masked++
+        if (anyOverlap && isFullyCovered(row.text, g, preds)) byType[g.type].fullMasked++
+        else docLeaked = true
       }
+      if (gold.length > 0 && docLeaked) docsWithAnyLeak++
     }
 
     const entry = {}
     for (const [typ, stat] of Object.entries(byType)) {
       entry[typ] = {
         masked: stat.masked,
+        fullMasked: stat.fullMasked,
+        partialMasked: stat.masked - stat.fullMasked,
         total: stat.total,
         pct: stat.total ? Number(((100 * stat.masked) / stat.total).toFixed(1)) : 0,
+        fullPct: stat.total ? Number(((100 * stat.fullMasked) / stat.total).toFixed(1)) : 0,
+      }
+    }
+    if (docsWithGold) {
+      entry.docLeak = {
+        docsWithGold,
+        docsWithAnyLeak,
+        pct: Number(((100 * docsWithAnyLeak) / docsWithGold).toFixed(1)),
       }
     }
     if (cleanTotal) {
@@ -96,10 +121,16 @@ for (const [cname, rows] of Object.entries(corpora)) {
   }
 }
 
+summary._meta = {
+  metricVersion: METRIC_VERSION,
+  completeness: { complete: allComplete, byCorpus: completenessByCorpus },
+}
+
 writeFileSync(outPath, `${JSON.stringify(summary, null, 2)}\n`)
 console.log(`Saved final blind score -> ${outPath}`)
 console.log("\n=== TIER-4 FINAL BLIND SUMMARY ===")
 for (const [cname, sysMap] of Object.entries(summary)) {
+  if (cname === "_meta") continue
   console.log(`\n[${cname}]`)
   for (const [sys, m] of Object.entries(sysMap)) {
     const parts = []

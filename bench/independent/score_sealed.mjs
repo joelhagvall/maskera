@@ -10,6 +10,7 @@
 import { readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { basename, resolve } from "node:path"
 import { assertNotLockedBlindCorpus } from "./blind-lock.mjs"
+import { alignPredictions, isFullyCovered, METRIC_VERSION } from "./candidate-eval.mjs"
 
 const args = process.argv.slice(2)
 const flag = (name, fallback) => {
@@ -40,32 +41,39 @@ const systems = readdirSync(predsDir, { withFileTypes: true })
   .sort()
 
 const results = {}
+const completenessByCorpus = {}
+let allComplete = Object.keys(corpora).length > 0 && systems.length > 0
 for (const [cname, rows] of Object.entries(corpora)) {
   results[cname] = {}
+  completenessByCorpus[cname] = {}
   for (const sys of systems) {
     const pfile = resolve(predsDir, sys, `${cname}.jsonl`)
-    let predMap
+    let predRows
     try {
-      predMap = new Map(
-        readFileSync(pfile, "utf8")
-          .split("\n")
-          .filter(Boolean)
-          .map((line) => {
-            const obj = JSON.parse(line)
-            return [obj.id, obj.preds]
-          }),
-      )
+      predRows = readFileSync(pfile, "utf8")
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line))
     } catch {
+      completenessByCorpus[cname][sys] = { complete: false, missingFile: true }
+      allComplete = false
       continue
     }
+
+    const { aligned, completeness } = alignPredictions(rows, predRows)
+    completenessByCorpus[cname][sys] = completeness
+    if (!completeness.complete) allComplete = false
 
     const byType = {}
     let cleanTotal = 0
     let cleanHit = 0
     let cleanSpans = 0
+    let docsWithGold = 0
+    let docsWithAnyLeak = 0
 
-    for (const row of rows) {
-      const preds = predMap.get(row.id) ?? []
+    for (let idx = 0; idx < rows.length; idx++) {
+      const row = rows[idx]
+      const preds = aligned[idx] ?? []
       if (row.clean) {
         cleanTotal++
         if (preds.length > 0) {
@@ -73,21 +81,35 @@ for (const [cname, rows] of Object.entries(corpora)) {
           cleanSpans += preds.length
         }
       }
+      if (row.gold.length > 0) docsWithGold++
+      let docLeaked = false
       for (const g of row.gold) {
-        byType[g.type] ??= { entities: 0, masked: 0 }
+        byType[g.type] ??= { entities: 0, masked: 0, fullMasked: 0 }
         byType[g.type].entities++
-        if (preds.some((p) => overlap(g, p))) byType[g.type].masked++
+        const anyOverlap = preds.some((p) => overlap(g, p))
+        if (anyOverlap) byType[g.type].masked++
+        if (anyOverlap && isFullyCovered(row.text, g, preds)) byType[g.type].fullMasked++
+        else docLeaked = true
       }
+      if (row.gold.length > 0 && docLeaked) docsWithAnyLeak++
     }
 
     for (const stat of Object.values(byType)) {
+      stat.partialMasked = stat.masked - stat.fullMasked
+      stat.missed = stat.entities - stat.masked
       stat.maskedRecallPct = stat.entities
         ? Number(((100 * stat.masked) / stat.entities).toFixed(1))
+        : 0
+      stat.fullMaskedRecallPct = stat.entities
+        ? Number(((100 * stat.fullMasked) / stat.entities).toFixed(1))
         : 0
     }
 
     results[cname][sys] = {
       texts: rows.length,
+      docsWithGold,
+      docsWithAnyLeak,
+      docLeakPct: docsWithGold ? Number(((100 * docsWithAnyLeak) / docsWithGold).toFixed(1)) : null,
       byType,
       clean: cleanTotal
         ? {
@@ -105,15 +127,24 @@ const summary = {}
 for (const sys of systems) {
   const pool = (corpusList, type) => {
     let m = 0
+    let fm = 0
     let t = 0
     for (const c of corpusList) {
       const s = results[c]?.[sys]?.byType?.[type]
       if (s) {
         m += s.masked
+        fm += s.fullMasked ?? 0
         t += s.entities
       }
     }
-    return { masked: m, total: t, pct: t ? Number(((100 * m) / t).toFixed(1)) : null }
+    return {
+      masked: m,
+      fullMasked: fm,
+      partialMasked: m - fm,
+      total: t,
+      pct: t ? Number(((100 * m) / t).toFixed(1)) : null,
+      fullPct: t ? Number(((100 * fm) / t).toFixed(1)) : null,
+    }
   }
   const poolClean = (corpusList) => {
     let h = 0
@@ -140,7 +171,10 @@ for (const sys of systems) {
   }
 }
 
-writeFileSync(outPath, `${JSON.stringify({ summary, results }, null, 2)}\n`)
+writeFileSync(
+  outPath,
+  `${JSON.stringify({ metricVersion: METRIC_VERSION, completeness: { complete: allComplete, byCorpus: completenessByCorpus }, summary, results }, null, 2)}\n`,
+)
 console.log(`Saved sealed holdout score -> ${outPath}`)
 console.log("\n=== SEALED HOLDOUT SUMMARY (UNTOUCHED EXTERNAL CORPORA) ===")
 for (const [sys, s] of Object.entries(summary)) {
