@@ -1,11 +1,12 @@
 import { spawnSync } from "node:child_process"
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { extractFileText, extractImageMetadata } from "@maskera/files"
+import { extractFileText, extractImageMetadata, redactFile } from "@maskera/files"
 import { createCanvas } from "@napi-rs/canvas"
+import { redact } from "maskera"
 import { afterEach, describe, expect, it } from "vitest"
 import { createMaskeraEngine } from "../src/engine.js"
 import { getSharedOcrProvider } from "../src/ocr.js"
@@ -37,7 +38,7 @@ function makeScreenshotPng(lines: readonly string[]): Uint8Array {
 }
 
 describe("@maskera/mcp local image OCR redaction", () => {
-  it("reads and redacts PNG screenshots via maskera_read_file and maskera_redact_file", async () => {
+  it("reads PNG screenshots locally but refuses to write unverified pixels", async () => {
     const dir = mkdtempSync(join(tmpdir(), "maskera-mcp-img-"))
     cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
 
@@ -79,18 +80,17 @@ describe("@maskera/mcp local image OCR redaction", () => {
         arguments: { input_path: inputPath, output_path: outputPath },
       },
     })
-    const redactText = (redactRes?.result as { content?: Array<{ text?: string }> })?.content?.[0]
-      ?.text
-    const redactPayload = JSON.parse(redactText ?? "{}") as {
-      format: string
-      verified: boolean
-      total_redactions: number
-    }
-    expect(redactPayload.format).toBe("image")
-    expect(redactPayload.verified).toBe(true)
-    expect(redactPayload.total_redactions).toBeGreaterThanOrEqual(2)
+    expect(redactRes?.result).toMatchObject({ isError: true })
+    expect(existsSync(outputPath)).toBe(false)
 
-    const maskedBytes = new Uint8Array(readFileSync(outputPath))
+    // Keep an independent OCR check on private working bytes, even though no file was released.
+    const ocr = await import("../src/ocr.js")
+    const local = await redactFile(png, redact, {
+      ocrProvider: await ocr.getSharedOcrProviderAsync(),
+    })
+    expect(local.verified).toBe(false)
+    expect(local.totalRedactions).toBeGreaterThanOrEqual(2)
+    const maskedBytes = local.bytes
     expect(extractImageMetadata(maskedBytes)).toEqual({})
     const reRead = await extractFileText(maskedBytes, {
       fileName: outputPath,
@@ -100,7 +100,7 @@ describe("@maskera/mcp local image OCR redaction", () => {
     expect(reRead.text).not.toContain("070-174 06 58")
   }, 30_000)
 
-  it("redacts inline base64 screenshots in proxy when ocr: true and restores placeholders in reply", async () => {
+  it("keeps OCR previews private and blocks inline screenshots with ocr enabled", async () => {
     const receivedBodies: string[] = []
     const upstream = createServer((req, res) => {
       const chunks: Buffer[] = []
@@ -155,18 +155,14 @@ describe("@maskera/mcp local image OCR redaction", () => {
         ],
       }),
     })
-    expect(res.status).toBe(200)
-    expect(res.headers.get("x-maskera-warning")).toBeNull()
-    const reply = (await res.json()) as { content: Array<{ text: string }> }
-    // Restored locally from the vault entry created during image OCR!
-    expect(reply.content[0]?.text).toContain("19900101-2385")
-
-    const upstreamReq = JSON.parse(receivedBodies[0] ?? "{}") as {
-      messages: Array<{ content: Array<{ source: { data: string; media_type: string } }> }>
-    }
-    const forwardedPng = new Uint8Array(
-      Buffer.from(upstreamReq.messages[0]?.content[0]?.source.data ?? "", "base64"),
-    )
+    expect(res.status).toBe(415)
+    expect(receivedBodies).toHaveLength(0)
+    const ocr = await import("../src/ocr.js")
+    const preview = await redactFile(screenshot, redact, {
+      ocrProvider: await ocr.getSharedOcrProviderAsync(),
+    })
+    expect(preview.verified).toBe(false)
+    const forwardedPng = preview.bytes
     const reExtracted = await extractFileText(forwardedPng, {
       fileName: "forwarded.png",
       ocrProvider: getSharedOcrProvider(),
@@ -192,9 +188,9 @@ describe("@maskera/mcp local image OCR redaction", () => {
       { encoding: "utf8", timeout: 10_000 },
     )
     expect(redactRun.signal).toBeNull()
-    expect(redactRun.status).toBe(0)
-    expect(redactRun.stdout).toContain(`Redacted ${shotPath} -> ${outPath}`)
-    expect(existsSync(outPath)).toBe(true)
+    expect(redactRun.status).not.toBe(0)
+    expect(redactRun.stderr).toContain("Unverified")
+    expect(existsSync(outPath)).toBe(false)
 
     const guardRun = spawnSync(
       process.execPath,
@@ -333,17 +329,11 @@ describe("@maskera/mcp local image OCR redaction", () => {
 
     const responses = await Promise.all(reqs)
     for (const r of responses) {
-      expect(r.status).toBe(200)
+      expect(r.status).toBe(415)
     }
-    const firstRes = responses[0]
-    expect(firstRes).toBeDefined()
-    const firstJson = (await firstRes?.json()) as { content: Array<{ text: string }> }
-    // Response placeholders restored from shared vault across text + image!
-    expect(firstJson.content[0]?.text).toContain("19900101-2385")
-    expect(firstJson.content[0]?.text).toContain("070-174 06 58")
-    expect(receivedBodies).toHaveLength(4)
+    expect(receivedBodies).toHaveLength(0)
 
-    // Decompression bomb PNG (IHDR 65535x65535) must fail closed with HTTP 502 and NEVER reach upstream
+    // Decompression bomb PNG (IHDR 65535x65535) must fail closed with HTTP 415 and NEVER reach upstream
     const bombPng = new Uint8Array(33)
     bombPng.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0)
     const view = new DataView(bombPng.buffer)
@@ -374,10 +364,10 @@ describe("@maskera/mcp local image OCR redaction", () => {
         ],
       }),
     })
-    expect(bombRes.status).toBe(502)
-    expect(receivedBodies).toHaveLength(4)
+    expect(bombRes.status).toBe(415)
+    expect(receivedBodies).toHaveLength(0)
 
-    // SVG disguised as image/png must ALSO fail closed with HTTP 502 under --ocr even without --block-binary
+    // SVG disguised as image/png must ALSO fail closed with HTTP 415 under --ocr even without --block-binary
     const svgDisguised = Buffer.from(
       '<svg xmlns="http://www.w3.org/2000/svg"><text>19900101-2385</text></svg>',
     ).toString("base64")
@@ -399,41 +389,13 @@ describe("@maskera/mcp local image OCR redaction", () => {
         ],
       }),
     })
-    expect(svgRes.status).toBe(502)
-    expect(receivedBodies).toHaveLength(4)
+    expect(svgRes.status).toBe(415)
+    expect(receivedBodies).toHaveLength(0)
   }, 45_000)
 
-  it("redacts images in Anthropic batches, parameterized data URLs, input_image objects, input_file images, and advertises image in MCP outputSchema", async () => {
+  it("blocks images in batches, data URLs and input files and advertises text-only drafts", async () => {
     const pngBytes = makeScreenshotPng(["Personnummer: 19900101-2385"])
     const b64 = Buffer.from(pngBytes).toString("base64")
-    const makeImageRedactor = () => {
-      let calls = 0
-      return {
-        get calls() {
-          return calls
-        },
-        fn: async (bytes: Uint8Array) => {
-          calls += 1
-          return {
-            bytes,
-            mimeType: "image/png",
-            format: "image" as const,
-            verified: true,
-            verificationLeaks: [],
-            scannedPages: [],
-            counts: { PERSONNUMMER: 1 },
-            totalRedactions: 1,
-            map: {},
-            extractedText: "",
-            redactedText: "",
-            redactions: [],
-            metadataCleared: [],
-            warnings: [],
-          }
-        },
-      }
-    }
-
     const cases: Array<[string, Record<string, unknown>]> = [
       [
         "anthropic-batch",
@@ -507,17 +469,12 @@ describe("@maskera/mcp local image OCR redaction", () => {
     ]
 
     for (const [label, body] of cases) {
-      const tracker = makeImageRedactor()
-      const binaries: string[] = []
-      await redactLlmRequestBody(body, async (s) => s, {
-        redactImage: tracker.fn,
-        onBinaryAttachment: (k) => binaries.push(k),
-      })
-      expect(tracker.calls, `${label} bypassed image redaction`).toBe(1)
-      expect(binaries, `${label} reported unredacted binary`).toEqual([])
+      await expect(
+        redactLlmRequestBody(body, async (s) => s),
+        label,
+      ).rejects.toThrow(/unverified/i)
     }
 
-    // Verify MCP outputSchema advertises "image" in format.enum for both file tools
     const server = createMaskeraMcpServer({
       engine: createMaskeraEngine({ defaultMode: "rules" }),
       roots: [tmpdir()],
@@ -534,9 +491,11 @@ describe("@maskera/mcp local image OCR redaction", () => {
             }
           | undefined
       )?.tools ?? []
-    for (const toolName of ["maskera_read_file", "maskera_redact_file"]) {
-      const tool = tools.find((t) => t.name === toolName)
-      expect(tool?.outputSchema?.properties?.format?.enum).toContain("image")
-    }
+    expect(
+      tools.find((t) => t.name === "maskera_read_file")?.outputSchema?.properties?.format?.enum,
+    ).toContain("image")
+    expect(
+      tools.find((t) => t.name === "maskera_redact_file")?.outputSchema?.properties?.format?.enum,
+    ).toEqual(["text"])
   })
 })

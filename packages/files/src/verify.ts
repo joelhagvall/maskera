@@ -1,6 +1,6 @@
 import { extractImageMetadata, isPng } from "./image"
 import { extractPdf } from "./pdf"
-import type { FileFormat, FileVerificationResult } from "./types"
+import type { FileFormat, FileVerification, FileVerificationResult } from "./types"
 import { decodeUtf8, encodeUtf8, unescapeXml, unzipSafely } from "./xml"
 
 const normLeak = (v: string) => v.replace(/\s+/g, " ").trim().toLowerCase()
@@ -153,32 +153,56 @@ function rawBytesHaveSecret(b: Uint8Array, s: string): boolean {
   return (l1 && hasL1(b, s)) || (na && hasUtf8(b, s)) || hasUtf16Be(b, s)
 }
 
-/**
- * Re-parses redacted output bytes and verifies that none of the original
- * redacted PII values survive in extracted text, annotations, XML parts,
- * or document/image metadata.
- */
+function diagnostic(verification: FileVerification, leaks: string[] = []): FileVerificationResult {
+  return { verified: false, verification: Object.freeze(verification), leaks }
+}
+
+export function skippedVerification(): FileVerificationResult {
+  return diagnostic({
+    state: "unverified",
+    reason: "disabled",
+    checkedValues: 0,
+    excludedValues: 0,
+  })
+}
+
+/** A search can find a residual but cannot rule out missed values, fragments or visible pixels. */
 export async function verifyRedactedFile(
   bytes: Uint8Array,
   format: FileFormat,
   originalSecrets: readonly string[],
   options?: { pdfWorkerSrc?: string },
 ): Promise<FileVerificationResult> {
+  const none = { checkedValues: 0, excludedValues: 0 }
+  if (!["text", "docx", "xlsx", "pdf", "image"].includes(format)) {
+    return diagnostic({ state: "unsupported", reason: "unknown-format", ...none })
+  }
   if (format === "image") {
-    if (!isPng(bytes)) return { verified: false, leaks: ["invalid-png-output"] }
+    if (!isPng(bytes))
+      return diagnostic({ state: "failed", reason: "invalid-output", ...none }, [
+        "invalid-png-output",
+      ])
     const metaKeys = Object.keys(extractImageMetadata(bytes))
-    if (metaKeys.length > 0) return { verified: false, leaks: metaKeys }
+    if (metaKeys.length > 0)
+      return diagnostic({ state: "failed", reason: "residual", ...none }, metaKeys)
   }
 
   const seen = new Set<string>()
   const candidates: Array<{ raw: string; norm: string }> = []
+  let excludedValues = 0
   for (const raw of originalSecrets) {
     const norm = normLeak(raw)
-    if (norm.length < 3 || seen.has(norm)) continue
+    if (norm.length < 3) {
+      excludedValues++
+      continue
+    }
+    if (seen.has(norm)) continue
     seen.add(norm)
     candidates.push({ raw: raw.trim(), norm })
   }
-  if (candidates.length === 0) return { verified: true, leaks: [] }
+  const counts = { checkedValues: candidates.length, excludedValues }
+  if (candidates.length === 0)
+    return diagnostic({ state: "unverified", reason: "no-values", ...counts })
 
   const leaks: string[] = []
   if (format === "text") {
@@ -214,5 +238,10 @@ export async function verifyRedactedFile(
     for (const c of candidates) if (rawBytesHaveSecret(bytes, c.norm)) leaks.push(c.raw)
   }
 
-  return { verified: leaks.length === 0, leaks }
+  if (leaks.length) return diagnostic({ state: "failed", reason: "residual", ...counts }, leaks)
+  return diagnostic({
+    state: "unverified",
+    reason: excludedValues ? "partial" : "known-values-only",
+    ...counts,
+  })
 }

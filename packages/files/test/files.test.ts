@@ -181,7 +181,8 @@ describe("@maskera/files", () => {
     const res = await redactFile(raw, (t) => redact(t), { fileName: "case.txt" })
 
     expect(res.format).toBe("text")
-    expect(res.verified).toBe(true)
+    expect(res.verified).toBe(false)
+    expect(res.verification.state).toBe("unverified")
     expect(res.verificationLeaks).toEqual([])
     expect(res.totalRedactions).toBe(3)
     expect(res.redactedText).not.toContain(TEST_PNR)
@@ -207,7 +208,8 @@ describe("@maskera/files", () => {
     const res = await redactFile(docx, (t) => redact(t), { fileName: "avtal.docx" })
     expect(res.extractedText).toBe(extracted.text)
     expect(res.format).toBe("docx")
-    expect(res.verified).toBe(true)
+    expect(res.verified).toBe(false)
+    expect(res.verification.state).toBe("unverified")
     expect(res.verificationLeaks).toEqual([])
     expect(res.metadataCleared).toContain("dc:creator")
     expect(res.metadataCleared).toContain("dc:title")
@@ -239,7 +241,8 @@ describe("@maskera/files", () => {
     const res = await redactFile(xlsx, (t) => redact(t), { fileName: "kunder.xlsx" })
 
     expect(res.format).toBe("xlsx")
-    expect(res.verified).toBe(true)
+    expect(res.verified).toBe(false)
+    expect(res.verification.state).toBe("unverified")
     expect(res.verificationLeaks).toEqual([])
     expect(res.metadataCleared).toContain("dc:creator")
     expect(res.metadataCleared.some((m) => m.includes("author"))).toBe(true)
@@ -281,7 +284,8 @@ describe("@maskera/files", () => {
     expect(res.totalPages).toBe(3)
     expect(res.redactedPages).toEqual([1, 3])
     expect(res.totalRedactions).toBe(3)
-    expect(res.verified).toBe(true)
+    expect(res.verified).toBe(false)
+    expect(res.verification.state).toBe("unverified")
     expect(res.verificationLeaks).toEqual([])
     expect(res.metadataCleared).toContain("Author")
     expect(res.metadataCleared).toContain("Title")
@@ -355,7 +359,8 @@ describe("@maskera/files", () => {
       fileName: "hardened.docx",
       verify: true,
     })
-    expect(res.verified).toBe(true)
+    expect(res.verified).toBe(false)
+    expect(res.verification.state).toBe("unverified")
     const out = unzipSync(res.bytes)
     const dec = new TextDecoder()
     expect(dec.decode(out["word/document.xml"])).not.toContain("Hemlig Granskare")
@@ -388,7 +393,8 @@ describe("@maskera/files", () => {
       fileName: "formulas.xlsx",
       verify: true,
     })
-    expect(res.verified).toBe(true)
+    expect(res.verified).toBe(false)
+    expect(res.verification.state).toBe("unverified")
     const out = unzipSync(res.bytes)
     const dec = new TextDecoder()
     const sheetXml = dec.decode(out["xl/worksheets/sheet1.xml"])
@@ -404,7 +410,8 @@ describe("@maskera/files", () => {
       fileName: "default-jpeg.pdf",
       pdfStyle: { scale: 1.5 },
     })
-    expect(jpegRes.verified).toBe(true)
+    expect(jpegRes.verified).toBe(false)
+    expect(jpegRes.verification.state).toBe("unverified")
     const jpegLatin = new TextDecoder("latin1").decode(jpegRes.bytes)
     expect(jpegLatin).toContain("/DCTDecode")
 
@@ -412,7 +419,8 @@ describe("@maskera/files", () => {
       fileName: "explicit-png.pdf",
       pdfStyle: { scale: 1.5, imageFormat: "png" },
     })
-    expect(pngRes.verified).toBe(true)
+    expect(pngRes.verified).toBe(false)
+    expect(pngRes.verification.state).toBe("unverified")
     const pngLatin = new TextDecoder("latin1").decode(pngRes.bytes)
     expect(pngLatin).not.toContain("/DCTDecode")
   })
@@ -457,7 +465,8 @@ describe("@maskera/files", () => {
 
     // 4. Clean PNG verifies with 0 false positives
     const cleanRes = await verifyRedactedFile(TINY_PNG, "image", ["åsa östlund", TEST_PNR])
-    expect(cleanRes.verified).toBe(true)
+    expect(cleanRes.verified).toBe(false)
+    expect(cleanRes.verification.state).toBe("unverified")
     expect(cleanRes.leaks).toEqual([])
   })
 
@@ -488,7 +497,8 @@ describe("@maskera/files", () => {
       },
       { fileName: "batched.xlsx", verify: true },
     )
-    expect(res.verified).toBe(true)
+    expect(res.verified).toBe(false)
+    expect(res.verification.state).toBe("unverified")
     // Main pass + 1 numeric batch + 1 tableColumn attr batch + 1 workbook sheet batch (not 65+ calls!)
     expect(calls).toBeLessThanOrEqual(6)
     expect(res.totalRedactions).toBe(25)
@@ -506,7 +516,8 @@ describe("@maskera/files", () => {
     const t0 = performance.now()
     const res = await redactFile(enc.encode(repeated), (t) => redact(t), { fileName: "dashes.txt" })
     const elapsed = performance.now() - t0
-    expect(res.verified).toBe(true)
+    expect(res.verified).toBe(false)
+    expect(res.verification.state).toBe("unverified")
     expect(res.redactedText).toContain("2020\u20132024")
     expect(res.redactedText).not.toContain("19900101")
     expect(elapsed).toBeLessThan(250)

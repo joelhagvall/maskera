@@ -8,7 +8,7 @@
 - **Rules + 68 MB Swedish AI model:** catches personnummer, bankgiro, IBAN, phone numbers, plus free-text names (98.2% recall, 97.9% lowercase), places (99.4%), and addresses (95.2%).
 - **Placeholders or fictional Swedish details:** swaps personal data for `[NAMN_1]` or coherent fictional details (shared surnames and preserved day intervals), and restores the original values in the AI's reply.
 - **Signed masking proofs & smuggling defense:** `@maskera/mcp` emits Ed25519-signed, hash-chained masking proofs with no personal data (`GET /_maskera/receipts`, aligned with CJEU C-413/23) and catches encoded secret leaks via `AntiSmugglingGuard`.
-- **Three ways to run:** TypeScript/JS packages (`maskera`, `@maskera/core`), local MCP server & HTTP proxy (`@maskera/mcp` with PDF, DOCX, XLSX, and image redaction), and Chrome/Edge/Firefox extension.
+- **Three ways to run:** TypeScript/JS packages (`maskera`, `@maskera/core`), local MCP server & HTTP proxy (`@maskera/mcp` with local document text extraction), and Chrome/Edge/Firefox extension.
 - **Tunable for real workflows:** opt into `profile: "clinical"` for medical text or extend with custom `regexDetector` rules.
 
 <a href="https://maskera.dev"><img src="docs/demo.png" alt="maskera demo: Swedish text with highlighted PII on the left, and the same text with placeholders such as [NAMN_1] on the right" width="100%"></a>
@@ -33,7 +33,7 @@ Rules only, zero dependencies: `npm install @maskera/core`. **[Live demo: masker
 ## Three ways to use it
 
 - **Open-source npm packages (MIT):** `@maskera/core` and `maskera` for browser and Node.js apps.
-- **AI agents, MCP & CLI ([`@maskera/mcp`](packages/mcp)):** local MCP server, HTTP proxy, and CLI for Claude Code, Codex, OpenCode, and Claude Desktop, including local PDF, DOCX, XLSX, and image (OCR) redaction.
+- **AI agents, MCP & CLI ([`@maskera/mcp`](packages/mcp)):** local MCP server, HTTP proxy, and CLI for Claude Code, Codex, OpenCode, and Claude Desktop, including local text extraction from PDF, DOCX, XLSX, and images. Binary export is disabled. Treat text drafts as private.
 - **Browser extension ([maskera.dev/tjanster](https://maskera.dev/tjanster) / [English](https://maskera.dev/en/services)):** masks locally inside ChatGPT, Claude, Gemini, Microsoft Copilot, Perplexity, Mistral and opt-in internal AI sites on Chrome, Edge and Firefox. Free tier included; paid plans via [app.maskera.dev](https://app.maskera.dev).
 
 ## Two layers, rules first
@@ -78,7 +78,7 @@ The model trains on 100% synthetic Swedish data with a fail-closed SHA-256 attes
 | --- | --- |
 | [`@maskera/core`](packages/core) | Zero-dep detectors + redact/restore engine |
 | [`maskera`](packages/ner) | Swedish NER model + hybrid pipeline (`@maskera/core` re-exported) |
-| [`@maskera/mcp`](packages/mcp) | Local MCP server, HTTP proxy, CLI, and PDF/DOCX/XLSX/image redaction |
+| [`@maskera/mcp`](packages/mcp) | Local MCP server, HTTP proxy, CLI, and local document inspection |
 | [`docs/PRODUCTION.md`](docs/PRODUCTION.md) | Self-hosting the model, thresholds, fallback and operational checklist |
 | [`docs/TRANSPARENCY.md`](docs/TRANSPARENCY.md) | Privacy boundary and what runs where |
 | [`docs/TRAINING_DATA_PROTECTION.md`](docs/TRAINING_DATA_PROTECTION.md) | Synthetic attestation, identifier rejection, KB-BERT boundary |

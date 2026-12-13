@@ -198,6 +198,7 @@ function DemoSandbox({
       if (next === "") {
         fileLoadSeqRef.current += 1
         setFileLoading(false)
+        setDownloadingFile(false)
         setLoadedFile(null)
         setManualBoxes([])
         setFileError(null)
@@ -213,6 +214,7 @@ function DemoSandbox({
       const reqId = fileLoadSeqRef.current + 1
       fileLoadSeqRef.current = reqId
       setFileLoading(true)
+      setDownloadingFile(false)
       setLoadedFile(null)
       setFileError(null)
       setDownloadError(null)
@@ -276,7 +278,14 @@ function DemoSandbox({
     (ner.status === "loading" || ner.status === "idle" || ner.pending)
   const modelFailedForFile = loadedFile !== null && ner.status === "error"
   const scannedPagesForFile = loadedFile !== null && loadedFile.scannedPages.length > 0
-  const fileDownloadBlocked = modelFailedForFile || scannedPagesForFile
+  const previewOnly = loadedFile !== null && loadedFile.format !== "text"
+  const fileDownloadBlocked =
+    modelFailedForFile ||
+    scannedPagesForFile ||
+    previewOnly ||
+    deferredText !== text ||
+    loadedFile?.text !== text ||
+    ner.result.redactions.length === 0
 
   const downloadStateRef = useRef({
     loadedFile,
@@ -288,7 +297,6 @@ function DemoSandbox({
     nerResult: ner.result,
     redactText: ner.redactText,
     text,
-    manualBoxes,
   })
   downloadStateRef.current = {
     loadedFile,
@@ -300,7 +308,6 @@ function DemoSandbox({
     nerResult: ner.result,
     redactText: ner.redactText,
     text,
-    manualBoxes,
   }
 
   const handleDownloadFile = useCallback(async () => {
@@ -319,13 +326,15 @@ function DemoSandbox({
     try {
       const mod = await import("../fileRedaction")
       const precomputed = cur.text === cur.loadedFile.text && !cur.nerPending ? cur.nerResult : null
-      const output = await mod.buildRedactedBrowserFile(
-        cur.loadedFile,
-        cur.redactText,
-        precomputed,
-        cur.manualBoxes,
+      const output = await mod.buildRedactedBrowserFile(cur.loadedFile, cur.redactText, precomputed)
+      const latest = downloadStateRef.current
+      if (
+        fileLoadSeqRef.current !== reqId ||
+        latest.fileDownloadBlocked ||
+        latest.nerResult !== cur.nerResult ||
+        latest.waitingForModel
       )
-      if (fileLoadSeqRef.current !== reqId) return
+        return
       if (lastDownloadUrlRef.current) {
         URL.revokeObjectURL(lastDownloadUrlRef.current)
       }
@@ -429,7 +438,8 @@ function DemoSandbox({
           outputMode={outputMode}
           onChangeOutputMode={setOutputMode}
           surrogateResult={surrogateResult}
-          canDownloadFile={loadedFile !== null}
+          canDownloadFile={loadedFile?.format === "text"}
+          previewOnly={previewOnly}
           downloadingFile={downloadingFile}
           waitingForModel={waitingForModel}
           downloadBlocked={fileDownloadBlocked}

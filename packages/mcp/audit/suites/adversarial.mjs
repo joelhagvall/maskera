@@ -889,16 +889,12 @@ export async function runAdversarialAudit() {
     // 12. Image & scanned-PDF OCR redaction through MCP tool and proxy (--ocr)
     await suite.check(
       "image-and-scanned-pdf-ocr-redaction",
-      "MCP maskera_redact_file and proxy ocr:true redact PNG screenshots & scanned PDFs with 0 post-burn leaks while blocking scanned PDFs without ocr:true",
+      "MCP and proxy refuse unverified PNG and scanned PDF transfers with and without OCR",
       async () => {
         const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..")
         const filesRequire = createRequire(join(repoRoot, "packages/files/package.json"))
         const { createCanvas } = filesRequire("@napi-rs/canvas")
         const { PDFDocument } = await import(pathToFileURL(filesRequire.resolve("pdf-lib")).href)
-        const { createTesseractOcrProvider, extractFileText } = await import(
-          pathToFileURL(join(repoRoot, "packages/files/dist/index.js")).href
-        )
-
         const canvas = createCanvas(760, 180)
         const ctx = canvas.getContext("2d")
         ctx.fillStyle = "#ffffff"
@@ -932,7 +928,6 @@ export async function runAdversarialAudit() {
           defaultMode: "rules",
           ocr: true,
         })
-        const verifyOcr = createTesseractOcrProvider()
 
         try {
           // A. MCP maskera_redact_file on PNG screenshot
@@ -945,22 +940,8 @@ export async function runAdversarialAudit() {
               arguments: { input_path: "audit-shot.png", output_path: "audit-shot.masked.png" },
             },
           })
-          assert.equal(
-            pngCall?.result?.isError,
-            undefined,
-            `PNG maskera_redact_file failed: ${JSON.stringify(pngCall)}`,
-          )
-          assert.equal(pngCall?.result?.structuredContent?.verified, true)
-          assert.ok((pngCall?.result?.structuredContent?.total_redactions ?? 0) >= 3)
-          const maskedPngBytes = new Uint8Array(await readFile(pngOutPath))
-          const postPng = await extractFileText(maskedPngBytes, {
-            fileName: "out.png",
-            ocrProvider: verifyOcr,
-          })
-          const compactPng = postPng.text.replace(/\s+/g, "")
-          for (const secret of ["19900101-2385", "070-1740658", "anna.testsson@example.com"]) {
-            assert.equal(compactPng.includes(secret), false, `Masked PNG leaked ${secret}`)
-          }
+          assert.equal(pngCall?.result?.isError, true)
+          await assert.rejects(readFile(pngOutPath), { code: "ENOENT" })
 
           // B. Scanned PDF MUST fail closed when ocr is omitted
           const blockedPdfCall = await mcp.handleMessage({
@@ -981,7 +962,7 @@ export async function runAdversarialAudit() {
             "Scanned PDF without ocr:true was NOT blocked fail-closed",
           )
 
-          // C. Scanned PDF with ocr:true redacts cleanly with 0 post-burn OCR leaks
+          // C. Scanned PDF with OCR must also stay private
           const ocrPdfCall = await mcp.handleMessage({
             jsonrpc: "2.0",
             id: 103,
@@ -995,24 +976,9 @@ export async function runAdversarialAudit() {
               },
             },
           })
-          assert.equal(
-            ocrPdfCall?.result?.isError,
-            undefined,
-            `Scanned PDF ocr:true failed: ${JSON.stringify(ocrPdfCall)}`,
-          )
-          assert.equal(ocrPdfCall?.result?.structuredContent?.verified, true)
-          const maskedPdfBytes = new Uint8Array(await readFile(scanPdfOutPath))
-          const postPdf = await extractFileText(maskedPdfBytes, {
-            fileName: "out.pdf",
-            ocrProvider: verifyOcr,
-            ocrScannedPdfPages: true,
-          })
-          const compactPdf = postPdf.text.replace(/\s+/g, "")
-          for (const secret of ["19900101-2385", "070-1740658", "anna.testsson@example.com"]) {
-            assert.equal(compactPdf.includes(secret), false, `Masked scanned PDF leaked ${secret}`)
-          }
+          assert.equal(ocrPdfCall?.result?.isError, true)
+          await assert.rejects(readFile(scanPdfOutPath), { code: "ENOENT" })
 
-          // D. Proxy ocr:true redacts base64 PNG image attachment before upstream forwarding
           const proxyRes = await fetch(`${proxy.url}/v1/messages`, {
             method: "POST",
             headers: { "content-type": "application/json" },
@@ -1036,31 +1002,14 @@ export async function runAdversarialAudit() {
               ],
             }),
           })
-          assert.equal(proxyRes.status, 200)
+          assert.equal(proxyRes.status, 415)
           await proxyRes.text()
-          assert.equal(egress.captured.length, 1)
-          const forwarded = JSON.parse(egress.captured[0].body)
-          const fwdB64 = forwarded.messages[0].content[1].source.data
-          assert.notEqual(
-            fwdB64,
-            Buffer.from(pngBytes).toString("base64"),
-            "Proxy forwarded unredacted raw PNG bytes",
-          )
-          const fwdPng = new Uint8Array(Buffer.from(fwdB64, "base64"))
-          const postProxy = await extractFileText(fwdPng, {
-            fileName: "proxy-out.png",
-            ocrProvider: verifyOcr,
-          })
-          const compactProxy = postProxy.text.replace(/\s+/g, "")
-          for (const secret of ["19900101-2385", "070-1740658", "anna.testsson@example.com"]) {
-            assert.equal(compactProxy.includes(secret), false, `Proxy PNG leaked ${secret}`)
-          }
+          assert.equal(egress.captured.length, 0)
         } finally {
-          await verifyOcr.terminate?.()
           await proxy.close()
           await egress.close()
         }
-        return "MCP PNG + scanned PDF (fail-closed without ocr, redacted with ocr:true) + proxy base64 PNG OCR verified with 0 leaks"
+        return "No unverified files written or forwarded, including with OCR"
       },
     )
   } finally {

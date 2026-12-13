@@ -173,8 +173,8 @@ export interface RedactFileOptions extends ExtractFileOptions {
     imageHeight: number
   }
   /**
-   * Re-parse the redacted output bytes and verify that no original PII values
-   * remain in text, XML, or metadata. Default `true`.
+   * Search selected surfaces for known values. Default `true`.
+   * This cannot certify a file for sharing.
    */
   verify?: boolean
   /**
@@ -190,6 +190,7 @@ export interface RestoreFileOptions {
   maxBytes?: number
 }
 
+/** Sensitive local working material, including original text, keys and potentially residual bytes. */
 export interface RedactedFileResult {
   format: FileFormat
   mimeType: string
@@ -209,7 +210,8 @@ export interface RedactedFileResult {
   imageWidth?: number
   imageHeight?: number
   redactionBoxes?: ImageRedactionBoxInfo[]
-  verified: boolean
+  readonly verified: false
+  readonly verification: FileVerification
   verificationLeaks: string[]
 }
 
@@ -220,7 +222,19 @@ export interface RestoredFileResult {
   restoredCount: number
 }
 
+export type FileVerification = Readonly<
+  {
+    checkedValues: number
+    excludedValues: number
+  } & (
+    | { state: "unverified"; reason: "disabled" | "no-values" | "partial" | "known-values-only" }
+    | { state: "failed"; reason: "residual" | "invalid-output" }
+    | { state: "unsupported"; reason: "unknown-format" }
+  )
+>
+
 export interface FileVerificationResult {
-  verified: boolean
+  readonly verified: false
+  readonly verification: FileVerification
   leaks: string[]
 }

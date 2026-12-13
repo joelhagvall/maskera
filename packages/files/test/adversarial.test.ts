@@ -40,7 +40,8 @@ describe("@maskera/files adversarial and fail-closed regressions", () => {
       verify: true,
     })
 
-    expect(res.verified).toBe(true)
+    expect(res.verified).toBe(false)
+    expect(res.verification.state).toBe("unverified")
     expect(res.totalRedactions).toBe(3)
 
     const extracted = await extractFileText(res.bytes, { fileName: "nested-textbox.docx" })

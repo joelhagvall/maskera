@@ -7,7 +7,6 @@ import { InputCard } from "../src/components/InputCard"
 import { OutputCard } from "../src/components/OutputCard"
 import * as fileRedaction from "../src/fileRedaction"
 import {
-  buildMaskedFileName,
   buildRedactedBrowserFile,
   computeImagePreviewBoxes,
   type LoadedDemoFile,
@@ -81,15 +80,6 @@ function buildStoredZip(files: Record<string, string>): Uint8Array {
 }
 
 describe("demo file & PDF support", () => {
-  it("builds deterministic .masked filenames for PDF, DOCX, XLSX and text", () => {
-    expect(buildMaskedFileName("avtal.pdf", "pdf")).toBe("avtal.masked.pdf")
-    expect(buildMaskedFileName("journal.docx", "docx")).toBe("journal.masked.docx")
-    expect(buildMaskedFileName("kunder.xlsx", "xlsx")).toBe("kunder.masked.xlsx")
-    expect(buildMaskedFileName("anteckning", "text")).toBe("anteckning.masked.txt")
-    expect(buildMaskedFileName("skarmdump.jpg", "image")).toBe("skarmdump.masked.png")
-    expect(buildMaskedFileName("clip", "image")).toBe("clip.masked.png")
-  })
-
   it("computes normalized image preview boxes and supports manual paint-over controls", () => {
     const loaded: LoadedDemoFile = {
       name: "crm.png",
@@ -203,10 +193,30 @@ describe("demo file & PDF support", () => {
     )
 
     fireEvent.click(
-      screen.getByRole("button", { name: /Ladda ner maskerad fil|Download masked file/i }),
+      screen.getByRole("button", { name: /Spara privat textutkast|Save private text draft/i }),
     )
     expect(onDownloadFile).toHaveBeenCalledTimes(1)
   })
+
+  it.each([true, false])(
+    "never offers a release receipt or quick copy for uploaded files (text: %s)",
+    (text) => {
+      const props = {
+        result: redact("Example"),
+        analyzing: false,
+        invalidPnrs: [],
+        showMap: false,
+        onToggleMap: vi.fn(),
+        onCoverage: vi.fn(),
+      }
+      const { rerender } = render(<OutputCard {...props} />)
+      fireEvent.click(screen.getByRole("button", { name: /Visa intyg|Show proof/i }))
+      expect(screen.getByText(/Redo att skicka|Ready to share/i)).toBeTruthy()
+      rerender(<OutputCard {...props} canDownloadFile={text} previewOnly={!text} />)
+      expect(screen.queryByText(/Redo att skicka|Ready to share/i)).toBeNull()
+      expect(screen.queryByRole("button", { name: /intyg|proof|kopiera|copy/i })).toBeNull()
+    },
+  )
 
   it("disables masked file download while waiting for the local AI model to finish loading", () => {
     const onDownloadFile = vi.fn()
@@ -250,7 +260,7 @@ describe("demo file & PDF support", () => {
     )
 
     const btn = screen.getByRole("button", {
-      name: /Ladda ner maskerad fil|Download masked file/i,
+      name: /Spara privat textutkast|Save private text draft/i,
     }) as HTMLButtonElement
     expect(btn.disabled).toBe(true)
     expect(screen.getByRole("alert").textContent).toContain("AI-modellen kunde inte laddas")
@@ -258,7 +268,7 @@ describe("demo file & PDF support", () => {
     expect(onDownloadFile).not.toHaveBeenCalled()
   })
 
-  it("reuses precomputed hybrid result for matching body text and invokes model redactor for sub-parts and edited text", async () => {
+  it("denies binary exports and reuses the matched result once for a private text draft", async () => {
     const docxBytes = buildStoredZip({
       "[Content_Types].xml":
         '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"></Types>',
@@ -293,45 +303,32 @@ describe("demo file & PDF support", () => {
       restore: (s: string) => s.replace("[NAMN_1]", "Anna Lindqvist"),
     }
 
-    const redactWithModel = vi.fn(async (input: string) => {
-      if (input.startsWith("https://") && input.includes("Anna Lindqvist")) {
-        const start = input.indexOf("Anna Lindqvist")
-        return {
-          text: input.replace("Anna Lindqvist", "[NAMN_1]"),
-          map: { "[NAMN_1]": "Anna Lindqvist" },
-          redactions: [
-            {
-              label: "NAMN" as const,
-              value: "Anna Lindqvist",
-              placeholder: "[NAMN_1]",
-              start,
-              end: start + "Anna Lindqvist".length,
-            },
-          ],
-          restore: (s: string) => s.replace("[NAMN_1]", "Anna Lindqvist"),
-        }
-      }
-      return hybridBody
-    })
-
-    // 1. With precomputed body: body reuses cached hybrid result, hyperlink still uses model redactor.
-    const out = await buildRedactedBrowserFile(loaded, redactWithModel, hybridBody)
-    expect(out.verified).toBe(true)
+    const redactWithModel = vi.fn(async () => hybridBody)
+    await expect(buildRedactedBrowserFile(loaded, redactWithModel, hybridBody)).rejects.toThrow(
+      "preview-only",
+    )
+    const plain: LoadedDemoFile = {
+      ...loaded,
+      format: "text",
+      bytes: new TextEncoder().encode(loaded.text),
+      name: "kontakt.txt",
+      mimeType: "text/plain",
+    }
+    const out = await buildRedactedBrowserFile(plain, redactWithModel, hybridBody)
+    expect(out.verified).toBe(false)
+    expect(out.fileName).toBe("maskera.draft.txt")
+    expect(out.blob.type).toContain("text/plain")
+    expect(redactWithModel).not.toHaveBeenCalled()
+    const outEdited = await buildRedactedBrowserFile(plain, redactWithModel, null)
+    expect(outEdited.verified).toBe(false)
     expect(redactWithModel).toHaveBeenCalledTimes(1)
-    expect(redactWithModel).toHaveBeenCalledWith("https://example.com/users/Anna Lindqvist")
-
-    // 2. Without precomputed body (e.g. user edited textarea): body ALSO goes through model redactor.
-    redactWithModel.mockClear()
-    const outEdited = await buildRedactedBrowserFile(loaded, redactWithModel, null)
-    expect(outEdited.verified).toBe(true)
-    expect(redactWithModel).toHaveBeenCalledTimes(2)
-    expect(redactWithModel).toHaveBeenCalledWith("Kontakt: Anna Lindqvist")
+    expect(redactWithModel).toHaveBeenCalledWith(loaded.text)
 
     // 3. Model redactor error fails closed instead of silently degrading to rules-only.
     const failingModel = vi.fn(async () => {
       throw new Error("AI model is not ready")
     })
-    await expect(buildRedactedBrowserFile(loaded, failingModel, null)).rejects.toThrow(
+    await expect(buildRedactedBrowserFile(plain, failingModel, null)).rejects.toThrow(
       "AI model is not ready",
     )
   })

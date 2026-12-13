@@ -92,7 +92,8 @@ describe("@maskera/files Round-3 PDF security, annotations, XMP, and UTF-16BE ve
       fileName: "annot-xmp.pdf",
       verify: true,
     })
-    expect(res.verified).toBe(true)
+    expect(res.verified).toBe(false)
+    expect(res.verification.state).toBe("unverified")
     expect(res.verificationLeaks).toEqual([])
     expect(res.redactedPages).toContain(1)
 
@@ -111,7 +112,8 @@ describe("@maskera/files Round-3 PDF security, annotations, XMP, and UTF-16BE ve
       TEST_EMAIL,
       "Åsa Östlund",
     ])
-    expect(leakCheck.verified).toBe(true)
+    expect(leakCheck.verified).toBe(false)
+    expect(leakCheck.verification.state).toBe("unverified")
     expect(leakCheck.leaks).toEqual([])
   })
 

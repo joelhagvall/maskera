@@ -52,7 +52,11 @@ async function runFilesSecurityProbe(filesMod, coreMod, zipSync, unzipSync, canv
     fileName: "mut.docx",
     verify: true,
   })
-  if (!res.verified || res.verificationLeaks.length > 0) {
+  if (
+    res.verified !== false ||
+    res.verification.state !== "unverified" ||
+    res.verificationLeaks.length > 0
+  ) {
     throw new Error("KILLED: DOCX verification reported leak")
   }
   const rawParts = unzipSync(res.bytes)
@@ -265,7 +269,10 @@ export const MUTATIONS = [
     apply(src) {
       const target = "async function verifyRedactedFile(bytes, format, originalSecrets, options) {"
       if (!src.includes(target)) return null
-      return src.replace(target, `${target} return { verified: true, leaks: [] };`)
+      return src.replace(
+        target,
+        `${target} return { verified: false, verification: { state: "unverified", reason: "known-values-only", checkedValues: 1, excludedValues: 0 }, leaks: [] };`,
+      )
     },
   },
   {

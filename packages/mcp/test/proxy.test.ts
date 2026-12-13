@@ -1216,7 +1216,7 @@ describe("guard (harness-agnostic pre-prompt / pre-tool / pipe check)", () => {
     expect(resB).not.toContain("19900101-2385")
   })
 
-  it("warns on binary attachments by default and rejects them with 415 when blockBinary is enabled", async () => {
+  it("rejects binary attachments even without the legacy blockBinary flag", async () => {
     const upstream = await startMockUpstream(() => ({
       body: JSON.stringify({ id: "msg_bin", content: [{ type: "text", text: "ok" }] }),
     }))
@@ -1252,10 +1252,21 @@ describe("guard (harness-agnostic pre-prompt / pre-tool / pipe check)", () => {
       headers: { "content-type": "application/json" },
       body: payload,
     })
-    expect(warnRes.status).toBe(200)
+    expect(warnRes.status).toBe(415)
     expect(warnRes.headers.get("x-maskera-warning")).toBe("uninspectable-binary-attachment")
-    expect(warnProxy.inspector.list()[0]?.warnings?.[0]).toContain("image/png")
-    expect(upstream.seen).toHaveLength(1)
+    expect(warnProxy.inspector.list()[0]?.warnings?.[0]).toContain("Unverified")
+    const unsupported = await fetch(`${warnProxy.url}/v1/images/generations`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ prompt: "example" }),
+    })
+    expect(unsupported.status).toBe(415)
+    expect(
+      warnProxy.inspector
+        .list()
+        .some((entry) => entry.path === "/v1/images/generations" && entry.status === 415),
+    ).toBe(true)
+    expect(upstream.seen).toHaveLength(0)
 
     const strictProxy = await startMaskeraProxy({
       port: 0,
@@ -1271,7 +1282,7 @@ describe("guard (harness-agnostic pre-prompt / pre-tool / pipe check)", () => {
       body: payload,
     })
     expect(blockedRes.status).toBe(415)
-    expect(upstream.seen).toHaveLength(1)
+    expect(upstream.seen).toHaveLength(0)
   })
 
   it("exposes verifiable zero-PII Ed25519 receipts at GET /_maskera/receipts and blocks cross-origin", async () => {

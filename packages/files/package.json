@@ -2,7 +2,7 @@
   "name": "@maskera/files",
   "version": "0.1.5",
   "private": true,
-  "description": "Local client-side Swedish PII extraction and true redaction for PDF, DOCX, XLSX, and text files.",
+  "description": "Local client-side Swedish PII extraction and redaction previews for PDF, DOCX, XLSX, and text files.",
   "type": "module",
   "license": "MIT",
   "engines": {

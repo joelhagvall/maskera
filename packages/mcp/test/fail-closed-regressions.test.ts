@@ -52,7 +52,48 @@ describe("@maskera/mcp fail-closed & XSS regression tests", () => {
     ).rejects.toThrow(/Simulated ONNX runtime failure/)
   })
 
-  it("fails closed when base64 DOCX redaction throws or leaves unverified leaks even with blockBinary=false", async () => {
+  it("blocks binary attachments across transport shapes before redaction", async () => {
+    const bytes = Buffer.from("%PDF-1.7\nexample").toString("base64")
+    const blocks = [
+      { type: "input_file", file_data: bytes },
+      { type: "input_file", file_data: "data:text/plain;base64," + bytes },
+      { type: "input_file", file_id: "sample" },
+      { type: "computer_screenshot", image_url: "data:image/png;base64," + bytes },
+      { type: "file", file: { file_data: bytes } },
+      { type: "image_url", image_url: { url: "data:image/png;base64," + bytes } },
+      { type: "document", source: { type: "base64", media_type: "application/pdf", data: bytes } },
+    ]
+    for (const block of blocks) {
+      const messages = [{ role: "user", content: [block] }]
+      for (const body of [
+        { messages },
+        { input: [{ role: "user", content: [block] }] },
+        { requests: [{ params: { messages } }] },
+        { input: [{ type: "computer_call_output", output: block }] },
+        { prompt: { id: "sample", variables: { attachment: block } } },
+      ]) {
+        await expect(redactLlmRequestBody(body, async (s) => s)).rejects.toThrow(/unverified/i)
+      }
+    }
+  })
+
+  it("blocks unchanged text files and still masks ordinary prompt variables", async () => {
+    const data = Buffer.from("sample").toString("base64")
+    for (const block of [
+      { type: "document", source: { type: "text", data: "sample" } },
+      { type: "input_file", file_data: data },
+      { type: "document", source: { type: "base64", media_type: "text/plain", data } },
+    ]) {
+      const body = { prompt: { variables: { attachment: block } } }
+      await expect(redactLlmRequestBody(body, async (text) => text)).rejects.toThrow(/unverified/i)
+    }
+    const prompt = { id: "sample", variables: { query: "sample" } }
+    expect(await redactLlmRequestBody({ prompt }, async () => "[MASKED]")).toEqual({
+      prompt: { id: "sample", variables: { query: "[MASKED]" } },
+    })
+  })
+
+  it("refuses base64 DOCX even without a redaction callback", async () => {
     const docx = zipSync({
       "[Content_Types].xml": enc.encode(
         '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"></Types>',
@@ -83,35 +124,10 @@ describe("@maskera/mcp fail-closed & XSS regression tests", () => {
       ],
     }
 
-    // 1. Document redactor returns verified: false -> MUST throw (fail closed)
-    await expect(
-      redactLlmRequestBody(body, async (t) => t, {
-        redactDocument: async (bytes) => ({
-          bytes,
-          format: "docx",
-          mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-          totalRedactions: 0,
-          redactedPages: [],
-          scannedPages: [],
-          metadataCleared: [],
-          verified: false,
-          leaks: [TEST_PNR],
-          warnings: [],
-        }),
-      }),
-    ).rejects.toThrow(/verification failed/i)
-
-    // 2. Document redactor throws -> MUST throw (fail closed)
-    await expect(
-      redactLlmRequestBody(body, async (t) => t, {
-        redactDocument: async () => {
-          throw new Error("corrupt model during docx redaction")
-        },
-      }),
-    ).rejects.toThrow(/corrupt model/i)
+    await expect(redactLlmRequestBody(body, async (t) => t)).rejects.toThrow(/unverified/i)
   })
 
-  it("returns HTTP 502 with 0 upstream bytes when proxy encounters a corrupt DOCX attachment with default blockBinary=false", async () => {
+  it("returns HTTP 415 with 0 upstream bytes when proxy encounters a corrupt DOCX attachment with default blockBinary=false", async () => {
     let upstreamHits = 0
     const upstream = createServer((_req, res) => {
       upstreamHits += 1
@@ -160,7 +176,7 @@ describe("@maskera/mcp fail-closed & XSS regression tests", () => {
       }),
     })
 
-    expect(res.status).toBe(502)
+    expect(res.status).toBe(415)
     expect(upstreamHits).toBe(0)
   })
 
@@ -221,7 +237,7 @@ describe("@maskera/mcp fail-closed & XSS regression tests", () => {
       content?: Array<{ text?: string }>
     }
     expect(scannedResult?.isError).toBe(true)
-    expect(scannedResult?.content?.[0]?.text ?? "").toMatch(/scanned|text layer|OCR/i)
+    expect(scannedResult?.content?.[0]?.text ?? "").toMatch(/unverified/i)
     expect(existsSync(join(dir, "scanned.masked.pdf"))).toBe(false)
 
     const fakeRes = await server.handleMessage({

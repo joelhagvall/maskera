@@ -39,7 +39,7 @@ import type {
   TextRedactor,
   TextRestorer,
 } from "./types"
-import { verifyRedactedFile } from "./verify"
+import { skippedVerification, verifyRedactedFile } from "./verify"
 import { countByLabel, decodeUtf8, encodeUtf8 } from "./xml"
 
 export type { TesseractOcrOptions } from "./image"
@@ -52,6 +52,7 @@ export type {
   ExtractedSection,
   ExtractFileOptions,
   FileFormat,
+  FileVerification,
   FileVerificationResult,
   ImageCanvasProvider,
   ImageRedactionBoxInfo,
@@ -212,11 +213,23 @@ export async function extractFileText(
   })
 }
 
-/**
- * Redacts PII inside a UTF-8 text, PDF, DOCX, XLSX, or image file locally,
- * producing clean output bytes with metadata scrubbed and optional
- * post-redaction leak verification.
- */
+// Retain the checked immutable text, never trust caller-editable flags, bytes or deserialized results.
+const drafts = new WeakMap<RedactedFileResult, string>()
+
+/** Only for an explicit local save. The warning travels with the plain-text draft. */
+export function localTextDraft(result: RedactedFileResult): Uint8Array {
+  const text = drafts.get(result)
+  if (text === undefined) {
+    if (result.verification?.reason === "no-values")
+      throw new Error("Unverified file. No values could be checked.")
+    if (result.verification?.reason === "partial")
+      throw new Error("Unverified file. Some values could not be checked.")
+    throw new Error("Unverified file. Only a checked local text draft can be saved.")
+  }
+  return encodeUtf8(text)
+}
+
+/** Redact locally for inspection. No result authorizes automatic sharing. */
 export async function redactFile(
   bytes: Uint8Array,
   redactFn: TextRedactor,
@@ -230,20 +243,22 @@ export async function redactFile(
   if (detected.format === "text") {
     const extractedText = decodedText ?? decodeUtf8(bytes)
     const res = await normalizedRedactFn(extractedText)
-    const outBytes = encodeUtf8(res.text)
+    const text = res.text
+    const outBytes = encodeUtf8(text)
+    const draft = `[Privat utkast / Private draft] Ej verifierat. Dela inte. / Unverified. Do not share.\n\n${text}`
     const v = shouldVerify
       ? await verifyRedactedFile(
-          outBytes,
+          encodeUtf8(draft),
           "text",
           res.redactions.map((r) => r.value),
         )
-      : { verified: true, leaks: [] }
-    return {
+      : skippedVerification()
+    const result: RedactedFileResult = {
       format: "text",
       mimeType: detected.mimeType,
       bytes: outBytes,
       extractedText,
-      redactedText: res.text,
+      redactedText: text,
       totalRedactions: res.redactions.length,
       counts: countByLabel(res.redactions),
       redactions: res.redactions,
@@ -251,9 +266,14 @@ export async function redactFile(
       metadataCleared: [],
       warnings: [],
       scannedPages: [],
-      verified: v.verified,
+      verified: false,
+      verification: v.verification,
       verificationLeaks: v.leaks,
     }
+    if (v.verification.reason === "known-values-only") {
+      drafts.set(result, draft)
+    }
+    return result
   }
 
   const out =
@@ -285,7 +305,7 @@ export async function redactFile(
         secrets,
         detected.format === "pdf" ? { pdfWorkerSrc: options.pdfWorkerSrc } : undefined,
       )
-    : { verified: true, leaks: [] }
+    : skippedVerification()
 
   return {
     format: detected.format,
@@ -312,7 +332,8 @@ export async function redactFile(
           redactionBoxes: out.redactionBoxes,
         }
       : {}),
-    verified: v.verified,
+    verified: false,
+    verification: v.verification,
     verificationLeaks: v.leaks,
   }
 }

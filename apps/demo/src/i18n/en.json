@@ -85,11 +85,12 @@
     "showKey": "Show restoration key",
     "hideKey": "Hide restoration key",
     "coverageLink": "What gets masked?",
-    "downloadFile": "Download masked file",
-    "downloadingFile": "Building masked file…",
+    "downloadFile": "Save private text draft",
+    "previewOnly": "Preview only. The file may still contain personal data.",
+    "downloadingFile": "Creating draft…",
     "waitingForModel": "Waiting for AI model…",
-    "downloadError": "Could not build the masked file.",
-    "downloadModelRequired": "The AI model failed to load. Retry the model to export the file safely.",
+    "downloadError": "Could not check the draft. No file was saved.",
+    "downloadModelRequired": "The model failed to load. Reload it to save a draft.",
     "imagePaintHint": "Drag on the image to cover faces, logos or missed areas.",
     "imageUndoBox": "Undo box",
     "imageClearBoxes": "Clear manual",
@@ -203,7 +204,7 @@
           {
             "id": "filer",
             "q": "Can Maskera redact PDF, Word and Excel files and images?",
-            "a": "Yes, locally on your device in the browser extension, in the demo on maskera.dev and in @maskera/mcp (CLI, MCP server and proxy). In PDF files personal data is permanently removed from the page image and metadata is stripped; in Word and Excel text, links and sheet names are masked. Images and screenshots are read with OCR on your device. Scanned PDFs are read with OCR in the demo and in @maskera/mcp with --ocr; the extension blocks them instead of sending them unmasked."
+            "a": "You can preview masking in PDFs, Word documents, spreadsheets and images locally in the demo. These files may still contain personal data, so export and automatic sharing are disabled."
           },
           {
             "id": "webblasare",
@@ -1172,7 +1173,7 @@
         "id": "extension",
         "title": "Browser extension",
         "badge": "Free / Pro / Team",
-        "summary": "Mask text, images and attached PDF, Word, Excel and text files directly in AI chats such as Copilot, ChatGPT and Claude.",
+        "summary": "Mask text directly in AI chats such as Copilot, ChatGPT and Claude.",
         "cta": "Install"
       },
       {
@@ -1193,9 +1194,9 @@
     "agents": {
       "body": "Maskera sits in front of AI agents such as Claude Code and Codex.",
       "points": [
-        "Proxy: masks everything you type in the chat and attached PDF, Word and Excel documents, in clients that accept a custom API URL.",
+        "The proxy masks chat text and blocks binary attachments.",
         "MCP server: the agent reads, searches and redacts text, PDF, Word and Excel files locally without seeing raw data.",
-        "Guard and CLI: stops prompts and files with personal data, or writes a redacted copy with maskera-mcp redact.",
+        "Guard can block a prompt. Use maskera-mcp redact to save a private text draft.",
         "Extra protection in @maskera/mcp: fictional Swedish details, smuggling defense and signed masking proofs (C-413/23)."
       ],
       "setupCta": "Get started in the docs",
@@ -1495,9 +1496,9 @@
                 "maskera_search_files resolves [NAMN_1] locally in the folder and redacts each matching line before the model sees it."
               ],
               [
-                "Redact file to share",
-                "Create a redacted copy of journal.pdf as journal-redacted.pdf with the clinical profile and also mask Project North.",
-                "maskera_redact_file runs profile: clinical and custom_terms and writes a scrubbed PDF to disk."
+                "Save a private text draft",
+                "Mask journal.txt using the clinical profile and also hide Projekt Norr. Save as draft.txt.",
+                "maskera_redact_file saves an unverified text draft locally. Do not share it."
               ]
             ]
           }
@@ -1525,8 +1526,8 @@
               ],
               [
                 "maskera_redact_file",
-                "Write a redacted copy of a local PDF, DOCX, XLSX, text, or image file on disk. PDF pages with matches are re-rendered as images and metadata is stripped.",
-                "Hidden in --read-only; blocks scanned PDF pages unless ocr: true."
+                "Saves a private draft in a new .txt file. Do not share the draft.",
+                "Hidden with --read-only. Binary file export is disabled."
               ],
               [
                 "maskera_write_file",
@@ -1624,7 +1625,7 @@
           "title": "Wrap, service, guard, install, and doctor",
           "body": "The background service uses launchd on macOS and systemd on Linux.",
           "codeLabel": "Terminal",
-          "code": "# Start local proxy + verify + launch agent in one terminal\nnpx -y @maskera/mcp wrap --open -- claude\n\n# Install or check a persistent local background service (127.0.0.1:8787)\nnpx -y @maskera/mcp service install --root . --no-raw-restore\nnpx -y @maskera/mcp service status\n\n# Configure client + guard hook + save zero-PII receipt (maskera-setup-receipt/v1)\nnpx -y @maskera/mcp install claude-code --root . --no-raw-restore \\\n  --apply --with-hook --receipt ./maskera-receipt.json\n\n# Redact a PDF, Word, Excel, or text file locally on disk\nnpx -y @maskera/mcp redact journal.pdf -o journal.masked.pdf\nnpx -y @maskera/mcp guard --file journal.pdf\n\n# Block PII in hooks (exits 2 on match, prints counts only)\necho '{\"prompt\":\"Ring 070-174 06 58\"}' | npx -y @maskera/mcp guard\n\n# Self-test local engine, roots, proxy, and live /mcp\nnpx -y @maskera/mcp doctor --root . --json",
+          "code": "# Start local proxy + verify + launch agent in one terminal\nnpx -y @maskera/mcp wrap --open -- claude\n\n# Install or check a persistent local background service (127.0.0.1:8787)\nnpx -y @maskera/mcp service install --root . --no-raw-restore\nnpx -y @maskera/mcp service status\n\n# Configure client + guard hook + save zero-PII receipt (maskera-setup-receipt/v1)\nnpx -y @maskera/mcp install claude-code --root . --no-raw-restore \\\n  --apply --with-hook --receipt ./maskera-receipt.json\n\n# Save a private text draft\nnpx -y @maskera/mcp redact journal.txt -o journal.draft.txt\nnpx -y @maskera/mcp guard --file journal.pdf\n\n# Block PII in hooks (exits 2 on match, prints counts only)\necho '{\"prompt\":\"Ring 070-174 06 58\"}' | npx -y @maskera/mcp guard\n\n# Self-test local engine, roots, proxy, and live /mcp\nnpx -y @maskera/mcp doctor --root . --json",
           "table": {
             "headers": ["Environment variable", "Default", "Purpose"],
             "rows": [
@@ -1645,11 +1646,7 @@
               ],
               ["MASKERA_MCP_READ_ONLY", "0", "Set to 1 to disable file writes and session clears."],
               ["MASKERA_MCP_APPROVAL_MODE", "automatic", "automatic, browser, or native."],
-              [
-                "MASKERA_OCR",
-                "0",
-                "Set to 1 (or --ocr) for local OCR of scanned PDF pages, and of images in the proxy."
-              ],
+              ["MASKERA_OCR", "0", "Set to 1 or pass --ocr to read scanned PDF pages locally."],
               [
                 "MASKERA_MODEL_PATH + MASKERA_ALLOW_REMOTE_MODELS=0",
                 "Hugging Face cache",
@@ -2049,7 +2046,7 @@
     "steps": [
       {
         "title": "Mask the text or file locally",
-        "body": "Paste text into Maskera's browser demo or install the Firefox extension (Chrome and Edge via ZIP, returning soon). Rules and a local Swedish AI model mask text, images, and PDF, Word, and Excel attachments on-device."
+        "body": "Paste text into Maskera's browser demo or install the Firefox extension (Chrome and Edge via ZIP, returning soon). Rules and a local Swedish AI model mask text on your device. You can also preview documents and images in the demo."
       },
       {
         "title": "Send only placeholders to the AI chat",

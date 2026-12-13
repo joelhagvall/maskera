@@ -77,7 +77,8 @@ describe("@maskera/files Round-2 adversarial Office security fuzzing (2,000+ cas
       })
 
       const res = await redactFile(docx, (t) => redact(t), { fileName: `sec-${i}.docx` })
-      expect(res.verified).toBe(true)
+      expect(res.verified).toBe(false)
+      expect(res.verification.state).toBe("unverified")
       expect(res.verificationLeaks).toEqual([])
 
       const allXml = Object.values(unzipSync(res.bytes))
@@ -96,7 +97,8 @@ describe("@maskera/files Round-2 adversarial Office security fuzzing (2,000+ cas
         author,
         customSecret,
       ])
-      expect(leakCheck.verified).toBe(true)
+      expect(leakCheck.verified).toBe(false)
+      expect(leakCheck.verification.state).toBe("unverified")
     }
   })
 
@@ -126,7 +128,8 @@ describe("@maskera/files Round-2 adversarial Office security fuzzing (2,000+ cas
       })
 
       const res = await redactFile(xlsx, (t) => redact(t), { fileName: `sec-${i}.xlsx` })
-      expect(res.verified).toBe(true)
+      expect(res.verified).toBe(false)
+      expect(res.verification.state).toBe("unverified")
       expect(res.verificationLeaks).toEqual([])
 
       const allXml = Object.values(unzipSync(res.bytes))

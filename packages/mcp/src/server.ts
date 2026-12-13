@@ -9,7 +9,6 @@ import {
   type MaskMode,
 } from "./engine"
 import { createFileGuard, type FileGuard } from "./files"
-import { getSharedOcrProviderAsync } from "./ocr.js"
 import {
   MASKERA_PROMPTS,
   MASKERA_SKILL_MARKDOWN,
@@ -251,9 +250,9 @@ const TOOLS: readonly ToolDefinition[] = [
   {
     name: "maskera_redact_file",
     description:
-      "Redact Swedish PII inside a local PDF, DOCX, XLSX, screenshot/image (PNG, JPEG, WebP, GIF, BMP), or UTF-8 text file and write a verified clean file directly to disk without exposing raw PII to the model. For PDFs and images, affected areas are permanently burned into pixels and metadata/EXIF is stripped.",
+      "Save a private, unverified UTF-8 text draft to a new .txt file inside allowed roots. Do not share or forward drafts. Binary file export is disabled.",
     annotations: {
-      title: "Redact local PDF/DOCX/XLSX/image/text file to disk",
+      title: "Save private text draft",
       readOnlyHint: false,
       destructiveHint: false,
       idempotentHint: false,
@@ -264,30 +263,15 @@ const TOOLS: readonly ToolDefinition[] = [
       properties: {
         input_path: {
           type: "string",
-          description:
-            "Source file path (PDF, DOCX, XLSX, PNG/JPEG/WebP/GIF/BMP image, or UTF-8 text) inside allowed roots.",
+          description: "Source UTF-8 text file inside allowed roots.",
         },
         output_path: {
           type: "string",
-          description: "Destination path for the redacted file inside allowed roots.",
-        },
-        ocr: {
-          type: "boolean",
-          description:
-            "Enable local Tesseract OCR on scanned image-only PDF pages (images are always OCR'd locally). Default false.",
+          description: "New .txt draft path inside allowed roots.",
         },
         session_id: {
           type: "string",
           description: "Optional session ID to share placeholder numbering across files.",
-        },
-        overwrite: {
-          type: "boolean",
-          description: "Allow overwriting an existing output file. Default false.",
-        },
-        show_labels: {
-          type: "boolean",
-          description:
-            "Draw placeholder labels (e.g. [NAMN_1]) inside burned PDF boxes. Default true.",
         },
         mode: {
           type: "string",
@@ -312,13 +296,13 @@ const TOOLS: readonly ToolDefinition[] = [
       properties: {
         input_path: { type: "string" },
         output_path: { type: "string" },
-        format: { type: "string", enum: ["text", "pdf", "docx", "xlsx", "image"] },
+        format: { type: "string", enum: ["text"] },
         bytes: { type: "integer" },
         session_id: { type: "string" },
         counts: COUNTS_SCHEMA,
         total_redactions: { type: "integer" },
         mode: { type: "string", enum: ["hybrid", "rules"] },
-        verified: { type: "boolean" },
+        verified: { type: "boolean", const: false },
         metadata_cleared: { type: "array", items: { type: "string" } },
         redacted_pages: { type: "array", items: { type: "integer" } },
         total_pages: { type: "integer" },
@@ -1462,10 +1446,15 @@ export function createMaskeraMcpServer(options: MaskeraMcpOptions = {}): Maskera
         const resolvedInputPath = resolveInputPath(args.input_path, owner, requestedSession)
         const resolvedOutputPath = resolveInputPath(args.output_path, owner, requestedSession)
         const source = await files.readBytes(resolvedInputPath)
-        const { detectFileFormat, redactFile } = await import("@maskera/files")
-        const detectedSource = detectFileFormat(source.bytes, source.resolvedPath)
-        const useOcr = detectedSource.format === "image" || args.ocr === true
-        const ocrProvider = useOcr ? await getSharedOcrProviderAsync() : undefined
+        const { detectFileFormat, localTextDraft, redactFile } = await import("@maskera/files")
+        if (
+          detectFileFormat(source.bytes, source.resolvedPath).format !== "text" ||
+          !resolvedOutputPath.toLowerCase().endsWith(".txt")
+        ) {
+          return finish(
+            toolError("Unverified file. Only a local UTF-8 text draft (.txt) can be saved."),
+          )
+        }
         const profile = asProfile(args.profile) ?? defaultProfile
         const customTerms = mergeCustomTerms(asStringArray(args.custom_terms))
 
@@ -1494,33 +1483,11 @@ export function createMaskeraMcpServer(options: MaskeraMcpOptions = {}): Maskera
           },
           {
             fileName: source.resolvedPath,
-            pdfStyle: { showLabels: args.show_labels !== false },
-            imageStyle: { showLabels: args.show_labels !== false },
-            ...(ocrProvider
-              ? {
-                  ocrProvider,
-                  ocrScannedPdfPages: args.ocr === true,
-                }
-              : {}),
             verify: true,
           },
         )
-        if (!redactedDoc.verified) {
-          return finish(
-            toolError(
-              `Post-redaction verification detected ${redactedDoc.verificationLeaks.length} residual item(s) in the output file; refused to write unverified output.`,
-            ),
-          )
-        }
-        if (redactedDoc.scannedPages.length > 0) {
-          return finish(
-            toolError(
-              `Blocked: PDF page(s) ${redactedDoc.scannedPages.join(", ")} have no text layer (scanned image or outlined graphics) and cannot be redacted without OCR; refused to write unredacted output.`,
-            ),
-          )
-        }
-        const written = await files.writeBytes(resolvedOutputPath, redactedDoc.bytes, {
-          overwrite: args.overwrite === true,
+        const written = await files.writeBytes(resolvedOutputPath, localTextDraft(redactedDoc), {
+          overwrite: false,
         })
         const safeInputPath = await redactResolvedPath(source.resolvedPath, {
           owner,

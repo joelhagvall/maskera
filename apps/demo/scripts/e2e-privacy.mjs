@@ -124,14 +124,10 @@ function startStaticServer(rootDir) {
 
 async function createTestFiles(tmpDir) {
   const filesRequire = createRequire(join(REPO_ROOT, "packages/files/package.json"))
-  const { zipSync, unzipSync } = await import(pathToFileURL(filesRequire.resolve("fflate")).href)
+  const { zipSync } = await import(pathToFileURL(filesRequire.resolve("fflate")).href)
   const { PDFDocument, rgb, StandardFonts } = await import(
     pathToFileURL(filesRequire.resolve("pdf-lib")).href
   )
-  const { verifyRedactedFile } = await import(
-    pathToFileURL(join(REPO_ROOT, "packages/files/dist/index.js")).href
-  )
-
   const sampleText = `Patient ${SYNTHETIC_NAME}, personnummer ${SYNTHETIC_PNR}, bor på ${SYNTHETIC_STREET}. Telefon ${SYNTHETIC_PHONE}, mejl ${SYNTHETIC_EMAIL}.`
   const enc = new TextEncoder()
 
@@ -258,8 +254,6 @@ async function createTestFiles(tmpDir) {
     fakeDocxPath,
     bomCsvPath,
     screenshotPngPath,
-    unzipSync,
-    verifyRedactedFile,
   }
 }
 
@@ -542,60 +536,29 @@ async function runBrowserSuite(browserName, origin, tmpDir, fixtures) {
     }
 
     // 5a. TXT
-    const dlTxt = await uploadAndDownload(fixtures.txtPath, ".masked.txt")
+    const dlTxt = await uploadAndDownload(fixtures.txtPath, ".draft.txt")
     const txtContent = readFileSync(dlTxt, "utf8")
     for (const canary of [SYNTHETIC_NAME, SYNTHETIC_PNR, SYNTHETIC_PHONE, SYNTHETIC_EMAIL]) {
       if (txtContent.includes(canary)) {
         throw new Error(`[${browserName}] Downloaded TXT leaked raw PII: ${canary}`)
       }
     }
-    if (!txtContent.includes("[PERSONNUMMER_1]")) {
+    if (!txtContent.includes("Unverified") || !txtContent.includes("[PERSONNUMMER_1]")) {
       throw new Error(`[${browserName}] Downloaded TXT missing [PERSONNUMMER_1]`)
     }
 
-    // 5b. DOCX
-    const dlDocx = await uploadAndDownload(fixtures.docxPath, ".masked.docx")
-    const docxParts = fixtures.unzipSync(new Uint8Array(readFileSync(dlDocx)))
-    const docxBody = dec.decode(docxParts["word/document.xml"])
-    const docxCore = dec.decode(docxParts["docProps/core.xml"])
-    for (const canary of [SYNTHETIC_NAME, SYNTHETIC_PNR, SYNTHETIC_PHONE, SYNTHETIC_EMAIL]) {
-      if (docxBody.includes(canary) || docxCore.includes(canary)) {
-        throw new Error(`[${browserName}] Downloaded DOCX leaked raw PII/metadata: ${canary}`)
-      }
+    const previewOnly = async (path) => {
+      const remove = page.getByRole("button", { name: sv.inputCard.removeFile })
+      if (await remove.isVisible()) await remove.click()
+      const warning = page.getByText(sv.outputCard.previewOnly, { exact: true })
+      await warning.waitFor({ state: "hidden" })
+      await fileInput.setInputFiles(path)
+      await warning.waitFor({ state: "visible", timeout: 45000 })
+      if (await downloadBtn.count()) throw new Error("Binary preview offered a download")
     }
-    if (!docxBody.includes("[PERSONNUMMER_1]")) {
-      throw new Error(`[${browserName}] Downloaded DOCX missing [PERSONNUMMER_1]`)
-    }
-
-    // 5b-2. XLSX
-    currentStep = "upload-xlsx"
-    const dlXlsx = await uploadAndDownload(fixtures.xlsxPath, ".masked.xlsx")
-    const xlsxParts = fixtures.unzipSync(new Uint8Array(readFileSync(dlXlsx)))
-    const xlsxStrings = dec.decode(xlsxParts["xl/sharedStrings.xml"])
-    const xlsxCore = dec.decode(xlsxParts["docProps/core.xml"])
-    for (const canary of [SYNTHETIC_NAME, SYNTHETIC_PNR, SYNTHETIC_PHONE, SYNTHETIC_EMAIL]) {
-      if (xlsxStrings.includes(canary) || xlsxCore.includes(canary)) {
-        throw new Error(`[${browserName}] Downloaded XLSX leaked raw PII/metadata: ${canary}`)
-      }
-    }
-    if (!xlsxStrings.includes("[PERSONNUMMER_1]")) {
-      throw new Error(`[${browserName}] Downloaded XLSX missing [PERSONNUMMER_1]`)
-    }
-
-    // 5c. PDF
-    currentStep = "upload-pdf"
-    const dlPdf = await uploadAndDownload(fixtures.pdfPath, ".masked.pdf")
-    const pdfBytes = new Uint8Array(readFileSync(dlPdf))
-    const pdfVerify = await fixtures.verifyRedactedFile(pdfBytes, "pdf", [
-      SYNTHETIC_NAME,
-      SYNTHETIC_PNR,
-      SYNTHETIC_PHONE,
-      SYNTHETIC_EMAIL,
-    ])
-    if (!pdfVerify.verified || pdfVerify.leaks.length > 0) {
-      throw new Error(
-        `[${browserName}] Downloaded PDF failed leak verification: ${pdfVerify.leaks.join(", ")}`,
-      )
+    for (const file of [fixtures.docxPath, fixtures.xlsxPath, fixtures.pdfPath]) {
+      currentStep = "preview-binary"
+      await previewOnly(file)
     }
 
     // 5d. Corrupt PDF fails closed gracefully (error UI visible, download not shown, 0 pageerror)
@@ -624,17 +587,12 @@ async function runBrowserSuite(browserName, origin, tmpDir, fixtures) {
       throw new Error(`[${browserName}] Misnamed plain-text .docx left download button visible`)
     }
 
-    // 5f. Scanned image-only PDF runs local browser OCR cleanly and exports verified PDF
-    currentStep = "upload-scanned-pdf"
-    const dlScanned = await uploadAndDownload(fixtures.scannedPdfPath, ".masked.pdf")
-    const scannedOutBytes = new Uint8Array(readFileSync(dlScanned))
-    if (scannedOutBytes.byteLength < 100) {
-      throw new Error(`[${browserName}] Scanned PDF OCR output was unexpectedly empty`)
-    }
+    currentStep = "preview-scanned"
+    await previewOnly(fixtures.scannedPdfPath)
 
     // 5g. UTF-8 BOM Swedish semicolon CSV redacts cleanly
     currentStep = "upload-bom-csv"
-    const dlCsv = await uploadAndDownload(fixtures.bomCsvPath, ".masked.csv")
+    const dlCsv = await uploadAndDownload(fixtures.bomCsvPath, ".draft.txt")
     const csvContent = readFileSync(dlCsv, "utf8")
     if (
       csvContent.includes(SYNTHETIC_PNR) ||
@@ -644,25 +602,19 @@ async function runBrowserSuite(browserName, origin, tmpDir, fixtures) {
       throw new Error(`[${browserName}] UTF-8 BOM CSV redaction failed: ${csvContent}`)
     }
 
-    // 5h. Real Swedish PNG screenshot runs local browser OCR, renders preview canvas, and exports clean .masked.png
-    currentStep = "upload-screenshot-png"
-    const dlImg = await uploadAndDownload(fixtures.screenshotPngPath, ".masked.png")
+    currentStep = "preview-screenshot"
+    await previewOnly(fixtures.screenshotPngPath)
+    await page
+      .locator(".output")
+      .first()
+      .getByText("[PERSONNUMMER_1]", { exact: false })
+      .first()
+      .waitFor({ state: "visible", timeout: 15000 })
     await page.locator(".image-preview-canvas").waitFor({ state: "visible", timeout: 10_000 })
     const imgOutText = (await page.locator(".output").first().innerText()) ?? ""
     if (!imgOutText.includes("[PERSONNUMMER_1]") || imgOutText.includes(SYNTHETIC_PNR)) {
       throw new Error(`[${browserName}] Screenshot OCR output unexpected: ${imgOutText}`)
     }
-    const imgOutBytes = new Uint8Array(readFileSync(dlImg))
-    if (
-      imgOutBytes.byteLength < 100 ||
-      imgOutBytes[0] !== 0x89 ||
-      imgOutBytes[1] !== 0x50 ||
-      imgOutBytes[2] !== 0x4e ||
-      imgOutBytes[3] !== 0x47
-    ) {
-      throw new Error(`[${browserName}] Screenshot masked export is not a valid PNG`)
-    }
-
     // 6. Core sv + en routes: 0 overflow, 0 broken images (isolated tab per route so
     // WebKit never aborts an in-flight lazy chunk import from the previous route)
     for (const route of ["/tjanster/", "/docs/", "/en/", "/en/services/"]) {

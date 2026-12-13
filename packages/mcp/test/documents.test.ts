@@ -1,10 +1,9 @@
 import { spawnSync } from "node:child_process"
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
-import { extractFileText } from "@maskera/files"
 import { zipSync } from "fflate"
 import { PDFDocument, rgb, StandardFonts } from "pdf-lib"
 import { afterEach, describe, expect, it } from "vitest"
@@ -79,7 +78,7 @@ afterEach(async () => {
 })
 
 describe("@maskera/mcp PDF & Office documents", () => {
-  it("reads, searches, and redacts PDF and DOCX files through MCP tools", async () => {
+  it("reads masked text and refuses binary exports through MCP tools", async () => {
     const root = mkdtempSync(join(tmpdir(), "maskera-mcp-docs-"))
     cleanups.push(() => rmSync(root, { recursive: true, force: true }))
 
@@ -154,31 +153,39 @@ describe("@maskera/mcp PDF & Office documents", () => {
     expect(searchData.matches.some((m) => m.path === "journal.pdf")).toBe(true)
     expect(JSON.stringify(searchData)).not.toContain(TEST_PNR)
 
-    // 4. maskera_redact_file burns PDF cleanly to disk
+    // 4. maskera_redact_file must not write private PDF bytes
     const redactRes = await callTool(4, "maskera_redact_file", {
       input_path: "journal.pdf",
       output_path: "journal.masked.pdf",
       session_id: "doc1",
     })
-    expect(redactRes.isError).toBeUndefined()
-    const redactData = redactRes.structuredContent as {
-      format: string
-      verified: boolean
-      total_redactions: number
-      redacted_pages: number[]
-      metadata_cleared: string[]
+    expect(redactRes.isError).toBe(true)
+    expect(existsSync(outPdfPath)).toBe(false)
+    for (const input_path of ["avtal.docx", "journal.pdf"]) {
+      const result = await callTool(5, "maskera_redact_file", {
+        input_path,
+        output_path: "draft.txt",
+      })
+      expect(result.isError).toBe(true)
+      expect(existsSync(join(root, "draft.txt"))).toBe(false)
     }
-    expect(redactData.format).toBe("pdf")
-    expect(redactData.verified).toBe(true)
-    expect(redactData.total_redactions).toBe(3)
-    expect(redactData.redacted_pages).toEqual([1])
-    expect(redactData.metadata_cleared).toContain("Author")
-
-    const afterPdf = await extractFileText(new Uint8Array(readFileSync(outPdfPath)))
-    expect(afterPdf.text).not.toContain(TEST_PNR)
-    expect(afterPdf.text).not.toContain(TEST_PHONE)
-    expect(afterPdf.text).not.toContain(TEST_EMAIL)
-    expect(afterPdf.metadata.Author).toBeUndefined()
+    writeFileSync(join(root, "sample.txt"), TEST_EMAIL)
+    const draft = await callTool(6, "maskera_redact_file", {
+      input_path: "sample.txt",
+      output_path: "draft.txt",
+    })
+    expect(draft.structuredContent).toMatchObject({ verified: false, format: "text" })
+    const saved = readFileSync(join(root, "draft.txt"), "utf8")
+    expect(saved).toContain("Unverified")
+    expect(saved).not.toContain(TEST_EMAIL)
+    expect(saved).toContain("[EPOST_")
+    writeFileSync(join(root, "sample.txt"), "no matches")
+    const empty = await callTool(7, "maskera_redact_file", {
+      input_path: "sample.txt",
+      output_path: "empty.txt",
+    })
+    expect(empty.isError).toBe(true)
+    expect(existsSync(join(root, "empty.txt"))).toBe(false)
 
     // 5. readOnly server hides and blocks maskera_redact_file
     const roServer = createMaskeraMcpServer({ engine, allowedRoots: [root], readOnly: true })
@@ -277,22 +284,11 @@ describe("@maskera/mcp PDF & Office documents", () => {
       profile: "clinical",
       custom_terms: ["Projekt Norr"],
     })
-    expect(redactRes.isError).toBeUndefined()
-    const redactData = redactRes.structuredContent as {
-      verified: boolean
-      total_redactions: number
-    }
-    expect(redactData.verified).toBe(true)
-    expect(redactData.total_redactions).toBeGreaterThanOrEqual(2)
-    const outPdf = await extractFileText(
-      new Uint8Array(readFileSync(join(root, "journal-maskerad.pdf"))),
-    )
-    expect(outPdf.text).not.toContain(TEST_PNR)
-    expect(outPdf.text).not.toContain("Projekt Norr")
-    expect(outPdf.metadata.Author).toBeUndefined()
+    expect(redactRes.isError).toBe(true)
+    expect(existsSync(join(root, "journal-maskerad.pdf"))).toBe(false)
   }, 20_000)
 
-  it("redacts base64 PDF document attachments in proxy and still blocks scanned PDFs under blockBinary", async () => {
+  it("blocks text and scanned PDF attachments without upstream traffic", async () => {
     const receivedBodies: string[] = []
     const upstreamServer = createServer((req, res) => {
       const chunks: Buffer[] = []
@@ -317,7 +313,7 @@ describe("@maskera/mcp PDF & Office documents", () => {
     })
     cleanups.push(() => proxy.close())
 
-    // 1. Real text PDF attachment should be redacted in place and forwarded cleanly (HTTP 200)
+    // 1. A text layer cannot authorize PDF forwarding.
     const pdfBytes = await makeTestPdf()
     const pdfRes = await fetch(`${proxy.url}/v1/messages`, {
       method: "POST",
@@ -343,19 +339,8 @@ describe("@maskera/mcp PDF & Office documents", () => {
         ],
       }),
     })
-    expect(pdfRes.status).toBe(200)
-    expect(receivedBodies).toHaveLength(1)
-    const forwarded = JSON.parse(receivedBodies[0] ?? "{}") as {
-      messages: Array<{ content: Array<{ source?: { data?: string } }> }>
-    }
-    const forwardedB64 = forwarded.messages[0]?.content[1]?.source?.data ?? ""
-    const forwardedPdf = new Uint8Array(Buffer.from(forwardedB64, "base64"))
-    const upstreamExtracted = await extractFileText(forwardedPdf)
-    expect(upstreamExtracted.text).not.toContain(TEST_PNR)
-    expect(upstreamExtracted.text).not.toContain(TEST_PHONE)
-    expect(upstreamExtracted.text).not.toContain(TEST_EMAIL)
-    expect(upstreamExtracted.metadata.Author).toBeUndefined()
-
+    expect(pdfRes.status).toBe(415)
+    expect(receivedBodies).toHaveLength(0)
     // 2. Scanned image-only PDF must still fail closed with 415 under blockBinary
     const scannedPdf = await makeScannedPdf()
     const scannedRes = await fetch(`${proxy.url}/v1/messages`, {
@@ -381,7 +366,7 @@ describe("@maskera/mcp PDF & Office documents", () => {
       }),
     })
     expect(scannedRes.status).toBe(415)
-    expect(receivedBodies).toHaveLength(1)
+    expect(receivedBodies).toHaveLength(0)
   })
 
   it("supports CLI redact and guard --file on real PDF files", async () => {
@@ -402,29 +387,51 @@ describe("@maskera/mcp PDF & Office documents", () => {
     expect(guardCheck.stderr).not.toContain(TEST_PNR)
     expect(guardCheck.stderr).not.toContain(TEST_PHONE)
 
-    // redact subcommand produces verified redacted PDF on disk
-    const redactRun = spawnSync(
-      process.execPath,
-      [distCli, "redact", inPdf, "-o", outPdf, "--rules-only", "--json"],
-      { encoding: "utf8" },
-    )
-    expect(redactRun.status).toBe(0)
-    const parsed = JSON.parse(redactRun.stdout) as {
-      format: string
-      verified: boolean
-      totalRedactions: number
+    for (const args of [
+      ["redact", inPdf],
+      ["guard", "--file", inPdf, "--redact"],
+    ]) {
+      const blocked = spawnSync(
+        process.execPath,
+        [distCli, ...args, "-o", outPdf, "--rules-only"],
+        { encoding: "utf8" },
+      )
+      expect(blocked.status).not.toBe(0)
+      expect(blocked.stderr).toMatch(/unverified/i)
+      expect(existsSync(outPdf)).toBe(false)
     }
-    expect(parsed.format).toBe("pdf")
-    expect(parsed.verified).toBe(true)
-    expect(parsed.totalRedactions).toBe(3)
-
-    // Running guard --file on the redacted PDF must now pass with exit 0!
-    const afterGuard = spawnSync(
+    const input = join(dir, "input.txt")
+    const output = join(dir, "draft.txt")
+    const run = () =>
+      spawnSync(
+        process.execPath,
+        [distCli, "redact", input, "-o", output, "--rules-only", "--json"],
+        { encoding: "utf8" },
+      )
+    writeFileSync(input, "Example")
+    const noMatches = spawnSync(
       process.execPath,
-      [distCli, "guard", "--rules-only", "--no-proxy", "--file", outPdf],
+      [distCli, "guard", "--file", input, "--rules-only", "--no-proxy"],
       { encoding: "utf8" },
     )
-    expect(afterGuard.status).toBe(0)
+    expect(noMatches.status).toBe(2)
+    expect(noMatches.stdout).toBe("")
+    expect(noMatches.stderr).toMatch(/unverified/i)
+    writeFileSync(input, TEST_EMAIL)
+    const stdoutDraft = spawnSync(
+      process.execPath,
+      [distCli, "guard", "--file", input, "--redact", "--rules-only", "--no-proxy"],
+      { encoding: "utf8" },
+    )
+    expect(stdoutDraft.status).not.toBe(0)
+    expect(stdoutDraft.stdout).toBe("")
+    expect(stdoutDraft.stderr).toContain("--out")
+    const local = run()
+    expect(local.status).toBe(0)
+    expect(JSON.parse(local.stdout)).toMatchObject({ verified: false, format: "text" })
+    expect(readFileSync(output, "utf8")).toContain("Unverified")
+    expect(readFileSync(output, "utf8")).not.toContain(TEST_EMAIL)
+    expect(run().status).not.toBe(0)
   }, 15_000)
 
   it("keeps pdf-lib lazy-loaded in dist/cli.js so CLI cold start never parses PDF internals eagerly", () => {

@@ -283,13 +283,13 @@ export function jsonLdFor(view: View, locale: Locale): { "@context": string; "@g
       locale === "sv"
         ? [
             "Lokal maskering av svenska namn, personnummer, adresser, telefonnummer och e-post",
-            "Webbläsartillägg för AI-chattar (text samt PDF-, Word- och Excel-filer)",
+            "Webbläsartillägg för text i AI-chattar",
             "Lokal LLM-proxy, MCP-server och guard-hooks för AI-agenter (@maskera/mcp)",
             "Öppen källkod (MIT) med npm-paket (maskera, @maskera/core) och svensk NER-modell",
           ]
         : [
             "On-device redaction of Swedish names, personnummer, addresses, phone numbers, and emails",
-            "Browser extension for AI chats (text plus PDF, Word, and Excel attachments)",
+            "Browser extension for text in AI chats",
             "Local LLM proxy, MCP server, and guard hooks for AI agents (@maskera/mcp)",
             "Open-source MIT npm SDK (maskera, @maskera/core) and Swedish NER model",
           ]

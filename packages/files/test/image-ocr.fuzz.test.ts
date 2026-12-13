@@ -228,7 +228,9 @@ describe("image format detection, metadata fuzzing, and box invariants", () => {
     expect(Object.keys(extractImageMetadata(withExif))).toContain("PNG:eXIf")
     const cleaned = stripPngMetadataChunks(withExif)
     expect(extractImageMetadata(cleaned)).toEqual({})
-    expect((await verifyRedactedFile(cleaned, "image", ["19900101-2385"])).verified).toBe(true)
+    expect((await verifyRedactedFile(cleaned, "image", ["19900101-2385"])).verification.state).toBe(
+      "unverified",
+    )
   })
 })
 
@@ -259,7 +261,8 @@ describe("end-to-end local Tesseract OCR for screenshots and scanned PDFs", () =
     })
     expect(redacted.format).toBe("image")
     expect(redacted.mimeType).toBe("image/png")
-    expect(redacted.verified).toBe(true)
+    expect(redacted.verified).toBe(false)
+    expect(redacted.verification.state).toBe("unverified")
     expect(redacted.verificationLeaks).toEqual([])
     expect(redacted.metadataCleared).toContain("PNG:Comment")
     expect(extractImageMetadata(redacted.bytes)).toEqual({})
@@ -290,7 +293,8 @@ describe("end-to-end local Tesseract OCR for screenshots and scanned PDFs", () =
       fileName: "slack-dark.png",
       ocrProvider: sharedOcr,
     })
-    expect(redacted.verified).toBe(true)
+    expect(redacted.verified).toBe(false)
+    expect(redacted.verification.state).toBe("unverified")
     expect(redacted.extractedText).toContain("19900101-2385")
     expect(redacted.extractedText).toContain("070-174 06 58")
     expect(redacted.extractedText).toContain("karin.ostergren@example.com")
@@ -328,7 +332,8 @@ describe("end-to-end local Tesseract OCR for screenshots and scanned PDFs", () =
     expect(withOcr.format).toBe("pdf")
     expect(withOcr.ocrApplied).toBe(true)
     expect(withOcr.scannedPages).toEqual([])
-    expect(withOcr.verified).toBe(true)
+    expect(withOcr.verified).toBe(false)
+    expect(withOcr.verification.state).toBe("unverified")
     expect(withOcr.extractedText).toContain("19900101-2385")
     expect(withOcr.totalRedactions).toBeGreaterThanOrEqual(2)
     expect(withOcr.redactedPages).toEqual([1])
@@ -356,7 +361,8 @@ describe("end-to-end local Tesseract OCR for screenshots and scanned PDFs", () =
       fileName: "shot.png",
       ocrProvider: noopOcr,
     })
-    expect(emptyRes.verified).toBe(true)
+    expect(emptyRes.verified).toBe(false)
+    expect(emptyRes.verification.state).toBe("unverified")
     expect(emptyRes.warnings.length).toBeGreaterThan(0)
   })
 })

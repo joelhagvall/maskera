@@ -8,7 +8,7 @@ import {
   extractFileText,
   type FileFormat,
   type ImageRedactionBoxInfo,
-  type ManualRedactionBox,
+  localTextDraft,
   type OcrProvider,
   type OcrWord,
   redactFile,
@@ -114,21 +114,8 @@ export interface LoadedDemoFile {
 export interface RedactedDownload {
   blob: Blob
   fileName: string
-  verified: boolean
+  verified: false
   totalRedactions: number
-}
-
-export function buildMaskedFileName(originalName: string, format: FileFormat): string {
-  const dot = originalName.lastIndexOf(".")
-  if (format === "image") {
-    const stem = dot > 0 ? originalName.slice(0, dot) : originalName
-    return `${stem}.masked.png`
-  }
-  if (dot > 0) {
-    return `${originalName.slice(0, dot)}.masked${originalName.slice(dot)}`
-  }
-  const fallbackExt = format === "text" ? ".txt" : `.${format}`
-  return `${originalName}.masked${fallbackExt}`
 }
 
 export function computeImagePreviewBoxes(
@@ -203,22 +190,8 @@ export async function buildRedactedBrowserFile(
   loaded: LoadedDemoFile,
   redactWithModel: (docText: string) => Promise<RedactResult>,
   precomputedResult: RedactResult | null = null,
-  manualRedactions: readonly ManualRedactionBox[] = [],
 ): Promise<RedactedDownload> {
-  const pdfWorkerSrc = loaded.format === "pdf" ? await ensurePdfWorkerUrl() : undefined
-  const ocrProvider = getBrowserOcrProvider()
-  const precomputedOcr =
-    loaded.format === "image" &&
-    loaded.ocrWords !== undefined &&
-    loaded.imageWidth !== undefined &&
-    loaded.imageHeight !== undefined
-      ? {
-          words: loaded.ocrWords,
-          imageWidth: loaded.imageWidth,
-          imageHeight: loaded.imageHeight,
-        }
-      : undefined
-
+  if (loaded.format !== "text") throw new Error("Binary files are preview-only.")
   const res = await redactFile(
     loaded.bytes,
     async (docText) => {
@@ -230,27 +203,13 @@ export async function buildRedactedBrowserFile(
     {
       fileName: loaded.name,
       mimeType: loaded.mimeType,
-      ...(pdfWorkerSrc ? { pdfWorkerSrc } : {}),
-      ocrProvider,
-      ocrScannedPdfPages: true,
-      precomputedOcr,
-      manualRedactions,
       verify: true,
     },
   )
 
-  if (!res.verified) {
-    throw new Error("Verification failed: residual PII remained in the output file.")
-  }
-  if (res.scannedPages.length > 0) {
-    throw new Error(
-      `Blocked: PDF page(s) ${res.scannedPages.join(", ")} lack a text layer and cannot be masked without OCR.`,
-    )
-  }
-
   return {
-    blob: new Blob([toBlobPart(res.bytes)], { type: res.mimeType }),
-    fileName: buildMaskedFileName(loaded.name, res.format),
+    blob: new Blob([toBlobPart(localTextDraft(res))], { type: "text/plain;charset=utf-8" }),
+    fileName: "maskera.draft.txt",
     verified: res.verified,
     totalRedactions: res.totalRedactions,
   }

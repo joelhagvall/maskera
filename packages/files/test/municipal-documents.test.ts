@@ -100,7 +100,8 @@ describe("Messy Swedish municipal documents (DOCX, XLSX, PDF)", () => {
     })
 
     const res = await redactFile(docx, (t) => redact(t), { fileName: "beslutsmall.dotx" })
-    expect(res.verified).toBe(true)
+    expect(res.verified).toBe(false)
+    expect(res.verification.state).toBe("unverified")
     expect(res.verificationLeaks).toEqual([])
     expect(
       findRawLeaksInZip(res.bytes, [
@@ -143,7 +144,8 @@ describe("Messy Swedish municipal documents (DOCX, XLSX, PDF)", () => {
     })
 
     const res = await redactFile(xlsx, (t) => redact(t), { fileName: "kommun-export.xlsx" })
-    expect(res.verified).toBe(true)
+    expect(res.verified).toBe(false)
+    expect(res.verification.state).toBe("unverified")
     expect(res.verificationLeaks).toEqual([])
     expect(
       findRawLeaksInZip(res.bytes, [
@@ -175,7 +177,8 @@ describe("Messy Swedish municipal documents (DOCX, XLSX, PDF)", () => {
     const input = `Period 2020–2024: PNR ${PNR_1.replace("-", "\u2013")}, NB ${PNR_2.replace("-", "\u2011")}, tel ${PHONE_1.replace("-", "\u2013")}.`
     const res = await redactFile(enc.encode(input), (t) => redact(t), { fileName: "notering.txt" })
     expect(res.totalRedactions).toBe(3)
-    expect(res.verified).toBe(true)
+    expect(res.verified).toBe(false)
+    expect(res.verification.state).toBe("unverified")
     expect(res.redactedText).toContain("Period 2020–2024:")
     expect(res.redactedText).not.toContain("19900101")
     expect(res.redactedText).not.toContain("19850601")
@@ -254,7 +257,8 @@ describe("Messy Swedish municipal documents (DOCX, XLSX, PDF)", () => {
     expect(res.totalRedactions).toBeGreaterThanOrEqual(6)
     expect(res.scannedPages).toEqual([2])
     expect(res.redactedPages).toEqual([1])
-    expect(res.verified).toBe(true)
+    expect(res.verified).toBe(false)
+    expect(res.verification.state).toBe("unverified")
     expect(res.verificationLeaks).toEqual([])
     expect(res.metadataCleared).toContain("Handlaggare")
     expect(res.metadataCleared).toContain("Kontakt")
@@ -293,7 +297,10 @@ describe("Messy Swedish municipal documents (DOCX, XLSX, PDF)", () => {
           "customXml/item1.xml": `<?xml version="1.0"?><meta><id>${pnrVar}</id><mail>${email}</mail></meta>`,
         })
         const res = await redactFile(docx, (t) => redact(t), { fileName: `fuzz-${i}.docx` })
-        expect(res.verified, `DOCX fuzz #${i} leaks: ${res.verificationLeaks}`).toBe(true)
+        expect(res.verified).toBe(false)
+        expect(res.verification.state, `DOCX fuzz #${i} leaks: ${res.verificationLeaks}`).toBe(
+          "unverified",
+        )
         expect(findRawLeaksInZip(res.bytes, [pnr, pnrVar, email, phone])).toEqual([])
       } else if (mode === 1) {
         // Randomized messy XLSX with prefixed/unprefixed XML, numeric PNR, autoFilter, threadedComments, pivotCache
@@ -308,7 +315,10 @@ describe("Messy Swedish municipal documents (DOCX, XLSX, PDF)", () => {
           "xl/pivotCache/pivotCacheDefinition1.xml": `<?xml version="1.0"?><pivotCacheDefinition><cacheFields><cacheField name="P"><sharedItems><n v="${pnrNodash}"/></sharedItems></cacheField></cacheFields></pivotCacheDefinition>`,
         })
         const res = await redactFile(xlsx, (t) => redact(t), { fileName: `fuzz-${i}.xlsx` })
-        expect(res.verified, `XLSX fuzz #${i} leaks: ${res.verificationLeaks}`).toBe(true)
+        expect(res.verified).toBe(false)
+        expect(res.verification.state, `XLSX fuzz #${i} leaks: ${res.verificationLeaks}`).toBe(
+          "unverified",
+        )
         expect(findRawLeaksInZip(res.bytes, [pnr, pnrVar, pnrNodash, email, phone])).toEqual([])
       } else {
         // Randomized messy PDF with out-of-order columns & wrapped/unicode-dash PNR
@@ -325,7 +335,10 @@ describe("Messy Swedish municipal documents (DOCX, XLSX, PDF)", () => {
           pdfStyle: { scale: 1.0 },
         })
         expect(res.totalRedactions, `PDF fuzz #${i} missed PII`).toBeGreaterThanOrEqual(2)
-        expect(res.verified, `PDF fuzz #${i} leaks: ${res.verificationLeaks}`).toBe(true)
+        expect(res.verified).toBe(false)
+        expect(res.verification.state, `PDF fuzz #${i} leaks: ${res.verificationLeaks}`).toBe(
+          "unverified",
+        )
       }
     }
   }, 30_000)

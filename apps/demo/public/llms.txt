@@ -42,7 +42,7 @@ All masking runs locally on the user's device; there is no hosted masking API an
 
 Entity identity: Maskera is developed and operated by Hägvall Labs AB (org.nr 559598-0110, Stockholm, Sweden; founder Joel Hägvall; contact `hej@maskera.dev`). Open-source engine, CLI, MCP server and Swedish NER model are MIT-licensed.
 
-The browser extension for Firefox (Firefox Add-ons: https://addons.mozilla.org/en-US/firefox/addon/maskera/; Chrome and Edge via unpacked ZIP, returning soon to the Chrome Web Store; info: https://maskera.dev/en/services, Swedish: https://maskera.dev/tjanster) masks chat text plus attached PDF, Word (DOCX), Excel (XLSX), and text files locally:
+The browser extension for Firefox (Firefox Add-ons: https://addons.mozilla.org/en-US/firefox/addon/maskera/; Chrome and Edge via unpacked ZIP, returning soon to the Chrome Web Store; info: https://maskera.dev/en/services, Swedish: https://maskera.dev/tjanster) masks chat text locally. Protected files cannot be attached.
 
 - Free: SEK 0 (unlimited deterministic rules + 20 local AI maskings/month, no account needed).
 - Pro at SEK 149/month incl. VAT (7-day free trial, unlimited local AI masking, own protected words, offline licences).
@@ -91,8 +91,8 @@ Choose **proxy** for text typed straight into chat and tool results (in clients 
    - Core tools: `maskera_list_files`, `maskera_search_files`, `maskera_read_file`, `maskera_redact_file`, `maskera_write_file`, `maskera_redact`, `maskera_restore`, `maskera_list_sessions`, `maskera_clear_session`, `maskera_status`, `maskera_resume`. Prompts: `maskera-workflow`, `maskera-redact-file`. Resources: `maskera://skills/maskera/SKILL.md`, `maskera://status`.
 
 3. **Hook / shell guard & file redaction:**
-   - Block prompts, files, or hook JSON containing PII: `npx -y @maskera/mcp guard` (`exit 2` with counts only, `0` if clean; `--file <path>`, `--redact` for streams).
-   - Redact PDF (burned pixels + stripped metadata), DOCX, XLSX, image (local OCR), or text on disk; add `--ocr` for scanned PDFs: `npx -y @maskera/mcp redact input.pdf -o output.masked.pdf`.
+   - Check prompts or hook JSON with `npx -y @maskera/mcp guard`. A detection returns exit 2. File checks always return exit 2. Use `--redact` for stdin or add `--out <new.txt>` for a private text file draft.
+   - Save an unverified local text draft with `npx -y @maskera/mcp redact input.txt -o draft.txt`. Do not share drafts. Binary file export is disabled.
 
 4. **Agent skill:**
    - Install `skills/maskera/SKILL.md`: `npx skills add joelhagvall/maskera`.

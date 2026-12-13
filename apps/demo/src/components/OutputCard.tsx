@@ -90,6 +90,7 @@ export const OutputCard = memo(function OutputCard({
   onChangeOutputMode,
   surrogateResult = null,
   canDownloadFile,
+  previewOnly,
   downloadingFile,
   waitingForModel,
   downloadBlocked,
@@ -109,6 +110,7 @@ export const OutputCard = memo(function OutputCard({
   onChangeOutputMode?: (mode: OutputMode) => void
   surrogateResult?: SurrogateResult | null
   canDownloadFile?: boolean
+  previewOnly?: boolean
   downloadingFile?: boolean
   waitingForModel?: boolean
   downloadBlocked?: boolean
@@ -129,10 +131,12 @@ export const OutputCard = memo(function OutputCard({
 
   const useSurrogates = outputMode === "surrogates" && surrogateResult !== null
   const displayText = useSurrogates ? surrogateResult.text : result.text
+  const fileResult = canDownloadFile || previewOnly || imagePreview
+  const showActions = displayText && !fileResult
   const activeMap = useSurrogates ? surrogateResult.map : result.map
 
   useEffect(() => {
-    if (!showReceipt || !displayText) return
+    if (!showReceipt || !showActions) return
     let cancelled = false
     void sha256HexLocal(displayText).then((hash) => {
       if (!cancelled) setPayloadHash(hash)
@@ -140,7 +144,7 @@ export const OutputCard = memo(function OutputCard({
     return () => {
       cancelled = true
     }
-  }, [showReceipt, displayText])
+  }, [showReceipt, displayText, showActions])
 
   const unique = Object.keys(activeMap).length
   const count = result.redactions.length + (imagePreview?.manualBoxes.length ?? 0)
@@ -183,7 +187,7 @@ export const OutputCard = memo(function OutputCard({
         </>
       }
       action={
-        displayText || canDownloadFile ? (
+        showActions || canDownloadFile ? (
           <span className="try-actions">
             {canDownloadFile && onDownloadFile ? (
               <button
@@ -195,7 +199,7 @@ export const OutputCard = memo(function OutputCard({
                 {downloadLabel}
               </button>
             ) : null}
-            {displayText ? <CopyButton text={displayText} className="clear copy" /> : null}
+            {showActions ? <CopyButton text={displayText} className="clear copy" /> : null}
           </span>
         ) : null
       }
@@ -224,6 +228,9 @@ export const OutputCard = memo(function OutputCard({
         )}
       </div>
 
+      {previewOnly ? (
+        <p className="checksum-note file-warning">{copy.outputCard.previewOnly}</p>
+      ) : null}
       {downloadError ? (
         <p className="checksum-note file-warning" role="alert">
           {downloadError}
@@ -258,7 +265,7 @@ export const OutputCard = memo(function OutputCard({
             {showMap ? copy.outputCard.hideKey : copy.outputCard.showKey} ({unique})
           </button>
         )}
-        {displayText ? (
+        {showActions ? (
           <button
             type="button"
             className="link"
@@ -279,7 +286,7 @@ export const OutputCard = memo(function OutputCard({
         </a>
       </div>
       {unique > 0 && (showMap ? <RestoreMap map={activeMap} /> : <div id="restore-map" hidden />)}
-      {displayText &&
+      {showActions &&
         (showReceipt ? (
           <C413ReceiptPanel redactedCount={count} payloadHash={payloadHash} />
         ) : (

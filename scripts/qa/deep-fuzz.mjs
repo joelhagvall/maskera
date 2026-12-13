@@ -285,7 +285,11 @@ export async function runDeepFuzz({
             fileName: `fuzz-${i}.docx`,
             verify: true,
           })
-          if (!out.verified || out.verificationLeaks.length > 0) {
+          if (
+            out.verified !== false ||
+            out.verification.state !== "unverified" ||
+            out.verificationLeaks.length > 0
+          ) {
             throw new Error(`DOCX leak: ${out.verificationLeaks.join(", ")}`)
           }
           return { pnr, mail, splitAt }
@@ -326,7 +330,8 @@ export async function runDeepFuzz({
               fileName: "trunc.pdf",
               verify: true,
             })
-            if (!res.verified) throw new Error("Unverified mutated PDF returned without error")
+            if (res.verified !== false || res.verification.state !== "unverified")
+              throw new Error("Unexpected verification for mutated PDF returned without error")
           } catch (err) {
             if (!(err instanceof Error)) throw new Error("Non-Error thrown on truncated PDF")
           }
@@ -343,7 +348,8 @@ export async function runDeepFuzz({
             fileName: "flip.pdf",
             verify: true,
           })
-          if (!res.verified) throw new Error("Unverified flipped PDF returned without error")
+          if (res.verified !== false || res.verification.state !== "unverified")
+            throw new Error("Unexpected verification for flipped PDF returned without error")
         } catch (err) {
           if (!(err instanceof Error)) throw new Error("Non-Error thrown on flipped PDF")
         }
@@ -385,7 +391,8 @@ export async function runDeepFuzz({
                 ocrProvider: stubOcr,
                 verify: true,
               })
-              if (!res.verified) throw new Error("Unverified truncated PNG returned without error")
+              if (res.verified !== false || res.verification.state !== "unverified")
+                throw new Error("Unexpected verification for truncated PNG returned without error")
             } catch (err) {
               if (!(err instanceof Error)) throw new Error("Non-Error thrown on truncated PNG")
             }
@@ -402,7 +409,8 @@ export async function runDeepFuzz({
               ocrProvider: stubOcr,
               verify: true,
             })
-            if (!res.verified) throw new Error("Unverified bit-flipped PNG returned without error")
+            if (res.verified !== false || res.verification.state !== "unverified")
+              throw new Error("Unexpected verification for bit-flipped PNG returned without error")
           } catch (err) {
             if (!(err instanceof Error)) throw new Error("Non-Error thrown on bit-flipped PNG")
           }

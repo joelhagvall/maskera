@@ -323,7 +323,11 @@ async function main() {
       })
       docxSamples.push(performance.now() - t0)
     }
-    if (!docxRes?.verified || docxRes.verificationLeaks.length > 0) {
+    if (
+      docxRes?.verified !== false ||
+      docxRes?.verification.state !== "unverified" ||
+      docxRes.verificationLeaks.length > 0
+    ) {
       failures.push(
         `files.largeDocx: verification failed (${docxRes?.verificationLeaks?.join(", ") ?? "unknown"})`,
       )
@@ -380,7 +384,11 @@ async function main() {
       })
       xlsxSamples.push(performance.now() - t0)
     }
-    if (!xlsxRes?.verified || xlsxRes.verificationLeaks.length > 0) {
+    if (
+      xlsxRes?.verified !== false ||
+      xlsxRes?.verification.state !== "unverified" ||
+      xlsxRes.verificationLeaks.length > 0
+    ) {
       failures.push(
         `files.largeXlsx: verification failed (${xlsxRes?.verificationLeaks?.join(", ") ?? "unknown"})`,
       )
@@ -444,7 +452,12 @@ async function main() {
       })
       pdfSamples.push(performance.now() - t0)
     }
-    if (!pdfRes?.verified || pdfRes.verificationLeaks.length > 0 || pdfRes.totalPages !== 40) {
+    if (
+      pdfRes?.verified !== false ||
+      pdfRes?.verification.state !== "unverified" ||
+      pdfRes.verificationLeaks.length > 0 ||
+      pdfRes.totalPages !== 40
+    ) {
       failures.push(`files.largePdf: verification failed or page mismatch`)
     }
     const pdfStats = summarizeSamples(pdfSamples)
@@ -634,7 +647,8 @@ async function main() {
       const out4kMeta = img4kRes ? extractImageMetadata(img4kRes.bytes) : {}
       const out4kAscii = img4kRes ? new TextDecoder("latin1").decode(img4kRes.bytes) : ""
       if (
-        !img4kRes?.verified ||
+        img4kRes?.verified !== false ||
+        img4kRes?.verification.state !== "unverified" ||
         img4kRes.verificationLeaks.length > 0 ||
         (img4kRes.counts.PERSONNUMMER ?? 0) < 1 ||
         (img4kRes.counts.TELEFON ?? 0) < 1 ||
@@ -683,7 +697,12 @@ async function main() {
       const batchElapsedMs = Number((performance.now() - tBatch0).toFixed(2))
       for (let i = 0; i < batchResults.length; i++) {
         const r = batchResults[i]
-        if (!r?.verified || r.verificationLeaks.length > 0 || (r.counts.PERSONNUMMER ?? 0) < 1) {
+        if (
+          r?.verified !== false ||
+          r?.verification.state !== "unverified" ||
+          r.verificationLeaks.length > 0 ||
+          (r.counts.PERSONNUMMER ?? 0) < 1
+        ) {
           failures.push(`files.imageOcrBatch10[${i}]: failed verification or missed PNR`)
           break
         }
@@ -727,7 +746,8 @@ async function main() {
       })
       const scannedElapsedMs = Number((performance.now() - tScanned0).toFixed(2))
       if (
-        !scannedRes?.verified ||
+        scannedRes?.verified !== false ||
+        scannedRes?.verification.state !== "unverified" ||
         scannedRes.verificationLeaks.length > 0 ||
         scannedRes.scannedPages.length > 0 ||
         scannedRes.totalPages !== 3 ||

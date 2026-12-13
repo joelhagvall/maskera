@@ -85,11 +85,12 @@
     "showKey": "Visa återställningsnyckeln",
     "hideKey": "Dölj återställningsnyckeln",
     "coverageLink": "Vad maskeras?",
-    "downloadFile": "Ladda ner maskerad fil",
-    "downloadingFile": "Skapar maskerad fil…",
+    "downloadFile": "Spara privat textutkast",
+    "previewOnly": "Endast förhandsvisning. Filen kan fortfarande innehålla personuppgifter.",
+    "downloadingFile": "Skapar utkast…",
     "waitingForModel": "Väntar på AI-modellen…",
-    "downloadError": "Kunde inte skapa den maskerade filen.",
-    "downloadModelRequired": "AI-modellen kunde inte laddas. Ladda om modellen för att exportera filen säkert.",
+    "downloadError": "Kunde inte kontrollera textutkastet. Ingen fil sparades.",
+    "downloadModelRequired": "Modellen kunde inte laddas. Ladda om den för att spara ett utkast.",
     "imagePaintHint": "Dra på bilden för att täcka ansikten, logotyper eller annat som missats.",
     "imageUndoBox": "Ångra ruta",
     "imageClearBoxes": "Rensa manuella",
@@ -203,7 +204,7 @@
           {
             "id": "filer",
             "q": "Kan Maskera maskera PDF-, Word- och Excel-filer och bilder?",
-            "a": "Ja, lokalt på din enhet i webbläsartillägget, i demon på maskera.dev och i @maskera/mcp (CLI, MCP-server och proxy). I PDF-filer ersätts träffar permanent i sidbilden och metadata rensas; i Word och Excel maskeras text, länkar och fliknamn. Bilder och skärmdumpar läses med OCR på enheten. Skannade PDF-filer läses med OCR i demon och i @maskera/mcp med --ocr; tillägget stoppar dem i stället för att skicka dem omaskerade."
+            "a": "Du kan förhandsgranska maskeringen av PDF, Word, Excel och bilder lokalt i demon. Personuppgifter kan finnas kvar i filen. Därför är export och automatisk delning av de filerna avstängda."
           },
           {
             "id": "webblasare",
@@ -1172,7 +1173,7 @@
         "id": "extension",
         "title": "Webbläsartillägg",
         "badge": "Gratis / Pro / Team",
-        "summary": "Maskera text, bilder och bifogade PDF-, Word-, Excel- och textfiler direkt i AI-chattar som Copilot, ChatGPT och Claude.",
+        "summary": "Maskera text direkt i AI-chattar som Copilot, ChatGPT och Claude.",
         "cta": "Installera"
       },
       {
@@ -1193,9 +1194,9 @@
     "agents": {
       "body": "Maskera kopplas in framför AI-agenter som Claude Code och Codex.",
       "points": [
-        "Proxy: maskerar allt du skriver i chatten och bifogade PDF-, Word- och Excel-dokument, i klienter där du kan ange egen API-adress.",
+        "Proxyn maskerar text i chatten och stoppar binära bilagor.",
         "MCP-server: agenten läser, söker och maskerar text-, PDF-, Word- och Excel-filer lokalt utan att se rådata.",
-        "Guard och CLI: stoppar prompter och filer med personuppgifter, eller skapar en maskerad kopia med maskera-mcp redact.",
+        "Guard kan stoppa en prompt. Med maskera-mcp redact kan du spara ett privat textutkast.",
         "Extra skydd i @maskera/mcp: påhittade svenska uppgifter, skydd mot utsmugglad data och signerade maskeringsintyg (C-413/23)."
       ],
       "setupCta": "Kom igång i dokumentationen",
@@ -1495,9 +1496,9 @@
                 "maskera_search_files slår upp [NAMN_1] lokalt i mappen och maskerar varje träffrad innan modellen ser svaret."
               ],
               [
-                "Maskera fil för delning",
-                "Gör en maskerad kopia av journal.pdf som journal-maskerad.pdf med klinisk profil och maskera även Projekt Norr.",
-                "maskera_redact_file kör profile: clinical och custom_terms och skriver en rensad PDF på disk."
+                "Spara ett privat textutkast",
+                "Maskera texten i journal.txt med klinisk profil och dölj även Projekt Norr. Spara som utkast.txt.",
+                "maskera_redact_file sparar ett overifierat textutkast på datorn. Dela inte filen."
               ]
             ]
           }
@@ -1525,8 +1526,8 @@
               ],
               [
                 "maskera_redact_file",
-                "Skapar en maskerad kopia av en lokal PDF-, DOCX-, XLSX-, text- eller bildfil på disk. Berörda PDF-sidor sparas som bild utan dold text och metadata rensas.",
-                "Döljs i --read-only; stoppar skannade PDF-sidor utan ocr: true."
+                "Sparar ett privat textutkast i en ny .txt-fil. Dela inte utkastet.",
+                "Döljs med --read-only. Export av binära filer är avstängd."
               ],
               [
                 "maskera_write_file",
@@ -1624,7 +1625,7 @@
           "title": "Wrap, service, guard, install och doctor",
           "body": "Bakgrundstjänsten använder launchd på macOS och systemd på Linux.",
           "codeLabel": "Terminal",
-          "code": "# Starta lokal proxy + verifiera + kör agent i samma terminal\nnpx -y @maskera/mcp wrap --open -- claude\n\n# Installera eller kontrollera lokal bakgrundstjänst (127.0.0.1:8787)\nnpx -y @maskera/mcp service install --root . --no-raw-restore\nnpx -y @maskera/mcp service status\n\n# Konfigurera klient + prompt-hook + spara kvitto (maskera-setup-receipt/v1)\nnpx -y @maskera/mcp install claude-code --root . --no-raw-restore \\\n  --apply --with-hook --receipt ./maskera-receipt.json\n\n# Maskera en PDF-, Word-, Excel- eller textfil lokalt på disk\nnpx -y @maskera/mcp redact journal.pdf -o journal.masked.pdf\nnpx -y @maskera/mcp guard --file journal.pdf\n\n# Blockera PII i hooks (exit 2 vid träff, loggar bara antal)\necho '{\"prompt\":\"Ring 070-174 06 58\"}' | npx -y @maskera/mcp guard\n\n# Självtesta lokal motor, rötter, proxy och live /mcp\nnpx -y @maskera/mcp doctor --root . --json",
+          "code": "# Starta lokal proxy + verifiera + kör agent i samma terminal\nnpx -y @maskera/mcp wrap --open -- claude\n\n# Installera eller kontrollera lokal bakgrundstjänst (127.0.0.1:8787)\nnpx -y @maskera/mcp service install --root . --no-raw-restore\nnpx -y @maskera/mcp service status\n\n# Konfigurera klient + prompt-hook + spara kvitto (maskera-setup-receipt/v1)\nnpx -y @maskera/mcp install claude-code --root . --no-raw-restore \\\n  --apply --with-hook --receipt ./maskera-receipt.json\n\n# Spara ett privat textutkast\nnpx -y @maskera/mcp redact journal.txt -o journal.draft.txt\nnpx -y @maskera/mcp guard --file journal.pdf\n\n# Blockera PII i hooks (exit 2 vid träff, loggar bara antal)\necho '{\"prompt\":\"Ring 070-174 06 58\"}' | npx -y @maskera/mcp guard\n\n# Självtesta lokal motor, rötter, proxy och live /mcp\nnpx -y @maskera/mcp doctor --root . --json",
           "table": {
             "headers": ["Miljövariabel", "Standard", "Funktion"],
             "rows": [
@@ -1644,7 +1645,7 @@
               [
                 "MASKERA_OCR",
                 "0",
-                "Sätt till 1 (eller --ocr) för lokal OCR av skannade PDF-sidor, och av bilder i proxyn."
+                "Sätt till 1 eller ange --ocr för att läsa skannade PDF-sidor lokalt."
               ],
               [
                 "MASKERA_MODEL_PATH + MASKERA_ALLOW_REMOTE_MODELS=0",
@@ -2045,7 +2046,7 @@
     "steps": [
       {
         "title": "Maskera texten eller filen lokalt",
-        "body": "Klistra in text i Maskeras webbläsardemo eller installera tillägget för Firefox (Chrome och Edge via ZIP, snart i butik). Regler och en lokal svensk AI-modell maskerar text, bilder samt PDF-, Word- och Excel-filer direkt på enheten."
+        "body": "Klistra in text i Maskeras webbläsardemo eller installera tillägget för Firefox (Chrome och Edge via ZIP, snart i butik). Regler och en lokal svensk AI-modell maskerar text direkt på enheten. I demon kan du också förhandsgranska dokument och bilder."
       },
       {
         "title": "Skicka bara platshållare till AI-chatten",

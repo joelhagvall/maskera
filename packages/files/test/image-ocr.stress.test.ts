@@ -196,7 +196,8 @@ describe("image & scanned-PDF OCR adversarial stress suite", () => {
       verify: true,
     })
 
-    expect(res.verified).toBe(true)
+    expect(res.verified).toBe(false)
+    expect(res.verification.state).toBe("unverified")
     expect(res.counts.PERSONNUMMER).toBe(1)
     expect(res.counts.TELEFON).toBe(1)
     expect(res.counts.EPOST).toBe(1)
@@ -407,7 +408,10 @@ describe("image & scanned-PDF OCR adversarial stress suite", () => {
         ocrProvider: sharedOcr,
         verify: true,
       })
-      expect(res.verified, `${tc.name} failed post-redaction verification`).toBe(true)
+      expect(res.verified).toBe(false)
+      expect(res.verification.state, `${tc.name} failed post-redaction verification`).toBe(
+        "unverified",
+      )
       const post = await extractFileText(res.bytes, {
         fileName: "out.png",
         ocrProvider: sharedOcr,
@@ -453,7 +457,8 @@ describe("image & scanned-PDF OCR adversarial stress suite", () => {
 
     for (let i = 0; i < results.length; i++) {
       const r = results[i]
-      expect(r?.verified).toBe(true)
+      expect(r?.verified).toBe(false)
+      expect(r?.verification.state).toBe("unverified")
       expect(r?.counts.TELEFON).toBe(1)
       expect(r?.redactions[0]?.value.replace(/\s+/g, "")).toBe(inputs[i]?.phone.replace(/\s+/g, ""))
     }
@@ -467,7 +472,8 @@ describe("image & scanned-PDF OCR adversarial stress suite", () => {
       ocrProvider: sharedOcr,
       verify: true,
     })
-    expect(recovered.verified).toBe(true)
+    expect(recovered.verified).toBe(false)
+    expect(recovered.verification.state).toBe("unverified")
     expect(recovered.counts.TELEFON).toBe(1)
   }, 45_000)
 
@@ -519,7 +525,8 @@ describe("image & scanned-PDF OCR adversarial stress suite", () => {
       verify: true,
     })
 
-    expect(res.verified).toBe(true)
+    expect(res.verified).toBe(false)
+    expect(res.verification.state).toBe("unverified")
     expect(res.scannedPages).toEqual([])
     expect(res.totalPages).toBe(3)
     expect(res.redactedPages).toEqual([1, 2, 3])
@@ -787,7 +794,8 @@ describe("image & scanned-PDF OCR adversarial stress suite", () => {
         ocrProvider: sharedOcr,
         verify: true,
       })
-      expect(res.verified, `${tc.name} failed verification`).toBe(true)
+      expect(res.verified).toBe(false)
+      expect(res.verification.state, `${tc.name} failed verification`).toBe("unverified")
       const post = await extractFileText(res.bytes, {
         fileName: "out.png",
         ocrProvider: sharedOcr,
@@ -820,7 +828,8 @@ describe("image & scanned-PDF OCR adversarial stress suite", () => {
       ocrProvider: sharedOcr,
       verify: true,
     })
-    expect(webpRes.verified).toBe(true)
+    expect(webpRes.verified).toBe(false)
+    expect(webpRes.verification.state).toBe("unverified")
     expect(webpRes.totalRedactions).toBe(1)
     expect(webpRes.mimeType).toBe("image/png")
 
@@ -858,7 +867,8 @@ describe("image & scanned-PDF OCR adversarial stress suite", () => {
       ocrProvider: sharedOcr,
       verify: true,
     })
-    expect(j180Res.verified).toBe(true)
+    expect(j180Res.verified).toBe(false)
+    expect(j180Res.verification.state).toBe("unverified")
     expect(j180Res.totalRedactions).toBe(1)
     expect(j180Res.metadataCleared).toContain("JPEG:EXIF")
     expect(j180Res.metadataCleared).toContain("JPEG:XMP")
@@ -904,7 +914,8 @@ describe("image & scanned-PDF OCR adversarial stress suite", () => {
         ocrScannedPdfPages: true,
         verify: true,
       })
-      expect(res.verified, `/Rotate ${rot} failed verify`).toBe(true)
+      expect(res.verified).toBe(false)
+      expect(res.verification.state, `/Rotate ${rot} failed verify`).toBe("unverified")
       expect(res.totalRedactions, `/Rotate ${rot} missed PII`).toBe(2)
       const after = await extractFileText(res.bytes, {
         fileName: "out.pdf",
@@ -954,7 +965,8 @@ describe("image & scanned-PDF OCR adversarial stress suite", () => {
       ocrScannedPdfPages: true,
       verify: true,
     })
-    expect(tiledRes.verified).toBe(true)
+    expect(tiledRes.verified).toBe(false)
+    expect(tiledRes.verification.state).toBe("unverified")
     expect(tiledRes.ocrApplied).toBe(true)
     expect(tiledRes.totalRedactions).toBe(3)
 
@@ -986,7 +998,8 @@ describe("image & scanned-PDF OCR adversarial stress suite", () => {
       ocrScannedPdfPages: true,
       verify: true,
     })
-    expect(hybridRes.verified).toBe(true)
+    expect(hybridRes.verified).toBe(false)
+    expect(hybridRes.verification.state).toBe("unverified")
     expect(hybridRes.ocrApplied).toBe(true)
     expect(hybridRes.totalRedactions).toBe(3)
 
@@ -1102,7 +1115,8 @@ describe("image & scanned-PDF OCR adversarial stress suite", () => {
       verify: true,
     })
 
-    expect(res.verified).toBe(true)
+    expect(res.verified).toBe(false)
+    expect(res.verification.state).toBe("unverified")
     expect(res.totalPages).toBe(2)
     expect(res.redactedPages).toEqual([1, 2])
     expect(res.counts.PERSONNUMMER).toBeGreaterThanOrEqual(2)

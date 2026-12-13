@@ -4,7 +4,6 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { dirname, posix } from "node:path"
 import { promisify } from "node:util"
 import * as zlib from "node:zlib"
-import type { RedactedFileResult } from "@maskera/files"
 import type { RedactionProfile } from "maskera"
 import { ApprovalBroker, type ApprovalMode } from "./approvals"
 import { runDoctor } from "./doctor"
@@ -23,18 +22,9 @@ import {
   type RestoreOutcome,
   renderInspectorHtml,
 } from "./inspector"
-import { getSharedOcrProviderAsync, terminateSharedOcrProvider } from "./ocr.js"
 import { C413ReceiptLedger, formatReceiptsCsv } from "./receipts"
 import { createMaskeraMcpServer, type MaskeraMcpPolicy } from "./server"
 import { CompiledRestorerTrie, type CompiledTrieNode, SessionVault } from "./vault"
-
-let filesPkgPromise: Promise<typeof import("@maskera/files")> | null = null
-function loadFilesPkg(): Promise<typeof import("@maskera/files")> {
-  if (!filesPkgPromise) {
-    filesPkgPromise = import("@maskera/files")
-  }
-  return filesPkgPromise
-}
 
 export interface ProxyOptions {
   /** Bind address. Defaults to loopback `127.0.0.1` for local safety. */
@@ -71,9 +61,9 @@ export interface ProxyOptions {
   customTerms?: readonly string[]
   /** Restore placeholders in upstream responses. Default `true`. */
   restoreResponses?: boolean
-  /** Reject uninspectable binary attachments (images, PDFs, audio) with HTTP 415. Default `false` (warns in audit log/inspector). */
+  /** @deprecated Binary attachments are always blocked. */
   blockBinary?: boolean
-  /** Enable local Tesseract OCR for inline base64 images/screenshots and scanned PDFs. Default `false`. */
+  /** @deprecated OCR cannot authorize attachment forwarding. */
   ocr?: boolean
   /** Optional local JSONL file for metadata-only audit logs (counts only, never raw PII). */
   auditLogPath?: string
@@ -1041,100 +1031,13 @@ export function deriveProxySessionId(
 }
 
 const TEXT_BASE64_MEDIA_RE =
-  /^(?:text\/|application\/(?:json|xml|csv|x-ndjson|javascript|yaml|x-yaml))/i
+  /^(?:text\/[a-z0-9.+-]+|application\/(?:json|xml|csv|x-ndjson|javascript|yaml|x-yaml))(?:;|$)/i
 const DATA_URI_TEXT_BASE64_RE =
-  /^data:((?:text\/[a-z0-9.+-]+|application\/(?:json|xml|csv|x-ndjson|javascript))[^;,]*);base64,([A-Za-z0-9+/=\s]+)$/i
-const DATA_URI_ANY_RE = /^data:([^;,]+)(?:;[^;,=]+=[^;,]+)*;base64,([A-Za-z0-9+/=\s]+)$/i
-
-type ProxyDocumentRedactor = (
-  bytes: Uint8Array,
-  info: { fileName?: string; mimeType?: string },
-) => Promise<RedactedFileResult>
-
-const REDACTABLE_DOC_MIME_TYPES = new Set([
-  "application/pdf",
-  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-])
-
-function isDeclaredRedactableDocument(fileName: string | undefined, mediaType: string): boolean {
-  const mime = mediaType.split(";")[0]?.trim().toLowerCase() ?? ""
-  if (REDACTABLE_DOC_MIME_TYPES.has(mime)) return true
-  const lowerName = (fileName ?? "").toLowerCase()
-  return lowerName.endsWith(".pdf") || lowerName.endsWith(".docx") || lowerName.endsWith(".xlsx")
-}
-
-function decodeBoundedBase64(
-  encoded: string,
-  mediaType: string,
-  failClosed: boolean,
-  noteBinary: (kind: string) => void,
-): Uint8Array | null {
-  try {
-    const rawBuf = Buffer.from(encoded.replace(/\s+/g, ""), "base64")
-    if (rawBuf.byteLength === 0 || rawBuf.byteLength > MAX_BODY_BYTES) {
-      if (failClosed) {
-        throw new Error(`Attachment ${mediaType} is empty or exceeds max size.`)
-      }
-      noteBinary(mediaType)
-      return null
-    }
-    return new Uint8Array(rawBuf.buffer, rawBuf.byteOffset, rawBuf.byteLength)
-  } catch (err) {
-    if (failClosed) throw err
-    noteBinary(mediaType)
-    return null
+  /^data:((?:text\/[a-z0-9.+-]+|application\/(?:json|xml|csv|x-ndjson|javascript)));base64,([A-Za-z0-9+/=\s]+)$/i
+class UnverifiedAttachmentError extends Error {
+  constructor() {
+    super("Unverified attachment. Binary forwarding is disabled.")
   }
-}
-
-async function tryRedactBase64Document(
-  encoded: string,
-  mediaType: string,
-  fileName: string | undefined,
-  redactDocument: ProxyDocumentRedactor | undefined,
-  noteBinary: (kind: string) => void,
-  predecoded?: Buffer,
-): Promise<string> {
-  if (!redactDocument) {
-    noteBinary(mediaType)
-    return encoded
-  }
-  const declaredDoc = isDeclaredRedactableDocument(fileName, mediaType)
-  let bytes: Uint8Array | null
-  if (predecoded) {
-    if (predecoded.byteLength === 0 || predecoded.byteLength > MAX_BODY_BYTES) {
-      if (declaredDoc) {
-        throw new Error(`Attachment ${mediaType} is empty or exceeds max size.`)
-      }
-      noteBinary(mediaType)
-      return encoded
-    }
-    bytes = new Uint8Array(predecoded.buffer, predecoded.byteOffset, predecoded.byteLength)
-  } else {
-    bytes = decodeBoundedBase64(encoded, mediaType, declaredDoc, noteBinary)
-  }
-  if (!bytes) return encoded
-  const { detectFileFormat } = await loadFilesPkg()
-  const detected = detectFileFormat(bytes, fileName, mediaType)
-  if (detected.format !== "pdf" && detected.format !== "docx" && detected.format !== "xlsx") {
-    if (declaredDoc) {
-      throw new Error(
-        `Corrupt or unreadable document attachment (${mediaType}); refusing to forward unredacted bytes.`,
-      )
-    }
-    noteBinary(mediaType)
-    return encoded
-  }
-  const res = await redactDocument(bytes, { fileName, mimeType: mediaType })
-  if (!res.verified) {
-    throw new Error(
-      `Document redaction verification failed for ${mediaType}; refusing to forward unredacted attachment.`,
-    )
-  }
-  if (res.scannedPages.length > 0) {
-    noteBinary(`${mediaType} (scanned)`)
-  }
-  return Buffer.from(res.bytes).toString("base64")
 }
 
 async function redactBase64Utf8(
@@ -1143,11 +1046,19 @@ async function redactBase64Utf8(
   kind: RedactFieldKind,
   noteBinary: (kind: string) => void,
   mediaType: string,
-  predecoded?: Buffer,
 ): Promise<string> {
-  const rawBuf = predecoded ?? Buffer.from(encoded, "base64")
-  if (rawBuf.byteLength > MAX_BODY_BYTES) {
-    noteBinary(`${mediaType} (oversized)`)
+  const compact = encoded.replace(/\s/g, "")
+  if (!/^[a-z0-9+/]+={0,2}$/i.test(compact)) throw new UnverifiedAttachmentError()
+  const rawBuf = Buffer.from(compact, "base64")
+  if (rawBuf.toString("base64").replace(/=+$/, "") !== compact.replace(/=+$/, ""))
+    throw new UnverifiedAttachmentError()
+  if (
+    !rawBuf.length ||
+    rawBuf.byteLength > MAX_BODY_BYTES ||
+    rawBuf.subarray(0, 1024).includes("%PDF-") ||
+    rawBuf.subarray(0, 4).equals(Buffer.from([0x50, 0x4b, 3, 4]))
+  ) {
+    noteBinary(`${mediaType} (invalid attachment)`)
     return encoded
   }
 
@@ -1170,8 +1081,7 @@ async function redactBase64Utf8(
       return encoded
     }
   } else if (rawBuf.includes(0)) {
-    // Binary payload or BOM-less UTF-16: fail closed via noteBinary so
-    // --block-binary blocks it instead of forwarding unredacted bytes.
+    // A NUL outside a BOM-marked encoding is not an inspectable text attachment.
     noteBinary(`${mediaType} (binary)`)
     return encoded
   } else {
@@ -1179,6 +1089,8 @@ async function redactBase64Utf8(
       decoded = new TextDecoder("utf-8", { fatal: true }).decode(rawBuf)
     } catch {
       // Common Swedish/European Excel CSV exports use Windows-1252 / ISO-8859-1.
+      if (!/^(?:text|application)\/csv(?:;|$)/i.test(mediaType))
+        throw new UnverifiedAttachmentError()
       try {
         decoded = new TextDecoder("windows-1252").decode(rawBuf)
       } catch {
@@ -1188,9 +1100,10 @@ async function redactBase64Utf8(
     }
   }
 
+  if (decoded.includes("\0") || decoded.includes("%PDF-")) throw new UnverifiedAttachmentError()
   // Never swallow redaction/NER errors on decoded text: fail closed.
   const redacted = await redactString(decoded, kind)
-  if (redacted === decoded) return encoded
+  if (redacted === decoded) throw new UnverifiedAttachmentError()
   if (encoding === "utf-16le") {
     const body = Buffer.from(redacted, "utf16le")
     return Buffer.concat([Buffer.from([0xff, 0xfe]), body]).toString("base64")
@@ -1208,75 +1121,19 @@ async function redactBase64Utf8(
  * Chat Completions, or OpenAI Responses request body before it leaves the
  * local machine.
  */
-const DECLARED_RASTER_IMAGE_RE = /^image\/(?:png|jpe?g|webp|gif|bmp)$/i
-
-async function tryRedactBase64Image(
-  encoded: string,
-  mediaType: string,
-  redactImageFn: ProxyDocumentRedactor | undefined,
-  noteBinary: (kind: string) => void,
-): Promise<{ data: string; mediaType: string } | null> {
-  if (!redactImageFn) {
-    noteBinary(mediaType)
-    return null
-  }
-  const declaredRaster = DECLARED_RASTER_IMAGE_RE.test(mediaType.split(";")[0]?.trim() ?? "")
-  const bytes = decodeBoundedBase64(encoded, mediaType, declaredRaster, noteBinary)
-  if (!bytes) return null
-  const { detectFileFormat } = await loadFilesPkg()
-  const detected = detectFileFormat(bytes, undefined, mediaType)
-  if (detected.format !== "image") {
-    if (declaredRaster) {
-      throw new Error(
-        `Corrupt or disguised image attachment (${mediaType}); refusing to forward unredacted bytes.`,
-      )
-    }
-    noteBinary(mediaType)
-    return null
-  }
-  const res = await redactImageFn(bytes, { mimeType: detected.mimeType })
-  if (!res.verified) {
-    throw new Error(
-      `Image redaction verification failed for ${mediaType}; refusing to forward unredacted image.`,
-    )
-  }
-  return {
-    data: Buffer.from(res.bytes).toString("base64"),
-    mediaType: res.mimeType,
-  }
-}
-
-const IMAGE_DATA_URL_RE = /^data:(image\/[a-z0-9.+-]+)(?:;[^;,=]+=[^;,]+)*;base64,([\s\S]+)$/i
-
-async function tryRedactImageDataUrl(
-  rawUrl: string,
-  fallbackKind: string,
-  redactImageFn: ProxyDocumentRedactor | undefined,
-  noteBinary: (kind: string) => void,
-): Promise<string | null> {
-  const dataMatch = IMAGE_DATA_URL_RE.exec(rawUrl.trim())
-  if (!dataMatch?.[1] || !dataMatch[2]) {
-    noteBinary(fallbackKind)
-    return null
-  }
-  const redacted = await tryRedactBase64Image(dataMatch[2], dataMatch[1], redactImageFn, noteBinary)
-  return redacted ? `data:${redacted.mediaType};base64,${redacted.data}` : null
-}
-
 export async function redactLlmRequestBody(
   body: Record<string, unknown>,
   redactString: (text: string, kind: RedactFieldKind) => Promise<string>,
   options: {
     mutate?: boolean
     onBinaryAttachment?: (kind: string) => void
-    redactDocument?: ProxyDocumentRedactor
-    redactImage?: ProxyDocumentRedactor
     onMutate?: () => void
   } = {},
 ): Promise<Record<string, unknown>> {
   const clone = options.mutate ? body : structuredClone(body)
   const noteBinary = (kind: string) => {
     options.onBinaryAttachment?.(kind)
+    throw new UnverifiedAttachmentError()
   }
   const markMutated = () => {
     options.onMutate?.()
@@ -1295,52 +1152,23 @@ export async function redactLlmRequestBody(
         blockType === "image" ||
         blockType === "input_image" ||
         blockType === "image_url" ||
-        isPlainObject(block.image_url)
+        blockType === "input_audio" ||
+        block.image_url !== undefined ||
+        block.input_audio !== undefined ||
+        block.file !== undefined ||
+        block.file_id !== undefined ||
+        block.file_url !== undefined ||
+        (typeof block.filename === "string" &&
+          /\.(?:pdf|docx|xlsx|png|jpe?g|gif|webp|bmp)$/i.test(block.filename))
       ) {
-        if (
-          isPlainObject(block.source) &&
-          block.source.type === "base64" &&
-          typeof block.source.data === "string"
-        ) {
-          const mediaType =
-            typeof block.source.media_type === "string" ? block.source.media_type : "image/png"
-          const redacted = await tryRedactBase64Image(
-            block.source.data,
-            mediaType,
-            options.redactImage,
-            noteBinary,
-          )
-          if (redacted) {
-            block.source.data = redacted.data
-            block.source.media_type = redacted.mediaType
-            markMutated()
-          }
-        } else if (typeof block.image_url === "string" || isPlainObject(block.image_url)) {
-          const urlStr = isPlainObject(block.image_url)
-            ? typeof block.image_url.url === "string"
-              ? block.image_url.url
-              : ""
-            : block.image_url
-          const nextUrl = await tryRedactImageDataUrl(
-            urlStr,
-            blockType || "image_url",
-            options.redactImage,
-            noteBinary,
-          )
-          if (nextUrl) {
-            if (isPlainObject(block.image_url)) block.image_url.url = nextUrl
-            else block.image_url = nextUrl
-            markMutated()
-          }
-        } else {
-          const mediaType =
-            isPlainObject(block.source) && typeof block.source.media_type === "string"
-              ? block.source.media_type
-              : blockType
-          noteBinary(mediaType)
-        }
-      } else if (blockType === "input_audio" || isPlainObject(block.input_audio)) {
-        noteBinary("input_audio")
+        noteBinary(blockType || "attachment")
+      }
+      if (
+        (blockType === "input_file" && typeof block.file_data !== "string") ||
+        (blockType === "document" && !isPlainObject(block.source)) ||
+        (block.file_data !== undefined && typeof block.file_data !== "string")
+      ) {
+        noteBinary("document")
       }
       if (typeof block.text === "string") {
         const blockKind: RedactFieldKind =
@@ -1380,9 +1208,10 @@ export async function redactLlmRequestBody(
         block.output = await redactTextField(block.output, blockKind)
       } else if (Array.isArray(block.output)) {
         await redactContentBlocks(block.output, kind)
+      } else if (isPlainObject(block.output)) {
+        await redactContentBlocks([block.output], kind)
       }
       if (typeof block.file_data === "string") {
-        const fileName = typeof block.filename === "string" ? block.filename : undefined
         const prevFileData = block.file_data
         const match = DATA_URI_TEXT_BASE64_RE.exec(prevFileData)
         if (match?.[1] && match[2]) {
@@ -1397,72 +1226,27 @@ export async function redactLlmRequestBody(
             block.file_data = `data:${match[1]};base64,${nextB64}`
             markMutated()
           }
-        } else if (prevFileData.startsWith("data:")) {
-          const anyMatch = DATA_URI_ANY_RE.exec(prevFileData)
-          const anyMime = anyMatch?.[1] ?? "application/octet-stream"
-          const b64Payload = anyMatch?.[2]
-          if (b64Payload) {
-            if (/^image\//i.test(anyMime)) {
-              const redactedImg = await tryRedactBase64Image(
-                b64Payload,
-                anyMime,
-                options.redactImage,
-                noteBinary,
-              )
-              if (redactedImg) {
-                block.file_data = `data:${redactedImg.mediaType};base64,${redactedImg.data}`
-                markMutated()
-              }
-            } else {
-              const nextB64 = await tryRedactBase64Document(
-                b64Payload,
-                anyMime,
-                fileName,
-                options.redactDocument,
-                noteBinary,
-              )
-              if (nextB64 !== b64Payload) {
-                block.file_data = `data:${anyMime};base64,${nextB64}`
-                markMutated()
-              }
-            }
-          } else {
-            noteBinary(anyMime)
-          }
+        } else if (/^data:/i.test(prevFileData.trim())) {
+          noteBinary("file_data")
         } else {
-          const rawBuf = Buffer.from(prevFileData, "base64")
-          if (rawBuf.includes(0)) {
-            const nextFileData = await tryRedactBase64Document(
-              prevFileData,
-              "application/octet-stream",
-              fileName,
-              options.redactDocument,
-              noteBinary,
-              rawBuf,
-            )
-            if (nextFileData !== prevFileData) {
-              block.file_data = nextFileData
-              markMutated()
-            }
-          } else {
-            const nextFileData = await redactBase64Utf8(
-              prevFileData,
-              redactTextField,
-              kind,
-              noteBinary,
-              "text/plain",
-              rawBuf,
-            )
-            if (nextFileData !== prevFileData) {
-              block.file_data = nextFileData
-              markMutated()
-            }
+          const next = await redactBase64Utf8(
+            prevFileData,
+            redactTextField,
+            kind,
+            noteBinary,
+            "text/plain",
+          )
+          if (next !== prevFileData) {
+            block.file_data = next
+            markMutated()
           }
         }
       }
       if (isPlainObject(block.source)) {
         if (block.source.type === "text" && typeof block.source.data === "string") {
-          block.source.data = await redactTextField(block.source.data, kind)
+          const next = await redactTextField(block.source.data, kind)
+          if (next === block.source.data) noteBinary("unchanged document")
+          block.source.data = next
         } else if (
           block.source.type === "base64" &&
           typeof block.source.data === "string" &&
@@ -1481,32 +1265,8 @@ export async function redactLlmRequestBody(
             block.source.data = nextData
             markMutated()
           }
-        } else if (
-          block.source.type === "base64" &&
-          blockType !== "image" &&
-          blockType !== "input_image"
-        ) {
-          const mediaType =
-            typeof block.source.media_type === "string"
-              ? block.source.media_type
-              : "application/octet-stream"
-          if (typeof block.source.data === "string") {
-            const docTitle = typeof block.title === "string" ? block.title : undefined
-            const prevData = block.source.data
-            const nextData = await tryRedactBase64Document(
-              prevData,
-              mediaType,
-              docTitle,
-              options.redactDocument,
-              noteBinary,
-            )
-            if (nextData !== prevData) {
-              block.source.data = nextData
-              markMutated()
-            }
-          } else {
-            noteBinary(mediaType)
-          }
+        } else if (block.source.type !== "content") {
+          noteBinary("document")
         }
         if (typeof block.source.content === "string") {
           block.source.content = await redactTextField(block.source.content, kind)
@@ -1615,6 +1375,13 @@ export async function redactLlmRequestBody(
         clone.prompt[i] = await redactTextField(entry, "message")
       }
     }
+  } else if (isPlainObject(clone.prompt) && isPlainObject(clone.prompt.variables)) {
+    const variables = clone.prompt.variables
+    for (const [name, value] of Object.entries(variables)) {
+      if (typeof value === "string") variables[name] = await redactTextField(value, "message")
+      else if (isPlainObject(value)) await redactContentBlocks([value], "message")
+      else if (Array.isArray(value)) await redactContentBlocks(value, "message")
+    }
   }
 
   // OpenAI `user` and Anthropic `metadata.user_id` (often carry emails/identifiers)
@@ -1632,8 +1399,6 @@ export async function redactLlmRequestBody(
         batchItem.params = await redactLlmRequestBody(batchItem.params, redactString, {
           mutate: true,
           onBinaryAttachment: options.onBinaryAttachment,
-          redactDocument: options.redactDocument,
-          redactImage: options.redactImage,
           onMutate: options.onMutate,
         })
       }
@@ -1718,6 +1483,15 @@ export async function redactLlmRequestBody(
       if (typeof item === "string") {
         clone.input[i] = await redactTextField(item, "message")
       } else if (isPlainObject(item)) {
+        if (
+          item.type === "input_file" ||
+          item.type === "input_image" ||
+          item.file_data !== undefined ||
+          item.image_url !== undefined
+        ) {
+          await redactContentBlocks([item], "message")
+          continue
+        }
         const itemKind: RedactFieldKind =
           item.role === "system" || item.role === "developer" ? "system" : "message"
         if (typeof item.text === "string") item.text = await redactTextField(item.text, itemKind)
@@ -1734,6 +1508,8 @@ export async function redactLlmRequestBody(
           item.output = await redactTextField(item.output, outKind)
         } else if (Array.isArray(item.output)) {
           await redactContentBlocks(item.output, itemKind)
+        } else if (isPlainObject(item.output)) {
+          await redactContentBlocks([item.output], itemKind)
         }
         if (typeof item.input === "string") {
           item.input = await redactJsonStringOrText(item.input, itemKind)
@@ -3775,11 +3551,9 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
 
     let sessionId: string
     const proxyVaultOwner = "proxy"
-    const blockBinary = options.blockBinary === true
 
     const stats: RedactStats = { redactions: 0, counts: {} }
     const redactedPreview: string[] = []
-    const binaryAttachments = new Set<string>()
     const requestWarningsList: string[] = []
     let maskingMs: number | undefined
     let modeUsed: ProtectionMode | undefined
@@ -3795,6 +3569,27 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
     const mayBeJson =
       contentType === "" || contentType.includes("json") || contentType.startsWith("text/plain")
 
+    if (rawBody?.length && !needsRedaction) {
+      recordAuditAndInspector({
+        timestamp: new Date().toISOString(),
+        method,
+        path: forwardPath,
+        upstream: baseUrl,
+        sessionId: deriveProxySessionId(req.headers),
+        redactedPreview,
+        status: 415,
+        streamed: false,
+        durationMs: Date.now() - startedAt,
+        redactions: 0,
+        counts: {},
+        warnings: ["Uninspected request body. Forwarding disabled."],
+      })
+      res.writeHead(415, { "content-type": "application/json; charset=utf-8" })
+      res.end(
+        JSON.stringify({ error: { message: "Uninspected request body. Forwarding disabled." } }),
+      )
+      return
+    }
     if (rawBody && rawBody.byteLength > 0 && needsRedaction) {
       if (!mayBeJson) {
         res.writeHead(415, { "content-type": "application/json; charset=utf-8" })
@@ -3928,74 +3723,6 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
           }
           return applied.redacted
         }
-        const redactAttachment: ProxyDocumentRedactor = async (bytes, info) => {
-          const { redactFile } = await loadFilesPkg()
-          const ocrProvider = options.ocr === true ? await getSharedOcrProviderAsync() : undefined
-          return redactFile(
-            bytes,
-            async (text) => {
-              let applied: ReturnType<SessionVault["applySpans"]>
-              if (fastDetect) {
-                const {
-                  spans,
-                  modeUsed: fileMode,
-                  fallbackReason,
-                } = await fastDetect(text, {
-                  profile: options.profile,
-                  customTerms: options.customTerms,
-                })
-                recordEngineMode(fileMode, fallbackReason)
-                applied = vault.applySpans(text, spans, sessionId, proxyVaultOwner)
-              } else {
-                const {
-                  result,
-                  modeUsed: fileMode,
-                  fallbackReason,
-                } = await engine.redact(text, {
-                  profile: options.profile,
-                  customTerms: options.customTerms,
-                })
-                recordEngineMode(fileMode, fallbackReason)
-                applied = vault.apply(text, result, sessionId, proxyVaultOwner)
-              }
-              stats.redactions += applied.totalRedactions
-              mergeCounts(stats.counts, applied.counts)
-              if (applied.totalRedactions > 0) {
-                if (!messageTokensForSession) {
-                  messageTokensForSession = new Set<string>()
-                  setBoundedSessionTokenSet(
-                    messageTokensBySession,
-                    sessionId,
-                    messageTokensForSession,
-                  )
-                }
-                for (const tok of Object.keys(applied.map)) {
-                  messageTokensForSession.add(tok)
-                }
-              }
-              if (messagePreviews.length < 6 && applied.redacted.trim()) {
-                const snippet =
-                  applied.redacted.length > 1200
-                    ? `${applied.redacted.slice(0, 1200)}...`
-                    : applied.redacted
-                messagePreviews.push(snippet)
-              }
-              return {
-                text: applied.redacted,
-                redactions: applied.redactions,
-                map: applied.map,
-                restore: (t: string) =>
-                  vault.restore(t, { sessionId, owner: proxyVaultOwner }).restored,
-              }
-            },
-            {
-              fileName: info.fileName,
-              mimeType: info.mimeType,
-              ...(ocrProvider ? { ocrProvider, ocrScannedPdfPages: true } : {}),
-              verify: true,
-            },
-          )
-        }
         // Pre-warm spanCache for multi-message hybrid requests concurrently so
         // maskera's microtask batch coalescer runs ONNX in 1-2 batched passes
         // before redactLlmRequestBody assigns vault tokens in exact deterministic order.
@@ -4064,11 +3791,6 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
           },
           {
             mutate: true,
-            onBinaryAttachment: (kind) => {
-              binaryAttachments.add(kind)
-            },
-            redactDocument: redactAttachment,
-            ...(options.ocr === true ? { redactImage: redactAttachment } : {}),
             onMutate: () => {
               bodyMutated = true
             },
@@ -4085,59 +3807,31 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
       } catch (err) {
         maskingMs = Date.now() - maskStartedAt
         modeUsed = resolveModeUsed()
+        const blocked = err instanceof UnverifiedAttachmentError
+        if (blocked) requestWarningsList.push(err.message)
         recordAuditAndInspector({
           timestamp: new Date().toISOString(),
           method,
           path: forwardPath,
           upstream: baseUrl,
           sessionId,
-          status: 502,
+          status: blocked ? 415 : 502,
           streamed: false,
           durationMs: Date.now() - startedAt,
-          ...(maskingMs !== undefined ? { maskingMs } : {}),
-          ...(modeUsed ? { modeUsed } : {}),
+          maskingMs,
+          modeUsed,
           redactions: stats.redactions,
           counts: stats.counts,
           redactedPreview,
           ...(requestWarningsList.length > 0 ? { warnings: requestWarningsList } : {}),
         })
-        throw err
-      }
-      if (binaryAttachments.size > 0) {
-        const kinds = [...binaryAttachments]
-        const warning = `Uninspectable binary attachment(s) without OCR: ${kinds.join(", ")}`
-        requestWarningsList.push(warning)
-        log(`[maskera-proxy] warning: ${warning}`)
-        if (blockBinary) {
-          recordAuditAndInspector({
-            timestamp: new Date().toISOString(),
-            method,
-            path: forwardPath,
-            upstream: baseUrl,
-            sessionId,
-            status: 415,
-            streamed: false,
-            durationMs: Date.now() - startedAt,
-            ...(maskingMs !== undefined ? { maskingMs } : {}),
-            ...(modeUsed ? { modeUsed } : {}),
-            redactions: stats.redactions,
-            counts: stats.counts,
-            redactedPreview,
-            warnings: requestWarningsList,
-          })
-          res.writeHead(415, {
-            "content-type": "application/json; charset=utf-8",
-            "x-maskera-warning": "uninspectable-binary-attachment",
-          })
-          res.end(
-            JSON.stringify({
-              error: {
-                message: `Refusing to forward uninspectable binary attachment(s) (${kinds.join(", ")}) when --block-binary is enabled.`,
-              },
-            }),
-          )
-          return
-        }
+        if (!blocked) throw err
+        res.writeHead(415, {
+          "content-type": "application/json; charset=utf-8",
+          "x-maskera-warning": "uninspectable-binary-attachment",
+        })
+        res.end(JSON.stringify({ error: { message: err.message } }))
+        return
       }
       if (bodyMutated) {
         outgoingBody = Buffer.from(JSON.stringify(redactedObj), "utf8")
@@ -4231,10 +3925,6 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
       }
     })
     outHeaders["x-maskera-redacted"] = String(stats.redactions)
-    if (binaryAttachments.size > 0) {
-      outHeaders["x-maskera-warning"] = "uninspectable-binary-attachment"
-    }
-
     const sessionTrie = restoreResponses ? vault.getRestorerTrie(sessionId, proxyVaultOwner) : null
     const externalTokens = externalToolTokensBySession.get(sessionId)
     const messageTokens = messageTokensBySession.get(sessionId)
@@ -4489,9 +4179,6 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
             const handle = auditFileHandle
             auditFileHandle = null
             await handle.close().catch(() => {})
-          }
-          if (options.ocr === true) {
-            await terminateSharedOcrProvider()
           }
         } finally {
           lifecycle = { phase: "closed" }

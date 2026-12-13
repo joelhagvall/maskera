@@ -137,7 +137,8 @@ describe("@maskera/files adversarial stress suite", () => {
       fileName: "pixel-stress.pdf",
       pdfStyle: { fillColor: "#00ff00", showLabels: false, scale: 2 },
     })
-    expect(redacted.verified).toBe(true)
+    expect(redacted.verified).toBe(false)
+    expect(redacted.verification.state).toBe("unverified")
     expect(redacted.verificationLeaks).toEqual([])
 
     const taskRef = pdfjs.getDocument({ data: piiOnlyBytes.slice(), verbosity: 0 })
@@ -205,7 +206,8 @@ describe("@maskera/files adversarial stress suite", () => {
       pdfStyle: { scale: 1.5 },
     })
 
-    expect(res.verified).toBe(true)
+    expect(res.verified).toBe(false)
+    expect(res.verification.state).toBe("unverified")
     expect(res.verificationLeaks).toEqual([])
     expect(res.redactedPages).toEqual([1])
     const after = await extractFileText(res.bytes)
@@ -233,7 +235,8 @@ describe("@maskera/files adversarial stress suite", () => {
     })
 
     const res = await redactFile(docx, (t) => redact(t), { fileName: "mailto.docx" })
-    expect(res.verified).toBe(true)
+    expect(res.verified).toBe(false)
+    expect(res.verification.state).toBe("unverified")
     expect(res.verificationLeaks).toEqual([])
     expect(res.metadataCleared).toContain("word/document.xml:w:instrText")
     expect(res.metadataCleared).toContain("word/_rels/document.xml.rels:Target")
@@ -256,7 +259,8 @@ describe("@maskera/files adversarial stress suite", () => {
     })
 
     const res = await redactFile(xlsx, (t) => redact(t), { fileName: "tabs.xlsx" })
-    expect(res.verified).toBe(true)
+    expect(res.verified).toBe(false)
+    expect(res.verification.state).toBe("unverified")
     expect(res.verificationLeaks).toEqual([])
     expect(res.metadataCleared).toContain("xl/workbook.xml:sheetName")
     expect(res.metadataCleared).toContain("xl/worksheets/_rels/sheet1.xml.rels:Target")
@@ -306,7 +310,8 @@ describe("@maskera/files adversarial stress suite", () => {
       })
 
       const res = await redactFile(docx, (t) => redact(t), { fileName: `trial-${trial}.docx` })
-      expect(res.verified, `trial ${trial} leaked`).toBe(true)
+      expect(res.verified).toBe(false)
+      expect(res.verification.state, `trial ${trial} leaked`).toBe("unverified")
       expect(res.totalRedactions, `trial ${trial} missed a span`).toBe(3)
 
       const restored = await restoreFile(res.bytes, (tok) => res.map[tok] ?? tok, {
@@ -372,7 +377,8 @@ describe("@maskera/files adversarial stress suite", () => {
     expect(res.totalPages).toBe(24)
     expect(res.redactedPages).toEqual([1, 4, 7, 10, 13, 16, 19, 22])
     expect(res.totalRedactions).toBe(16)
-    expect(res.verified).toBe(true)
+    expect(res.verified).toBe(false)
+    expect(res.verification.state).toBe("unverified")
     expect(res.verificationLeaks).toEqual([])
 
     const after = await extractFileText(res.bytes)

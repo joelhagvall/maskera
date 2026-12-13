@@ -99,7 +99,7 @@ The counts, gates and NOT TESTED surfaces of the current run are in "Latest audi
 1. All **8 baseline security and correctness defects** discovered during the adversarial audit (including 3 Critical and 3 High vulnerabilities), plus **7 follow-up hardening upgrades** (Ollama `reasoning` field restoration, paragraph-aware English system-prompt filtering, per-client proxy session isolation, mixed-script Cyrillic homoglyph folding, Swedish hyphenated compound detection, `--block-binary` + warnings, and PII filename redaction with owner-scoped aliasing) were fixed in code, locked in with unit regression tests, verified against 4 live mutation tests (4/4 killed), and re-verified with 0 raw canary leaks across every egress and logging surface the privacy suite covers and real local `ollama` (`gpt-oss:20b`) + `claude`/`codex`/`opencode` clients.
 2. However, **3 deployment surfaces remain `NOT TESTED`** in automated headless execution (GUI apps and opt-in paid cloud APIs), and **explicit operational boundaries** apply:
    - **MCP alone does NOT protect free-text chat or raw shell/file tools.** It only masks data flowing through `maskera_*` tools. Production setups that require hard egress enforcement MUST run `maskera-mcp wrap` / `maskera-mcp proxy` (and optionally `maskera-mcp guard` hooks + `--no-raw-restore`).
-   - **Binary attachments (images, PDFs) are not OCR'd.** The proxy logs a warning and emits `x-maskera-warning: uninspectable-binary-attachment` by default; pass `--block-binary` (or `MASKERA_PROXY_BLOCK_BINARY=1`) to fail closed with HTTP `415`.
+   - **Binary attachments:** The proxy blocks binary attachments with HTTP 415. OCR supports local inspection only.
    - **Probabilistic NER is not a mathematical zero-leak proof.** The recall and precision in "Latest audit run" are measured on a small unseen corpus; they show no regression against the gate floors, not that every future free-text identifier will be masked. Mixed-script Cyrillic homoglyphs and Swedish hyphenated compounds pass with lossless round-trip restoration.
 
 ---
@@ -195,7 +195,7 @@ Evaluated through the **live `@maskera/mcp` server AND live HTTP proxy** (not st
 
 ## 4. Known Residual Limitations (Non-Exploits / Explicit Boundaries)
 
-1. **Binary media & PDF attachments (without `--block-binary`):** Proxy does not OCR images or parse binary PDFs. By default it warns via `x-maskera-warning`, inspector, and audit log; pass `--block-binary` (or `MASKERA_PROXY_BLOCK_BINARY=1`) to reject binary attachments fail-closed with HTTP `415`.
+1. **Binary attachments:** The proxy blocks binary attachments with HTTP 415. OCR supports local inspection only.
 2. **Unauthenticated same-host proxy sharing without session headers:** Proxy isolates sessions automatically by `x-maskera-session`, conversation/cache keys (`prompt_cache_key`, `metadata.session_id`/`user_id`), or `Authorization`/`x-api-key` + `User-Agent` hash; only completely unauthenticated requests with no session metadata fall back to the shared `"proxy"` bucket.
 3. **Code-file names & pure-Cyrillic text:** Code filenames (`.ts`, `.js`, `.json`, etc.) run deterministic PII rules + `customTerms` only (skipping ONNX NER to preserve identifiers); genuine pure-Cyrillic prose is intentionally preserved untouched while mixed-script Cyrillic confusables in Latin text are folded and masked.
 

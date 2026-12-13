@@ -229,7 +229,8 @@ describe("@maskera/files property & fuzz invariants (12,000+ cases)", () => {
 
       const res = await redactFile(bytes, (t) => redact(t), { fileName: `doc-${i}.txt` })
       expect(res.format).toBe("text")
-      expect(res.verified).toBe(true)
+      expect(res.verified).toBe(false)
+      expect(res.verification.state).toBe("unverified")
       expect(res.verificationLeaks).toEqual([])
       expect(res.redactedText).not.toContain(pnr)
       expect(res.redactedText).not.toContain(phone)
@@ -265,7 +266,8 @@ describe("@maskera/files property & fuzz invariants (12,000+ cases)", () => {
 
       const res = await redactFile(docx, (t) => redact(t), { fileName: `f-${i}.docx` })
       expect(res.format).toBe("docx")
-      expect(res.verified).toBe(true)
+      expect(res.verified).toBe(false)
+      expect(res.verification.state).toBe("unverified")
       expect(res.verificationLeaks).toEqual([])
 
       // Verify zero raw secrets survive anywhere in any XML part inside the output ZIP.
@@ -314,11 +316,13 @@ describe("@maskera/files property & fuzz invariants (12,000+ cases)", () => {
 
       const res = await redactFile(xlsx, (t) => redact(t), { fileName: `s-${i}.xlsx` })
       expect(res.format).toBe("xlsx")
-      expect(res.verified).toBe(true)
+      expect(res.verified).toBe(false)
+      expect(res.verification.state).toBe("unverified")
       expect(res.verificationLeaks).toEqual([])
 
       const check = await verifyRedactedFile(res.bytes, "xlsx", [pnr, email])
-      expect(check.verified).toBe(true)
+      expect(check.verified).toBe(false)
+      expect(check.verification.state).toBe("unverified")
       expect(check.leaks).toEqual([])
 
       const restored = await restoreFile(res.bytes, (t) => restore(t, res.map), {
