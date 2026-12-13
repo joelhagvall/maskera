@@ -1040,6 +1040,13 @@ class UnverifiedAttachmentError extends Error {
   }
 }
 
+function assertTextAttachment(text: string): void {
+  // Permit ordinary line endings and tabs, but no other C0/C1 controls in decoded files.
+  if (/(?![\t\r\n])\p{Cc}/u.test(text) || text.includes("%PDF-")) {
+    throw new UnverifiedAttachmentError()
+  }
+}
+
 async function redactBase64Utf8(
   encoded: string,
   redactString: (text: string, kind: RedactFieldKind) => Promise<string>,
@@ -1100,7 +1107,7 @@ async function redactBase64Utf8(
     }
   }
 
-  if (decoded.includes("\0") || decoded.includes("%PDF-")) throw new UnverifiedAttachmentError()
+  assertTextAttachment(decoded)
   // Never swallow redaction/NER errors on decoded text: fail closed.
   const redacted = await redactString(decoded, kind)
   if (redacted === decoded) return encoded
@@ -1244,6 +1251,7 @@ export async function redactLlmRequestBody(
       }
       if (isPlainObject(block.source)) {
         if (block.source.type === "text" && typeof block.source.data === "string") {
+          assertTextAttachment(block.source.data)
           block.source.data = await redactTextField(block.source.data, kind)
         } else if (
           block.source.type === "base64" &&
@@ -1267,8 +1275,13 @@ export async function redactLlmRequestBody(
           noteBinary("document")
         }
         if (typeof block.source.content === "string") {
+          assertTextAttachment(block.source.content)
           block.source.content = await redactTextField(block.source.content, kind)
         } else if (Array.isArray(block.source.content)) {
+          for (const part of block.source.content) {
+            if (isPlainObject(part) && typeof part.text === "string")
+              assertTextAttachment(part.text)
+          }
           await redactContentBlocks(block.source.content, kind)
         }
       }
@@ -2941,7 +2954,7 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
             vault.clear("doctor-http-probe")
             return
           }
-          recordAuditAndInspector({
+          recordAuditAndInspector("local", {
             timestamp: new Date().toISOString(),
             method: "MCP",
             path: `/mcp/${event.tool}`,
@@ -2960,7 +2973,10 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
     return mcpServerInstance
   }
 
-  function recordAuditAndInspector(entry: Omit<InspectedRequest, "id">): void {
+  function recordAuditAndInspector(
+    disposition: "forwarded" | "local" | "blocked" | "transport-error",
+    entry: Omit<InspectedRequest, "id">,
+  ): void {
     totalRequests += 1
     totalRedactions += entry.redactions
     mergeCounts(totalCounts, entry.counts)
@@ -2975,16 +2991,18 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
       totalFallbacks += 1
     }
     inspector.record(entry)
-    const receipt =
-      entry.status >= 400
-        ? undefined
-        : receiptLedger.issue({
-            sessionId: entry.sessionId || "proxy",
-            redactedText: entry.redactedPreview.join("\n"),
-            upstreamHost: entry.upstream,
-            totalRedactions: entry.redactions,
-            countsByLabel: entry.counts,
-          })
+    // A provider error still proves the request left the proxy. A local rejection does not.
+    const issueReceipt =
+      disposition === "forwarded" || (disposition === "local" && entry.status < 400)
+    const receipt = issueReceipt
+      ? receiptLedger.issue({
+          sessionId: entry.sessionId || "proxy",
+          redactedText: entry.redactedPreview.join("\n"),
+          upstreamHost: entry.upstream,
+          totalRedactions: entry.redactions,
+          countsByLabel: entry.counts,
+        })
+      : undefined
     if (auditFileHandle) {
       // Strictly metadata, counts, and zero-PII signed receipt on disk (never raw text).
       const auditLine = JSON.stringify({
@@ -3571,7 +3589,7 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
       contentType === "" || contentType.includes("json") || contentType.startsWith("text/plain")
 
     if (rawBody?.length && !needsRedaction) {
-      recordAuditAndInspector({
+      recordAuditAndInspector("blocked", {
         timestamp: new Date().toISOString(),
         method,
         path: "/blocked",
@@ -3810,7 +3828,7 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
         modeUsed = resolveModeUsed()
         const blocked = err instanceof UnverifiedAttachmentError
         if (blocked) requestWarningsList.push(err.message)
-        recordAuditAndInspector({
+        recordAuditAndInspector("blocked", {
           timestamp: new Date().toISOString(),
           method,
           path: "/blocked",
@@ -3899,7 +3917,7 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
       res.off("close", onClientClose)
       if (!abortController.signal.aborted) {
         const durationMs = Date.now() - startedAt
-        recordAuditAndInspector({
+        recordAuditAndInspector("transport-error", {
           timestamp: new Date().toISOString(),
           method,
           path: forwardPath,
@@ -3988,7 +4006,7 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
           `${restoreOutcome.unmatched} okända platshållare kunde inte återställas i svaret`,
         )
       }
-      recordAuditAndInspector({
+      recordAuditAndInspector("forwarded", {
         timestamp: new Date().toISOString(),
         method,
         path: forwardPath,
@@ -4039,7 +4057,7 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
             `${restoreOutcome.unmatched} okända platshållare kunde inte återställas i svaret`,
           )
         }
-        recordAuditAndInspector({
+        recordAuditAndInspector("forwarded", {
           timestamp: new Date().toISOString(),
           method,
           path: forwardPath,
@@ -4071,7 +4089,7 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
     res.writeHead(upstreamRes.status, outHeaders)
     res.end(resBuf)
     const durationMs = Date.now() - startedAt
-    recordAuditAndInspector({
+    recordAuditAndInspector("forwarded", {
       timestamp: new Date().toISOString(),
       method,
       path: forwardPath,

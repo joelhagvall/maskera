@@ -1293,6 +1293,23 @@ describe("guard (harness-agnostic pre-prompt / pre-tool / pipe check)", () => {
     expect(upstream.seen).toHaveLength(0)
   })
 
+  it("keeps a signed receipt when the upstream responds with an error", async () => {
+    const upstream = await startMockUpstream(() => ({ status: 429, body: "{}" }))
+    const proxy = await startMaskeraProxy({ port: 0, upstream: upstream.url, defaultMode: "rules" })
+    cleanups.push(() => proxy.close())
+    const response = await fetch(`${proxy.url}/v1/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ messages: [{ role: "user", content: "sample@example.org" }] }),
+    })
+    expect(response.status).toBe(429)
+    expect(upstream.seen).toHaveLength(1)
+    expect(upstream.seen[0]?.body).not.toContain("sample@example.org")
+    const receipts = proxy.receiptLedger.list()
+    expect(receipts).toHaveLength(1)
+    expect(verifyC413Ledger(receipts, proxy.receiptLedger.publicKey).ok).toBe(true)
+  })
+
   it("exposes verifiable zero-PII Ed25519 receipts at GET /_maskera/receipts and blocks cross-origin", async () => {
     const upstream = await startMockUpstream(() => ({
       body: JSON.stringify({

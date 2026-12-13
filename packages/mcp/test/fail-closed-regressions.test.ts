@@ -54,7 +54,14 @@ describe("@maskera/mcp fail-closed & XSS regression tests", () => {
 
   it("blocks binary attachments across transport shapes before redaction", async () => {
     const bytes = Buffer.from("%PDF-1.7\nexample").toString("base64")
+    const controls = String.fromCharCode(1, 2, 3)
     const blocks = [
+      { type: "input_file", file_data: Buffer.from(controls).toString("base64") },
+      { type: "document", source: { type: "text", data: controls } },
+      {
+        type: "document",
+        source: { type: "content", content: [{ type: "text", text: controls }] },
+      },
       { type: "input_file", file_data: bytes },
       { type: "input_file", file_data: "data:text/plain;base64," + bytes },
       { type: "input_file", file_id: "sample" },
@@ -78,7 +85,7 @@ describe("@maskera/mcp fail-closed & XSS regression tests", () => {
   })
 
   it("treats readable text consistently across document formats and masks prompt variables", async () => {
-    const data = Buffer.from("sample").toString("base64")
+    const data = Buffer.from("sample\tfield\r\n").toString("base64")
     for (const block of [
       { type: "document", source: { type: "text", data: "sample" } },
       { type: "document", source: { type: "content", content: "sample" } },
