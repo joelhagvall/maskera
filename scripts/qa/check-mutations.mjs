@@ -10,7 +10,14 @@
  * Non-vacuous: also verifies the unmutated control bundle PASSES every check
  * and fails loudly if any mutation patch fails to match the built bundle.
  */
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import {
+  copyFileSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
@@ -239,39 +246,41 @@ export const MUTATIONS = [
     id: "FILES-MUT-01-skip-docx-replacement",
     target: "files",
     apply(src) {
-      const target =
-        "function applyXmlContainerReplacements(xml, containers, replacementsByContainer) {"
-      if (!src.includes(target)) return null
-      return src.replace(target, `${target} return xml;`)
+      const pattern =
+        /function applyXmlContainerReplacements\(\s*xml\s*,\s*containers\s*,\s*replacementsByContainer\s*\)\s*\{/
+      if (!pattern.test(src)) return null
+      return src.replace(pattern, "$& return xml;")
     },
   },
   {
     id: "FILES-MUT-02-skip-zip-safety",
     target: "files",
     apply(src) {
-      const target = "throw new Error(`Archive contains unsafe entry path: $" + "{file.name}`);"
-      if (!src.includes(target)) return null
-      return src.replace(target, "/* mutated: allow traversal */")
+      const pattern =
+        /throw new Error\((?:"Archive contains unsafe entry path\."|`Archive contains unsafe entry path: \$\{[^}]+\}`)\)/
+      if (!pattern.test(src)) return null
+      return src.replace(pattern, "void 0")
     },
   },
   {
     id: "FILES-MUT-03-skip-metadata-scrub",
     target: "files",
     apply(src) {
-      const target = "function scrubXmlMetadata(xml, tagNames) {"
-      if (!src.includes(target)) return null
-      return src.replace(target, `${target} return { xml, found: {}, cleared: [] };`)
+      const pattern = /function scrubXmlMetadata\(\s*xml\s*,\s*tagNames\s*\)\s*\{/
+      if (!pattern.test(src)) return null
+      return src.replace(pattern, "$& return { xml, found: {}, cleared: [] };")
     },
   },
   {
     id: "FILES-MUT-04-fail-open-verify",
     target: "files",
     apply(src) {
-      const target = "async function verifyRedactedFile(bytes, format, originalSecrets, options) {"
-      if (!src.includes(target)) return null
+      const pattern =
+        /async function verifyRedactedFile\(\s*bytes\s*,\s*format\s*,\s*originalSecrets\s*,\s*options\s*\)\s*\{/
+      if (!pattern.test(src)) return null
       return src.replace(
-        target,
-        `${target} return { verified: false, verification: { state: "unverified", reason: "known-values-only", checkedValues: 1, excludedValues: 0 }, leaks: [] };`,
+        pattern,
+        '$& return { verified: false, verification: { state: "unverified", reason: "known-values-only", checkedValues: 1, excludedValues: 0 }, leaks: [] };',
       )
     },
   },
@@ -279,27 +288,28 @@ export const MUTATIONS = [
     id: "FILES-MUT-05-bypass-image-bomb-header-guard",
     target: "files",
     apply(src) {
-      const target = "function inspectImageHeaderDimensions(bytes) {"
-      if (!src.includes(target)) return null
-      return src.replace(target, `${target} return null;`)
+      const pattern = /function inspectImageHeaderDimensions\(\s*bytes\s*\)\s*\{/
+      if (!pattern.test(src)) return null
+      return src.replace(pattern, "$& return null;")
     },
   },
   {
     id: "FILES-MUT-06-skip-png-metadata-scrub",
     target: "files",
     apply(src) {
-      const target = "function stripPngMetadataChunks(bytes) {"
-      if (!src.includes(target)) return null
-      return src.replace(target, `${target} return bytes;`)
+      const pattern = /function stripPngMetadataChunks\(\s*bytes\s*\)\s*\{/
+      if (!pattern.test(src)) return null
+      return src.replace(pattern, "$& return bytes;")
     },
   },
   {
     id: "FILES-MUT-07-skip-image-pixel-burn",
     target: "files",
     apply(src) {
-      const target = "function computePixelRedactionBoxes(tracked, redactions, width, height) {"
-      if (!src.includes(target)) return null
-      return src.replace(target, `${target} return [];`)
+      const pattern =
+        /function computePixelRedactionBoxes\(\s*tracked\s*,\s*redactions\s*,\s*width\s*,\s*height\s*\)\s*\{/
+      if (!pattern.test(src)) return null
+      return src.replace(pattern, "$& return [];")
     },
   },
   {
@@ -432,6 +442,18 @@ async function runMcpSecurityProbe(mcpMod, coreMod) {
   }
 }
 
+/**
+ * Copy sibling ESM chunks (e.g. tsup `chunk-*.js`) alongside a mutated entry file
+ * so relative imports like `./chunk-XYZ.js` resolve inside the isolated temp dir.
+ */
+export function copySiblingChunks(distDir, targetDir) {
+  for (const entry of readdirSync(distDir, { withFileTypes: true })) {
+    if (!entry.isFile()) continue
+    if (!entry.name.endsWith(".js") || entry.name === "index.js") continue
+    copyFileSync(join(distDir, entry.name), join(targetDir, entry.name))
+  }
+}
+
 export async function runMutationSuite() {
   const coreBundlePath = join(ROOT, "packages/core/dist/index.js")
   const filesBundlePath = join(ROOT, "packages/files/dist/index.js")
@@ -455,13 +477,16 @@ export async function runMutationSuite() {
 
   // Note: packages/files imports deps relative to node_modules and packages/mcp imports
   // ../package.json relative to dist/, so place temporary mutated files at the same depth
-  // and always remove them in finally.
+  // and copy sibling tsup chunk-*.js files alongside them. Always remove in finally.
   const tmpCoreDir = mkdtempSync(join(tmpdir(), "maskera-mut-core-"))
   const tmpFilesDir = mkdtempSync(join(ROOT, "packages/files/dist/.mut-"))
   const tmpMcpDir = mkdtempSync(join(ROOT, "packages/mcp/.mut-"))
   const results = []
 
   try {
+    copySiblingChunks(dirname(coreBundlePath), tmpCoreDir)
+    copySiblingChunks(dirname(filesBundlePath), tmpFilesDir)
+    copySiblingChunks(dirname(mcpBundlePath), tmpMcpDir)
     for (const mut of MUTATIONS) {
       const baseSrc = mut.target === "core" ? coreSrc : mut.target === "files" ? filesSrc : mcpSrc
       const mutatedSrc = mut.apply(baseSrc)

@@ -39,7 +39,7 @@ while read -r local_ref local_oid remote_ref remote_oid; do
   if git diff --name-only "$base" "$local_oid" | grep -q '^packages/mcp/'; then
     mcp_changed=1
   fi
-  if git diff --name-only "$base" "$local_oid" | grep -qE '^(packages/|apps/demo/|docs/qa-baselines\.json)'; then
+  if git diff --name-only "$base" "$local_oid" | grep -qE '^(packages/|apps/demo/|docs/qa-baselines\.json|scripts/qa/check-mutations\.mjs)'; then
     perf_changed=1
   fi
 done
@@ -70,7 +70,8 @@ if [ -n "$mcp_changed" ]; then
   pnpm run test:mcp:pack
 fi
 if [ -n "$perf_changed" ]; then
-  echo "pre-push: packages/demo changed; enforcing performance and bundle-size baselines..."
+  echo "pre-push: packages/demo changed; enforcing performance, bundle-size, and mutation baselines..."
   [ -n "$demo_changed" ] || pnpm --filter @maskera/core --filter maskera --filter @maskera/files --filter @maskera/mcp build
   pnpm run test:performance
+  pnpm run test:mutations
 fi

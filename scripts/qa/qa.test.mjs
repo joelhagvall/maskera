@@ -1,14 +1,15 @@
 import assert from "node:assert/strict"
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import test from "node:test"
-import { fileURLToPath } from "node:url"
+import { fileURLToPath, pathToFileURL } from "node:url"
 import {
   extractStoreUrls,
   linkedStoreUrls,
   verifyStoreUrl,
 } from "../../apps/demo/scripts/check-extension-download.mjs"
+import { copySiblingChunks } from "./check-mutations.mjs"
 import {
   buildAdversarial50kbCorpus,
   findStaticNativeImport,
@@ -303,4 +304,31 @@ test("audit-production and check-extension-download catch taken-down Chrome Web 
     json: async () => ({ status: "disabled", is_disabled: true }),
   }))
   assert.equal(disabledAmo.ok, false)
+})
+
+test("copySiblingChunks stages split dist chunks so mutated entry modules resolve relative imports", async () => {
+  const distDir = mkdtempSync(join(tmpdir(), "maskera-dist-"))
+  const stageDir = mkdtempSync(join(tmpdir(), "maskera-stage-"))
+  try {
+    writeFileSync(join(distDir, "chunk-TEST1234.js"), "export const answer = 42;\n", "utf8")
+    writeFileSync(
+      join(distDir, "index.js"),
+      'import { answer } from "./chunk-TEST1234.js"; export const value = answer;\n',
+      "utf8",
+    )
+    copySiblingChunks(distDir, stageDir)
+    assert.equal(existsSync(join(stageDir, "chunk-TEST1234.js")), true)
+    assert.equal(existsSync(join(stageDir, "index.js")), false)
+    const entryPath = join(stageDir, "MUT-01.mjs")
+    writeFileSync(
+      entryPath,
+      'import { answer } from "./chunk-TEST1234.js"; export const value = answer + 1;\n',
+      "utf8",
+    )
+    const mod = await import(pathToFileURL(entryPath).href)
+    assert.equal(mod.value, 43)
+  } finally {
+    rmSync(distDir, { recursive: true, force: true })
+    rmSync(stageDir, { recursive: true, force: true })
+  }
 })
