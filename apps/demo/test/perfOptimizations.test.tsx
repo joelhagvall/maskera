@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { existsSync, readdirSync, readFileSync } from "node:fs"
+import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import type { Redaction } from "@maskera/core"
 import { render } from "@testing-library/react"
@@ -275,10 +275,18 @@ describe("performance optimization invariants", () => {
     expect(securitySrc).not.toMatch(/independentBench/)
   })
 
-  it("leaves zero dead ort-wasm-*.wasm files in dist/assets/ when built", () => {
-    const assetsDir = resolve(__dirname, "../dist/assets")
-    if (!existsSync(assetsDir)) return
-    const deadWasm = readdirSync(assetsDir).filter((name) => /^ort-wasm-.*\.wasm$/.test(name))
-    expect(deadWasm).toEqual([])
+  it("strips bundled ort-wasm-*.wasm in vite.config.ts and enforces zero dead WASM post-build", () => {
+    // `pnpm --filter @maskera/demo build` runs `pnpm test` BEFORE `vite build`, so
+    // inspecting `dist/assets/` here would deadlock checkouts with a stale prior
+    // build. Enforce the build config here; `scripts/prepare-cf-assets.mjs` checks
+    // the freshly built `dist/assets/` right after `vite build`.
+    const viteConfigSrc = readFileSync(resolve(__dirname, "../vite.config.ts"), "utf8")
+    expect(viteConfigSrc).toMatch(/function dropBundledOrtWasm\(/)
+    expect(viteConfigSrc).toMatch(/plugins:\s*\[[^\]]*dropBundledOrtWasm\(\)/)
+    expect(viteConfigSrc).toMatch(/worker:\s*\{[^}]*dropBundledOrtWasm\(\)/)
+
+    const cfAssetsSrc = readFileSync(resolve(__dirname, "../scripts/prepare-cf-assets.mjs"), "utf8")
+    expect(cfAssetsSrc).toMatch(/assets\\\/ort-wasm-/)
+    expect(cfAssetsSrc).toMatch(/Dead bundled ORT WASM found in dist\/assets\//)
   })
 })
