@@ -80,6 +80,12 @@ function isTokenCountedMarkdown(pathname: string): boolean {
   return pathname.endsWith(".md") || LLMS_TOKEN_PATHS.has(pathname)
 }
 
+function buildMarkdownLinkHeader(canonicalHtmlPath: string): string {
+  // Google Search Central ignores rel="canonical" when extra attributes like
+  // type="text/html" are attached, so keep the canonical relation bare.
+  return `<${SITE_ORIGIN}${canonicalHtmlPath}>; rel="canonical", </llms.txt>; rel="describedby"; type="text/plain"`
+}
+
 function buildPageLinkHeader(pathname: string, markdownPath: string): string {
   const links = [
     `<${SITE_ORIGIN}${pathname}>; rel="canonical"`,
@@ -408,10 +414,7 @@ export async function handleRequest(
     applyStaticHeaders(pathname, headers)
     const canonicalHtmlPath = MARKDOWN_TO_PAGE[pathname]
     if (canonicalHtmlPath) {
-      headers.set(
-        "Link",
-        `<${SITE_ORIGIN}${canonicalHtmlPath}>; rel="canonical"; type="text/html", </llms.txt>; rel="describedby"; type="text/plain"`,
-      )
+      headers.set("Link", buildMarkdownLinkHeader(canonicalHtmlPath))
     } else if (pathname === "/whitepaper.pdf") {
       headers.set("Link", `<${SITE_ORIGIN}/whitepaper.pdf>; rel="canonical"`)
     }
@@ -481,10 +484,7 @@ export async function handleRequest(
     headers.set("Cache-Control", PAGE_CACHE_CONTROL)
     headers.set("Vary", "Accept")
     headers.set("Content-Location", markdownPath)
-    headers.set(
-      "Link",
-      `<${SITE_ORIGIN}${pathname}>; rel="canonical"; type="text/html", </llms.txt>; rel="describedby"; type="text/plain"`,
-    )
+    headers.set("Link", buildMarkdownLinkHeader(pathname))
     return respondWithMarkdownTokens(mdResponse, request.method, headers)
   }
 

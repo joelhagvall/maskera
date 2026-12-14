@@ -147,6 +147,7 @@ describe("Cloudflare Worker routing", () => {
           '</.well-known/mcp/server-card.json>; rel="describedby"; type="application/json"; title="MCP Server Card"',
         )
       }
+      expect(htmlRes.headers.get("x-robots-tag")).toBeNull()
       assertSecurityHeaders(htmlRes)
       expect(await htmlRes.text()).toBe(`<html>${page}</html>`)
 
@@ -161,8 +162,9 @@ describe("Cloudflare Worker routing", () => {
       expect(mdRes.headers.get("content-location")).toBe(markdownPathFor(page))
       expect(Number(mdRes.headers.get("x-markdown-tokens"))).toBeGreaterThan(0)
       expect(mdRes.headers.get("link")).toBe(
-        `<${ORIGIN}${page}>; rel="canonical"; type="text/html", </llms.txt>; rel="describedby"; type="text/plain"`,
+        `<${ORIGIN}${page}>; rel="canonical", </llms.txt>; rel="describedby"; type="text/plain"`,
       )
+      expect(mdRes.headers.get("x-robots-tag")).toBeNull()
       assertSecurityHeaders(mdRes)
       expect(await mdRes.text()).toBe(`# ${page}\n`)
     }
@@ -188,18 +190,28 @@ describe("Cloudflare Worker routing", () => {
     expect(assetCalls).toEqual([])
   })
 
-  it("emits canonical Link headers on direct .md requests and UTF-8 content types on .txt/.xml/.json", async () => {
+  it("emits bare canonical Link headers on direct .md siblings and X-Robots-Tag on machine files", async () => {
     const { env } = makeEnv({
       assets: {
         "/tjanster.md": { body: "# Produkter\n", contentType: "text/markdown" },
         "/llms.txt": { body: "# Maskera\n", contentType: "text/plain" },
         "/llms-full.txt": { body: "# Maskera\n", contentType: "text/plain" },
+        "/llms-full-sv.txt": { body: "# Maskera\n", contentType: "text/plain" },
+        "/setup-prompt.md": { body: "# Setup\n", contentType: "text/markdown" },
+        "/benchmark-release.json": { body: '{"release":"v28"}\n', contentType: "application/json" },
+        "/benchmark-release.schema.json": {
+          body: '{"$schema":"https://json-schema.org/draft/2020-12/schema"}\n',
+          contentType: "application/json",
+        },
         "/.well-known/security.txt": { body: "Contact: mailto:hej@maskera.dev\n" },
         "/.well-known/agent-skills/index.json": { body: '{"skills":[]}\n' },
         "/.well-known/agent-skills/maskera/SKILL.md": { body: "# Maskera\n" },
         "/.well-known/mcp/server-card.json": { body: '{"serverInfo":{"name":"maskera-mcp"}}\n' },
         "/whitepaper.pdf": { body: "%PDF-1.7\n", contentType: "application/pdf" },
         "/sitemap.xml": { body: "<urlset/>", contentType: "application/xml" },
+        "/indexnow-key.txt": { body: "abc123\n", contentType: "text/plain" },
+        "/speculation-rules.json": { body: "{}\n", contentType: "application/json" },
+        "/manifest.webmanifest": { body: "{}\n", contentType: "application/manifest+json" },
       },
     })
 
@@ -209,17 +221,44 @@ describe("Cloudflare Worker routing", () => {
     expect(mdRes.headers.get("content-signal")).toBe("search=yes, ai-input=yes, ai-train=yes")
     expect(Number(mdRes.headers.get("x-markdown-tokens"))).toBeGreaterThan(0)
     expect(mdRes.headers.get("link")).toBe(
-      `<${ORIGIN}/tjanster>; rel="canonical"; type="text/html", </llms.txt>; rel="describedby"; type="text/plain"`,
+      `<${ORIGIN}/tjanster>; rel="canonical", </llms.txt>; rel="describedby"; type="text/plain"`,
     )
+    // Never combine cross-URL rel="canonical" with noindex, and never attach
+    // type/hreflang/lang/media parameters to rel="canonical" (Google ignores them).
+    expect(mdRes.headers.get("x-robots-tag")).toBeNull()
+    const canonicalPart = (mdRes.headers.get("link") ?? "")
+      .split(",")
+      .find((part) => part.includes('rel="canonical"'))
+    expect(canonicalPart).toBe(`<${ORIGIN}/tjanster>; rel="canonical"`)
 
-    for (const path of ["/llms.txt", "/llms-full.txt", "/.well-known/security.txt"]) {
+    for (const path of [
+      "/llms.txt",
+      "/llms-full.txt",
+      "/llms-full-sv.txt",
+      "/.well-known/security.txt",
+    ]) {
       const res = await handleRequest(new Request(`${ORIGIN}${path}`), env)
       expect(res.status, path).toBe(200)
       expect(res.headers.get("content-type"), path).toBe("text/plain; charset=utf-8")
       expect(res.headers.get("content-signal"), path).toBe("search=yes, ai-input=yes, ai-train=yes")
+      expect(res.headers.get("x-robots-tag"), path).toBe("googlebot: noindex")
       if (path.startsWith("/llms")) {
         expect(Number(res.headers.get("x-markdown-tokens")), path).toBeGreaterThan(0)
       }
+    }
+
+    for (const path of [
+      "/setup-prompt.md",
+      "/benchmark-release.json",
+      "/benchmark-release.schema.json",
+      "/.well-known/agent-skills/index.json",
+      "/.well-known/agent-skills/maskera/SKILL.md",
+      "/.well-known/mcp/server-card.json",
+    ]) {
+      const res = await handleRequest(new Request(`${ORIGIN}${path}`), env)
+      expect(res.status, path).toBe(200)
+      expect(res.headers.get("content-signal"), path).toBe("search=yes, ai-input=yes, ai-train=yes")
+      expect(res.headers.get("x-robots-tag"), path).toBe("googlebot: noindex")
     }
 
     const mcpCard = await handleRequest(
@@ -234,6 +273,7 @@ describe("Cloudflare Worker routing", () => {
     expect(pdfRes.status).toBe(200)
     expect(pdfRes.headers.get("link")).toBe(`<${ORIGIN}/whitepaper.pdf>; rel="canonical"`)
     expect(pdfRes.headers.get("content-signal")).toBe("search=yes, ai-input=yes, ai-train=yes")
+    expect(pdfRes.headers.get("x-robots-tag")).toBeNull()
 
     const skillsIdx = await handleRequest(
       new Request(`${ORIGIN}/.well-known/agent-skills/index.json`),
@@ -252,6 +292,13 @@ describe("Cloudflare Worker routing", () => {
     const sitemapRes = await handleRequest(new Request(`${ORIGIN}/sitemap.xml`), env)
     expect(sitemapRes.status).toBe(200)
     expect(sitemapRes.headers.get("content-type")).toBe("application/xml; charset=utf-8")
+    expect(sitemapRes.headers.get("x-robots-tag")).toBe("noindex")
+
+    for (const path of ["/indexnow-key.txt", "/speculation-rules.json", "/manifest.webmanifest"]) {
+      const res = await handleRequest(new Request(`${ORIGIN}${path}`), env)
+      expect(res.status, path).toBe(200)
+      expect(res.headers.get("x-robots-tag"), path).toBe("noindex")
+    }
   })
 
   it("redirects every locale-less alias with 308", async () => {

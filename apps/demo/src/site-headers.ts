@@ -36,6 +36,36 @@ const CONTENT_SIGNAL_EXACT_PATHS: ReadonlySet<string> = new Set([
   "/benchmark-release.schema.json",
 ])
 
+const NOINDEX_STATIC_PATHS: ReadonlySet<string> = new Set([
+  "/sitemap.xml",
+  "/indexnow-key.txt",
+  "/speculation-rules.json",
+  "/manifest.webmanifest",
+  "/manifest-en.webmanifest",
+])
+
+const GOOGLEBOT_NOINDEX_PATHS: ReadonlySet<string> = new Set([
+  "/llms.txt",
+  "/llms-full.txt",
+  "/llms-full-sv.txt",
+  "/setup-prompt.md",
+  "/benchmark-release.json",
+  "/benchmark-release.schema.json",
+])
+
+/**
+ * Keeps protocol and machine-discovery files out of Google Web Search without
+ * blocking AI crawlers (which honor `Content-Signal` and ignore `googlebot:`).
+ * Page `.md` siblings omit `noindex` and rely on their clean `rel="canonical"`.
+ */
+export function robotsTagForStaticPath(pathname: string): string | null {
+  if (NOINDEX_STATIC_PATHS.has(pathname)) return "noindex"
+  if (pathname.startsWith("/.well-known/") || GOOGLEBOT_NOINDEX_PATHS.has(pathname)) {
+    return "googlebot: noindex"
+  }
+  return null
+}
+
 function isContentSignalPath(pathname: string): boolean {
   return (
     pathname.endsWith(".md") ||
@@ -121,6 +151,10 @@ export function applyStaticHeaders(pathname: string, headers: Headers): void {
   headers.set("Cross-Origin-Resource-Policy", resourcePolicyForPath(pathname))
   if (isContentSignalPath(pathname)) {
     headers.set("Content-Signal", CONTENT_SIGNAL_VALUE)
+  }
+  const robotsTag = robotsTagForStaticPath(pathname)
+  if (robotsTag) {
+    headers.set("X-Robots-Tag", robotsTag)
   }
   const cacheControl = cacheControlForPath(pathname)
   if (cacheControl) headers.set("Cache-Control", cacheControl)

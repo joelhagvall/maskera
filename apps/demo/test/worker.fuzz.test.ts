@@ -103,6 +103,8 @@ describe("Cloudflare Worker security property fuzz", () => {
 
     const pageSet = new Set(PAGE_PATHS)
 
+    let canonicalLinksChecked = 0
+
     for (let i = 0; i < 300; i += 1) {
       const host = pick(rng, HOSTS)
       const method = pick(rng, METHODS)
@@ -167,7 +169,26 @@ describe("Cloudflare Worker security property fuzz", () => {
       ) {
         expect(res.status, `iter ${i} ${normalized}`).not.toBe(200)
       }
+
+      // Invariant 6: HTTP rel="canonical" links stay bare (no type/hreflang/lang/media
+      // params that Google ignores) and never pair with X-Robots-Tag noindex.
+      const linkHeader = res.headers.get("link")
+      if (linkHeader?.includes('rel="canonical"')) {
+        canonicalLinksChecked += 1
+        const canonicalEntries = linkHeader
+          .split(",")
+          .map((part) => part.trim())
+          .filter((part) => part.includes('rel="canonical"'))
+        for (const entry of canonicalEntries) {
+          expect(entry, `iter ${i} ${normalized} canonical Link`).toMatch(
+            /^<https:\/\/maskera\.dev\/[^>]*>; rel="canonical"$/,
+          )
+        }
+        expect(res.headers.get("x-robots-tag"), `iter ${i} ${normalized} robots`).toBeNull()
+      }
     }
+
+    expect(canonicalLinksChecked).toBeGreaterThan(0)
 
     // Invariant 5: every key that reached R2 is strictly in ALLOWED_R2_KEYS (never .mjs or unknown).
     for (const key of r2KeysSeen) {
