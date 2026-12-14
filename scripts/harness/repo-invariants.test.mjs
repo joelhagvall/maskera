@@ -7,6 +7,7 @@ import {
   checkChangesetsEnglish,
   checkLayersSvgModelSize,
   checkLayersSvgParity,
+  checkLockfileConfigParity,
   checkMarkdownRelativeLinks,
   checkNoDormantGatewayCopy,
   checkNoEmDashes,
@@ -242,6 +243,44 @@ test("checkSecuritySurfaceFuzzCoverage flags untested parsers, workers, and MCP 
   assert.match(errs[0], /new_parser\.ts/)
   assert.match(errs[1], /new\.worker\.ts/)
   assert.match(errs[2], /maskera_new_tool/)
+})
+
+test("checkLockfileConfigParity catches override and patchedDependencies drift between package.json and pnpm-lock.yaml", () => {
+  assert.deepEqual(
+    checkLockfileConfigParity({
+      lockfilePresent: true,
+      packageOverrides: { esbuild: "0.28.1" },
+      lockfileOverrides: { esbuild: "0.28.1" },
+      packagePatchedDeps: {
+        "@huggingface/transformers@4.2.0": "patches/@huggingface__transformers@4.2.0.patch",
+      },
+      lockfilePatchedDeps: {
+        "@huggingface/transformers@4.2.0": {
+          hash: "abc",
+          path: "patches/@huggingface__transformers@4.2.0.patch",
+        },
+      },
+    }),
+    [],
+  )
+  assert.equal(checkLockfileConfigParity({ lockfilePresent: false }).length, 1)
+
+  const drift = checkLockfileConfigParity({
+    lockfilePresent: true,
+    packageOverrides: { esbuild: "0.28.1", undici: "7.30.1" },
+    lockfileOverrides: { esbuild: "0.28.0", "brace-expansion": "2.1.4" },
+    packagePatchedDeps: {
+      "@huggingface/transformers@4.2.0": "patches/@huggingface__transformers@4.2.0.patch",
+    },
+    lockfilePatchedDeps: {
+      "@huggingface/transformers@4.2.0": { hash: "abc", path: "patches/other.patch" },
+    },
+  })
+  assert.equal(drift.length, 4)
+  assert.match(drift[0], /brace-expansion/)
+  assert.match(drift[1], /esbuild/)
+  assert.match(drift[2], /undici/)
+  assert.match(drift[3], /@huggingface\/transformers@4\.2\.0/)
 })
 
 test("current repository passes all repo invariants", () => {

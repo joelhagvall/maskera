@@ -12,11 +12,13 @@
  *   9. No obsolete benchmark-independent-v<old>.json imports in apps/demo.
  *  10. Mandatory fuzz/state-machine test coverage for every @maskera/files parser,
  *      apps/demo worker handler, and @maskera/mcp registered tool.
+ *  11. pnpm-lock.yaml overrides and patchedDependencies parity with root package.json.
  */
 import { execFileSync } from "node:child_process"
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { basename, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import YAML from "yaml"
 
 const ROOT = resolve(fileURLToPath(new URL("../..", import.meta.url)))
 
@@ -64,6 +66,67 @@ export function checkPackageManagerLockfiles({ packageManager, presentForbiddenL
     errors.push(
       `forbidden lockfile "${file}" found; use pnpm only in maskera (pnpm-lock.yaml is hashed by scripts/benchmark-contract.mjs)`,
     )
+  }
+  return errors
+}
+
+/**
+ * Pure check: pnpm-lock.yaml overrides and patchedDependencies must match root package.json
+ * so `pnpm install --frozen-lockfile` never fails in CI or nightly runs.
+ */
+export function checkLockfileConfigParity({
+  lockfilePresent = true,
+  packageOverrides,
+  lockfileOverrides,
+  packagePatchedDeps,
+  lockfilePatchedDeps,
+}) {
+  if (!lockfilePresent) {
+    return ["missing pnpm-lock.yaml"]
+  }
+  const errors = []
+  const pkgOverrides = packageOverrides ?? {}
+  const lockOverrides = lockfileOverrides ?? {}
+  const allOverrideKeys = new Set([...Object.keys(pkgOverrides), ...Object.keys(lockOverrides)])
+  for (const key of [...allOverrideKeys].sort()) {
+    const inPkg = Object.hasOwn(pkgOverrides, key)
+    const inLock = Object.hasOwn(lockOverrides, key)
+    if (!inPkg) {
+      errors.push(
+        `pnpm-lock.yaml has stale override "${key}": "${lockOverrides[key]}" missing from package.json; run "pnpm install --no-frozen-lockfile"`,
+      )
+    } else if (!inLock) {
+      errors.push(
+        `package.json pnpm.overrides has "${key}": "${pkgOverrides[key]}" missing from pnpm-lock.yaml; run "pnpm install --no-frozen-lockfile"`,
+      )
+    } else if (String(pkgOverrides[key]) !== String(lockOverrides[key])) {
+      errors.push(
+        `pnpm.overrides["${key}"] is "${pkgOverrides[key]}" in package.json but "${lockOverrides[key]}" in pnpm-lock.yaml; run "pnpm install --no-frozen-lockfile"`,
+      )
+    }
+  }
+
+  const pkgPatches = packagePatchedDeps ?? {}
+  const lockPatches = lockfilePatchedDeps ?? {}
+  const allPatchKeys = new Set([...Object.keys(pkgPatches), ...Object.keys(lockPatches)])
+  for (const key of [...allPatchKeys].sort()) {
+    const inPkg = Object.hasOwn(pkgPatches, key)
+    const inLock = Object.hasOwn(lockPatches, key)
+    const lockEntry = lockPatches[key]
+    const lockPath = typeof lockEntry === "string" ? lockEntry : lockEntry?.path
+    if (!inPkg) {
+      errors.push(
+        `pnpm-lock.yaml has stale patchedDependencies entry "${key}" missing from package.json; run "pnpm install --no-frozen-lockfile"`,
+      )
+    } else if (!inLock) {
+      errors.push(
+        `package.json pnpm.patchedDependencies has "${key}" missing from pnpm-lock.yaml; run "pnpm install --no-frozen-lockfile"`,
+      )
+    } else if (String(pkgPatches[key]) !== String(lockPath ?? "")) {
+      errors.push(
+        `pnpm.patchedDependencies["${key}"] is "${pkgPatches[key]}" in package.json but "${lockPath ?? ""}" in pnpm-lock.yaml; run "pnpm install --no-frozen-lockfile"`,
+      )
+    }
   }
   return errors
 }
@@ -446,6 +509,9 @@ function findForbiddenLockfiles(root) {
 
 export function auditRepoInvariants(root = ROOT, env = process.env) {
   const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"))
+  const lockfilePath = join(root, "pnpm-lock.yaml")
+  const lockfilePresent = existsSync(lockfilePath)
+  const lockfile = lockfilePresent ? YAML.parse(readFileSync(lockfilePath, "utf8")) : null
   const docsLayersPath = join(root, "docs", "layers.svg")
   const demoLayersPath = join(root, "apps", "demo", "public", "layers.svg")
   const changesetDir = join(root, ".changeset")
@@ -564,6 +630,13 @@ export function auditRepoInvariants(root = ROOT, env = process.env) {
     ...checkPackageManagerLockfiles({
       packageManager: pkg.packageManager,
       presentForbiddenLockfiles: findForbiddenLockfiles(root),
+    }),
+    ...checkLockfileConfigParity({
+      lockfilePresent,
+      packageOverrides: pkg.pnpm?.overrides,
+      lockfileOverrides: lockfile?.overrides,
+      packagePatchedDeps: patchedDeps,
+      lockfilePatchedDeps: lockfile?.patchedDependencies,
     }),
     ...checkLayersSvgParity({
       docsBytes: existsSync(docsLayersPath) ? readFileSync(docsLayersPath) : null,
