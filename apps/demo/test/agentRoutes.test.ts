@@ -125,9 +125,46 @@ describe("robots.txt", () => {
     groups.find((group) => group.agents.includes(agent)) ??
     groups.find((group) => group.agents.includes("*"))
 
-  it("allows search, AI answer and AI model crawlers", () => {
+  const matchPattern = (pattern: string, pathname: string): number => {
+    if (!pattern) return -1
+    const endAnchored = pattern.endsWith("$")
+    const raw = endAnchored ? pattern.slice(0, -1) : pattern
+    const escaped = raw.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*")
+    const regex = new RegExp(`^${escaped}${endAnchored ? "$" : ""}`)
+    return regex.test(pathname) ? pattern.length : -1
+  }
+  const isAllowedForAgent = (agent: string, pathname: string): boolean => {
+    const group = groupFor(agent)
+    if (!group) return true
+    let bestLen = -1
+    let allowed = true
+    for (const line of group.rules) {
+      const isAllow = line.startsWith("Allow:")
+      const isDisallow = line.startsWith("Disallow:")
+      if (!isAllow && !isDisallow) continue
+      const pattern = line.slice(line.indexOf(":") + 1).trim()
+      const len = matchPattern(pattern, pathname)
+      // RFC 9309: longest matching rule wins; Allow wins ties.
+      if (len > bestLen || (len === bestLen && isAllow)) {
+        bestLen = len
+        allowed = isAllow
+      }
+    }
+    return allowed
+  }
+
+  it("allows AI answer, AI model and non-Google search crawlers everywhere", () => {
+    const machinePaths = [
+      ...PAGE_PATHS.map(markdownPathFor),
+      "/setup-prompt.md",
+      "/benchmark-release.json",
+      "/benchmark-release.schema.json",
+      "/.well-known/agent-skills/index.json",
+      "/.well-known/agent-skills/maskera/SKILL.md",
+      "/.well-known/mcp/server-card.json",
+      "/llms.txt",
+    ]
     for (const agent of [
-      "Googlebot",
       "Bingbot",
       "OAI-SearchBot",
       "ChatGPT-User",
@@ -140,6 +177,45 @@ describe("robots.txt", () => {
     ]) {
       expect(groupFor(agent)?.agents, agent).toEqual(["*"])
       expect(groupFor(agent)?.rules, agent).toContain("Allow: /")
+      for (const path of machinePaths) {
+        expect(isAllowedForAgent(agent, path), `${agent} ${path}`).toBe(true)
+      }
+    }
+  })
+
+  it("keeps Googlebot on canonical HTML and text/plain files while disallowing .md, .well-known and benchmark JSON", () => {
+    expect(groupFor("Googlebot")?.agents).toEqual(["Googlebot"])
+    for (const page of PAGE_PATHS) {
+      expect(isAllowedForAgent("Googlebot", page), `Googlebot HTML ${page}`).toBe(true)
+      expect(
+        isAllowedForAgent("Googlebot", markdownPathFor(page)),
+        `Googlebot MD ${markdownPathFor(page)}`,
+      ).toBe(false)
+    }
+    for (const allowedPath of [
+      "/llms.txt",
+      "/llms-full.txt",
+      "/llms-full-sv.txt",
+      "/whitepaper.pdf",
+      "/sitemap.xml",
+      "/assets/index.js",
+      "/models/maskera-sv-ner-v28/config.json",
+    ]) {
+      expect(isAllowedForAgent("Googlebot", allowedPath), `Googlebot allow ${allowedPath}`).toBe(
+        true,
+      )
+    }
+    for (const blockedPath of [
+      "/setup-prompt.md",
+      "/benchmark-release.json",
+      "/benchmark-release.schema.json",
+      "/.well-known/agent-skills/index.json",
+      "/.well-known/agent-skills/maskera/SKILL.md",
+      "/.well-known/mcp/server-card.json",
+    ]) {
+      expect(isAllowedForAgent("Googlebot", blockedPath), `Googlebot block ${blockedPath}`).toBe(
+        false,
+      )
     }
   })
 
