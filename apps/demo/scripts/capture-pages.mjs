@@ -196,6 +196,17 @@ export function diffPageMetrics(baseline, current, options = {}) {
   return { checkedCount, regressions }
 }
 
+export function chromiumLaunchOptions(env = process.env) {
+  const executablePath =
+    env.DEMO_E2E_CHROME_BIN?.trim() ||
+    env.CHROME_PATH?.trim() ||
+    env.PUPPETEER_EXECUTABLE_PATH?.trim()
+  if (executablePath) {
+    return { executablePath, args: ["--no-sandbox", "--disable-dev-shm-usage"] }
+  }
+  return {}
+}
+
 function slug(path) {
   return path === "/" ? "hem" : path.replace(/^\//, "").replaceAll("/", "-")
 }
@@ -217,7 +228,10 @@ async function main() {
   mkdirSync(OUT, { recursive: true })
 
   const metrics = []
-  const browser = await chromium.launch().catch(() => chromium.launch({ channel: "chrome" }))
+  const launchOpts = chromiumLaunchOptions()
+  const browser = launchOpts.executablePath
+    ? await chromium.launch(launchOpts)
+    : await chromium.launch().catch(() => chromium.launch({ channel: "chrome" }))
   try {
     for (const vp of VIEWPORTS) {
       const context = await browser.newContext({

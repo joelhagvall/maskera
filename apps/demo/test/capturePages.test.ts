@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest"
-import { diffPageMetrics, onlyPaths, VIEWPORTS } from "../scripts/capture-pages.mjs"
+import {
+  chromiumLaunchOptions,
+  diffPageMetrics,
+  onlyPaths,
+  VIEWPORTS,
+} from "../scripts/capture-pages.mjs"
 
 describe("capture-pages --only", () => {
   const paths = ["/", "/utvecklare", "/tjanster"]
@@ -87,5 +92,44 @@ describe("capture-pages diffPageMetrics baseline comparison", () => {
     const partialDiff = diffPageMetrics(base, [base[0]], { partial: true })
     expect(partialDiff.checkedCount).toBe(1)
     expect(partialDiff.regressions).toEqual([])
+  })
+})
+
+describe("capture-pages chromiumLaunchOptions", () => {
+  it("uses DEMO_E2E_CHROME_BIN, CHROME_PATH, or PUPPETEER_EXECUTABLE_PATH when set", () => {
+    expect(
+      chromiumLaunchOptions({
+        DEMO_E2E_CHROME_BIN: "/opt/chrome-a",
+        CHROME_PATH: "/opt/chrome-b",
+        PUPPETEER_EXECUTABLE_PATH: "/opt/chrome-c",
+      }),
+    ).toEqual({
+      executablePath: "/opt/chrome-a",
+      args: ["--no-sandbox", "--disable-dev-shm-usage"],
+    })
+
+    expect(
+      chromiumLaunchOptions({
+        CHROME_PATH: " /opt/chrome-b ",
+        PUPPETEER_EXECUTABLE_PATH: "/opt/chrome-c",
+      }),
+    ).toEqual({
+      executablePath: "/opt/chrome-b",
+      args: ["--no-sandbox", "--disable-dev-shm-usage"],
+    })
+
+    expect(
+      chromiumLaunchOptions({
+        PUPPETEER_EXECUTABLE_PATH: "/opt/chrome-c",
+      }),
+    ).toEqual({
+      executablePath: "/opt/chrome-c",
+      args: ["--no-sandbox", "--disable-dev-shm-usage"],
+    })
+  })
+
+  it("returns empty options when no Chrome binary env var is configured", () => {
+    expect(chromiumLaunchOptions({})).toEqual({})
+    expect(chromiumLaunchOptions({ DEMO_E2E_CHROME_BIN: "   " })).toEqual({})
   })
 })
