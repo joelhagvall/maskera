@@ -7,8 +7,10 @@ import benchmarkRelease from "../../../docs/benchmark-release.json"
 import productContract from "../../../docs/product-contract.json"
 import {
   buildAgentSkillsIndex,
+  buildApiCatalog,
   buildLlmsFullSvHeader,
   buildMcpServerCard,
+  buildOpenApiSpec,
 } from "../scripts/html-to-markdown.mjs"
 import { buildIndexNowPayload } from "../scripts/submit-indexnow.mjs"
 import { renderRoute } from "../src/entry-server"
@@ -360,6 +362,32 @@ describe("SEO & AI SEO invariants", () => {
     expect(card.tools.map((t: { name: string }) => t.name)).toContain("maskera_write_file")
     expect(card.prompts.length).toBe(2)
     expect(card.resources.length).toBe(2)
+  })
+
+  it("builds a valid OpenAPI 3.1.0 spec and RFC 9727 /.well-known/api-catalog", () => {
+    const spec = buildOpenApiSpec(productContract)
+    expect(spec.openapi).toBe("3.1.0")
+    expect(spec.info.version).toBe(productContract.packages.maskera)
+    expect(spec.servers[0]?.url).toBe("https://maskera.dev")
+    const opIds = Object.values(spec.paths).map((p) => p.get.operationId)
+    expect(opIds).toEqual([
+      "getMaskeraBenchmarksV1",
+      "getMaskeraMcpCardV1",
+      "getMaskeraAgentSkillsV1",
+    ])
+    expect(new Set(opIds).size).toBe(opIds.length)
+    for (const op of Object.values(spec.paths)) {
+      expect(op.get.description.length).toBeGreaterThan(40)
+      expect(op.get.responses["200"]).toBeDefined()
+      expect(op.get.responses["405"]).toBeDefined()
+    }
+
+    const catalog = buildApiCatalog()
+    expect(catalog.linkset.length).toBe(3)
+    for (const entry of catalog.linkset) {
+      expect(entry["service-desc"][0]?.href).toBe("https://maskera.dev/openapi.json")
+      expect(entry["service-doc"][0]?.href).toBe("https://maskera.dev/en/docs")
+    }
   })
 
   it("builds a clean Swedish llms-full-sv.txt header synced to JSON contracts without undefined/NaN", () => {

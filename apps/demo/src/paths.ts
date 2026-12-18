@@ -150,6 +150,13 @@ export const EXTERNAL_REDIRECTS: Readonly<Record<string, string>> = {
   "/en/login": "https://app.maskera.dev/en/login",
 }
 
+/** Read-only public metadata JSON endpoints served under /api/v1/* from static build artifacts. */
+export const PUBLIC_API_ASSETS: Readonly<Record<string, string>> = {
+  "/api/v1/benchmarks": "/benchmark-release.json",
+  "/api/v1/mcp-card": "/.well-known/mcp/server-card.json",
+  "/api/v1/skills": "/.well-known/agent-skills/index.json",
+}
+
 /** Machine-readable files served from the site root (public/ or build output). */
 export const WELL_KNOWN_FILES: readonly string[] = [
   "/llms.txt",
@@ -158,6 +165,8 @@ export const WELL_KNOWN_FILES: readonly string[] = [
   "/setup-prompt.md",
   "/sitemap.xml",
   "/robots.txt",
+  "/openapi.json",
+  "/.well-known/api-catalog",
   "/.well-known/security.txt",
   "/.well-known/agent-skills/index.json",
   "/.well-known/agent-skills/maskera/SKILL.md",

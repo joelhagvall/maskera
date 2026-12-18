@@ -420,3 +420,285 @@ export function buildMcpServerCard(
     },
   }
 }
+
+/**
+ * Builds the public read-only OpenAPI 3.1.0 description served at /openapi.json.
+ * Documents maskera.dev's public metadata endpoints (benchmarks, MCP server
+ * card, agent skills) while explicitly stating that text redaction runs locally.
+ *
+ * @param {{ packages: { maskera: string } }} productContract
+ * @param {string} [origin]
+ */
+export function buildOpenApiSpec(productContract, origin = "https://maskera.dev") {
+  const errorResponseRef = { $ref: "#/components/responses/ErrorResponse" }
+  return {
+    openapi: "3.1.0",
+    info: {
+      title: "Maskera Public Metadata API",
+      version: productContract.packages.maskera,
+      description:
+        "Public, unauthenticated, read-only JSON endpoints on maskera.dev for release benchmark measurements, the @maskera/mcp server discovery card, and the Agent Skills index. Maskera hosts no PII-masking API: all personal data redaction runs locally on the user's device.",
+      license: {
+        name: "MIT",
+        url: "https://github.com/joelhagvall/maskera/blob/main/LICENSE",
+      },
+      contact: {
+        name: "Hägvall Labs AB",
+        email: "hej@maskera.dev",
+        url: `${origin}/en/about`,
+      },
+    },
+    externalDocs: {
+      description: "Maskera documentation and agent overview (llms.txt)",
+      url: `${origin}/en/docs`,
+    },
+    servers: [
+      {
+        url: origin,
+        description: "Maskera public documentation and metadata origin",
+      },
+    ],
+    tags: [
+      {
+        name: "Metadata",
+        description: "Read-only public release benchmarks and agent discovery manifests.",
+      },
+    ],
+    paths: {
+      "/api/v1/benchmarks": {
+        get: {
+          operationId: "getMaskeraBenchmarksV1",
+          tags: ["Metadata"],
+          summary: "Get Maskera release benchmark measurements",
+          description:
+            "Returns the published Maskera release benchmark contract including Swedish NER recall, false-positive rate, model size, and CPU latency measurements.",
+          security: [],
+          parameters: [
+            {
+              name: "format",
+              in: "query",
+              required: false,
+              description: "Optional response format selector. Only json is supported.",
+              schema: {
+                type: "string",
+                enum: ["json"],
+                default: "json",
+              },
+            },
+          ],
+          responses: {
+            200: {
+              description: "Published Maskera benchmark contract",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/BenchmarkRelease" },
+                },
+              },
+            },
+            400: errorResponseRef,
+            405: errorResponseRef,
+          },
+        },
+      },
+      "/api/v1/mcp-card": {
+        get: {
+          operationId: "getMaskeraMcpCardV1",
+          tags: ["Metadata"],
+          summary: "Get the @maskera/mcp server discovery card",
+          description:
+            "Returns the machine-readable discovery manifest for the local-first @maskera/mcp server including supported transports, tools, prompts, and resources.",
+          security: [],
+          responses: {
+            200: {
+              description: "MCP server discovery card",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/McpServerCard" },
+                },
+              },
+            },
+            405: errorResponseRef,
+          },
+        },
+      },
+      "/api/v1/skills": {
+        get: {
+          operationId: "getMaskeraAgentSkillsV1",
+          tags: ["Metadata"],
+          summary: "Get the Maskera Agent Skills discovery index",
+          description:
+            "Returns the Agent Skills Discovery v0.2.0 index listing the Maskera SKILL.md URL and SHA-256 content digest.",
+          security: [],
+          responses: {
+            200: {
+              description: "Agent Skills discovery index",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/AgentSkillsIndex" },
+                },
+              },
+            },
+            405: errorResponseRef,
+          },
+        },
+      },
+    },
+    components: {
+      responses: {
+        ErrorResponse: {
+          description: "Structured JSON error with machine-readable code and resolution hint",
+          content: {
+            "application/json": {
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" },
+            },
+          },
+        },
+      },
+      schemas: {
+        ErrorEnvelope: {
+          type: "object",
+          required: ["error"],
+          properties: {
+            error: {
+              type: "object",
+              required: ["code", "status", "message", "hint"],
+              properties: {
+                code: {
+                  type: "string",
+                  description: "Stable machine-readable error identifier.",
+                  examples: ["not_found", "invalid_parameter", "method_not_allowed"],
+                },
+                status: {
+                  type: "integer",
+                  description: "HTTP status code.",
+                },
+                message: {
+                  type: "string",
+                  description: "Human-readable error description.",
+                },
+                hint: {
+                  type: "string",
+                  description: "Actionable guidance for recovering from the error.",
+                },
+                links: {
+                  type: "object",
+                  additionalProperties: { type: "string", format: "uri" },
+                },
+              },
+            },
+          },
+        },
+        BenchmarkRelease: {
+          type: "object",
+          required: ["release"],
+          properties: {
+            release: {
+              type: "string",
+              description: "Model release identifier (for example v28).",
+            },
+            measuredAt: {
+              type: "string",
+              description: "ISO date when the benchmark run was recorded.",
+            },
+          },
+          additionalProperties: true,
+        },
+        McpServerCard: {
+          type: "object",
+          required: ["serverInfo", "transports", "tools"],
+          properties: {
+            serverInfo: {
+              type: "object",
+              required: ["name", "version", "description"],
+              properties: {
+                name: { type: "string" },
+                title: { type: "string" },
+                version: { type: "string" },
+                description: { type: "string" },
+                npmPackage: { type: "string" },
+              },
+            },
+            transports: {
+              type: "array",
+              items: { type: "object", additionalProperties: true },
+            },
+            tools: {
+              type: "array",
+              items: {
+                type: "object",
+                required: ["name", "description"],
+                properties: {
+                  name: { type: "string" },
+                  title: { type: "string" },
+                  description: { type: "string" },
+                },
+              },
+            },
+          },
+          additionalProperties: true,
+        },
+        AgentSkillsIndex: {
+          type: "object",
+          required: ["$schema", "skills"],
+          properties: {
+            $schema: { type: "string", format: "uri" },
+            skills: {
+              type: "array",
+              items: {
+                type: "object",
+                required: ["name", "type", "description", "url", "digest"],
+                properties: {
+                  name: { type: "string" },
+                  type: { type: "string" },
+                  description: { type: "string" },
+                  url: { type: "string", format: "uri" },
+                  digest: { type: "string" },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  }
+}
+
+/**
+ * Builds the RFC 9727 /.well-known/api-catalog linkset pointing agents to
+ * /openapi.json and /en/docs.
+ *
+ * @param {string} [origin]
+ */
+export function buildApiCatalog(origin = "https://maskera.dev") {
+  const serviceDesc = [
+    {
+      href: `${origin}/openapi.json`,
+      type: "application/vnd.oai.openapi+json",
+    },
+  ]
+  const serviceDoc = [
+    {
+      href: `${origin}/en/docs`,
+      type: "text/html",
+    },
+  ]
+  return {
+    linkset: [
+      {
+        anchor: `${origin}/api/v1/benchmarks`,
+        "service-desc": serviceDesc,
+        "service-doc": serviceDoc,
+      },
+      {
+        anchor: `${origin}/api/v1/mcp-card`,
+        "service-desc": serviceDesc,
+        "service-doc": serviceDoc,
+      },
+      {
+        anchor: `${origin}/api/v1/skills`,
+        "service-desc": serviceDesc,
+        "service-doc": serviceDoc,
+      },
+    ],
+  }
+}

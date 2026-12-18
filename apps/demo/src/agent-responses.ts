@@ -10,6 +10,8 @@ const LINKS = {
   llmsFull: `${SITE_ORIGIN}/llms-full.txt`,
   llmsFullSv: `${SITE_ORIGIN}/llms-full-sv.txt`,
   setupPrompt: `${SITE_ORIGIN}/setup-prompt.md`,
+  openapi: `${SITE_ORIGIN}/openapi.json`,
+  apiCatalog: `${SITE_ORIGIN}/.well-known/api-catalog`,
   agentSkills: `${SITE_ORIGIN}/.well-known/agent-skills/index.json`,
   mcpServerCard: `${SITE_ORIGIN}/.well-known/mcp/server-card.json`,
   sitemap: `${SITE_ORIGIN}/sitemap.xml`,
@@ -93,6 +95,38 @@ export function notAcceptableJson(pathname: string, available: readonly string[]
         message: `${displayPath(pathname)} is available as ${available.join(" or ")}; the Accept header ruled both out.`,
         hint: "Send Accept: text/markdown for the Markdown rendering or Accept: text/html for the page. See /llms.txt for machine-readable entry points.",
         available,
+        links: LINKS,
+      },
+    },
+    null,
+    2,
+  )}\n`
+}
+
+export function badRequestJson(pathname: string, detail: string, hint: string): string {
+  return `${JSON.stringify(
+    {
+      error: {
+        code: "invalid_parameter",
+        status: 400,
+        message: `Invalid request for ${displayPath(pathname)}: ${detail}`,
+        hint,
+        links: LINKS,
+      },
+    },
+    null,
+    2,
+  )}\n`
+}
+
+export function methodNotAllowedJson(pathname: string, allow: string): string {
+  return `${JSON.stringify(
+    {
+      error: {
+        code: "method_not_allowed",
+        status: 405,
+        message: `Method not allowed for ${displayPath(pathname)}. Allowed methods: ${allow}.`,
+        hint: `Retry with ${allow}. Public metadata endpoints are read-only; see ${LINKS.openapi}.`,
         links: LINKS,
       },
     },

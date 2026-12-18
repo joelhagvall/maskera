@@ -141,6 +141,12 @@ describe("Cloudflare Worker routing", () => {
       }
       if (page === "/" || page === "/en") {
         expect(htmlLink).toContain(
+          '</.well-known/api-catalog>; rel="api-catalog"; type="application/linkset+json"',
+        )
+        expect(htmlLink).toContain(
+          '</openapi.json>; rel="service-desc"; type="application/openapi+json"',
+        )
+        expect(htmlLink).toContain(
           '</.well-known/agent-skills/index.json>; rel="https://agentskills.io/rel/index"; type="application/json"',
         )
         expect(htmlLink).toContain(
@@ -207,6 +213,8 @@ describe("Cloudflare Worker routing", () => {
         "/.well-known/agent-skills/index.json": { body: '{"skills":[]}\n' },
         "/.well-known/agent-skills/maskera/SKILL.md": { body: "# Maskera\n" },
         "/.well-known/mcp/server-card.json": { body: '{"serverInfo":{"name":"maskera-mcp"}}\n' },
+        "/openapi.json": { body: '{"openapi":"3.1.0"}\n', contentType: "application/json" },
+        "/.well-known/api-catalog": { body: '{"linkset":[]}\n' },
         "/whitepaper.pdf": { body: "%PDF-1.7\n", contentType: "application/pdf" },
         "/sitemap.xml": { body: "<urlset/>", contentType: "application/xml" },
         "/indexnow-key.txt": { body: "abc123\n", contentType: "text/plain" },
@@ -268,6 +276,22 @@ describe("Cloudflare Worker routing", () => {
     expect(mcpCard.status).toBe(200)
     expect(mcpCard.headers.get("content-type")).toBe("application/json; charset=utf-8")
     expect(mcpCard.headers.get("content-signal")).toBe("search=yes, ai-input=yes, ai-train=yes")
+
+    const openApiRes = await handleRequest(new Request(`${ORIGIN}/openapi.json`), env)
+    expect(openApiRes.status).toBe(200)
+    expect(openApiRes.headers.get("content-type")).toBe("application/json; charset=utf-8")
+    expect(openApiRes.headers.get("content-signal")).toBe("search=yes, ai-input=yes, ai-train=yes")
+    expect(openApiRes.headers.get("x-robots-tag")).toBe("googlebot: noindex")
+
+    const apiCatalogRes = await handleRequest(new Request(`${ORIGIN}/.well-known/api-catalog`), env)
+    expect(apiCatalogRes.status).toBe(200)
+    expect(apiCatalogRes.headers.get("content-type")).toBe(
+      "application/linkset+json; charset=utf-8",
+    )
+    expect(apiCatalogRes.headers.get("content-signal")).toBe(
+      "search=yes, ai-input=yes, ai-train=yes",
+    )
+    expect(apiCatalogRes.headers.get("x-robots-tag")).toBe("googlebot: noindex")
 
     const pdfRes = await handleRequest(new Request(`${ORIGIN}/whitepaper.pdf`), env)
     expect(pdfRes.status).toBe(200)
@@ -484,8 +508,43 @@ describe("Cloudflare Worker routing", () => {
     expect(r2Calls).toEqual([])
   })
 
-  it("answers 404 JSON on /api/*, 406 on impossible Accept, and 405 on POST pages", async () => {
-    const { env } = makeEnv()
+  it("serves read-only /api/v1/* metadata endpoints with structured JSON errors for bad params, methods and unknown paths", async () => {
+    const { env } = makeEnv({
+      assets: {
+        "/benchmark-release.json": { body: '{"release":"v28"}\n', contentType: "application/json" },
+        "/.well-known/mcp/server-card.json": { body: '{"serverInfo":{"name":"maskera-mcp"}}\n' },
+        "/.well-known/agent-skills/index.json": { body: '{"skills":[]}\n' },
+      },
+    })
+
+    for (const path of ["/api/v1/benchmarks", "/api/v1/mcp-card", "/api/v1/skills"]) {
+      const res = await handleRequest(new Request(`${ORIGIN}${path}`), env)
+      expect(res.status, path).toBe(200)
+      expect(res.headers.get("content-type"), path).toBe("application/json; charset=utf-8")
+      expect(res.headers.get("link"), path).toContain("</openapi.json>")
+      assertSecurityHeaders(res)
+    }
+
+    const badFormat = await handleRequest(
+      new Request(`${ORIGIN}/api/v1/benchmarks?format=xml`),
+      env,
+    )
+    expect(badFormat.status).toBe(400)
+    expect(badFormat.headers.get("content-type")).toBe("application/json; charset=utf-8")
+    const badBody = (await badFormat.json()) as { error: { code: string; status: number } }
+    expect(badBody.error.code).toBe("invalid_parameter")
+    expect(badBody.error.status).toBe(400)
+
+    const postApi = await handleRequest(
+      new Request(`${ORIGIN}/api/v1/benchmarks`, { method: "POST" }),
+      env,
+    )
+    expect(postApi.status).toBe(405)
+    expect(postApi.headers.get("allow")).toBe("GET, HEAD")
+    expect(postApi.headers.get("content-type")).toBe("application/json; charset=utf-8")
+    const postBody = (await postApi.json()) as { error: { code: string; status: number } }
+    expect(postBody.error.code).toBe("method_not_allowed")
+    expect(postBody.error.status).toBe(405)
 
     const apiRes = await handleRequest(
       new Request(`${ORIGIN}/api/v1/mask`, { headers: { accept: BROWSER } }),

@@ -12,9 +12,11 @@ import { dirname, join, relative } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import {
   buildAgentSkillsIndex,
+  buildApiCatalog,
   buildLlmsFullDocument,
   buildLlmsFullSvHeader,
   buildMcpServerCard,
+  buildOpenApiSpec,
   htmlToMarkdown,
 } from "./html-to-markdown.mjs"
 
@@ -187,6 +189,14 @@ writeFileSync(
   "utf8",
 )
 
+const openApiSpec = buildOpenApiSpec(productContract)
+writeFileSync(join(dist, "openapi.json"), `${JSON.stringify(openApiSpec, null, 2)}\n`, "utf8")
+
+const apiCatalog = buildApiCatalog()
+const wellKnownDir = join(dist, ".well-known")
+mkdirSync(wellKnownDir, { recursive: true })
+writeFileSync(join(wellKnownDir, "api-catalog"), `${JSON.stringify(apiCatalog, null, 2)}\n`, "utf8")
+
 console.log(
-  `prerendered ${count} pages (html + markdown) + llms-full.txt (${llmsFullEn.length} bytes) + llms-full-sv.txt (${llmsFullSv.length} bytes) + agent-skills index + mcp server-card`,
+  `prerendered ${count} pages (html + markdown) + llms-full.txt (${llmsFullEn.length} bytes) + llms-full-sv.txt (${llmsFullSv.length} bytes) + agent-skills index + mcp server-card + openapi.json + api-catalog`,
 )

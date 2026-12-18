@@ -22,6 +22,7 @@ Allow: /
 Disallow: /*.md$
 Disallow: /benchmark-release.json
 Disallow: /benchmark-release.schema.json
+Disallow: /openapi.json
 Disallow: /.well-known/
 
 Sitemap: https://maskera.dev/sitemap.xml

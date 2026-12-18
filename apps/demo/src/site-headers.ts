@@ -34,6 +34,7 @@ const CONTENT_SIGNAL_EXACT_PATHS: ReadonlySet<string> = new Set([
   "/whitepaper.pdf",
   "/benchmark-release.json",
   "/benchmark-release.schema.json",
+  "/openapi.json",
 ])
 
 const NOINDEX_STATIC_PATHS: ReadonlySet<string> = new Set([
@@ -51,6 +52,7 @@ const GOOGLEBOT_NOINDEX_PATHS: ReadonlySet<string> = new Set([
   "/setup-prompt.md",
   "/benchmark-release.json",
   "/benchmark-release.schema.json",
+  "/openapi.json",
 ])
 
 /**
@@ -134,6 +136,9 @@ export function cacheControlForPath(pathname: string): string | null {
 }
 
 export function contentTypeForPath(pathname: string): string | null {
+  if (pathname === "/.well-known/api-catalog") {
+    return "application/linkset+json; charset=utf-8"
+  }
   const dot = pathname.lastIndexOf(".")
   if (dot < 0) return null
   const ext = pathname.slice(dot).toLowerCase()
@@ -159,6 +164,7 @@ export function applyStaticHeaders(pathname: string, headers: Headers): void {
   const cacheControl = cacheControlForPath(pathname)
   if (cacheControl) headers.set("Cache-Control", cacheControl)
   if (
+    pathname === "/.well-known/api-catalog" ||
     pathname.endsWith(".webmanifest") ||
     pathname.endsWith(".md") ||
     pathname.endsWith(".mjs") ||

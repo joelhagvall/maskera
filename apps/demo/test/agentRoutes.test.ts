@@ -162,6 +162,8 @@ describe("robots.txt", () => {
       "/.well-known/agent-skills/index.json",
       "/.well-known/agent-skills/maskera/SKILL.md",
       "/.well-known/mcp/server-card.json",
+      "/openapi.json",
+      "/.well-known/api-catalog",
       "/llms.txt",
     ]
     for (const agent of [
@@ -212,6 +214,8 @@ describe("robots.txt", () => {
       "/.well-known/agent-skills/index.json",
       "/.well-known/agent-skills/maskera/SKILL.md",
       "/.well-known/mcp/server-card.json",
+      "/openapi.json",
+      "/.well-known/api-catalog",
     ]) {
       expect(isAllowedForAgent("Googlebot", blockedPath), `Googlebot block ${blockedPath}`).toBe(
         false,

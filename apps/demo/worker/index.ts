@@ -15,6 +15,8 @@
 // 6. Uniform security headers (CSP, COOP/COEP, HSTS, etc.) on every response.
 
 import {
+  badRequestJson,
+  methodNotAllowedJson,
   notAcceptableJson,
   notFoundHtml,
   notFoundJson,
@@ -30,6 +32,7 @@ import {
   MARKDOWN_TO_PAGE,
   markdownPathFor,
   PAGE_PATHS,
+  PUBLIC_API_ASSETS,
   SITE_ORIGIN,
 } from "../src/paths"
 import {
@@ -107,6 +110,8 @@ function buildPageLinkHeader(pathname: string, markdownPath: string): string {
   )
   if (pathname === "/" || pathname === "/en") {
     links.push(
+      `</.well-known/api-catalog>; rel="api-catalog"; type="application/linkset+json"`,
+      `</openapi.json>; rel="service-desc"; type="application/openapi+json"`,
       `</.well-known/agent-skills/index.json>; rel="https://agentskills.io/rel/index"; type="application/json"`,
       `</.well-known/mcp/server-card.json>; rel="describedby"; type="application/json"; title="MCP Server Card"`,
     )
@@ -212,13 +217,75 @@ function notFound(request: Request, pathname: string, forceJson: boolean): Respo
   return new Response(responseBody(request, notFoundMarkdown(pathname)), { status: 404, headers })
 }
 
-function methodNotAllowed(): Response {
+function methodNotAllowed(request?: Request, pathname?: string, jsonBody = false): Response {
   const headers = new Headers({
     Allow: "GET, HEAD",
     "Cache-Control": "no-store",
   })
+  if (jsonBody) {
+    headers.set("Content-Type", "application/json; charset=utf-8")
+    headers.set("X-Robots-Tag", "noindex")
+  }
   applySecurityHeaders(headers)
-  return new Response(null, { status: 405, headers })
+  const body =
+    jsonBody && request && pathname
+      ? responseBody(request, methodNotAllowedJson(pathname, "GET, HEAD"))
+      : null
+  return new Response(body, { status: 405, headers })
+}
+
+async function handlePublicApi(
+  request: Request,
+  url: URL,
+  pathname: string,
+  env: WorkerEnv,
+): Promise<Response> {
+  const assetPath = PUBLIC_API_ASSETS[pathname]
+  if (!assetPath) {
+    return notFound(request, pathname, true)
+  }
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    return methodNotAllowed(request, pathname, true)
+  }
+  if (pathname === "/api/v1/benchmarks") {
+    const format = url.searchParams.get("format")
+    if (format !== null && format !== "json") {
+      const headers = new Headers({
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": "no-store",
+        "X-Robots-Tag": "noindex",
+      })
+      applySecurityHeaders(headers)
+      return new Response(
+        responseBody(
+          request,
+          badRequestJson(
+            pathname,
+            `unsupported format "${format}"`,
+            "Omit format or pass format=json. See https://maskera.dev/openapi.json.",
+          ),
+        ),
+        { status: 400, headers },
+      )
+    }
+  }
+  const upstream = await fetchStaticAsset(env, url, assetPath, request.method, request.headers)
+  if (!upstream.ok && upstream.status !== 304) {
+    await cancelStream(upstream.body)
+    return notFound(request, pathname, true)
+  }
+  const headers = new Headers(upstream.headers)
+  applySecurityHeaders(headers)
+  headers.set("Content-Type", "application/json; charset=utf-8")
+  headers.set("Content-Signal", CONTENT_SIGNAL_VALUE)
+  headers.set("Cache-Control", "public, max-age=300")
+  headers.set("X-Robots-Tag", "googlebot: noindex")
+  headers.set("Link", `</openapi.json>; rel="service-desc"; type="application/openapi+json"`)
+  if (request.method === "HEAD") {
+    await cancelStream(upstream.body)
+    return new Response(null, { status: upstream.status, headers })
+  }
+  return new Response(upstream.body, { status: upstream.status, headers })
 }
 
 function etagMatches(ifNoneMatch: string | null, httpEtag: string): boolean {
@@ -360,10 +427,11 @@ export async function handleRequest(
 
   const pathname = normalizePathname(url.pathname)
 
-  // No hosted API exists; answer API-shaped probes in JSON so agents can parse
-  // the error and the hint about where masking actually runs.
+  // Public read-only metadata endpoints under /api/v1/* (zero customer data);
+  // all other /api/* probes return structured JSON 404 explaining that masking
+  // runs locally on the user's device.
   if (pathname === "/api" || pathname.startsWith("/api/")) {
-    return notFound(request, pathname, true)
+    return handlePublicApi(request, url, pathname, env)
   }
 
   // Reject path traversal or malformed encodings before hitting R2 or ASSETS.
@@ -402,8 +470,9 @@ export async function handleRequest(
   }
 
   // Static files with extensions (incl. .md siblings, llms.txt, llms-full.txt,
-  // whitepaper.pdf, model JSON/vocab files, and /ort/*.mjs loaders).
-  if (HAS_EXTENSION.test(pathname)) {
+  // openapi.json, whitepaper.pdf, model JSON/vocab files, /ort/*.mjs loaders)
+  // plus extensionless RFC 9727 /.well-known/api-catalog.
+  if (HAS_EXTENSION.test(pathname) || pathname === "/.well-known/api-catalog") {
     if (request.method !== "GET" && request.method !== "HEAD") return methodNotAllowed()
     const upstream = await fetchStaticAsset(env, url, pathname, request.method, request.headers)
     if (upstream.status === 404) {
