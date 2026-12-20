@@ -48,8 +48,8 @@
       "x-frame-options": "DENY"
     },
     "body": {
-      "sha256": "43988641c080a81e82c0fd0e6a7840b0f57419bc1487cd0868a1336854d7c5b2",
-      "length": 44729,
+      "sha256": "33192ef698c709a3df5d18819f175a98fac48befbdebc4b95e4816b40b0a96db",
+      "length": 63577,
       "hasInspectorTitle": true,
       "hasEventsPath": true
     }

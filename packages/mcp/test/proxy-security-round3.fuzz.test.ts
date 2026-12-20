@@ -152,6 +152,10 @@ describe("@maskera/mcp Round-3 local HTTP proxy & inspector security", () => {
 
   it("renderInspectorHtml sanitizes hostile url, mcpUrl, and defaultMode values (1,000 cases)", () => {
     const rng = createRng(0x3033_0001)
+    // Only the fixed, local icon markup may appear. Inputs cannot add or alter tags.
+    const expectedTags = renderInspectorHtml({ url: "", defaultMode: "", restoreResponses: false })
+      .split("<script>")[0]
+      ?.match(/<[^>]+>/g)
     const payloads = [
       "<script>alert(1)</script>",
       '"><img src=x onerror=alert(1)>',
@@ -177,7 +181,7 @@ describe("@maskera/mcp Round-3 local HTTP proxy & inspector security", () => {
       const headerHtml = html.slice(0, scriptIdx)
       expect(headerHtml).not.toContain("<script>")
       expect(headerHtml).not.toContain("<img")
-      expect(headerHtml).not.toContain("<svg")
+      expect(headerHtml.match(/<[^>]+>/g)).toEqual(expectedTags)
       expect(html.match(/<script>/g)).toHaveLength(1)
       expect(html.match(/<\/script>/g)).toHaveLength(1)
     }
