@@ -3,7 +3,7 @@
     "title": "Använd AI utan att dela personuppgifter.",
     "titleMobile": "Använd AI utan att\ndela personuppgifter.",
     "exampleMarker": "[NAMN_1]",
-    "lede": "Maskera är ett skyddslager framför AI: svenska namn, personnummer, adresser och andra personuppgifter byts mot platshållare som {marker} innan AI:n ser dem, i webbläsaren, i dina AI-agenter och i din egen kod.",
+    "lede": "Maskera är ett skyddslager framför AI: svenska namn, platser, personnummer, adresser och andra personuppgifter byts mot platshållare som {marker} innan AI:n ser dem, i webbläsaren, i dina AI-agenter och i din egen kod.",
     "browserLead": "Allt körs",
     "browserEmphasis": "lokalt på din enhet",
     "productLabel": "Din AI-chatt",
@@ -119,6 +119,50 @@
   },
   "pageToc": {
     "label": "På den här sidan"
+  },
+  "homeCoverage": {
+    "title": "Vad kan Maskera upptäcka?",
+    "showOriginal": "Visa original",
+    "showMasked": "Visa maskerat",
+    "link": "Alla uppgifter och begränsningar",
+    "groups": {
+      "NAMN": {
+        "title": "Namn",
+        "description": "Förnamn och efternamn i löpande text"
+      },
+      "PLATS": {
+        "title": "Platser",
+        "description": "Orter, landskap och andra geografiska namn"
+      },
+      "PERSONNUMMER": {
+        "title": "Personnummer",
+        "description": "Svenska personnummer och samordningsnummer"
+      },
+      "ADRESS": {
+        "title": "Adresser",
+        "description": "Gatuadresser, postnummer och lägenhetsnummer"
+      },
+      "EPOST": {
+        "title": "Kontakt",
+        "description": "E-postadresser och svenska telefonnummer"
+      },
+      "BANKGIRO": {
+        "title": "Ekonomi",
+        "description": "Bankgiro, Plusgiro, kortnummer och svenska IBAN"
+      },
+      "JOURNALNUMMER": {
+        "title": "Verksamhet",
+        "description": "Organisationer, organisationsnummer, journalnummer och fastighetsbeteckningar"
+      },
+      "IP_ADRESS": {
+        "title": "På nätet",
+        "description": "IPv4-adresser och webblänkar"
+      },
+      "ARENDE": {
+        "title": "Egna format",
+        "description": "Lägg till regler för kundnummer och ärendenummer."
+      }
+    }
   },
   "homeTrust": {
     "title": "För IT och dataskydd",

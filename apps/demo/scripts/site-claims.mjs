@@ -60,6 +60,17 @@ export function collectSiteClaims({ scenes, i18n }) {
       masked: scenes.OG_SAMPLE.masked,
     },
   ]
+  for (const { label, original } of scenes.COVERAGE_EXAMPLES) {
+    // Check names, places and addresses in the full sentences below, and the
+    // custom case ID in the SDK example that defines its rule.
+    if (["NAMN", "PLATS", "ADRESS", "ARENDE"].includes(label)) continue
+    const prefix = label === "JOURNALNUMMER" ? "Journalnummer " : ""
+    claims.push({
+      where: `homeCoverage ${label}`,
+      input: prefix + original,
+      masked: `${prefix}[${label}_1]`,
+    })
+  }
   for (const [locale, copy] of Object.entries(i18n.copies)) {
     copy.accuracy.contextExamples.forEach((ex, i) => {
       claims.push({

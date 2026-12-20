@@ -11,6 +11,17 @@ describe("site claims", () => {
     expect(where).toContain("heroScenes AGENT_SCENE")
     expect(where).toContain("heroScenes CODE_SCENE")
     expect(where).toContain("heroScenes OG_SAMPLE")
+    for (const { label, original } of scenes.COVERAGE_EXAMPLES) {
+      const token = `[${label}_1]`
+      expect(
+        claims.some((claim) => {
+          if (!claim.masked.includes(token)) return false
+          if (claim.code) return label === "ARENDE" && claim.code.includes(original)
+          return scenes.restoreMap(claim.input, claim.masked)[token] === original
+        }),
+        label,
+      ).toBe(true)
+    }
     for (const locale of ["sv", "en"]) {
       expect(where).toContain(`${locale} developerApi.codeExample`)
       expect(where.some((w: string) => w.startsWith(`${locale} docs.sdk.`))).toBe(true)

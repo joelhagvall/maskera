@@ -1,4 +1,18 @@
+import type { Copy } from "./i18n"
 import { TOKEN_RE } from "./segments"
+
+// Both locales show the same Swedish test values, including the SDK's custom case ID.
+export const COVERAGE_EXAMPLES = [
+  { label: "NAMN", original: "Bo" },
+  { label: "PLATS", original: "Boden" },
+  { label: "PERSONNUMMER", original: "19900101-2385" },
+  { label: "ADRESS", original: "Påhittsgatan 12B" },
+  { label: "EPOST", original: "sara@example.com" },
+  { label: "BANKGIRO", original: "991-2346" },
+  { label: "JOURNALNUMMER", original: "TEST-JOURNAL-01" },
+  { label: "IP_ADRESS", original: "192.0.2.14" },
+  { label: "ARENDE", original: "ÄRENDE-2026-0412" },
+] satisfies { label: keyof Copy["homeCoverage"]["groups"]; original: string }[]
 
 /**
  * The hero stage shows three different real-world Swedish use cases, one per

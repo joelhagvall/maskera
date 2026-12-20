@@ -366,6 +366,24 @@ async function runBrowserSuite(browserName, origin, tmpDir, fixtures) {
       }
     }
 
+    // At 430px the longer toggle label used to wrap and move the demo down a row.
+    const viewport = page.viewportSize()
+    await page.setViewportSize({ width: 430, height: 900 })
+    const coverage = page.getByRole("region", { name: sv.homeCoverage.title })
+    const height = await coverage.evaluate((el) => el.offsetHeight)
+    await coverage.getByRole("button", { name: sv.homeCoverage.showOriginal }).click()
+    if ((await coverage.evaluate((el) => el.offsetHeight)) !== height) {
+      throw new Error(`[${browserName}] Showing original examples moved the demo`)
+    }
+    if ((await coverage.innerText()).includes(SYNTHETIC_EMAIL)) {
+      throw new Error(`[${browserName}] Coverage examples exposed editor content`)
+    }
+    await coverage.getByRole("button", { name: sv.homeCoverage.showMasked }).click()
+    await page.setViewportSize(viewport)
+    if ((await editor.inputValue()) !== fixtures.sampleText) {
+      throw new Error(`[${browserName}] Coverage toggle changed the visitor's text`)
+    }
+
     const showKeyBtn = page.getByRole("button", { name: sv.outputCard.showKey })
     await showKeyBtn.click()
     await page.locator("#restore-map").waitFor({ state: "visible", timeout: 5_000 })

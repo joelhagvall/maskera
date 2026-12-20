@@ -1,9 +1,11 @@
-import { memo } from "react"
+import { memo, useState } from "react"
 import { DEMO_ANCHOR, GITHUB } from "../constants"
 import { formatMb, formatPct } from "../format"
+import { COVERAGE_EXAMPLES } from "../heroScenes"
 import copy from "../i18n"
-import { ArrowUpRightIcon, TRACK_ICONS } from "../icons"
+import { ArrowUpRightIcon, EyeIcon, TRACK_ICONS } from "../icons"
 import { navClick, type View, viewPaths } from "../routing"
+import { RedactedText } from "../segments"
 import { ExtensionHeroActions, SERVICES_SECTIONS } from "./ExtensionInstall"
 
 const HOME_PROOF_METRICS =
@@ -81,6 +83,44 @@ export const HomeProof = memo(function HomeProof({ go }: { go: (view: View) => v
     </section>
   )
 })
+
+export function HomeCoverage({ onCoverage }: { onCoverage: () => void }) {
+  const [showOriginal, setShowOriginal] = useState(false)
+  const coverage = copy.homeCoverage
+  return (
+    <section className="home-coverage" aria-labelledby="home-coverage-title">
+      <div className="home-coverage-head">
+        <h2 id="home-coverage-title">{coverage.title}</h2>
+        <button
+          type="button"
+          aria-controls="home-coverage-examples"
+          onClick={() => setShowOriginal((visible) => !visible)}
+        >
+          <EyeIcon />
+          {showOriginal ? coverage.showMasked : coverage.showOriginal}
+        </button>
+      </div>
+      <ul id="home-coverage-examples" className="home-coverage-grid">
+        {COVERAGE_EXAMPLES.map(({ label, original }) => (
+          <li key={label}>
+            <h3>{coverage.groups[label].title}</h3>
+            <p>{coverage.groups[label].description}</p>
+            <div className="home-coverage-example">
+              {showOriginal ? (
+                <span className="home-coverage-original">{original}</span>
+              ) : (
+                <RedactedText text={`[${label}_1]`} />
+              )}
+            </div>
+          </li>
+        ))}
+      </ul>
+      <a href={`${viewPaths.transparency}#vad-maskeras`} onClick={navClick(onCoverage)}>
+        {coverage.link} →
+      </a>
+    </section>
+  )
+}
 
 /**
  * What IT, security and data protection officers check first, in one block

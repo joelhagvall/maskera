@@ -791,17 +791,91 @@ html[data-theme="dark"] .theme-toggle .theme-moon {
   font-variant-numeric: tabular-nums;
   color: var(--fg);
 }
-/* Home: what IT and data protection check first, 2 x 2 between hairlines. */
+.home-coverage,
 .home-trust {
   margin: 64px 0 0;
 }
+.home-coverage h2,
 .home-trust h2,
-.home-closing h2 {
+.home-closing h2,
+.home-try-head h2 {
   margin: 0;
   font-size: 24px;
   font-weight: 600;
   letter-spacing: -0.02em;
 }
+.home-coverage-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+}
+.home-coverage-head button,
+.home-coverage > a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  gap: 6px;
+  color: var(--fg);
+  font: 500 13px var(--sans);
+  text-decoration: none;
+}
+.home-coverage-head button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+.home-coverage > a {
+  margin-top: 12px;
+}
+.home-coverage-head button:hover,
+.home-coverage > a:hover {
+  color: var(--fg);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.home-coverage-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1px;
+  margin: 20px 0 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--fg);
+  border-bottom: 1px solid var(--border);
+  background: var(--border);
+}
+.home-coverage-grid li {
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  padding: 18px 20px 20px;
+  overflow-wrap: anywhere;
+}
+@media (min-width: 721px) {
+  .home-coverage-grid li:nth-child(3n + 1) {
+    padding-left: 0;
+  }
+  .home-coverage-grid li:nth-child(3n) {
+    padding-right: 0;
+  }
+}
+.home-coverage-example {
+  display: flex;
+  margin-top: auto;
+  padding-top: 14px;
+  font-size: 15px;
+  line-height: 1.5em;
+}
+.home-coverage-original {
+  font-weight: 500;
+  text-decoration: underline var(--border-hover);
+  text-underline-offset: 4px;
+}
+/* Home: what IT and data protection check first, 2 x 2 between hairlines. */
 .home-trust-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -816,11 +890,13 @@ html[data-theme="dark"] .theme-toggle .theme-moon {
   padding-left: 20px;
   border-left: 1px solid var(--border);
 }
+.home-coverage-grid h3,
 .home-trust-item h3 {
   margin: 0;
   font-size: 15px;
   font-weight: 600;
 }
+.home-coverage-grid p,
 .home-trust-item p {
   margin: 6px 0 0;
   font-size: 14px;
@@ -869,12 +945,6 @@ html[data-theme="dark"] .theme-toggle .theme-moon {
 }
 .home-try-head {
   margin: 64px 0 18px;
-}
-.home-try-head h2 {
-  margin: 0;
-  font-size: 24px;
-  font-weight: 600;
-  letter-spacing: -0.02em;
 }
 .home-try-head p {
   margin: 4px 0 0;
@@ -1820,6 +1890,35 @@ html[data-browser="mobile"] .hero-cta-primary[data-for="mobile"] {
   font-size: 12.5px;
 }
 @media (max-width: 720px) {
+  .home-coverage {
+    margin-top: 40px;
+  }
+  .home-coverage h2 {
+    font-size: 21px;
+  }
+  .home-coverage-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    margin-top: 14px;
+  }
+  .home-coverage-grid li {
+    padding: 14px 12px 16px 0;
+  }
+  .home-coverage-grid li:where(:nth-child(even)) {
+    padding-inline: 12px 0;
+  }
+  .home-coverage-grid li:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+    padding-right: 0;
+  }
+  .home-coverage-grid h3 {
+    font-size: 14px;
+  }
+  .home-coverage-grid p {
+    font-size: 13px;
+  }
+  .home-coverage-example {
+    font-size: clamp(12px, 3.2vw, 14px);
+  }
   .home-trust-grid {
     grid-template-columns: 1fr;
   }
@@ -1907,6 +2006,33 @@ html[data-browser="mobile"] .hero-cta-primary[data-for="mobile"] {
   }
   .ext-install a.ext-zip-cta {
     min-height: 44px;
+  }
+}
+
+@media (max-width: 520px) {
+  .home-coverage-head {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+@media (max-width: 365px) {
+  .home-coverage-grid {
+    grid-template-columns: 1fr;
+  }
+  .home-coverage-grid li {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px;
+    padding: 12px 0;
+  }
+  .home-coverage-grid p {
+    grid-area: 2 / 1 / 3 / 3;
+    margin: 0;
+  }
+  .home-coverage-example {
+    justify-content: flex-end;
+    margin: 0;
+    padding: 0;
   }
 }
 

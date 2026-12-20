@@ -1,11 +1,44 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { HomeClosing, HomeProof, HomeTracks } from "../src/components/HomeTracks"
+import { HomeClosing, HomeCoverage, HomeProof, HomeTracks } from "../src/components/HomeTracks"
+import { COVERAGE_EXAMPLES } from "../src/heroScenes"
+import { copies, setActiveLocale } from "../src/i18n"
 import copy from "../src/i18n/sv.json"
 import { formatPct, summary } from "../src/independentBench"
 
 afterEach(cleanup)
+
+describe("HomeCoverage", () => {
+  afterEach(() => setActiveLocale("sv"))
+
+  it.each([
+    ["sv", "/integritet"],
+    ["en", "/en/privacy"],
+  ] as const)("leads with names and places and toggles all examples in %s", (locale, route) => {
+    setActiveLocale(locale)
+    const coverage = copies[locale].homeCoverage
+    const onCoverage = vi.fn()
+    render(<HomeCoverage onCoverage={onCoverage} />)
+
+    expect(screen.getAllByRole("listitem")).toHaveLength(9)
+    const examples = () =>
+      screen.getAllByRole("listitem").map((item) => item.lastElementChild?.textContent)
+    const masked = Object.keys(coverage.groups).map((label) => `[${label}_1]`)
+    expect(examples().slice(0, 3)).toEqual(["[NAMN_1]", "[PLATS_1]", "[PERSONNUMMER_1]"])
+    expect(examples()).toEqual(masked)
+    fireEvent.click(screen.getByRole("button", { name: coverage.showOriginal }))
+    expect(examples().slice(0, 2)).toEqual(["Bo", "Boden"])
+    expect(examples()).toEqual(COVERAGE_EXAMPLES.map((example) => example.original))
+    fireEvent.click(screen.getByRole("button", { name: coverage.showMasked }))
+    expect(examples()).toEqual(masked)
+
+    const link = screen.getByRole("link", { name: `${coverage.link} →` })
+    expect(link.getAttribute("href")).toBe(`${route}#vad-maskeras`)
+    fireEvent.click(link)
+    expect(onCoverage).toHaveBeenCalledOnce()
+  })
+})
 
 describe("HomeTracks and HomeProof", () => {
   it("links each track to its services section", () => {

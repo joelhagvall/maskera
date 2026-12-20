@@ -3,7 +3,7 @@
     "title": "Use AI without sharing personal data.",
     "titleMobile": "Use AI without\nsharing personal data.",
     "exampleMarker": "[NAMN_1]",
-    "lede": "Maskera is a privacy layer in front of AI: Swedish names, personal identity numbers, addresses and other personal data are swapped for placeholders like {marker} before the AI sees them, in the browser, in your AI agents and in your own code.",
+    "lede": "Maskera is a privacy layer in front of AI: Swedish names, places, personal identity numbers, addresses and other personal data are swapped for placeholders like {marker} before the AI sees them, in the browser, in your AI agents and in your own code.",
     "browserLead": "Everything runs",
     "browserEmphasis": "locally on your device",
     "productLabel": "Your AI chat",
@@ -119,6 +119,50 @@
   },
   "pageToc": {
     "label": "On this page"
+  },
+  "homeCoverage": {
+    "title": "What can Maskera detect?",
+    "showOriginal": "Show originals",
+    "showMasked": "Show masked examples",
+    "link": "All data types and limitations",
+    "groups": {
+      "NAMN": {
+        "title": "Names",
+        "description": "First and last names in running text"
+      },
+      "PLATS": {
+        "title": "Places",
+        "description": "Towns, provinces and other place names"
+      },
+      "PERSONNUMMER": {
+        "title": "Personal identity numbers",
+        "description": "Swedish personal identity numbers and coordination numbers"
+      },
+      "ADRESS": {
+        "title": "Addresses",
+        "description": "Street addresses, postcodes and apartment numbers"
+      },
+      "EPOST": {
+        "title": "Contact details",
+        "description": "Email addresses and Swedish phone numbers"
+      },
+      "BANKGIRO": {
+        "title": "Payments",
+        "description": "Bankgiro, Plusgiro, card numbers and Swedish IBANs"
+      },
+      "JOURNALNUMMER": {
+        "title": "Organisations and records",
+        "description": "Organisation names, registration numbers, medical record numbers and property designations"
+      },
+      "IP_ADRESS": {
+        "title": "Online",
+        "description": "IPv4 addresses and web links"
+      },
+      "ARENDE": {
+        "title": "Custom formats",
+        "description": "Add rules for customer IDs and case numbers."
+      }
+    }
   },
   "homeTrust": {
     "title": "For IT and data protection",

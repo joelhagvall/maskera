@@ -20,7 +20,7 @@ import { type ModelActivation, useSwedishNer } from "../useSwedishNer"
 import { useWhenNear } from "../useWhenNear"
 import { Controls } from "./Controls"
 import { Header } from "./Header"
-import { HomeClosing, HomeProof, HomeTracks, HomeTrust } from "./HomeTracks"
+import { HomeClosing, HomeCoverage, HomeProof, HomeTracks, HomeTrust } from "./HomeTracks"
 import { type AttachedFileInfo, InputCard } from "./InputCard"
 import { OutputCard, type OutputMode } from "./OutputCard"
 import { RestoreDemo } from "./RestoreDemo"
@@ -66,7 +66,7 @@ interface DemoSandboxProps {
 /**
  * Self-contained interactive sandbox: owns text, file upload, and NER worker
  * state so typing and model download progress never re-render the surrounding
- * Header/HeroStage, HomeProof, HomeTracks, HomeTrust, or HomeClosing sections.
+ * header, home sections or closing actions.
  */
 function DemoSandbox({
   onCoverage,
@@ -503,6 +503,7 @@ export function DemoWorkspace({
       <main id="main-content">
         <HomeProof go={go} />
         <HomeTracks goSection={goSection} />
+        <HomeCoverage onCoverage={onCoverage} />
         <DemoSandbox
           onCoverage={onCoverage}
           requestedScenarioId={requestedScenarioId}
