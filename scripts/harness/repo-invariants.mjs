@@ -391,7 +391,21 @@ function collectFilesRecursive(dir, root, filterFn, out = []) {
   return out
 }
 
-function collectProseFilesForEmDashCheck(root) {
+const EM_DASH_SURFACE_FILE_RE =
+  /^(?:[^/]+\.md|apps\/demo\/public\/llms\.txt|packages\/(?:mcp|files)\/(?:src|test)\/[^/]+\.ts|apps\/demo\/(?:src|test)\/.+\.tsx?|scripts\/harness\/[^/]+\.mjs)$/
+
+export function parseLockfileHeader(raw) {
+  const cut = raw.search(/^(?:importers|packages|snapshots):/m)
+  if (cut > 0) {
+    const tail = raw.slice(cut)
+    if (!/^(?:overrides|patchedDependencies):/m.test(tail)) {
+      return YAML.parse(raw.slice(0, cut))
+    }
+  }
+  return YAML.parse(raw)
+}
+
+function collectProseFilesForEmDashCheck(root, allRepoFiles = null) {
   const files = []
   const seen = new Set()
   const add = (rel) => {
@@ -403,45 +417,51 @@ function collectProseFilesForEmDashCheck(root) {
   }
   for (const localAgentFile of ["AGENTS.md", "docs/outreach/AGENTS.md"]) add(localAgentFile)
   let tracked = []
-  try {
-    tracked = execFileSync(
-      "git",
-      [
-        "ls-files",
-        "-co",
-        "--exclude-standard",
-        "--",
-        "*.md",
+  if (allRepoFiles !== null) {
+    for (const rel of allRepoFiles) {
+      if (rel.endsWith(".md") || EM_DASH_SURFACE_FILE_RE.test(rel)) tracked.push(rel)
+    }
+  } else {
+    try {
+      tracked = execFileSync(
+        "git",
+        [
+          "ls-files",
+          "-co",
+          "--exclude-standard",
+          "--",
+          "*.md",
+          "apps/demo/public/llms.txt",
+          "packages/mcp/src/*.ts",
+          "packages/mcp/test/*.ts",
+          "packages/files/src/*.ts",
+          "packages/files/test/*.ts",
+          "apps/demo/src/*.ts",
+          "apps/demo/src/*.tsx",
+          "apps/demo/src/**/*.ts",
+          "apps/demo/src/**/*.tsx",
+          "apps/demo/test/*.ts",
+          "apps/demo/test/*.tsx",
+          "scripts/harness/*.mjs",
+        ],
+        {
+          cwd: root,
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "ignore"],
+        },
+      )
+        .split("\n")
+        .map((line) => line.trim())
+        .filter(Boolean)
+    } catch {
+      tracked = [
+        "README.md",
+        "CONTRIBUTING.md",
+        "SECURITY.md",
+        "skills/maskera/SKILL.md",
         "apps/demo/public/llms.txt",
-        "packages/mcp/src/*.ts",
-        "packages/mcp/test/*.ts",
-        "packages/files/src/*.ts",
-        "packages/files/test/*.ts",
-        "apps/demo/src/*.ts",
-        "apps/demo/src/*.tsx",
-        "apps/demo/src/**/*.ts",
-        "apps/demo/src/**/*.tsx",
-        "apps/demo/test/*.ts",
-        "apps/demo/test/*.tsx",
-        "scripts/harness/*.mjs",
-      ],
-      {
-        cwd: root,
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "ignore"],
-      },
-    )
-      .split("\n")
-      .map((line) => line.trim())
-      .filter(Boolean)
-  } catch {
-    tracked = [
-      "README.md",
-      "CONTRIBUTING.md",
-      "SECURITY.md",
-      "skills/maskera/SKILL.md",
-      "apps/demo/public/llms.txt",
-    ]
+      ]
+    }
   }
   for (const rel of tracked) {
     if (rel.endsWith("CHANGELOG.md")) continue
@@ -450,17 +470,19 @@ function collectProseFilesForEmDashCheck(root) {
   return files
 }
 
-function collectNonIgnoredPaths(root) {
+function collectGitFileIndex(root) {
   try {
     const out = execFileSync("git", ["ls-files", "-co", "--exclude-standard"], {
       cwd: root,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
     })
+    const files = []
     const paths = new Set()
     for (const raw of out.split("\n")) {
       const rel = raw.trim().replaceAll("\\", "/")
       if (!rel) continue
+      files.push(rel)
       paths.add(rel)
       let dir = rel
       while (dir.includes("/")) {
@@ -468,7 +490,7 @@ function collectNonIgnoredPaths(root) {
         paths.add(dir)
       }
     }
-    return paths
+    return { files, paths }
   } catch {
     return null
   }
@@ -511,7 +533,7 @@ export function auditRepoInvariants(root = ROOT, env = process.env) {
   const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"))
   const lockfilePath = join(root, "pnpm-lock.yaml")
   const lockfilePresent = existsSync(lockfilePath)
-  const lockfile = lockfilePresent ? YAML.parse(readFileSync(lockfilePath, "utf8")) : null
+  const lockfile = lockfilePresent ? parseLockfileHeader(readFileSync(lockfilePath, "utf8")) : null
   const docsLayersPath = join(root, "docs", "layers.svg")
   const demoLayersPath = join(root, "apps", "demo", "public", "layers.svg")
   const changesetDir = join(root, ".changeset")
@@ -594,9 +616,8 @@ export function auditRepoInvariants(root = ROOT, env = process.env) {
     .map((f) => f.content)
     .join("\n")
 
-  const benchPath = join(root, "docs", "benchmark-release.json")
-  const expectedModelMb = existsSync(benchPath)
-    ? Math.round(JSON.parse(readFileSync(benchPath, "utf8")).artifact.bytes / 1_000_000)
+  const expectedModelMb = releaseBench?.artifact?.bytes
+    ? Math.round(releaseBench.artifact.bytes / 1_000_000)
     : null
   const layerSvgPaths = [
     "docs/layers.svg",
@@ -610,7 +631,8 @@ export function auditRepoInvariants(root = ROOT, env = process.env) {
     return { path: rel, content: existsSync(full) ? readFileSync(full, "utf8") : null }
   })
 
-  const nonIgnoredPaths = collectNonIgnoredPaths(root)
+  const gitIndex = collectGitFileIndex(root)
+  const nonIgnoredPaths = gitIndex?.paths ?? null
   const mdLinkFiles = [
     ...["README.md", "SECURITY.md", "CONTRIBUTING.md", "apps/demo/README.md"]
       .filter((rel) => existsSync(join(root, rel)))
@@ -658,7 +680,7 @@ export function auditRepoInvariants(root = ROOT, env = process.env) {
         : null,
     }),
     ...checkNoDormantGatewayCopy(gatewayFiles),
-    ...checkNoEmDashes(collectProseFilesForEmDashCheck(root)),
+    ...checkNoEmDashes(collectProseFilesForEmDashCheck(root, gitIndex?.files ?? null)),
     ...staleBenchmarkErrors,
     ...checkSecuritySurfaceFuzzCoverage({
       filesParserModules,

@@ -145,9 +145,13 @@ export function contentTypeForPath(pathname: string): string | null {
   return MIME_BY_EXTENSION[ext] ?? null
 }
 
+const SECURITY_HEADER_ENTRIES: ReadonlyArray<readonly [string, string]> =
+  Object.entries(SECURITY_HEADERS)
+
 export function applySecurityHeaders(headers: Headers): void {
-  for (const [key, value] of Object.entries(SECURITY_HEADERS)) {
-    headers.set(key, value)
+  for (let i = 0; i < SECURITY_HEADER_ENTRIES.length; i++) {
+    const entry = SECURITY_HEADER_ENTRIES[i] as readonly [string, string]
+    headers.set(entry[0], entry[1])
   }
 }
 

@@ -1,4 +1,4 @@
-import type { ReactNode } from "react"
+import { memo, type ReactNode } from "react"
 import {
   AGENT_CONNECTOR,
   AGENT_SCENE,
@@ -42,6 +42,14 @@ const CODE_LINES = [
   { id: "reply", text: "const reply = await yourModel(text)" },
   { id: "restore", text: "restore(reply)" },
 ] as const
+
+const HIGHLIGHTED_CODE_LINES = CODE_LINES.map((entry) => ({
+  id: entry.id,
+  nodes: highlight(entry.text),
+}))
+const AGENT_RESTORE_MAP = restoreMap(AGENT_SCENE.prompt, AGENT_SCENE.masked)
+const AGENT_PLACEHOLDER_COUNT = String(placeholderCount(AGENT_SCENE.masked))
+const CODE_RESTORE_MAP = restoreMap(CODE_SCENE.prompt, CODE_SCENE.masked)
 
 /**
  * The hero stage: one task (HERO_SCENE) shown in the browser extension, in an
@@ -148,7 +156,7 @@ const TRANSPARENT_PIXEL =
  * window, with the popup opened from the Maskera toolbar icon over the page's
  * empty right side so it never covers the text.
  */
-function BrowserScene({ lazy = false }: { lazy?: boolean }) {
+const BrowserScene = memo(function BrowserScene({ lazy = false }: { lazy?: boolean }) {
   const text = copy.header
   return (
     <div className="hero-window">
@@ -202,7 +210,7 @@ function BrowserScene({ lazy = false }: { lazy?: boolean }) {
       </div>
     </div>
   )
-}
+})
 
 /**
  * A neutral coding-agent window (the genre of desktop agent apps, no real
@@ -213,9 +221,8 @@ function BrowserScene({ lazy = false }: { lazy?: boolean }) {
  * is written. Those are the real @maskera/mcp tool names, so the scene is
  * what a user sees in their agent.
  */
-function AgentScene() {
+const AgentScene = memo(function AgentScene() {
   const agent = copy.header.stage.agent
-  const map = restoreMap(AGENT_SCENE.prompt, AGENT_SCENE.masked)
   return (
     <div className="hero-window stage-window">
       <div className="stage-window-bar" aria-hidden="true">
@@ -245,10 +252,7 @@ function AgentScene() {
           <p className="agent-message">{agent.userMessage}</p>
           <ConnectorCall
             tool="maskera_read_file"
-            status={agent.maskedCount.replace(
-              "{count}",
-              String(placeholderCount(AGENT_SCENE.masked)),
-            )}
+            status={agent.maskedCount.replace("{count}", AGENT_PLACEHOLDER_COUNT)}
           >
             <p className="agent-connector-label">{agent.request}</p>
             <dl className="agent-connector-args">
@@ -269,7 +273,7 @@ function AgentScene() {
                 +
               </span>
               <span>
-                <RestoredText text={AGENT_SCENE.reply} map={map} />
+                <RestoredText text={AGENT_SCENE.reply} map={AGENT_RESTORE_MAP} />
               </span>
             </p>
           </div>
@@ -291,7 +295,7 @@ function AgentScene() {
       </p>
     </div>
   )
-}
+})
 
 /** Maskera's mark on the dark tile agents show next to a connector's name. */
 function ConnectorLogo() {
@@ -332,9 +336,8 @@ function ConnectorCall({
 }
 
 /** The npm package in your own code: the calls, what the model gets, and the reply restored. */
-function CodeScene() {
+const CodeScene = memo(function CodeScene() {
   const code = copy.header.stage.code
-  const map = restoreMap(CODE_SCENE.prompt, CODE_SCENE.masked)
   return (
     <div className="hero-window stage-window">
       <div className="stage-window-bar" aria-hidden="true">
@@ -348,9 +351,9 @@ function CodeScene() {
       <div className="hero-code">
         <pre tabIndex={0}>
           <code>
-            {CODE_LINES.map((entry) => (
+            {HIGHLIGHTED_CODE_LINES.map((entry) => (
               <span key={entry.id} className="code-line">
-                {highlight(entry.text)}
+                {entry.nodes}
               </span>
             ))}
           </code>
@@ -362,7 +365,7 @@ function CodeScene() {
           </p>
           <p className="agent-tool-label">{code.restoredLabel}</p>
           <p className="hero-code-text">
-            <RestoredText text={CODE_SCENE.reply} map={map} />
+            <RestoredText text={CODE_SCENE.reply} map={CODE_RESTORE_MAP} />
           </p>
         </div>
       </div>
@@ -371,4 +374,4 @@ function CodeScene() {
       </p>
     </div>
   )
-}
+})

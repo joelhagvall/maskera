@@ -1,7 +1,9 @@
 import { createHash, randomUUID } from "node:crypto"
-import { type FileHandle, mkdir, open, readFile } from "node:fs/promises"
+import { createReadStream } from "node:fs"
+import { type FileHandle, mkdir, open } from "node:fs/promises"
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http"
 import { dirname, posix } from "node:path"
+import { createInterface } from "node:readline"
 import { promisify } from "node:util"
 import * as zlib from "node:zlib"
 import type { RedactionProfile } from "maskera"
@@ -15,10 +17,10 @@ import {
 } from "./engine"
 import { runGuard } from "./guard"
 import {
+  createAuditLogHydrator,
   type InspectedRequest,
   type ProtectionMode,
   ProxyInspector,
-  parseAuditLogContent,
   type RestoreOutcome,
   renderInspectorHtml,
 } from "./inspector"
@@ -142,6 +144,7 @@ const HOP_BY_HOP_RESPONSE_HEADERS = new Set([
  * split placeholders.
  */
 const PLACEHOLDER_TOKEN_RE = /\[[A-ZÅÄÖ][A-ZÅÄÖ0-9_]*_\d+\]/g
+const PLACEHOLDER_EXACT_RE = /^\[[A-ZÅÄÖ][A-ZÅÄÖ0-9_]*_\d+\]$/
 const UNMATCHED_TAIL_MAX = 64
 
 class UnmatchedPlaceholderScanner {
@@ -155,6 +158,31 @@ class UnmatchedPlaceholderScanner {
 
   get hasTail(): boolean {
     return this.tail.length > 0
+  }
+
+  feedPlain(plain: string): void {
+    if (!plain || !this.tail) return
+    // `plain` is guaranteed to contain no `[`, so any placeholder started by
+    // `this.tail` must close within the remaining `UNMATCHED_TAIL_MAX` budget.
+    const rem = UNMATCHED_TAIL_MAX - this.tail.length
+    if (rem <= 0) {
+      this.tail = ""
+      return
+    }
+    const head = plain.length > rem ? plain.slice(0, rem) : plain
+    const combined = this.tail + head
+    PLACEHOLDER_TOKEN_RE.lastIndex = 0
+    const m = PLACEHOLDER_TOKEN_RE.exec(combined)
+    if (m && m.index === 0) {
+      if (!this.excluded?.has(m[0])) this.count += 1
+      this.tail = ""
+      return
+    }
+    if (plain.length <= rem && !head.includes("]")) {
+      this.tail = combined
+    } else {
+      this.tail = ""
+    }
   }
 
   feed(chunk: string): void {
@@ -201,7 +229,8 @@ function ensureCompiledTrie(
 
 export class StreamingRestorer {
   private buffer = ""
-  private readonly root: CompiledTrieNode
+  private readonly trie: CompiledRestorerTrie
+  private readonly root: CompiledTrieNode | null
   private readonly hasTokens: boolean
   private readonly escapeForJsonString: boolean
   private readonly excludedTokens?: ReadonlySet<string>
@@ -219,7 +248,8 @@ export class StreamingRestorer {
     } = {},
   ) {
     const trie = ensureCompiledTrie(mapOrTrie)
-    this.root = trie.root
+    this.trie = trie
+    this.root = trie.bracketDelimited ? null : trie.root
     this.hasTokens = trie.size > 0
     this.escapeForJsonString = options.escapeForJsonString === true
     this.excludedTokens = options.excludedTokens
@@ -233,7 +263,7 @@ export class StreamingRestorer {
   push(chunk: string): string {
     if (!chunk || !this.hasTokens) return chunk
     if (!this.buffer && !chunk.includes("[")) {
-      if (this.unmatchedScanner.hasTail) this.unmatchedScanner.feed(chunk)
+      if (this.unmatchedScanner.hasTail) this.unmatchedScanner.feedPlain(chunk)
       return chunk
     }
     this.buffer += chunk
@@ -242,6 +272,10 @@ export class StreamingRestorer {
 
   flush(): string {
     return this.buffer ? this.drain(true) : ""
+  }
+
+  get hasPending(): boolean {
+    return this.buffer.length > 0 || this.unmatchedScanner.hasTail
   }
 
   stats(): RestoreOutcome {
@@ -260,22 +294,95 @@ export class StreamingRestorer {
     const excluded = this.excludedTokens
     const skipRestore = this.skipRestoreTokens
     const esc = this.escapeForJsonString
-    const root = this.root
+    const trie = this.trie
     const scanner = this.unmatchedScanner
 
+    if (trie.bracketDelimited && trie.bracketMap && trie.bodyAscii) {
+      const bracketMap = trie.bracketMap
+      const minLen = trie.minTokenLen
+      const maxLen = trie.maxTokenLen
+      const bodyAscii = trie.bodyAscii
+      const hasNonAsciiBody = trie.hasNonAsciiBody
+      let nextClose = -1
+
+      while (cursor < len) {
+        const bracket = buf.indexOf("[", cursor)
+        if (bracket < 0) {
+          const plain = cursor === 0 ? buf : buf.slice(cursor)
+          out += plain
+          if (scanner.hasTail) scanner.feedPlain(plain)
+          cursor = len
+          break
+        }
+        if (bracket > cursor) {
+          const plain = buf.slice(cursor, bracket)
+          out += plain
+          if (scanner.hasTail) scanner.feedPlain(plain)
+          cursor = bracket
+        }
+
+        if (nextClose <= cursor) {
+          nextClose = buf.indexOf("]", cursor + 1)
+        }
+        if (nextClose >= 0) {
+          const spanLen = nextClose - cursor + 1
+          if (spanLen >= minLen && spanLen <= maxLen) {
+            const tok = buf.slice(cursor, nextClose + 1)
+            const rawVal = bracketMap[tok]
+            if (
+              rawVal !== undefined &&
+              (!hasExclusions || (!excluded?.has(tok) && !skipRestore?.has(tok)))
+            ) {
+              out += esc ? trie.getJsonEscaped(tok, rawVal) : rawVal
+              this.restoredCount += 1
+              scanner.resetBoundary()
+              cursor = nextClose + 1
+              continue
+            }
+          }
+          // Every token in bracketMap closes at the first `]` without interior `]`,
+          // so a non-matching `[...]` can never become a prefix of any token.
+          out += "["
+          scanner.feed("[")
+          cursor += 1
+          continue
+        }
+
+        // No `]` after `cursor` yet.
+        if (!final && len - cursor < maxLen) {
+          let couldBePrefix = true
+          for (let j = cursor + 1; j < len; j++) {
+            const c = buf.charCodeAt(j)
+            if (c < 128 ? bodyAscii[c] === 0 : !hasNonAsciiBody) {
+              couldBePrefix = false
+              break
+            }
+          }
+          if (couldBePrefix) break
+        }
+        out += "["
+        scanner.feed("[")
+        cursor += 1
+      }
+
+      this.buffer = cursor < len ? buf.slice(cursor) : ""
+      return out
+    }
+
+    const root = this.root ?? trie.root
     while (cursor < len) {
       const bracket = buf.indexOf("[", cursor)
       if (bracket < 0) {
         const plain = cursor === 0 ? buf : buf.slice(cursor)
         out += plain
-        if (scanner.hasTail) scanner.feed(plain)
+        if (scanner.hasTail) scanner.feedPlain(plain)
         cursor = len
         break
       }
       if (bracket > cursor) {
         const plain = buf.slice(cursor, bracket)
         out += plain
-        if (scanner.hasTail) scanner.feed(plain)
+        if (scanner.hasTail) scanner.feedPlain(plain)
         cursor = bracket
       }
 
@@ -335,6 +442,87 @@ function escapeJsonStringValue(value: string): string {
   return JSON.stringify(value).slice(1, -1)
 }
 
+function restoreTextDirect(
+  text: string,
+  trie: CompiledRestorerTrie,
+  escapeForJsonString: boolean,
+  stats?: RestoreOutcome,
+  excludedTokens?: ReadonlySet<string>,
+  skipRestoreTokens?: ReadonlySet<string>,
+): string {
+  if (!text?.includes("[") || trie.size === 0) return text
+  if (!trie.bracketDelimited || !trie.bracketMap) {
+    const r = new StreamingRestorer(trie, {
+      escapeForJsonString,
+      excludedTokens,
+      skipRestoreTokens,
+    })
+    const out = r.push(text) + r.flush()
+    addRestoreOutcome(stats, r.stats())
+    return out
+  }
+  const bracketMap = trie.bracketMap
+  const minLen = trie.minTokenLen
+  const maxLen = trie.maxTokenLen
+  const hasExclusions =
+    (excludedTokens !== undefined && excludedTokens.size > 0) ||
+    (skipRestoreTokens !== undefined && skipRestoreTokens.size > 0)
+  const len = text.length
+  let cursor = 0
+  let lastEmit = 0
+  let out = ""
+  let nextClose = -1
+  let restored = 0
+  let unmatched = 0
+
+  while (cursor < len) {
+    const bracket = text.indexOf("[", cursor)
+    if (bracket < 0) break
+    cursor = bracket
+    if (nextClose <= cursor) {
+      nextClose = text.indexOf("]", cursor + 1)
+    }
+    if (nextClose < 0) break
+    const spanLen = nextClose - cursor + 1
+    if (spanLen >= minLen && spanLen <= maxLen) {
+      const tok = text.slice(cursor, nextClose + 1)
+      const rawVal = bracketMap[tok]
+      if (
+        rawVal !== undefined &&
+        (!hasExclusions || (!excludedTokens?.has(tok) && !skipRestoreTokens?.has(tok)))
+      ) {
+        if (cursor > lastEmit) out += text.slice(lastEmit, cursor)
+        out += escapeForJsonString ? trie.getJsonEscaped(tok, rawVal) : rawVal
+        restored += 1
+        lastEmit = nextClose + 1
+        cursor = nextClose + 1
+        continue
+      }
+      if (stats && PLACEHOLDER_EXACT_RE.test(tok)) {
+        if (!excludedTokens?.has(tok)) unmatched += 1
+        cursor = nextClose + 1
+        continue
+      }
+    } else if (stats && spanLen <= UNMATCHED_TAIL_MAX) {
+      const tok = text.slice(cursor, nextClose + 1)
+      if (PLACEHOLDER_EXACT_RE.test(tok)) {
+        if (!excludedTokens?.has(tok)) unmatched += 1
+        cursor = nextClose + 1
+        continue
+      }
+    }
+    cursor += 1
+  }
+
+  if (stats && (restored > 0 || unmatched > 0)) {
+    stats.restored += restored
+    stats.unmatched += unmatched
+  }
+  if (lastEmit === 0) return text
+  if (lastEmit < len) out += text.slice(lastEmit)
+  return out
+}
+
 function restorePlainTextWithTrie(
   text: string,
   trie: CompiledRestorerTrie,
@@ -342,11 +530,42 @@ function restorePlainTextWithTrie(
   excludedTokens?: ReadonlySet<string>,
   skipRestoreTokens?: ReadonlySet<string>,
 ): string {
-  if (!text?.includes("[") || trie.size === 0) return text
-  const r = new StreamingRestorer(trie, { excludedTokens, skipRestoreTokens })
-  const out = r.push(text) + r.flush()
-  addRestoreOutcome(stats, r.stats())
-  return out
+  return restoreTextDirect(text, trie, false, stats, excludedTokens, skipRestoreTokens)
+}
+
+function rawJsonMayContainPlaceholder(
+  text: string,
+  trie: CompiledRestorerTrie,
+  needStats: boolean,
+): boolean {
+  if (text.includes("\\u005b") || text.includes("\\u005B")) return true
+  if (!trie.bracketDelimited || !trie.bracketMap) return true
+  const bracketMap = trie.bracketMap
+  const minLen = trie.minTokenLen
+  const maxLen = trie.maxTokenLen
+  const len = text.length
+  let cursor = 0
+  let nextClose = -1
+  while (cursor < len) {
+    const bracket = text.indexOf("[", cursor)
+    if (bracket < 0) return false
+    cursor = bracket
+    if (nextClose <= cursor) {
+      nextClose = text.indexOf("]", cursor + 1)
+    }
+    if (nextClose < 0) return false
+    const spanLen = nextClose - cursor + 1
+    if (spanLen >= minLen && spanLen <= maxLen) {
+      const tok = text.slice(cursor, nextClose + 1)
+      if (bracketMap[tok] !== undefined) return true
+      if (needStats && PLACEHOLDER_EXACT_RE.test(tok)) return true
+    } else if (needStats && spanLen <= UNMATCHED_TAIL_MAX) {
+      const tok = text.slice(cursor, nextClose + 1)
+      if (PLACEHOLDER_EXACT_RE.test(tok)) return true
+    }
+    cursor += 1
+  }
+  return false
 }
 
 function restoreJsonEncodedTextWithTrie(
@@ -356,29 +575,73 @@ function restoreJsonEncodedTextWithTrie(
   excludedTokens?: ReadonlySet<string>,
   skipRestoreTokens?: ReadonlySet<string>,
 ): string {
-  if (!text?.includes("[") || trie.size === 0) return text
+  if (!text || trie.size === 0) return text
+  const hasBracket = text.includes("[")
+  if (!hasBracket && !text.includes("\\u005b") && !text.includes("\\u005B")) return text
+  if (hasBracket && !rawJsonMayContainPlaceholder(text, trie, stats !== undefined)) return text
   // Try parsing as JSON first to restore string leaves cleanly without
   // breaking JSON syntax even if restored values contain quotes or newlines.
   try {
     const parsed = JSON.parse(text) as unknown
-    const restored = restoreJsonLeavesWithTrie(
+    const state = { changed: false }
+    const restored = restoreJsonLeavesInPlace(
       parsed,
       trie,
+      state,
       stats,
       excludedTokens,
       skipRestoreTokens,
     )
-    return JSON.stringify(restored)
+    return state.changed ? JSON.stringify(restored) : text
   } catch {
-    const r = new StreamingRestorer(trie, {
-      escapeForJsonString: true,
-      excludedTokens,
-      skipRestoreTokens,
-    })
-    const out = r.push(text) + r.flush()
-    addRestoreOutcome(stats, r.stats())
-    return out
+    return restoreTextDirect(text, trie, true, stats, excludedTokens, skipRestoreTokens)
   }
+}
+
+function restoreJsonLeavesInPlace(
+  value: unknown,
+  trie: CompiledRestorerTrie,
+  state: { changed: boolean },
+  stats?: RestoreOutcome,
+  excludedTokens?: ReadonlySet<string>,
+  skipRestoreTokens?: ReadonlySet<string>,
+): unknown {
+  if (typeof value === "string") {
+    const next = restorePlainTextWithTrie(value, trie, stats, excludedTokens, skipRestoreTokens)
+    if (next !== value) state.changed = true
+    return next
+  }
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) {
+      const item = value[i]
+      const next = restoreJsonLeavesInPlace(
+        item,
+        trie,
+        state,
+        stats,
+        excludedTokens,
+        skipRestoreTokens,
+      )
+      if (next !== item) value[i] = next
+    }
+    return value
+  }
+  if (isPlainObject(value)) {
+    for (const k of Object.keys(value)) {
+      const v = value[k]
+      const next = restoreJsonLeavesInPlace(
+        v,
+        trie,
+        state,
+        stats,
+        excludedTokens,
+        skipRestoreTokens,
+      )
+      if (next !== v) value[k] = next
+    }
+    return value
+  }
+  return value
 }
 
 function restoreJsonLeavesWithTrie(
@@ -388,22 +651,14 @@ function restoreJsonLeavesWithTrie(
   excludedTokens?: ReadonlySet<string>,
   skipRestoreTokens?: ReadonlySet<string>,
 ): unknown {
-  if (typeof value === "string") {
-    return restorePlainTextWithTrie(value, trie, stats, excludedTokens, skipRestoreTokens)
-  }
-  if (Array.isArray(value)) {
-    return value.map((item) =>
-      restoreJsonLeavesWithTrie(item, trie, stats, excludedTokens, skipRestoreTokens),
-    )
-  }
-  if (isPlainObject(value)) {
-    const out: Record<string, unknown> = {}
-    for (const [k, v] of Object.entries(value)) {
-      out[k] = restoreJsonLeavesWithTrie(v, trie, stats, excludedTokens, skipRestoreTokens)
-    }
-    return out
-  }
-  return value
+  return restoreJsonLeavesInPlace(
+    value,
+    trie,
+    { changed: false },
+    stats,
+    excludedTokens,
+    skipRestoreTokens,
+  )
 }
 
 const MASKERA_VAULT_TOOL_RE = /(?:^|[^a-zA-Z0-9]|_)maskera_(?:write_file|restore|clear_session)$/
@@ -610,7 +865,8 @@ const ENGLISH_BOILERPLATE_WORDS = new Set([
   "recent",
 ])
 const WORD_TOKEN_RE = /[a-zåäö]{2,}/gi
-const SYSTEM_REMINDER_SPLIT_RE = /(<system-reminder>[\s\S]*?<\/system-reminder>)/g
+const SYSTEM_REMINDER_OPEN = "<system-reminder>"
+const SYSTEM_REMINDER_CLOSE = "</system-reminder>"
 const FENCED_CODE_SPLIT_RE = /(```[\s\S]*?```)/g
 const GIT_STATUS_LINE_RE = /^(?:[MADRCU?!]{1,2}\s+\S|[0-9a-f]{7,40}\s+\S)/
 const XML_TAG_ONLY_RE = /^<\/?[a-z][a-z0-9_-]*(?:\s[^>]*)?>$/i
@@ -686,12 +942,13 @@ function collectExternalToolResultPlaceholders(
 }
 
 function isToolCatalogJson(text: string): boolean {
-  const trimmed = text.trim()
-  if (!trimmed.startsWith("{") || !trimmed.includes('"items"') || !trimmed.includes('"tools.')) {
-    return false
-  }
+  let start = 0
+  const len = text.length
+  while (start < len && text.charCodeAt(start) <= 32) start += 1
+  if (start >= len || text.charCodeAt(start) !== 123) return false
+  if (!text.includes('"items"') || !text.includes('"tools.')) return false
   try {
-    const parsed = JSON.parse(trimmed) as unknown
+    const parsed = JSON.parse(text) as unknown
     if (!isPlainObject(parsed) || !Array.isArray(parsed.items) || parsed.items.length === 0) {
       return false
     }
@@ -735,6 +992,7 @@ function isEnglishSystemParagraph(paragraph: string): boolean {
     ) {
       allGitOrHeader = false
     }
+    if (!allGitOrHeader && nonEmptyLineCount >= 2) break
   }
   if (nonEmptyLineCount > 0 && allGitOrHeader) {
     return true
@@ -817,121 +1075,212 @@ export function isLikelyEnglishSystemPrompt(text: string): boolean {
   return isEnglishSystemParagraph(trimmed)
 }
 
-async function redactSystemText(
-  text: string,
-  redactChunk: (chunk: string, forceRules: boolean, previewable: boolean) => Promise<string>,
-): Promise<string> {
-  if (!text.trim()) return text
+// Zero-PII bounded LRU cache mapping SHA-256(systemPrompt) -> unit offsets & kinds
+// so static 10-80 KB coding-agent system prompts skip re-splitting and language
+// classification on every turn while never retaining raw text.
+type SystemClassifySpan = { start: number; end: number; kind: 0 | 1 | 2 } // 0=sep, 1=rules, 2=ner
+type SystemClassifyEntry =
+  | { allRules: true }
+  | { allRules: false; spans: readonly SystemClassifySpan[] }
+const SYSTEM_CLASSIFY_CACHE = new Map<string, SystemClassifyEntry>()
+const SYSTEM_CLASSIFY_CACHE_MAX = 128
 
-  // Single-pass classification: split fenced code blocks and paragraphs ONCE,
-  // classify each non-empty unit once, and coalesce adjacent forceRules=true
-  // units (including their intervening whitespace/separators) into a single
-  // redactChunk() call.
-  type Unit = { text: string; kind: "sep" | "rules" | "ner" }
-  const units: Unit[] = []
+function classifySystemText(text: string): SystemClassifyEntry {
+  const useCache = text.length >= 256
+  let cacheKey = ""
+  if (useCache) {
+    cacheKey = `${text.length}:${createHash("sha256").update(text).digest("hex")}`
+    const cached = SYSTEM_CLASSIFY_CACHE.get(cacheKey)
+    if (cached !== undefined) {
+      SYSTEM_CLASSIFY_CACHE.delete(cacheKey)
+      SYSTEM_CLASSIFY_CACHE.set(cacheKey, cached)
+      return cached
+    }
+  }
+
+  const spans: SystemClassifySpan[] = []
   let hasNer = false
 
-  const pushProseSegment = (segment: string): void => {
+  const pushProseSegment = (segment: string, baseOffset: number): void => {
     if (!segment) return
     if (!segment.includes("\n\n")) {
       if (!segment.trim()) {
-        units.push({ text: segment, kind: "sep" })
+        spans.push({ start: baseOffset, end: baseOffset + segment.length, kind: 0 })
         return
       }
       const isRules = isEnglishSystemParagraph(segment)
       if (!isRules) hasNer = true
-      units.push({ text: segment, kind: isRules ? "rules" : "ner" })
+      spans.push({ start: baseOffset, end: baseOffset + segment.length, kind: isRules ? 1 : 2 })
       return
     }
     const parts = segment.split(/(\n{2,})/)
+    let pos = baseOffset
     for (let i = 0; i < parts.length; i++) {
       const part = parts[i] ?? ""
       if (!part) continue
+      const end = pos + part.length
       if (i % 2 === 1 || !part.trim()) {
-        units.push({ text: part, kind: "sep" })
-        continue
+        spans.push({ start: pos, end, kind: 0 })
+      } else {
+        const isRules = isEnglishSystemParagraph(part)
+        if (!isRules) hasNer = true
+        spans.push({ start: pos, end, kind: isRules ? 1 : 2 })
       }
-      const isRules = isEnglishSystemParagraph(part)
-      if (!isRules) hasNer = true
-      units.push({ text: part, kind: isRules ? "rules" : "ner" })
+      pos = end
     }
   }
 
   if (!text.includes("```")) {
-    pushProseSegment(text)
+    pushProseSegment(text, 0)
   } else {
     const codeParts = text.split(FENCED_CODE_SPLIT_RE)
+    let pos = 0
     for (let i = 0; i < codeParts.length; i++) {
       const part = codeParts[i] ?? ""
       if (!part) continue
+      const end = pos + part.length
       if (part.startsWith("```") && part.endsWith("```")) {
-        units.push({ text: part, kind: "rules" })
+        spans.push({ start: pos, end, kind: 1 })
       } else {
-        pushProseSegment(part)
+        pushProseSegment(part, pos)
       }
+      pos = end
     }
   }
 
-  if (!hasNer) {
+  const entry: SystemClassifyEntry = hasNer ? { allRules: false, spans } : { allRules: true }
+  if (useCache) {
+    if (SYSTEM_CLASSIFY_CACHE.size >= SYSTEM_CLASSIFY_CACHE_MAX) {
+      const oldest = SYSTEM_CLASSIFY_CACHE.keys().next().value
+      if (oldest !== undefined) SYSTEM_CLASSIFY_CACHE.delete(oldest)
+    }
+    SYSTEM_CLASSIFY_CACHE.set(cacheKey, entry)
+  }
+  return entry
+}
+
+async function redactSystemText(
+  text: string,
+  redactChunk: (chunk: string, forceRules: boolean, previewable: boolean) => Promise<string>,
+  prewarmNer?: (chunks: readonly string[]) => Promise<void>,
+): Promise<string> {
+  if (!text.trim()) return text
+
+  const plan = classifySystemText(text)
+  if (plan.allRules) {
     return redactChunk(text, true, false)
   }
 
-  const out: string[] = []
-  let rulesBuf = ""
-  let trailingSep = ""
-
-  const flushRulesBuf = async (): Promise<void> => {
-    if (rulesBuf) {
-      out.push(await redactChunk(rulesBuf, true, false))
-      rulesBuf = ""
+  const spans = plan.spans
+  if (prewarmNer) {
+    const nerChunks: string[] = []
+    const seen = new Set<string>()
+    for (let i = 0; i < spans.length; i++) {
+      const sp = spans[i] as SystemClassifySpan
+      if (sp.kind === 2 && sp.end - sp.start <= 16_384) {
+        const chunk = text.slice(sp.start, sp.end)
+        if (!seen.has(chunk)) {
+          seen.add(chunk)
+          nerChunks.push(chunk)
+        }
+      }
     }
-    if (trailingSep) {
-      out.push(trailingSep)
-      trailingSep = ""
+    if (nerChunks.length >= 2) {
+      await prewarmNer(nerChunks)
     }
   }
 
-  for (let i = 0; i < units.length; i++) {
-    const u = units[i] as Unit
-    if (u.kind === "sep") {
-      if (rulesBuf) {
-        trailingSep += u.text
+  const out: string[] = []
+  let rulesStart = -1
+  let rulesEnd = -1
+  let trailingSepStart = -1
+  let trailingSepEnd = -1
+
+  const flushRulesBuf = async (): Promise<void> => {
+    if (rulesStart >= 0) {
+      out.push(await redactChunk(text.slice(rulesStart, rulesEnd), true, false))
+      rulesStart = -1
+      rulesEnd = -1
+    }
+    if (trailingSepStart >= 0) {
+      out.push(text.slice(trailingSepStart, trailingSepEnd))
+      trailingSepStart = -1
+      trailingSepEnd = -1
+    }
+  }
+
+  for (let i = 0; i < spans.length; i++) {
+    const sp = spans[i] as SystemClassifySpan
+    if (sp.kind === 0) {
+      if (rulesStart >= 0) {
+        if (trailingSepStart < 0) trailingSepStart = sp.start
+        trailingSepEnd = sp.end
       } else {
-        out.push(u.text)
+        out.push(text.slice(sp.start, sp.end))
       }
-    } else if (u.kind === "rules") {
-      if (trailingSep) {
-        rulesBuf += trailingSep
-        trailingSep = ""
-      }
-      rulesBuf += u.text
+    } else if (sp.kind === 1) {
+      if (rulesStart < 0) rulesStart = sp.start
+      rulesEnd = sp.end
+      trailingSepStart = -1
+      trailingSepEnd = -1
     } else {
       await flushRulesBuf()
-      out.push(await redactChunk(u.text, false, false))
+      out.push(await redactChunk(text.slice(sp.start, sp.end), false, false))
     }
   }
   await flushRulesBuf()
   return out.join("")
 }
 
+function splitSystemReminderSegments(text: string): Array<{ text: string; isReminder: boolean }> {
+  const out: Array<{ text: string; isReminder: boolean }> = []
+  let pos = 0
+  const len = text.length
+  while (pos < len) {
+    const openIdx = text.indexOf(SYSTEM_REMINDER_OPEN, pos)
+    if (openIdx < 0) {
+      out.push({ text: text.slice(pos), isReminder: false })
+      break
+    }
+    const closeIdx = text.indexOf(SYSTEM_REMINDER_CLOSE, openIdx + SYSTEM_REMINDER_OPEN.length)
+    if (closeIdx < 0) {
+      out.push({ text: text.slice(pos), isReminder: false })
+      break
+    }
+    if (openIdx > pos) {
+      out.push({ text: text.slice(pos, openIdx), isReminder: false })
+    }
+    const end = closeIdx + SYSTEM_REMINDER_CLOSE.length
+    out.push({ text: text.slice(openIdx, end), isReminder: true })
+    pos = end
+  }
+  return out
+}
+
 async function redactMessageText(
   text: string,
   redactChunk: (chunk: string, forceRules: boolean, previewable: boolean) => Promise<string>,
+  prewarmNer?: (chunks: readonly string[]) => Promise<void>,
 ): Promise<string> {
-  if (!text.includes("<system-reminder>")) {
+  if (!text.includes(SYSTEM_REMINDER_OPEN) || !text.includes(SYSTEM_REMINDER_CLOSE)) {
     return redactChunk(text, false, true)
   }
-  const parts = text.split(SYSTEM_REMINDER_SPLIT_RE)
-  for (let i = 0; i < parts.length; i += 1) {
-    const segment = parts[i] ?? ""
-    if (!segment.trim()) continue
-    if (segment.startsWith("<system-reminder>") && segment.endsWith("</system-reminder>")) {
-      parts[i] = await redactSystemText(segment, redactChunk)
+  const segments = splitSystemReminderSegments(text)
+  if (segments.length === 1 && !segments[0]?.isReminder) {
+    return redactChunk(text, false, true)
+  }
+  const out: string[] = new Array(segments.length)
+  for (let i = 0; i < segments.length; i += 1) {
+    const seg = segments[i] as { text: string; isReminder: boolean }
+    if (!seg.text.trim()) {
+      out[i] = seg.text
+    } else if (seg.isReminder) {
+      out[i] = await redactSystemText(seg.text, redactChunk, prewarmNer)
     } else {
-      parts[i] = await redactChunk(segment, false, true)
+      out[i] = await redactChunk(seg.text, false, true)
     }
   }
-  return parts.join("")
+  return out.join("")
 }
 
 async function extractSafeUpstreamError(
@@ -1032,8 +1381,9 @@ export function deriveProxySessionId(
 
 const TEXT_BASE64_MEDIA_RE =
   /^(?:text\/[a-z0-9.+-]+|application\/(?:json|xml|csv|x-ndjson|javascript|yaml|x-yaml))(?:;|$)/i
-const DATA_URI_TEXT_BASE64_RE =
-  /^data:((?:text\/[a-z0-9.+-]+|application\/(?:json|xml|csv|x-ndjson|javascript)));base64,([A-Za-z0-9+/=\s]+)$/i
+const DATA_URI_TEXT_BASE64_PREFIX_RE =
+  /^data:((?:text\/[a-z0-9.+-]+|application\/(?:json|xml|csv|x-ndjson|javascript)));base64,/i
+const NON_BASE64_WS_RE = /[^A-Za-z0-9+/=\s]/
 class UnverifiedAttachmentError extends Error {
   constructor() {
     super("Unverified attachment. Binary forwarding is disabled.")
@@ -1047,6 +1397,39 @@ function assertTextAttachment(text: string): void {
   }
 }
 
+const UTF8_FATAL_DECODER = new TextDecoder("utf-8", { fatal: true })
+const UTF16LE_FATAL_DECODER = new TextDecoder("utf-16le", { fatal: true })
+const UTF16BE_FATAL_DECODER = new TextDecoder("utf-16be", { fatal: true })
+const WIN1252_DECODER = new TextDecoder("windows-1252")
+const ZIP_LOCAL_HEADER_MAGIC = Buffer.from([0x50, 0x4b, 3, 4])
+
+function base64CharVal(code: number): number {
+  if (code >= 65 && code <= 90) return code - 65
+  if (code >= 97 && code <= 122) return code - 71
+  if (code >= 48 && code <= 57) return code + 4
+  if (code === 43) return 62
+  if (code === 47) return 63
+  return -1
+}
+
+function isCanonicalBase64(compact: string): boolean {
+  let end = compact.length
+  while (end > 0 && compact.charCodeAt(end - 1) === 61) end -= 1
+  const pad = compact.length - end
+  if (pad > 2 || end === 0) return false
+  const rem = end & 3
+  if (rem === 1) return false
+  if (pad > 0 && (compact.length & 3) !== 0) return false
+  if (rem === 2) {
+    const last = base64CharVal(compact.charCodeAt(end - 1))
+    if (last < 0 || (last & 0x0f) !== 0) return false
+  } else if (rem === 3) {
+    const last = base64CharVal(compact.charCodeAt(end - 1))
+    if (last < 0 || (last & 0x03) !== 0) return false
+  }
+  return true
+}
+
 async function redactBase64Utf8(
   encoded: string,
   redactString: (text: string, kind: RedactFieldKind) => Promise<string>,
@@ -1055,15 +1438,15 @@ async function redactBase64Utf8(
   mediaType: string,
 ): Promise<string> {
   const compact = encoded.replace(/\s/g, "")
-  if (!/^[a-z0-9+/]+={0,2}$/i.test(compact)) throw new UnverifiedAttachmentError()
-  const rawBuf = Buffer.from(compact, "base64")
-  if (rawBuf.toString("base64").replace(/=+$/, "") !== compact.replace(/=+$/, ""))
+  if (!/^[a-z0-9+/]+={0,2}$/i.test(compact) || !isCanonicalBase64(compact)) {
     throw new UnverifiedAttachmentError()
+  }
+  const rawBuf = Buffer.from(compact, "base64")
   if (
     !rawBuf.length ||
     rawBuf.byteLength > MAX_BODY_BYTES ||
     rawBuf.subarray(0, 1024).includes("%PDF-") ||
-    rawBuf.subarray(0, 4).equals(Buffer.from([0x50, 0x4b, 3, 4]))
+    rawBuf.subarray(0, 4).equals(ZIP_LOCAL_HEADER_MAGIC)
   ) {
     noteBinary(`${mediaType} (invalid attachment)`)
     return encoded
@@ -1073,7 +1456,7 @@ async function redactBase64Utf8(
   let encoding: "utf-8" | "utf-16le" | "utf-16be" = "utf-8"
   if (rawBuf.byteLength >= 2 && rawBuf[0] === 0xff && rawBuf[1] === 0xfe) {
     try {
-      decoded = new TextDecoder("utf-16le", { fatal: true }).decode(rawBuf.subarray(2))
+      decoded = UTF16LE_FATAL_DECODER.decode(rawBuf.subarray(2))
       encoding = "utf-16le"
     } catch {
       noteBinary(`${mediaType} (invalid-utf16le)`)
@@ -1081,7 +1464,7 @@ async function redactBase64Utf8(
     }
   } else if (rawBuf.byteLength >= 2 && rawBuf[0] === 0xfe && rawBuf[1] === 0xff) {
     try {
-      decoded = new TextDecoder("utf-16be", { fatal: true }).decode(rawBuf.subarray(2))
+      decoded = UTF16BE_FATAL_DECODER.decode(rawBuf.subarray(2))
       encoding = "utf-16be"
     } catch {
       noteBinary(`${mediaType} (invalid-utf16be)`)
@@ -1093,13 +1476,13 @@ async function redactBase64Utf8(
     return encoded
   } else {
     try {
-      decoded = new TextDecoder("utf-8", { fatal: true }).decode(rawBuf)
+      decoded = UTF8_FATAL_DECODER.decode(rawBuf)
     } catch {
       // Common Swedish/European Excel CSV exports use Windows-1252 / ISO-8859-1.
       if (!/^(?:text|application)\/csv(?:;|$)/i.test(mediaType))
         throw new UnverifiedAttachmentError()
       try {
-        decoded = new TextDecoder("windows-1252").decode(rawBuf)
+        decoded = WIN1252_DECODER.decode(rawBuf)
       } catch {
         noteBinary(`${mediaType} (non-utf8)`)
         return encoded
@@ -1220,16 +1603,17 @@ export async function redactLlmRequestBody(
       }
       if (typeof block.file_data === "string") {
         const prevFileData = block.file_data
-        const match = DATA_URI_TEXT_BASE64_RE.exec(prevFileData)
-        if (match?.[1] && match[2]) {
+        const match = DATA_URI_TEXT_BASE64_PREFIX_RE.exec(prevFileData)
+        const payload = match ? prevFileData.slice(match[0].length) : ""
+        if (match?.[1] && payload.length > 0 && !NON_BASE64_WS_RE.test(payload)) {
           const nextB64 = await redactBase64Utf8(
-            match[2],
+            payload,
             redactTextField,
             kind,
             noteBinary,
             match[1],
           )
-          if (nextB64 !== match[2]) {
+          if (nextB64 !== payload) {
             block.file_data = `data:${match[1]};base64,${nextB64}`
             markMutated()
           }
@@ -1311,16 +1695,20 @@ export async function redactLlmRequestBody(
       return redacted !== asText ? redacted : value
     }
     if (Array.isArray(value)) {
-      const out = []
-      for (const item of value) out.push(await redactObjectStrings(item, kind))
-      return out
+      for (let i = 0; i < value.length; i++) {
+        const item = value[i]
+        const next = await redactObjectStrings(item, kind)
+        if (next !== item) value[i] = next
+      }
+      return value
     }
     if (isPlainObject(value)) {
-      const out: Record<string, unknown> = {}
-      for (const [k, v] of Object.entries(value)) {
-        out[k] = await redactObjectStrings(v, kind)
+      for (const k of Object.keys(value)) {
+        const v = value[k]
+        const next = await redactObjectStrings(v, kind)
+        if (next !== v) value[k] = next
       }
-      return out
+      return value
     }
     return value
   }
@@ -1345,14 +1733,20 @@ export async function redactLlmRequestBody(
           return v
         }
         if (Array.isArray(v)) {
-          const out = []
-          for (const item of v) out.push(await trackAndRedact(item))
-          return out
+          for (let i = 0; i < v.length; i++) {
+            const item = v[i]
+            const next = await trackAndRedact(item)
+            if (next !== item) v[i] = next
+          }
+          return v
         }
         if (isPlainObject(v)) {
-          const out: Record<string, unknown> = {}
-          for (const [k, val] of Object.entries(v)) out[k] = await trackAndRedact(val)
-          return out
+          for (const k of Object.keys(v)) {
+            const val = v[k]
+            const next = await trackAndRedact(val)
+            if (next !== val) v[k] = next
+          }
+          return v
         }
         return v
       }
@@ -1731,6 +2125,7 @@ type ActiveSseChannel =
 interface SseFrameState {
   buffer: string
   pendingCr: boolean
+  scanPos: number
 }
 
 function formatChannelEvent(descriptor: SseChannelDescriptor, payload: string): string {
@@ -1825,7 +2220,7 @@ export function createSseRestorer(
   const reasoningExcluded = options.reasoningExcludedTokens
   const skipRestore = options.skipRestoreTokens
   const channels = new Map<string, ActiveSseChannel>()
-  const frame: SseFrameState = { buffer: "", pendingCr: false }
+  const frame: SseFrameState = { buffer: "", pendingCr: false, scanPos: 0 }
   const streamStats: RestoreOutcome = { restored: 0, unmatched: 0 }
   const snapshotStats: RestoreOutcome = { restored: 0, unmatched: 0 }
   let usedStreamingChannel = false
@@ -1990,7 +2385,38 @@ export function createSseRestorer(
     return [...toolEvents, ...streamEvents]
   }
 
+  function hasPendingChannelState(): boolean {
+    if (channels.size === 0) return false
+    for (const entry of channels.values()) {
+      if (entry.category === "tool") {
+        if (entry.state.mode === "buffering_execute") return true
+        if (entry.state.mode === "streaming" && entry.state.restorer.hasPending) return true
+      } else if (entry.restorer.hasPending) {
+        return true
+      }
+    }
+    return false
+  }
+
   function processEventBlock(block: string): string {
+    // Fast-path: when no channel holds buffered partial-placeholder/execute state
+    // and the raw SSE block contains no bracket, escaped bracket, tool/lifecycle
+    // marker, or error event, forward verbatim without line-splitting or JSON.parse.
+    if (
+      !hasPendingChannelState() &&
+      !block.includes("[") &&
+      !block.includes("\\u005") &&
+      !block.includes("tool_") &&
+      !block.includes("function_call") &&
+      !block.includes("_stop") &&
+      !block.includes(".done") &&
+      !block.includes(".completed") &&
+      !block.includes(".incomplete") &&
+      !block.includes('"error"') &&
+      !block.includes('"finish_reason":"')
+    ) {
+      return block
+    }
     const lines = block.split("\n")
     const outLines: string[] = []
     const extraEvents: string[] = []
@@ -2416,13 +2842,15 @@ export function createSseRestorer(
         (parsed.type === "response.completed" || parsed.type === "response.incomplete") &&
         isPlainObject(parsed.response)
       ) {
+        const completedStats: RestoreOutcome = { restored: 0, unmatched: 0 }
         parsed.response = restoreLlmResponseBody(parsed.response, trie, {
           mutate: true,
           reasoningExcludedTokens: reasoningExcluded,
           skipRestoreTokens: skipRestore,
-          stats: usedStreamingChannel ? undefined : snapshotStats,
+          stats: completedStats,
         })
-        outLines.push(`data: ${JSON.stringify(parsed)}`)
+        if (!usedStreamingChannel) addRestoreOutcome(snapshotStats, completedStats)
+        outLines.push(completedStats.restored > 0 ? `data: ${JSON.stringify(parsed)}` : line)
         continue
       }
 
@@ -2439,21 +2867,28 @@ export function createSseRestorer(
       frame.pendingCr = text.endsWith("\r")
       if (frame.pendingCr) text = text.slice(0, -1)
       if (text.includes("\r")) {
-        text = text.replace(/\r\n/g, "\n").replace(/\r/g, "\n")
+        text = text.replace(/\r\n?/g, "\n")
       }
+      if (!text) return ""
+      const prevLen = frame.buffer.length
       frame.buffer += text
       let out = ""
       let pos = 0
       const buf = frame.buffer
+      let searchFrom = Math.max(frame.scanPos, prevLen > 0 ? prevLen - 1 : 0)
       for (;;) {
-        const sep = buf.indexOf("\n\n", pos)
+        const sep = buf.indexOf("\n\n", searchFrom)
         if (sep < 0) break
         const block = buf.slice(pos, sep)
         pos = sep + 2
+        searchFrom = pos
         out += `${processEventBlock(block)}\n\n`
       }
       if (pos > 0) {
         frame.buffer = pos < buf.length ? buf.slice(pos) : ""
+        frame.scanPos = Math.max(0, frame.buffer.length - 1)
+      } else {
+        frame.scanPos = Math.max(0, buf.length - 1)
       }
       return out
     },
@@ -2466,6 +2901,7 @@ export function createSseRestorer(
       if (frame.buffer) {
         parts.push(processEventBlock(frame.buffer))
         frame.buffer = ""
+        frame.scanPos = 0
       }
       const drained = drainRemainingStreams()
       if (drained.length > 0) {
@@ -2492,6 +2928,71 @@ export function createSseRestorer(
 
 class PayloadTooLargeError extends Error {
   readonly statusCode = 413
+}
+
+const MAX_UPSTREAM_BODY_BYTES = 64 * 1024 * 1024 // 64 MiB
+
+async function writeWithBackpressure(
+  res: ServerResponse,
+  chunk: string | Uint8Array,
+  signal: AbortSignal,
+): Promise<boolean> {
+  if (signal.aborted || res.destroyed || res.writableEnded) return false
+  if (res.write(chunk)) return true
+  return await new Promise<boolean>((resolve) => {
+    const cleanup = () => {
+      res.off("drain", onDrain)
+      res.off("close", onAbort)
+      res.off("error", onAbort)
+      signal.removeEventListener("abort", onAbort)
+    }
+    const onDrain = () => {
+      cleanup()
+      resolve(true)
+    }
+    const onAbort = () => {
+      cleanup()
+      resolve(false)
+    }
+    res.once("drain", onDrain)
+    res.once("close", onAbort)
+    res.once("error", onAbort)
+    signal.addEventListener("abort", onAbort, { once: true })
+  })
+}
+
+async function readUpstreamBodyBounded(upstreamRes: Response, maxBytes: number): Promise<Buffer> {
+  if (!upstreamRes.body) {
+    const ab = await upstreamRes.arrayBuffer()
+    if (ab.byteLength > maxBytes) {
+      throw new PayloadTooLargeError(`Upstream response body exceeds ${maxBytes} bytes.`)
+    }
+    return Buffer.from(ab)
+  }
+  const reader = upstreamRes.body.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      if (!value || value.byteLength === 0) continue
+      total += value.byteLength
+      if (total > maxBytes) {
+        void reader.cancel().catch(() => {})
+        throw new PayloadTooLargeError(`Upstream response body exceeds ${maxBytes} bytes.`)
+      }
+      chunks.push(value)
+    }
+  } finally {
+    reader.releaseLock()
+  }
+  if (chunks.length === 0) return Buffer.alloc(0)
+  if (chunks.length === 1) {
+    const c = chunks[0] as Uint8Array
+    return Buffer.from(c.buffer, c.byteOffset, c.byteLength)
+  }
+  return Buffer.concat(chunks, total)
 }
 
 const INSPECTOR_SECURITY_HEADERS: Record<string, string> = {
@@ -2912,9 +3413,16 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
     await mkdir(dirname(auditLogPath), { recursive: true })
     auditFileHandle = await open(auditLogPath, "a", 0o600)
     try {
-      const existing = await readFile(auditLogPath, "utf8")
-      if (existing.trim()) {
-        const hydrated = parseAuditLogContent(existing)
+      const hydrator = createAuditLogHydrator()
+      const rl = createInterface({
+        input: createReadStream(auditLogPath, { encoding: "utf8" }),
+        crlfDelay: Number.POSITIVE_INFINITY,
+      })
+      for await (const line of rl) {
+        hydrator.pushLine(line)
+      }
+      const hydrated = hydrator.finish()
+      if (hydrated.totals.requests > 0 || hydrated.skippedLines > 0) {
         totalRequests = hydrated.totals.requests
         totalRedactions = hydrated.totals.redactions
         totalCounts = { ...hydrated.totals.counts }
@@ -2923,11 +3431,9 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
         totalWarnings = hydrated.totals.warnings
         totalFallbacks = hydrated.totals.fallbacks
         inspector.hydrate(hydrated.entries)
-        if (hydrated.totals.requests > 0 || hydrated.skippedLines > 0) {
-          log(
-            `[maskera-proxy] hydrated ${hydrated.totals.requests} audit log entries (${hydrated.skippedLines} skipped)`,
-          )
-        }
+        log(
+          `[maskera-proxy] hydrated ${hydrated.totals.requests} audit log entries (${hydrated.skippedLines} skipped)`,
+        )
       }
     } catch (err) {
       log(
@@ -2971,6 +3477,24 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
       })
     }
     return mcpServerInstance
+  }
+
+  let cachedInspectorHtmlMode: string | null = null
+  let cachedInspectorHtml = ""
+
+  function getInspectorHtml(): string {
+    const mode = engine.status().defaultMode
+    if (cachedInspectorHtmlMode !== mode) {
+      cachedInspectorHtml = renderInspectorHtml({
+        url: boundUrl,
+        mcpUrl: `${boundUrl}/mcp`,
+        defaultMode: mode,
+        restoreResponses,
+        auditLogEnabled: Boolean(auditLogPath),
+      })
+      cachedInspectorHtmlMode = mode
+    }
+    return cachedInspectorHtml
   }
 
   function recordAuditAndInspector(
@@ -3061,282 +3585,281 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
       }
     }
 
-    if (method === "GET" && (pathname === "/_maskera" || pathname === "/_maskera/")) {
-      res.writeHead(200, {
-        ...INSPECTOR_SECURITY_HEADERS,
-        "content-type": "text/html; charset=utf-8",
-      })
-      res.end(
-        renderInspectorHtml({
-          url: boundUrl,
-          mcpUrl: `${boundUrl}/mcp`,
-          defaultMode: engine.status().defaultMode,
-          restoreResponses,
-          auditLogEnabled: Boolean(auditLogPath),
-        }),
-      )
-      return
-    }
-
-    if (method === "GET" && pathname === "/_maskera/events") {
-      if (!isSameOriginLoopbackRequest(req, host, boundPort)) {
-        res.writeHead(403, {
-          ...INSPECTOR_SECURITY_HEADERS,
-          "content-type": "application/json; charset=utf-8",
-        })
-        res.end(JSON.stringify({ error: "Cross-origin inspector event stream is forbidden." }))
-        return
-      }
-      inspector.subscribe(res, INSPECTOR_SECURITY_HEADERS)
-      return
-    }
-
-    if (method === "GET" && pathname === "/_maskera/receipts") {
-      if (!isSameOriginLoopbackRequest(req, host, boundPort)) {
-        res.writeHead(403, {
-          ...INSPECTOR_SECURITY_HEADERS,
-          "content-type": "application/json; charset=utf-8",
-        })
-        res.end(JSON.stringify({ error: "Cross-origin inspector receipts read is forbidden." }))
-        return
-      }
-      const query = urlPath.includes("?") ? new URLSearchParams(urlPath.split("?")[1]) : null
-      if (query?.get("format") === "csv") {
+    if (isInspectorRoute) {
+      if (method === "GET" && (pathname === "/_maskera" || pathname === "/_maskera/")) {
         res.writeHead(200, {
           ...INSPECTOR_SECURITY_HEADERS,
-          "content-type": "text/csv; charset=utf-8",
-          "content-disposition": 'attachment; filename="maskera-c413-receipts.csv"',
+          "content-type": "text/html; charset=utf-8",
         })
-        res.end(formatReceiptsCsv(receiptLedger.list()))
+        res.end(getInspectorHtml())
         return
       }
-      res.writeHead(200, {
-        ...INSPECTOR_SECURITY_HEADERS,
-        "content-type": "application/json; charset=utf-8",
-      })
-      res.end(
-        JSON.stringify({
-          keyId: receiptLedger.keyId,
-          publicKeyPem: receiptLedger.publicKeyPem,
-          receipts: receiptLedger.list(),
-        }),
-      )
-      return
-    }
 
-    if (method === "GET" && pathname === "/_maskera/approvals") {
-      if (!isSameOriginLoopbackRequest(req, host, boundPort)) {
-        res.writeHead(403, {
-          ...INSPECTOR_SECURITY_HEADERS,
-          "content-type": "application/json; charset=utf-8",
-        })
-        res.end(JSON.stringify({ error: "Cross-origin inspector approvals read is forbidden." }))
+      if (method === "GET" && pathname === "/_maskera/events") {
+        if (!isSameOriginLoopbackRequest(req, host, boundPort)) {
+          res.writeHead(403, {
+            ...INSPECTOR_SECURITY_HEADERS,
+            "content-type": "application/json; charset=utf-8",
+          })
+          res.end(JSON.stringify({ error: "Cross-origin inspector event stream is forbidden." }))
+          return
+        }
+        inspector.subscribe(res, INSPECTOR_SECURITY_HEADERS)
         return
       }
-      res.writeHead(200, {
-        ...INSPECTOR_SECURITY_HEADERS,
-        "content-type": "application/json; charset=utf-8",
-      })
-      res.end(JSON.stringify({ approvals: approvals.list() }))
-      return
-    }
 
-    const approvalMatch = /^\/_maskera\/approvals\/([^/]+)\/(approve|decline)$/.exec(pathname)
-    if (method === "POST" && approvalMatch) {
-      if (
-        req.headers["x-maskera-action"] !== "decide" ||
-        !isSameOriginLoopbackRequest(req, host, boundPort)
-      ) {
-        res.writeHead(403, {
+      if (method === "GET" && pathname === "/_maskera/receipts") {
+        if (!isSameOriginLoopbackRequest(req, host, boundPort)) {
+          res.writeHead(403, {
+            ...INSPECTOR_SECURITY_HEADERS,
+            "content-type": "application/json; charset=utf-8",
+          })
+          res.end(JSON.stringify({ error: "Cross-origin inspector receipts read is forbidden." }))
+          return
+        }
+        const query = urlPath.includes("?") ? new URLSearchParams(urlPath.split("?")[1]) : null
+        if (query?.get("format") === "csv") {
+          res.writeHead(200, {
+            ...INSPECTOR_SECURITY_HEADERS,
+            "content-type": "text/csv; charset=utf-8",
+            "content-disposition": 'attachment; filename="maskera-c413-receipts.csv"',
+          })
+          res.end(formatReceiptsCsv(receiptLedger.list()))
+          return
+        }
+        res.writeHead(200, {
           ...INSPECTOR_SECURITY_HEADERS,
           "content-type": "application/json; charset=utf-8",
         })
         res.end(
-          JSON.stringify({ error: "Pass x-maskera-action: decide from same-origin loopback." }),
+          JSON.stringify({
+            keyId: receiptLedger.keyId,
+            publicKeyPem: receiptLedger.publicKeyPem,
+            receipts: receiptLedger.list(),
+          }),
         )
         return
       }
-      let approvalId: string
-      try {
-        approvalId = decodeURIComponent(approvalMatch[1] ?? "")
-      } catch {
-        res.writeHead(400, {
-          ...INSPECTOR_SECURITY_HEADERS,
-          "content-type": "application/json; charset=utf-8",
-        })
-        res.end(JSON.stringify({ error: "Malformed approval id." }))
-        return
-      }
-      const decision = approvalMatch[2] === "approve" ? "approve" : "decline"
-      const updated = approvals.decide(approvalId, decision)
-      if (!updated) {
-        res.writeHead(404, {
-          ...INSPECTOR_SECURITY_HEADERS,
-          "content-type": "application/json; charset=utf-8",
-        })
-        res.end(JSON.stringify({ error: "Unknown approval id." }))
-        return
-      }
-      res.writeHead(200, {
-        ...INSPECTOR_SECURITY_HEADERS,
-        "content-type": "application/json; charset=utf-8",
-      })
-      res.end(JSON.stringify({ approval: updated }))
-      return
-    }
 
-    if (method === "GET" && pathname === "/_maskera/vault") {
-      if (
-        req.headers["x-maskera-reveal"] !== "1" ||
-        !isSameOriginLoopbackRequest(req, host, boundPort)
-      ) {
-        res.writeHead(403, {
+      if (method === "GET" && pathname === "/_maskera/approvals") {
+        if (!isSameOriginLoopbackRequest(req, host, boundPort)) {
+          res.writeHead(403, {
+            ...INSPECTOR_SECURITY_HEADERS,
+            "content-type": "application/json; charset=utf-8",
+          })
+          res.end(JSON.stringify({ error: "Cross-origin inspector approvals read is forbidden." }))
+          return
+        }
+        res.writeHead(200, {
           ...INSPECTOR_SECURITY_HEADERS,
           "content-type": "application/json; charset=utf-8",
         })
-        res.end(JSON.stringify({ error: "Pass x-maskera-reveal: 1 to read local vault values." }))
+        res.end(JSON.stringify({ approvals: approvals.list() }))
         return
       }
-      res.writeHead(200, {
-        ...INSPECTOR_SECURITY_HEADERS,
-        "content-type": "application/json; charset=utf-8",
-      })
-      res.end(JSON.stringify({ entries: vault.entries() }))
-      return
-    }
 
-    if (method === "POST" && pathname === "/_maskera/clear") {
-      if (
-        req.headers["x-maskera-action"] !== "clear" ||
-        !isSameOriginLoopbackRequest(req, host, boundPort)
-      ) {
-        res.writeHead(403, {
+      if (method === "POST" && pathname.startsWith("/_maskera/approvals/")) {
+        const approvalMatch = /^\/_maskera\/approvals\/([^/]+)\/(approve|decline)$/.exec(pathname)
+        if (approvalMatch) {
+          if (
+            req.headers["x-maskera-action"] !== "decide" ||
+            !isSameOriginLoopbackRequest(req, host, boundPort)
+          ) {
+            res.writeHead(403, {
+              ...INSPECTOR_SECURITY_HEADERS,
+              "content-type": "application/json; charset=utf-8",
+            })
+            res.end(
+              JSON.stringify({ error: "Pass x-maskera-action: decide from same-origin loopback." }),
+            )
+            return
+          }
+          let approvalId: string
+          try {
+            approvalId = decodeURIComponent(approvalMatch[1] ?? "")
+          } catch {
+            res.writeHead(400, {
+              ...INSPECTOR_SECURITY_HEADERS,
+              "content-type": "application/json; charset=utf-8",
+            })
+            res.end(JSON.stringify({ error: "Malformed approval id." }))
+            return
+          }
+          const decision = approvalMatch[2] === "approve" ? "approve" : "decline"
+          const updated = approvals.decide(approvalId, decision)
+          if (!updated) {
+            res.writeHead(404, {
+              ...INSPECTOR_SECURITY_HEADERS,
+              "content-type": "application/json; charset=utf-8",
+            })
+            res.end(JSON.stringify({ error: "Unknown approval id." }))
+            return
+          }
+          res.writeHead(200, {
+            ...INSPECTOR_SECURITY_HEADERS,
+            "content-type": "application/json; charset=utf-8",
+          })
+          res.end(JSON.stringify({ approval: updated }))
+          return
+        }
+      }
+
+      if (method === "GET" && pathname === "/_maskera/vault") {
+        if (
+          req.headers["x-maskera-reveal"] !== "1" ||
+          !isSameOriginLoopbackRequest(req, host, boundPort)
+        ) {
+          res.writeHead(403, {
+            ...INSPECTOR_SECURITY_HEADERS,
+            "content-type": "application/json; charset=utf-8",
+          })
+          res.end(JSON.stringify({ error: "Pass x-maskera-reveal: 1 to read local vault values." }))
+          return
+        }
+        res.writeHead(200, {
+          ...INSPECTOR_SECURITY_HEADERS,
+          "content-type": "application/json; charset=utf-8",
+        })
+        res.end(JSON.stringify({ entries: vault.entries() }))
+        return
+      }
+
+      if (method === "POST" && pathname === "/_maskera/clear") {
+        if (
+          req.headers["x-maskera-action"] !== "clear" ||
+          !isSameOriginLoopbackRequest(req, host, boundPort)
+        ) {
+          res.writeHead(403, {
+            ...INSPECTOR_SECURITY_HEADERS,
+            "content-type": "application/json; charset=utf-8",
+          })
+          res.end(
+            JSON.stringify({ error: "Pass x-maskera-action: clear from same-origin loopback." }),
+          )
+          return
+        }
+        vault.clearAll()
+        approvals.clearAll()
+        mcpServerInstance?.clearAllOwners()
+        engine.clearCache()
+        inspector.clear()
+        messageTokensBySession.clear()
+        externalToolTokensBySession.clear()
+        totalRequests = 0
+        totalRedactions = 0
+        totalCounts = {}
+        totalRestored = 0
+        totalUnmatched = 0
+        totalWarnings = 0
+        totalFallbacks = 0
+        res.writeHead(200, {
+          ...INSPECTOR_SECURITY_HEADERS,
+          "content-type": "application/json; charset=utf-8",
+        })
+        res.end(JSON.stringify({ cleared: true }))
+        return
+      }
+
+      if (method === "POST" && pathname === "/_maskera/self-test") {
+        if (
+          req.headers["x-maskera-action"] !== "self-test" ||
+          !isSameOriginLoopbackRequest(req, host, boundPort)
+        ) {
+          res.writeHead(403, {
+            ...INSPECTOR_SECURITY_HEADERS,
+            "content-type": "application/json; charset=utf-8",
+          })
+          res.end(
+            JSON.stringify({
+              error: "Pass x-maskera-action: self-test from same-origin loopback.",
+            }),
+          )
+          return
+        }
+        const report = await runDoctor({
+          engine,
+          roots: options.mcpRoots ?? [process.cwd()],
+          mode: engine.status().defaultMode,
+          profile: options.profile,
+          customTerms: options.customTerms,
+          proxyUrl: boundUrl,
+          mcpUrl: `${boundUrl}/mcp`,
+        })
+        res.writeHead(report.ok ? 200 : 500, {
+          ...INSPECTOR_SECURITY_HEADERS,
+          "content-type": "application/json; charset=utf-8",
+        })
+        res.end(JSON.stringify(report, null, 2))
+        return
+      }
+
+      if (method === "POST" && pathname === "/_maskera/guard") {
+        if (
+          req.headers["x-maskera-action"] !== "guard" ||
+          !isSameOriginLoopbackRequest(req, host, boundPort)
+        ) {
+          res.writeHead(403, {
+            ...INSPECTOR_SECURITY_HEADERS,
+            "content-type": "application/json; charset=utf-8",
+          })
+          res.end(
+            JSON.stringify({ error: "Pass x-maskera-action: guard from same-origin loopback." }),
+          )
+          return
+        }
+        const guardBodyBuf = await readRequestBody(req)
+        let parsedGuard: unknown
+        try {
+          parsedGuard = JSON.parse(guardBodyBuf.toString("utf8"))
+        } catch {
+          res.writeHead(400, {
+            ...INSPECTOR_SECURITY_HEADERS,
+            "content-type": "application/json; charset=utf-8",
+          })
+          res.end(JSON.stringify({ error: "Invalid JSON body for /_maskera/guard." }))
+          return
+        }
+        if (!isPlainObject(parsedGuard) || typeof parsedGuard.raw !== "string") {
+          res.writeHead(400, {
+            ...INSPECTOR_SECURITY_HEADERS,
+            "content-type": "application/json; charset=utf-8",
+          })
+          res.end(JSON.stringify({ error: 'Expected JSON object with string field "raw".' }))
+          return
+        }
+        const guardMode: MaskMode | undefined =
+          parsedGuard.mode === "rules" || parsedGuard.mode === "auto" ? parsedGuard.mode : undefined
+        const guardProfile: RedactionProfile | undefined =
+          parsedGuard.profile === "clinical" || parsedGuard.profile === "general"
+            ? parsedGuard.profile
+            : options.profile
+        const guardTerms = Array.isArray(parsedGuard.customTerms)
+          ? parsedGuard.customTerms.filter((t): t is string => typeof t === "string")
+          : options.customTerms
+        const includeRedacted =
+          parsedGuard.includeRedacted === true || parsedGuard.preserveJsonStructure === true
+        const guardRes = await runGuard(parsedGuard.raw, engine, {
+          mode: guardMode,
+          profile: guardProfile,
+          customTerms: guardTerms,
+          preserveJsonStructure: parsedGuard.preserveJsonStructure === true,
+          includeRedacted,
+        })
+        res.writeHead(200, {
           ...INSPECTOR_SECURITY_HEADERS,
           "content-type": "application/json; charset=utf-8",
         })
         res.end(
-          JSON.stringify({ error: "Pass x-maskera-action: clear from same-origin loopback." }),
+          JSON.stringify({
+            blocked: guardRes.blocked,
+            totalRedactions: guardRes.totalRedactions,
+            counts: guardRes.counts,
+            modeUsed: guardRes.modeUsed,
+            ...(includeRedacted ? { redacted: guardRes.redacted } : {}),
+          }),
         )
         return
       }
-      vault.clearAll()
-      approvals.clearAll()
-      mcpServerInstance?.clearAllOwners()
-      engine.clearCache()
-      inspector.clear()
-      messageTokensBySession.clear()
-      externalToolTokensBySession.clear()
-      totalRequests = 0
-      totalRedactions = 0
-      totalCounts = {}
-      totalRestored = 0
-      totalUnmatched = 0
-      totalWarnings = 0
-      totalFallbacks = 0
-      res.writeHead(200, {
-        ...INSPECTOR_SECURITY_HEADERS,
-        "content-type": "application/json; charset=utf-8",
-      })
-      res.end(JSON.stringify({ cleared: true }))
-      return
-    }
-
-    if (method === "POST" && pathname === "/_maskera/self-test") {
-      if (
-        req.headers["x-maskera-action"] !== "self-test" ||
-        !isSameOriginLoopbackRequest(req, host, boundPort)
-      ) {
-        res.writeHead(403, {
-          ...INSPECTOR_SECURITY_HEADERS,
-          "content-type": "application/json; charset=utf-8",
-        })
-        res.end(
-          JSON.stringify({ error: "Pass x-maskera-action: self-test from same-origin loopback." }),
-        )
-        return
-      }
-      const report = await runDoctor({
-        engine,
-        roots: options.mcpRoots ?? [process.cwd()],
-        mode: engine.status().defaultMode,
-        profile: options.profile,
-        customTerms: options.customTerms,
-        proxyUrl: boundUrl,
-        mcpUrl: `${boundUrl}/mcp`,
-      })
-      res.writeHead(report.ok ? 200 : 500, {
-        ...INSPECTOR_SECURITY_HEADERS,
-        "content-type": "application/json; charset=utf-8",
-      })
-      res.end(JSON.stringify(report, null, 2))
-      return
-    }
-
-    if (method === "POST" && pathname === "/_maskera/guard") {
-      if (
-        req.headers["x-maskera-action"] !== "guard" ||
-        !isSameOriginLoopbackRequest(req, host, boundPort)
-      ) {
-        res.writeHead(403, {
-          ...INSPECTOR_SECURITY_HEADERS,
-          "content-type": "application/json; charset=utf-8",
-        })
-        res.end(
-          JSON.stringify({ error: "Pass x-maskera-action: guard from same-origin loopback." }),
-        )
-        return
-      }
-      const guardBodyBuf = await readRequestBody(req)
-      let parsedGuard: unknown
-      try {
-        parsedGuard = JSON.parse(guardBodyBuf.toString("utf8"))
-      } catch {
-        res.writeHead(400, {
-          ...INSPECTOR_SECURITY_HEADERS,
-          "content-type": "application/json; charset=utf-8",
-        })
-        res.end(JSON.stringify({ error: "Invalid JSON body for /_maskera/guard." }))
-        return
-      }
-      if (!isPlainObject(parsedGuard) || typeof parsedGuard.raw !== "string") {
-        res.writeHead(400, {
-          ...INSPECTOR_SECURITY_HEADERS,
-          "content-type": "application/json; charset=utf-8",
-        })
-        res.end(JSON.stringify({ error: 'Expected JSON object with string field "raw".' }))
-        return
-      }
-      const guardMode: MaskMode | undefined =
-        parsedGuard.mode === "rules" || parsedGuard.mode === "auto" ? parsedGuard.mode : undefined
-      const guardProfile: RedactionProfile | undefined =
-        parsedGuard.profile === "clinical" || parsedGuard.profile === "general"
-          ? parsedGuard.profile
-          : options.profile
-      const guardTerms = Array.isArray(parsedGuard.customTerms)
-        ? parsedGuard.customTerms.filter((t): t is string => typeof t === "string")
-        : options.customTerms
-      const guardRes = await runGuard(parsedGuard.raw, engine, {
-        mode: guardMode,
-        profile: guardProfile,
-        customTerms: guardTerms,
-        preserveJsonStructure: parsedGuard.preserveJsonStructure === true,
-      })
-      const includeRedacted =
-        parsedGuard.includeRedacted === true || parsedGuard.preserveJsonStructure === true
-      res.writeHead(200, {
-        ...INSPECTOR_SECURITY_HEADERS,
-        "content-type": "application/json; charset=utf-8",
-      })
-      res.end(
-        JSON.stringify({
-          blocked: guardRes.blocked,
-          totalRedactions: guardRes.totalRedactions,
-          counts: guardRes.counts,
-          modeUsed: guardRes.modeUsed,
-          ...(includeRedacted ? { redacted: guardRes.redacted } : {}),
-        }),
-      )
-      return
     }
 
     if (method === "GET" && (pathname === "/healthz" || pathname === "/_maskera/status")) {
@@ -3351,9 +3874,9 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
         restore: { restored: totalRestored, unmatched: totalUnmatched },
         warnings_count: totalWarnings,
         fallbacks_count: totalFallbacks,
-        receipts_count: receiptLedger.list().length,
+        receipts_count: receiptLedger.size,
         audit_log_enabled: Boolean(auditLogPath),
-        pending_approvals: approvals.list().filter((a) => a.status === "pending").length,
+        pending_approvals: approvals.pendingCount(),
         sessions: vault.list(),
       }
       res.writeHead(200, {
@@ -3688,6 +4211,7 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
         const messagePreviews: string[] = []
         const fallbackPreviews: string[] = []
         const fastDetect = getFastDetectSpans(engine)
+        const prewarmCache = new Map<string, Awaited<ReturnType<NonNullable<typeof fastDetect>>>>()
         const redactChunk = async (
           chunk: string,
           forceRules: boolean,
@@ -3696,15 +4220,17 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
           if (!chunk.trim()) return chunk
           let applied: ReturnType<SessionVault["applySpans"]>
           if (fastDetect) {
+            const cached = !forceRules ? prewarmCache.get(chunk) : undefined
             const {
               spans,
               modeUsed: chunkMode,
               fallbackReason,
-            } = await fastDetect(chunk, {
+            } = cached ??
+            (await fastDetect(chunk, {
               mode: forceRules ? "rules" : undefined,
               profile: options.profile,
               customTerms: options.customTerms,
-            })
+            }))
             recordEngineMode(chunkMode, fallbackReason)
             applied = vault.applySpans(chunk, spans, sessionId, proxyVaultOwner)
           } else {
@@ -3745,6 +4271,8 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
         // Pre-warm spanCache for multi-message hybrid requests concurrently so
         // maskera's microtask batch coalescer runs ONNX in 1-2 batched passes
         // before redactLlmRequestBody assigns vault tokens in exact deterministic order.
+        // Skip system/developer messages (routed to redactSystemText + prewarmSystemNer)
+        // and tool catalog JSON (routed to rules-only) to avoid wasted ONNX runs.
         if (
           fastDetect &&
           engine.status().defaultMode !== "rules" &&
@@ -3753,44 +4281,101 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
         ) {
           const prewarm: string[] = []
           const seenPrewarm = new Set<string>()
-          const collectText = (v: unknown) => {
-            if (typeof v === "string") {
-              if (
-                v.trim() &&
-                v.length <= 16_384 &&
-                !v.includes("<system-reminder>") &&
-                !seenPrewarm.has(v)
-              ) {
-                seenPrewarm.add(v)
-                prewarm.push(v)
+          const pushCandidate = (chunk: string) => {
+            if (chunk.length <= 16_384 && chunk.trim() && !seenPrewarm.has(chunk)) {
+              seenPrewarm.add(chunk)
+              prewarm.push(chunk)
+            }
+          }
+          const collectSystemSpans = (sysText: string) => {
+            if (!sysText.trim()) return
+            const plan = classifySystemText(sysText)
+            if (plan.allRules) return
+            for (let i = 0; i < plan.spans.length; i++) {
+              const sp = plan.spans[i] as SystemClassifySpan
+              if (sp.kind === 2 && sp.end - sp.start <= 16_384) {
+                pushCandidate(sysText.slice(sp.start, sp.end))
               }
+            }
+          }
+          const collectText = (v: unknown, isSystem = false) => {
+            if (typeof v === "string") {
+              if (!v.trim()) return
+              if (isSystem) {
+                collectSystemSpans(v)
+                return
+              }
+              if (v.includes(SYSTEM_REMINDER_OPEN) && v.includes(SYSTEM_REMINDER_CLOSE)) {
+                for (const seg of splitSystemReminderSegments(v)) {
+                  if (!seg.text.trim()) continue
+                  if (seg.isReminder) collectSystemSpans(seg.text)
+                  else if (!isToolCatalogJson(seg.text)) pushCandidate(seg.text)
+                }
+                return
+              }
+              if (!isToolCatalogJson(v)) pushCandidate(v)
             } else if (Array.isArray(v)) {
               for (const item of v) {
                 if (item && typeof item === "object") {
                   const rec = item as Record<string, unknown>
-                  if (typeof rec.text === "string") collectText(rec.text)
-                  else if (typeof rec.content === "string" || Array.isArray(rec.content))
-                    collectText(rec.content)
-                  else if (Array.isArray(rec.parts)) collectText(rec.parts)
+                  const itemIsSys = isSystem || rec.role === "system" || rec.role === "developer"
+                  if (typeof rec.text === "string") collectText(rec.text, itemIsSys)
+                  if (typeof rec.content === "string" || Array.isArray(rec.content)) {
+                    collectText(rec.content, itemIsSys)
+                  }
+                  if (typeof rec.output === "string" || Array.isArray(rec.output)) {
+                    collectText(rec.output, itemIsSys)
+                  }
+                  if (Array.isArray(rec.parts)) collectText(rec.parts, itemIsSys)
                 }
               }
             }
           }
           const bodyRec = parsed as Record<string, unknown>
+          if (typeof bodyRec.system === "string" || Array.isArray(bodyRec.system)) {
+            collectText(bodyRec.system, true)
+          }
+          if (typeof bodyRec.instructions === "string") {
+            collectSystemSpans(bodyRec.instructions)
+          }
           if (Array.isArray(bodyRec.messages)) collectText(bodyRec.messages)
           else if (Array.isArray(bodyRec.input)) collectText(bodyRec.input)
           else if (Array.isArray(bodyRec.contents)) collectText(bodyRec.contents)
           if (prewarm.length >= 2) {
             await Promise.all(
-              prewarm.map((chunk) =>
-                fastDetect(chunk, {
-                  profile: options.profile,
-                  customTerms: options.customTerms,
-                }).catch(() => {}),
-              ),
+              prewarm.map(async (chunk) => {
+                try {
+                  const res = await fastDetect(chunk, {
+                    profile: options.profile,
+                    customTerms: options.customTerms,
+                  })
+                  prewarmCache.set(chunk, res)
+                } catch {
+                  // Leave uncached so redactChunk fails closed deterministically.
+                }
+              }),
             )
           }
         }
+        const prewarmSystemNer =
+          fastDetect && engine.status().defaultMode !== "rules"
+            ? async (chunks: readonly string[]) => {
+                await Promise.all(
+                  chunks.map(async (chunk) => {
+                    if (prewarmCache.has(chunk)) return
+                    try {
+                      const res = await fastDetect(chunk, {
+                        profile: options.profile,
+                        customTerms: options.customTerms,
+                      })
+                      prewarmCache.set(chunk, res)
+                    } catch {
+                      // Leave uncached so redactChunk fails closed deterministically.
+                    }
+                  }),
+                )
+              }
+            : undefined
         redactedObj = await redactLlmRequestBody(
           parsed,
           async (text, kind) => {
@@ -3804,9 +4389,9 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
             // customTerms without Swedish NER false positives while Swedish
             // paragraphs keep full hybrid NER protection.
             if (kind === "system" || kind === "reasoning") {
-              return redactSystemText(text, redactChunk)
+              return redactSystemText(text, redactChunk, prewarmSystemNer)
             }
-            return redactMessageText(text, redactChunk)
+            return redactMessageText(text, redactChunk, prewarmSystemNer)
           },
           {
             mutate: true,
@@ -3981,15 +4566,22 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
           if (sse && decoder) {
             const chunkText = decoder.decode(value, { stream: true })
             const transformed = sse.push(chunkText)
-            if (transformed) res.write(transformed)
+            if (
+              transformed &&
+              !(await writeWithBackpressure(res, transformed, abortController.signal))
+            ) {
+              break
+            }
           } else if (value) {
-            res.write(value)
+            if (!(await writeWithBackpressure(res, value, abortController.signal))) {
+              break
+            }
           }
         }
-        if (sse && decoder) {
+        if (sse && decoder && !abortController.signal.aborted) {
           const finalText = decoder.decode()
           const tail = (finalText ? sse.push(finalText) : "") + sse.flush()
-          if (tail) res.write(tail)
+          if (tail) await writeWithBackpressure(res, tail, abortController.signal)
         }
       } catch (err) {
         if (!abortController.signal.aborted) throw err
@@ -4033,7 +4625,7 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
 
     let resBuf: Buffer
     try {
-      resBuf = Buffer.from(await upstreamRes.arrayBuffer())
+      resBuf = await readUpstreamBodyBounded(upstreamRes, MAX_UPSTREAM_BODY_BYTES)
     } finally {
       res.off("close", onClientClose)
     }
@@ -4048,7 +4640,8 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
           skipRestoreTokens,
           stats: restoreOutcome,
         })
-        const restoredBuf = Buffer.from(JSON.stringify(restored), "utf8")
+        const restoredBuf =
+          restoreOutcome.restored > 0 ? Buffer.from(JSON.stringify(restored), "utf8") : resBuf
         res.writeHead(upstreamRes.status, outHeaders)
         res.end(restoredBuf)
         const durationMs = Date.now() - startedAt

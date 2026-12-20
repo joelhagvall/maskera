@@ -104,19 +104,25 @@ export const ImageRedactionPreview = memo(function ImageRedactionPreview({
     }
 
     const url = URL.createObjectURL(blob)
+    let revoked = false
+    const revoke = () => {
+      if (!revoked) {
+        revoked = true
+        URL.revokeObjectURL(url)
+      }
+    }
     const img = new Image()
     img.onload = () => {
-      URL.revokeObjectURL(url)
+      revoke()
       if (cancelled) return
       setDecodedImage(img)
     }
-    img.onerror = () => {
-      URL.revokeObjectURL(url)
-    }
+    img.onerror = revoke
     img.src = url
 
     return () => {
       cancelled = true
+      revoke()
       setDecodedImage(null)
     }
   }, [imageBytes, mimeType])

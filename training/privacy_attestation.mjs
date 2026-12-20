@@ -1,21 +1,48 @@
 /** Create a machine-readable attestation for the exact audited train/dev files. */
 import { createHash } from "node:crypto"
-import { readFileSync, writeFileSync } from "node:fs"
+import { closeSync, openSync, readFileSync, readSync, writeFileSync } from "node:fs"
 import { pathToFileURL } from "node:url"
 
 import { assertSyntheticAddressSpans, assertTrainingRowPrivacy } from "./privacy_guard.mjs"
 
 function inspect(path) {
-  const bytes = readFileSync(path)
+  const fd = openSync(path, "r")
+  const buf = Buffer.allocUnsafe(65_536)
+  const hash = createHash("sha256")
+  const decoder = new TextDecoder("utf-8")
   let rows = 0
-  for (const [index, line] of bytes.toString("utf8").split(/\r?\n/).entries()) {
-    if (!line.trim()) continue
+  let lineNumber = 0
+  let carry = ""
+  const processLine = (line) => {
+    lineNumber += 1
+    if (!line.trim()) return
     const row = JSON.parse(line)
-    assertTrainingRowPrivacy(row.tokens, `${path}:${index + 1}`)
-    assertSyntheticAddressSpans(row.tokens, row.tags, `${path}:${index + 1}`)
-    rows++
+    assertTrainingRowPrivacy(row.tokens, `${path}:${lineNumber}`)
+    assertSyntheticAddressSpans(row.tokens, row.tags, `${path}:${lineNumber}`)
+    rows += 1
   }
-  return { rows, sha256: createHash("sha256").update(bytes).digest("hex") }
+  try {
+    for (;;) {
+      const n = readSync(fd, buf, 0, buf.length, null)
+      if (n === 0) break
+      const slice = buf.subarray(0, n)
+      hash.update(slice)
+      const combined = carry + decoder.decode(slice, { stream: true })
+      let pos = 0
+      for (;;) {
+        const nl = combined.indexOf("\n", pos)
+        if (nl < 0) break
+        processLine(combined.slice(pos, nl))
+        pos = nl + 1
+      }
+      carry = combined.slice(pos)
+    }
+    const tail = carry + decoder.decode()
+    if (tail) processLine(tail)
+  } finally {
+    closeSync(fd)
+  }
+  return { rows, sha256: hash.digest("hex") }
 }
 
 function sha256(path) {
@@ -47,7 +74,9 @@ export function assertSourceManifest(manifest, generatorSha256, splits) {
 function main() {
   const train = inspect("data/train.jsonl")
   const validation = inspect("data/val.jsonl")
-  const manifest = JSON.parse(readFileSync("data/source-manifest.json", "utf8"))
+  const manifestBytes = readFileSync("data/source-manifest.json")
+  const manifest = JSON.parse(manifestBytes.toString("utf8"))
+  const manifestSha256 = createHash("sha256").update(manifestBytes).digest("hex")
   assertSourceManifest(manifest, sha256("generate_data.mjs"), { train, validation })
 
   const attestation = {
@@ -74,7 +103,7 @@ function main() {
       seed: manifest.seed,
       configuration: manifest.configuration,
     },
-    sourceManifestSha256: sha256("data/source-manifest.json"),
+    sourceManifestSha256: manifestSha256,
     auditCode: {
       privacyGuardSha256: sha256("privacy_guard.mjs"),
       dataAuditSha256: sha256("audit_data.mjs"),

@@ -10,15 +10,18 @@
  *   - Live benchmark & extension download contract sync
  *   - External AI site selector canary (when sibling maskera-extension is present)
  */
-import { execFileSync } from "node:child_process"
+import { execFile } from "node:child_process"
 import { existsSync, readFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import tls from "node:tls"
 import { fileURLToPath } from "node:url"
+import { promisify } from "node:util"
 import {
   extractStoreUrls,
   verifyStoreUrl,
 } from "../../apps/demo/scripts/check-extension-download.mjs"
+
+const execFileAsync = promisify(execFile)
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..")
 const BASELINES = JSON.parse(readFileSync(join(ROOT, "docs/qa-baselines.json"), "utf8"))
@@ -63,137 +66,233 @@ async function main() {
     results.push({ name, status, detail })
   }
 
-  // 1. maskera.dev availability, strict security headers, and live store-link crawl
+  // 1. maskera.dev availability, strict security headers, and live store-link crawl (parallel)
   const liveStoreUrls = new Set()
-  for (const path of ["/", "/tjanster", "/en", "/en/services", "/llms.txt"]) {
-    const url = `https://maskera.dev${path}`
-    try {
-      const res = await fetchWithTimeout(url)
-      const body = await res.text()
-      for (const storeUrl of extractStoreUrls(body)) liveStoreUrls.add(storeUrl)
-      if (res.status !== 200) {
-        add(`site:${path}`, "fail", `Expected HTTP 200, got ${res.status}`)
-        continue
-      }
-      if (path === "/") {
-        const missing = BASELINES.security.requiredDemoHeaders.filter((h) => !res.headers.get(h))
-        const csp = res.headers.get("content-security-policy") ?? ""
-        if (missing.length > 0) {
-          add(`site:${path}`, "fail", `Missing security headers: ${missing.join(", ")}`)
-          continue
+  const sitePaths = ["/", "/tjanster", "/en", "/en/services", "/llms.txt"]
+  const portalPaths = ["/login", "/extension/terms", "/extension/privacy", "/api/me"]
+  const canaryScript = join(SIBLING_EXT, "scripts/canary-ai-sites.ts")
+
+  const sitePromise = Promise.all(
+    sitePaths.map(async (path) => {
+      const url = `https://maskera.dev${path}`
+      try {
+        const res = await fetchWithTimeout(url)
+        const body = await res.text()
+        for (const storeUrl of extractStoreUrls(body)) liveStoreUrls.add(storeUrl)
+        if (res.status !== 200) {
+          return {
+            name: `site:${path}`,
+            status: "fail",
+            detail: `Expected HTTP 200, got ${res.status}`,
+          }
         }
-        if (!csp.includes("connect-src 'self'")) {
-          add(`site:${path}`, "fail", `CSP missing connect-src 'self': ${csp}`)
-          continue
+        if (path === "/") {
+          const missing = BASELINES.security.requiredDemoHeaders.filter((h) => !res.headers.get(h))
+          const csp = res.headers.get("content-security-policy") ?? ""
+          if (missing.length > 0) {
+            return {
+              name: `site:${path}`,
+              status: "fail",
+              detail: `Missing security headers: ${missing.join(", ")}`,
+            }
+          }
+          if (!csp.includes("connect-src 'self'")) {
+            return {
+              name: `site:${path}`,
+              status: "fail",
+              detail: `CSP missing connect-src 'self': ${csp}`,
+            }
+          }
+        }
+        return { name: `site:${path}`, status: "pass", detail: "HTTP 200" }
+      } catch (err) {
+        return {
+          name: `site:${path}`,
+          status: "fail",
+          detail: err instanceof Error ? err.message : String(err),
         }
       }
-      add(`site:${path}`, "pass", `HTTP 200`)
-    } catch (err) {
-      add(`site:${path}`, "fail", err instanceof Error ? err.message : String(err))
-    }
-  }
+    }),
+  )
 
-  // 1b. Every live browser-store URL linked from production maskera.dev must be public
-  for (const storeUrl of liveStoreUrls) {
-    const label = `live-store:${new URL(storeUrl).hostname}`
+  const apiHealthPromise = (async () => {
     try {
-      const check = await verifyStoreUrl(storeUrl)
-      add(label, check.ok ? "pass" : "fail", `${storeUrl} (${check.detail})`)
-    } catch (err) {
-      add(label, "fail", `${storeUrl} (${err instanceof Error ? err.message : String(err)})`)
-    }
-  }
-
-  // 2. api.maskera.dev/healthz & /v1/extension/policy
-  try {
-    const res = await fetchWithTimeout("https://api.maskera.dev/healthz")
-    const json = await res.json()
-    if (res.status === 200 && json?.status === "ok" && json?.database === "ok") {
-      add("api:/healthz", "pass", "HTTP 200 {status:ok, database:ok}")
-    } else {
-      add("api:/healthz", "fail", `Unexpected HTTP ${res.status}: ${JSON.stringify(json)}`)
-    }
-  } catch (err) {
-    add("api:/healthz", "fail", err instanceof Error ? err.message : String(err))
-  }
-
-  try {
-    const res = await fetchWithTimeout("https://app.maskera.dev/v1/extension/policy")
-    const corp = res.headers.get("cross-origin-resource-policy")
-    const acao = res.headers.get("access-control-allow-origin")
-    if (res.status === 401 && corp === "cross-origin" && acao === "*") {
-      add("api:/v1/extension/policy", "pass", "HTTP 401 with CORS * & CORP cross-origin")
-    } else {
-      add(
-        "api:/v1/extension/policy",
-        "fail",
-        `Expected 401 + CORS/CORP, got ${res.status} (acao=${acao}, corp=${corp})`,
-      )
-    }
-  } catch (err) {
-    add("api:/v1/extension/policy", "fail", err instanceof Error ? err.message : String(err))
-  }
-
-  // 3. app.maskera.dev portal pages (follow redirect -> /login must be 200!)
-  for (const path of ["/login", "/extension/terms", "/extension/privacy", "/api/me"]) {
-    const url = `https://app.maskera.dev${path}`
-    try {
-      const res = await fetchWithTimeout(url)
-      if (res.status === 200) {
-        const hsts = res.headers.get("strict-transport-security")
-        add(`portal:${path}`, hsts ? "pass" : "fail", hsts ? "HTTP 200 + HSTS" : "Missing HSTS")
-      } else {
-        add(`portal:${path}`, "fail", `Expected HTTP 200, got ${res.status}`)
+      const res = await fetchWithTimeout("https://api.maskera.dev/healthz")
+      const json = await res.json()
+      if (res.status === 200 && json?.status === "ok" && json?.database === "ok") {
+        return { name: "api:/healthz", status: "pass", detail: "HTTP 200 {status:ok, database:ok}" }
+      }
+      return {
+        name: "api:/healthz",
+        status: "fail",
+        detail: `Unexpected HTTP ${res.status}: ${JSON.stringify(json)}`,
       }
     } catch (err) {
-      add(`portal:${path}`, "fail", err instanceof Error ? err.message : String(err))
+      return {
+        name: "api:/healthz",
+        status: "fail",
+        detail: err instanceof Error ? err.message : String(err),
+      }
     }
-  }
+  })()
 
-  // 4. TLS certificate expiry >= 14 days on all 3 production hosts
-  for (const host of BASELINES.productionHealth.hosts) {
+  const apiPolicyPromise = (async () => {
     try {
-      const info = await checkTlsDays(host)
-      const ok = info.daysLeft >= BASELINES.productionHealth.tlsMinDaysRemaining
-      add(
-        `tls:${host}`,
-        ok ? "pass" : "fail",
-        `${info.daysLeft} days remaining (expires ${info.validTo})`,
-      )
+      const res = await fetchWithTimeout("https://app.maskera.dev/v1/extension/policy")
+      const corp = res.headers.get("cross-origin-resource-policy")
+      const acao = res.headers.get("access-control-allow-origin")
+      if (res.status === 401 && corp === "cross-origin" && acao === "*") {
+        return {
+          name: "api:/v1/extension/policy",
+          status: "pass",
+          detail: "HTTP 401 with CORS * & CORP cross-origin",
+        }
+      }
+      return {
+        name: "api:/v1/extension/policy",
+        status: "fail",
+        detail: `Expected 401 + CORS/CORP, got ${res.status} (acao=${acao}, corp=${corp})`,
+      }
     } catch (err) {
-      add(`tls:${host}`, "fail", err instanceof Error ? err.message : String(err))
+      return {
+        name: "api:/v1/extension/policy",
+        status: "fail",
+        detail: err instanceof Error ? err.message : String(err),
+      }
     }
-  }
+  })()
 
-  // 5. Live benchmark & extension download sync
-  for (const [label, script, args] of [
-    ["live:benchmarks", "scripts/check-benchmark-live.mjs", ["--all"]],
-    ["live:extension-zip", "apps/demo/scripts/check-extension-download.mjs", []],
+  const portalPromise = Promise.all(
+    portalPaths.map(async (path) => {
+      const url = `https://app.maskera.dev${path}`
+      try {
+        const res = await fetchWithTimeout(url)
+        if (res.status === 200) {
+          const hsts = res.headers.get("strict-transport-security")
+          return {
+            name: `portal:${path}`,
+            status: hsts ? "pass" : "fail",
+            detail: hsts ? "HTTP 200 + HSTS" : "Missing HSTS",
+          }
+        }
+        return {
+          name: `portal:${path}`,
+          status: "fail",
+          detail: `Expected HTTP 200, got ${res.status}`,
+        }
+      } catch (err) {
+        return {
+          name: `portal:${path}`,
+          status: "fail",
+          detail: err instanceof Error ? err.message : String(err),
+        }
+      }
+    }),
+  )
+
+  const tlsPromise = Promise.all(
+    BASELINES.productionHealth.hosts.map(async (host) => {
+      try {
+        const info = await checkTlsDays(host)
+        const ok = info.daysLeft >= BASELINES.productionHealth.tlsMinDaysRemaining
+        return {
+          name: `tls:${host}`,
+          status: ok ? "pass" : "fail",
+          detail: `${info.daysLeft} days remaining (expires ${info.validTo})`,
+        }
+      } catch (err) {
+        return {
+          name: `tls:${host}`,
+          status: "fail",
+          detail: err instanceof Error ? err.message : String(err),
+        }
+      }
+    }),
+  )
+
+  const liveScriptsPromise = Promise.all(
+    [
+      ["live:benchmarks", "scripts/check-benchmark-live.mjs", ["--all"]],
+      ["live:extension-zip", "apps/demo/scripts/check-extension-download.mjs", []],
+    ].map(async ([label, script, args]) => {
+      try {
+        const { stdout } = await execFileAsync(process.execPath, [join(ROOT, script), ...args], {
+          cwd: ROOT,
+          encoding: "utf8",
+          timeout: 45_000,
+        })
+        return { name: label, status: "pass", detail: stdout.trim().split("\n").at(-1) ?? "ok" }
+      } catch (err) {
+        const msg =
+          err?.stderr?.toString()?.trim() || err?.stdout?.toString()?.trim() || String(err)
+        return { name: label, status: "fail", detail: msg.slice(0, 300) }
+      }
+    }),
+  )
+
+  const canaryPromise = existsSync(canaryScript)
+    ? (async () => {
+        try {
+          const { stdout: raw } = await execFileAsync("bun", ["run", canaryScript, "--json"], {
+            cwd: SIBLING_EXT,
+            encoding: "utf8",
+            timeout: 45_000,
+          })
+          return { ok: true, parsed: JSON.parse(raw) }
+        } catch (err) {
+          return { ok: false, err }
+        }
+      })()
+    : Promise.resolve(null)
+
+  const siteRows = await sitePromise
+  const storePromise = Promise.all(
+    [...liveStoreUrls].map(async (storeUrl) => {
+      const label = `live-store:${new URL(storeUrl).hostname}`
+      try {
+        const check = await verifyStoreUrl(storeUrl)
+        return {
+          name: label,
+          status: check.ok ? "pass" : "fail",
+          detail: `${storeUrl} (${check.detail})`,
+        }
+      } catch (err) {
+        return {
+          name: label,
+          status: "fail",
+          detail: `${storeUrl} (${err instanceof Error ? err.message : String(err)})`,
+        }
+      }
+    }),
+  )
+
+  const [storeRows, apiHealthRow, apiPolicyRow, portalRows, tlsRows, liveScriptRows, canaryOut] =
+    await Promise.all([
+      storePromise,
+      apiHealthPromise,
+      apiPolicyPromise,
+      portalPromise,
+      tlsPromise,
+      liveScriptsPromise,
+      canaryPromise,
+    ])
+
+  for (const row of [
+    ...siteRows,
+    ...storeRows,
+    apiHealthRow,
+    apiPolicyRow,
+    ...portalRows,
+    ...tlsRows,
+    ...liveScriptRows,
   ]) {
-    try {
-      const out = execFileSync(process.execPath, [join(ROOT, script), ...args], {
-        cwd: ROOT,
-        encoding: "utf8",
-        timeout: 45_000,
-      }).trim()
-      add(label, "pass", out.split("\n").at(-1) ?? "ok")
-    } catch (err) {
-      const msg = err?.stderr?.toString()?.trim() || err?.stdout?.toString()?.trim() || String(err)
-      add(label, "fail", msg.slice(0, 300))
-    }
+    add(row.name, row.status, row.detail)
   }
 
   // 6. External AI site canary (honestly separates verified vs unverified_gated vs failed)
-  const canaryScript = join(SIBLING_EXT, "scripts/canary-ai-sites.ts")
-  if (existsSync(canaryScript)) {
-    try {
-      const raw = execFileSync("bun", ["run", canaryScript, "--json"], {
-        cwd: SIBLING_EXT,
-        encoding: "utf8",
-        timeout: 45_000,
-      })
-      const parsed = JSON.parse(raw)
-      for (const r of parsed.results) {
+  if (canaryOut) {
+    if (canaryOut.ok) {
+      for (const r of canaryOut.parsed.results) {
         add(
           `ai-canary:${r.id}`,
           r.status === "verified"
@@ -204,7 +303,8 @@ async function main() {
           r.detail,
         )
       }
-    } catch (err) {
+    } else {
+      const err = canaryOut.err
       add("ai-canary", "fail", err instanceof Error ? err.message : String(err))
     }
   } else {

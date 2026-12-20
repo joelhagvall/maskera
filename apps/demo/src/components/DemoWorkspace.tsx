@@ -13,7 +13,7 @@ import { DEMO_ANCHOR } from "../constants"
 import type { LoadedDemoFile } from "../fileRedaction"
 import { invalidPersonnummer } from "../hints"
 import copy, { activeLocale } from "../i18n"
-import { applySurrogates } from "../privacyLab"
+import type { applySurrogates as ApplySurrogatesFn } from "../privacyLab"
 import { navClick, type View, viewPaths } from "../routing"
 import { getScenarios, OWN_TEXT_ID, type Scenario } from "../scenarios"
 import { type ModelActivation, useSwedishNer } from "../useSwedishNer"
@@ -140,12 +140,26 @@ function DemoSandbox({
     () => invalidPersonnummer(deferredText, ner.result.redactions),
     [deferredText, ner.result.redactions],
   )
+  const [applySurrogatesFn, setApplySurrogatesFn] = useState<typeof ApplySurrogatesFn | null>(null)
+  useEffect(() => {
+    if (outputMode !== "surrogates" || applySurrogatesFn) return
+    let activeLoad = true
+    void import("../privacyLab").then((mod) => {
+      if (activeLoad) setApplySurrogatesFn(() => mod.applySurrogates)
+    })
+    return () => {
+      activeLoad = false
+    }
+  }, [outputMode, applySurrogatesFn])
+
   const surrogateResult = useMemo(
     () =>
-      outputMode === "surrogates" && Object.keys(ner.result.map).length > 0
-        ? applySurrogates(ner.result, { seed: active.id })
+      outputMode === "surrogates" &&
+      applySurrogatesFn !== null &&
+      Object.keys(ner.result.map).length > 0
+        ? applySurrogatesFn(ner.result, { seed: active.id })
         : null,
-    [outputMode, ner.result, active.id],
+    [outputMode, applySurrogatesFn, ner.result, active.id],
   )
 
   const hasTokens = Object.keys(ner.result.map).length > 0

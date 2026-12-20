@@ -29,7 +29,57 @@ export interface SmugglingCheckResult {
 const MIN_SECRET_ALNUM_LEN = 6
 const B64_CANDIDATE_RE = /[A-Za-z0-9+/_-]{12,}={0,2}/g
 const PRINTABLE_SV_RE = /^[\x20-\x7EåäöÅÄÖ\s]+$/u
-const NON_ALNUM_RE = /[^\p{L}\p{N}]/gu
+const NON_ALNUM_RE = /[^\p{L}\p{N}]+/gu
+const HAS_NON_ASCII_RE = /[\u0080-\uffff]/
+const ASCII_NON_ALNUM_RE = /[^a-z0-9]+/g
+
+// Base64 / base64url value LUT for zero-alloc candidate prefiltering.
+const B64_VAL = new Int8Array(128).fill(-1)
+for (let c = 65; c <= 90; c++) B64_VAL[c] = c - 65
+for (let c = 97; c <= 122; c++) B64_VAL[c] = c - 71
+for (let c = 48; c <= 57; c++) B64_VAL[c] = c + 4
+B64_VAL[43] = 62 // +
+B64_VAL[45] = 62 // -
+B64_VAL[47] = 63 // /
+B64_VAL[95] = 63 // _
+
+// UTF-8 byte classes reachable from PRINTABLE_SV_RE (/^[\x20-\x7EåäöÅÄÖ\s]+$/u):
+// 0 = impossible, 1 = ASCII printable/ws, 2 = allowed multi-byte lead, 3 = UTF-8 continuation.
+const SV_UTF8_CLASS = new Uint8Array(256)
+for (let b = 0x09; b <= 0x0d; b++) SV_UTF8_CLASS[b] = 1
+for (let b = 0x20; b <= 0x7e; b++) SV_UTF8_CLASS[b] = 1
+SV_UTF8_CLASS[0xc2] = 2
+SV_UTF8_CLASS[0xc3] = 2
+SV_UTF8_CLASS[0xe2] = 2
+SV_UTF8_CLASS[0xe3] = 2
+SV_UTF8_CLASS[0xef] = 2
+for (let b = 0x80; b <= 0xbf; b++) SV_UTF8_CLASS[b] = 3
+
+const URL_PCT_RE = /%[0-9a-fA-F]{2}/
+
+function mayDecodePrintableSv(candidate: string, unpaddedLen: number): boolean {
+  // Caller guarantees >= 12 non-padding base64 chars; validate first 2-4 quads (6-12 decoded bytes).
+  const limit = unpaddedLen >= 16 ? 16 : 8
+  let prevClass = 1
+  for (let off = 0; off < limit; off += 4) {
+    const v0 = B64_VAL[candidate.charCodeAt(off)] ?? -1
+    const v1 = B64_VAL[candidate.charCodeAt(off + 1)] ?? -1
+    const v2 = B64_VAL[candidate.charCodeAt(off + 2)] ?? -1
+    const v3 = B64_VAL[candidate.charCodeAt(off + 3)] ?? -1
+    if ((v0 | v1 | v2 | v3) < 0) return true
+    const b0 = (v0 << 2) | (v1 >> 4)
+    const b1 = ((v1 & 15) << 4) | (v2 >> 2)
+    const b2 = ((v2 & 3) << 6) | v3
+    const c0 = SV_UTF8_CLASS[b0] as number
+    if (c0 === 0 || (prevClass === 2 ? c0 !== 3 : prevClass === 1 && c0 === 3)) return false
+    const c1 = SV_UTF8_CLASS[b1] as number
+    if (c1 === 0 || (c0 === 2 ? c1 !== 3 : c0 === 1 && c1 === 3)) return false
+    const c2 = SV_UTF8_CLASS[b2] as number
+    if (c2 === 0 || (c1 === 2 ? c2 !== 3 : c1 === 1 && c2 === 3)) return false
+    prevClass = c2
+  }
+  return true
+}
 
 function rot13(s: string): string {
   return s.replace(/[A-Za-z]/g, (c) => {
@@ -38,74 +88,207 @@ function rot13(s: string): string {
   })
 }
 
+function normalizeAlnumLower(lower: string): string {
+  if (!lower) return ""
+  return HAS_NON_ASCII_RE.test(lower)
+    ? lower.replace(NON_ALNUM_RE, "")
+    : lower.replace(ASCII_NON_ALNUM_RE, "")
+}
+
 function normalizeAlnum(s: string): string {
-  return s.toLowerCase().replace(NON_ALNUM_RE, "")
+  if (!s) return ""
+  return normalizeAlnumLower(s.toLowerCase())
 }
 
 function reverseStr(s: string): string {
   return Array.from(s).reverse().join("")
 }
 
-interface AcOutput<K> {
-  readonly token: string
-  readonly kind: K
-}
-
-interface AcNode<K> {
-  readonly next: Map<number, number>
-  fail: number
-  dictFail: number
-  out: AcOutput<K>[] | null
-}
-
+/**
+ * Compact Structure-of-Arrays Aho-Corasick automaton:
+ * - Parallel Int32Arrays store node metadata and inline single-child edges
+ *   (>95% of trie nodes have 0 or 1 child, avoiding per-node JS object and Map
+ *   allocations).
+ * - Small branching nodes use flat `[code, next, ...]` arrays; only wide nodes
+ *   (>12 children) promote to a `Map`.
+ * - A 128-entry `rootAscii` table makes root-state ASCII transitions a single
+ *   typed-array load.
+ */
 class AhoCorasick<K> {
-  private readonly nodes: AcNode<K>[] = [{ next: new Map(), fail: 0, dictFail: -1, out: null }]
+  private cap = 256
+  private size = 1
+  private fail = new Int32Array(256)
+  private dictFail = new Int32Array(256).fill(-1)
+  private outHead = new Int32Array(256).fill(-1)
+  private edgeCode = new Int32Array(256).fill(-1)
+  private edgeNext = new Int32Array(256)
+  private readonly multiEdges: Array<number[] | Map<number, number>> = []
+  private readonly outTokens: string[] = []
+  private readonly outKinds: K[] = []
+  private readonly outPrev: number[] = []
+  private readonly rootAscii = new Int32Array(128)
   private patternCount = 0
+
+  private grow(): void {
+    const nextCap = this.cap * 2
+    const growArr = (src: Int32Array, fillVal: number) => {
+      const dst = new Int32Array(nextCap)
+      if (fillVal !== 0) dst.fill(fillVal, this.cap)
+      dst.set(src)
+      return dst
+    }
+    this.fail = growArr(this.fail, 0)
+    this.dictFail = growArr(this.dictFail, -1)
+    this.outHead = growArr(this.outHead, -1)
+    this.edgeCode = growArr(this.edgeCode, -1)
+    this.edgeNext = growArr(this.edgeNext, 0)
+    this.cap = nextCap
+  }
+
+  private getEdge(u: number, code: number): number {
+    const ec = this.edgeCode[u] as number
+    if (ec === code) return this.edgeNext[u] as number
+    if (ec !== -2) return 0
+    const m = this.multiEdges[this.edgeNext[u] as number] as number[] | Map<number, number>
+    if (Array.isArray(m)) {
+      for (let k = 0; k < m.length; k += 2) {
+        if (m[k] === code) return m[k + 1] as number
+      }
+      return 0
+    }
+    return m.get(code) ?? 0
+  }
+
+  private setEdge(u: number, code: number, target: number): void {
+    const ec = this.edgeCode[u] as number
+    if (ec === -1) {
+      this.edgeCode[u] = code
+      this.edgeNext[u] = target
+      return
+    }
+    if (ec >= 0) {
+      const idx = this.multiEdges.length
+      this.multiEdges.push([ec, this.edgeNext[u] as number, code, target])
+      this.edgeCode[u] = -2
+      this.edgeNext[u] = idx
+      return
+    }
+    const slot = this.edgeNext[u] as number
+    const m = this.multiEdges[slot] as number[] | Map<number, number>
+    if (Array.isArray(m)) {
+      if (m.length >= 24) {
+        const map = new Map<number, number>()
+        for (let k = 0; k < m.length; k += 2) map.set(m[k] as number, m[k + 1] as number)
+        map.set(code, target)
+        this.multiEdges[slot] = map
+      } else {
+        m.push(code, target)
+      }
+    } else {
+      m.set(code, target)
+    }
+  }
 
   addPattern(pattern: string, token: string, kind: K): void {
     if (!pattern) return
     let cur = 0
     for (let i = 0; i < pattern.length; i++) {
       const code = pattern.charCodeAt(i)
-      const node = this.nodes[cur] as AcNode<K>
-      let nextIdx = node.next.get(code)
-      if (nextIdx === undefined) {
-        nextIdx = this.nodes.length
-        this.nodes.push({ next: new Map(), fail: 0, dictFail: -1, out: null })
-        node.next.set(code, nextIdx)
+      let nextIdx = this.getEdge(cur, code)
+      if (nextIdx === 0) {
+        if (this.size === this.cap) this.grow()
+        nextIdx = this.size++
+        this.setEdge(cur, code, nextIdx)
       }
       cur = nextIdx
     }
-    const leaf = this.nodes[cur] as AcNode<K>
-    if (!leaf.out) leaf.out = []
-    leaf.out.push({ token, kind })
+    const outIdx = this.outTokens.length
+    this.outTokens.push(token)
+    this.outKinds.push(kind)
+    this.outPrev.push(this.outHead[cur] as number)
+    this.outHead[cur] = outIdx
     this.patternCount += 1
   }
 
   compile(): void {
     if (this.patternCount === 0) return
-    const queue: number[] = []
-    const root = this.nodes[0] as AcNode<K>
-    for (const childIdx of root.next.values()) {
-      const child = this.nodes[childIdx] as AcNode<K>
-      child.fail = 0
-      child.dictFail = -1
-      queue.push(childIdx)
+    if (this.cap > this.size + 1024 && this.cap > (this.size * 5) >> 2) {
+      const n = this.size
+      this.fail = this.fail.slice(0, n)
+      this.dictFail = this.dictFail.slice(0, n)
+      this.outHead = this.outHead.slice(0, n)
+      this.edgeCode = this.edgeCode.slice(0, n)
+      this.edgeNext = this.edgeNext.slice(0, n)
+      this.cap = n
     }
-    for (let head = 0; head < queue.length; head++) {
-      const u = queue[head] as number
-      const uNode = this.nodes[u] as AcNode<K>
-      for (const [code, v] of uNode.next) {
-        let f = uNode.fail
-        while (f !== 0 && !(this.nodes[f] as AcNode<K>).next.has(code)) {
-          f = (this.nodes[f] as AcNode<K>).fail
+    const queue = new Int32Array(this.size)
+    let qHead = 0
+    let qTail = 0
+    const fail = this.fail
+    const dictFail = this.dictFail
+    const outHead = this.outHead
+    const edgeCode = this.edgeCode
+    const edgeNext = this.edgeNext
+    const multiEdges = this.multiEdges
+    const rootAscii = this.rootAscii
+
+    const enqueueRootChild = (code: number, child: number) => {
+      if (code < 128) rootAscii[code] = child
+      fail[child] = 0
+      dictFail[child] = -1
+      queue[qTail++] = child
+    }
+
+    const rEc = edgeCode[0] as number
+    if (rEc >= 0) {
+      enqueueRootChild(rEc, edgeNext[0] as number)
+    } else if (rEc === -2) {
+      const m = multiEdges[edgeNext[0] as number] as number[] | Map<number, number>
+      if (Array.isArray(m)) {
+        for (let k = 0; k < m.length; k += 2) enqueueRootChild(m[k] as number, m[k + 1] as number)
+      } else {
+        for (const [code, child] of m) enqueueRootChild(code, child)
+      }
+    }
+
+    const stepEdge = (u: number, code: number): number => {
+      if (u === 0 && code < 128) return rootAscii[code] as number
+      const ec = edgeCode[u] as number
+      if (ec === code) return edgeNext[u] as number
+      if (ec !== -2) return 0
+      const m = multiEdges[edgeNext[u] as number] as number[] | Map<number, number>
+      if (Array.isArray(m)) {
+        for (let k = 0; k < m.length; k += 2) if (m[k] === code) return m[k + 1] as number
+        return 0
+      }
+      return m.get(code) ?? 0
+    }
+
+    const linkChild = (uFail: number, code: number, v: number) => {
+      let f = uFail
+      let ft = stepEdge(f, code)
+      while (ft === 0 && f !== 0) {
+        f = fail[f] as number
+        ft = stepEdge(f, code)
+      }
+      fail[v] = ft
+      dictFail[v] = (outHead[ft] as number) >= 0 ? ft : (dictFail[ft] as number)
+      queue[qTail++] = v
+    }
+
+    while (qHead < qTail) {
+      const u = queue[qHead++] as number
+      const uFail = fail[u] as number
+      const ec = edgeCode[u] as number
+      if (ec >= 0) {
+        linkChild(uFail, ec, edgeNext[u] as number)
+      } else if (ec === -2) {
+        const m = multiEdges[edgeNext[u] as number] as number[] | Map<number, number>
+        if (Array.isArray(m)) {
+          for (let k = 0; k < m.length; k += 2) linkChild(uFail, m[k] as number, m[k + 1] as number)
+        } else {
+          for (const [code, v] of m) linkChild(uFail, code, v)
         }
-        const failTarget = (this.nodes[f] as AcNode<K>).next.get(code) ?? 0
-        const vNode = this.nodes[v] as AcNode<K>
-        vNode.fail = failTarget
-        const failNode = this.nodes[failTarget] as AcNode<K>
-        vNode.dictFail = failNode.out !== null ? failTarget : failNode.dictFail
-        queue.push(v)
       }
     }
   }
@@ -116,25 +299,61 @@ class AhoCorasick<K> {
    */
   scan(text: string, onMatch: (token: string, kind: K) => boolean | void): void {
     if (this.patternCount === 0 || !text) return
-    const nodes = this.nodes
+    const fail = this.fail
+    const dictFail = this.dictFail
+    const outHead = this.outHead
+    const edgeCode = this.edgeCode
+    const edgeNext = this.edgeNext
+    const multiEdges = this.multiEdges
+    const outTokens = this.outTokens
+    const outKinds = this.outKinds
+    const outPrev = this.outPrev
+    const rootAscii = this.rootAscii
     let state = 0
-    for (let i = 0; i < text.length; i++) {
+
+    for (let i = 0, len = text.length; i < len; i++) {
       const code = text.charCodeAt(i)
-      while (state !== 0 && !(nodes[state] as AcNode<K>).next.has(code)) {
-        state = (nodes[state] as AcNode<K>).fail
-      }
-      state = (nodes[state] as AcNode<K>).next.get(code) ?? 0
-      let cur =
-        (nodes[state] as AcNode<K>).out !== null ? state : (nodes[state] as AcNode<K>).dictFail
-      while (cur >= 0) {
-        const out = (nodes[cur] as AcNode<K>).out
-        if (out !== null) {
-          for (let k = 0; k < out.length; k++) {
-            const item = out[k] as AcOutput<K>
-            if (onMatch(item.token, item.kind) === true) return
+      if (state === 0) {
+        state = code < 128 ? (rootAscii[code] as number) : this.getEdge(0, code)
+      } else {
+        let next = 0
+        for (;;) {
+          if (state === 0) {
+            next = code < 128 ? (rootAscii[code] as number) : this.getEdge(0, code)
+            break
           }
+          const ec = edgeCode[state] as number
+          if (ec === code) {
+            next = edgeNext[state] as number
+            break
+          }
+          if (ec === -2) {
+            const m = multiEdges[edgeNext[state] as number] as number[] | Map<number, number>
+            if (Array.isArray(m)) {
+              for (let k = 0; k < m.length; k += 2) {
+                if (m[k] === code) {
+                  next = m[k + 1] as number
+                  break
+                }
+              }
+            } else {
+              next = m.get(code) ?? 0
+            }
+            if (next !== 0) break
+          }
+          state = fail[state] as number
         }
-        cur = (nodes[cur] as AcNode<K>).dictFail
+        state = next
+      }
+
+      let cur = (outHead[state] as number) >= 0 ? state : (dictFail[state] as number)
+      while (cur >= 0) {
+        let oi = outHead[cur] as number
+        while (oi >= 0) {
+          if (onMatch(outTokens[oi] as string, outKinds[oi] as K) === true) return
+          oi = outPrev[oi] as number
+        }
+        cur = dictFail[cur] as number
       }
     }
   }
@@ -168,7 +387,10 @@ function extractScalarAlnum(payload: unknown): string {
     else if (Array.isArray(v)) {
       for (const item of v) walk(item)
     } else if (v && typeof v === "object") {
-      for (const item of Object.values(v as Record<string, unknown>)) walk(item)
+      const rec = v as Record<string, unknown>
+      for (const k in rec) {
+        if (Object.hasOwn(rec, k)) walk(rec[k])
+      }
     }
   }
   walk(structured)
@@ -194,11 +416,13 @@ export class AntiSmugglingGuard {
       const lower = raw.toLowerCase()
       const revAlnum = reverseStr(alnum)
       const rotAlnum = normalizeAlnum(rot13(raw))
-      const b64 = Buffer.from(raw, "utf8").toString("base64").replace(/=+$/, "")
+      const rawBuf = Buffer.from(raw, "utf8")
+      const alnumBuf = Buffer.from(alnum, "utf8")
+      const b64 = rawBuf.toString("base64").replace(/=+$/, "")
       const b64Url = b64.replace(/\+/g, "-").replace(/\//g, "_")
-      const b64Alnum = Buffer.from(alnum, "utf8").toString("base64").replace(/=+$/, "")
-      const hex = Buffer.from(raw, "utf8").toString("hex")
-      const hexAlnum = Buffer.from(alnum, "utf8").toString("hex")
+      const b64Alnum = alnumBuf.toString("base64").replace(/=+$/, "")
+      const hex = rawBuf.toString("hex")
+      const hexAlnum = alnumBuf.toString("hex")
       const urlEnc = encodeURIComponent(raw).toLowerCase()
 
       this.rawAutomaton.addPattern(b64, token, "base64")
@@ -262,14 +486,15 @@ export class AntiSmugglingGuard {
       return { blocked: true, channel: "base64", matchedToken: b64Hit }
     }
 
-    // Decoded base64 candidates (skip impossible unpadded lengths mod 4 === 1).
+    // Decoded base64 candidates (skip impossible unpadded lengths mod 4 === 1
+    // and candidates whose first 6 decoded bytes cannot be printable Swedish/ASCII UTF-8).
     B64_CANDIDATE_RE.lastIndex = 0
     let decParts: string[] | null = null
     for (let m = B64_CANDIDATE_RE.exec(rawStr); m !== null; m = B64_CANDIDATE_RE.exec(rawStr)) {
       const candidate = m[0]
       let unpaddedLen = candidate.length
       while (unpaddedLen > 0 && candidate.charCodeAt(unpaddedLen - 1) === 61) unpaddedLen -= 1
-      if ((unpaddedLen & 3) === 1) continue
+      if ((unpaddedLen & 3) === 1 || !mayDecodePrintableSv(candidate, unpaddedLen)) continue
       try {
         const norm =
           candidate.includes("-") || candidate.includes("_")
@@ -306,7 +531,7 @@ export class AntiSmugglingGuard {
     if (urlHit !== null) {
       return { blocked: true, channel: "url_encoded", matchedToken: urlHit }
     }
-    if (rawStr.includes("%")) {
+    if (rawStr.includes("%") && URL_PCT_RE.test(rawStr)) {
       let urlDecodedAlnum = ""
       try {
         urlDecodedAlnum = normalizeAlnum(decodeURIComponent(rawStr))
@@ -335,7 +560,7 @@ export class AntiSmugglingGuard {
     }
 
     // 5. Delimiter-split (alnum) + capture reversed/rot13 in the same single scan.
-    const alnum = normalizeAlnum(rawStr)
+    const alnum = normalizeAlnumLower(lower)
     let delimHit: string | null = null
     let revHit: string | null = null
     let rotHit: string | null = null
@@ -355,8 +580,9 @@ export class AntiSmugglingGuard {
     }
 
     // 6. JSON field-split (scalarAlnum) + fallback reversed/rot13 on scalars.
+    // Skip redundant AC scan when scalarAlnum is empty or identical to alnum.
     const scalarAlnum = extractScalarAlnum(payload)
-    if (scalarAlnum) {
+    if (scalarAlnum && scalarAlnum !== alnum) {
       let jsonSplitHit: string | null = null
       this.alnumAutomaton.scan(scalarAlnum, (token, kind) => {
         if (kind === "alnum") {

@@ -7,6 +7,7 @@ export default defineConfig({
   clean: true,
   sourcemap: true,
   treeshake: true,
+  minifySyntax: true,
   target: "es2021",
   // Never bundle the heavy ML runtime, it's an optional peer dep.
   external: ["@huggingface/transformers", "@maskera/core"],

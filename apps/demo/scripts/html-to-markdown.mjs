@@ -201,20 +201,8 @@ const TURNDOWN = service()
  * @param {boolean} [options.stripFooter]  omit <footer> when stitching llms-full.txt
  * @returns {string} Markdown document
  */
-export function htmlToMarkdown(html, info, options = {}) {
-  const document = DOM.window.document.implementation.createHTMLDocument("")
-  document.body.innerHTML = html
-  for (const node of document.querySelectorAll(CSS_SWAPPED_COPIES.join(","))) node.remove()
-  normalizeForMarkdown(document)
-  const selectors = [
-    ...DROP_EVERYWHERE,
-    ...(DROP_BY_PAGE[info.view] ?? []),
-    ...(options.stripFooter ? ["footer"] : []),
-  ]
-  for (const node of document.querySelectorAll(selectors.join(","))) node.remove()
-  absolutize(document, new URL(info.url).origin)
-
-  const body = TURNDOWN.turndown(document.body)
+function formatMarkdownFromBody(bodyEl, info) {
+  const body = TURNDOWN.turndown(bodyEl)
     .replace(/\\\[([A-ZÅÄÖ]+(?:\\_[A-ZÅÄÖ]+)*\\_\d+)\\\]/g, (_m, inner) => {
       return `\`[${inner.replaceAll("\\_", "_")}]\``
     })
@@ -234,6 +222,39 @@ export function htmlToMarkdown(html, info, options = {}) {
     return `${body.slice(0, firstBreak)}\n\n${preamble}\n\n${body.slice(firstBreak + 2)}\n`
   }
   return `${preamble}\n\n${body}\n`
+}
+
+function prepareMarkdownDocument(html, info) {
+  const document = DOM.window.document.implementation.createHTMLDocument("")
+  document.body.innerHTML = html
+  for (const node of document.querySelectorAll(CSS_SWAPPED_COPIES.join(","))) node.remove()
+  normalizeForMarkdown(document)
+  const selectors = [...DROP_EVERYWHERE, ...(DROP_BY_PAGE[info.view] ?? [])]
+  for (const node of document.querySelectorAll(selectors.join(","))) node.remove()
+  absolutize(document, new URL(info.url).origin)
+  return document
+}
+
+export function htmlToMarkdown(html, info, options = {}) {
+  const document = prepareMarkdownDocument(html, info)
+  if (options.stripFooter) {
+    for (const node of document.querySelectorAll("footer")) node.remove()
+  }
+  return formatMarkdownFromBody(document.body, info)
+}
+
+/**
+ * Parses and normalizes the HTML once and produces both the full page Markdown
+ * and the footer-stripped variant for llms-full.txt in a single JSDOM pass.
+ */
+export function htmlToMarkdownPair(html, info) {
+  const document = prepareMarkdownDocument(html, info)
+  const full = formatMarkdownFromBody(document.body, info)
+  const footers = document.querySelectorAll("footer")
+  if (footers.length === 0) return { full, withoutFooter: full }
+  for (const node of footers) node.remove()
+  const withoutFooter = formatMarkdownFromBody(document.body, info)
+  return { full, withoutFooter }
 }
 
 /**

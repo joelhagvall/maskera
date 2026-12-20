@@ -10,7 +10,7 @@
  * Pass --no-infra to skip the Docker Trivy scan of maskera-cloud's pinned
  * caddy/postgres/mailpit images.
  */
-import { spawnSync } from "node:child_process"
+import { spawn, spawnSync } from "node:child_process"
 import { existsSync, readFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -84,13 +84,32 @@ function isTransientAuditError(output) {
   return /\b(?:502|503|504|ECONNRESET|ETIMEDOUT|ENOTFOUND)\b/i.test(output)
 }
 
-function runWithRetries(target, maxAttempts = 3) {
+function spawnAsync(cmd, args, cwd) {
+  return new Promise((resolveRun) => {
+    const child = spawn(cmd, args, { cwd, stdio: ["ignore", "pipe", "pipe"] })
+    let stdout = ""
+    let stderr = ""
+    child.stdout?.setEncoding("utf8")
+    child.stderr?.setEncoding("utf8")
+    child.stdout?.on("data", (chunk) => {
+      stdout += chunk
+    })
+    child.stderr?.on("data", (chunk) => {
+      stderr += chunk
+    })
+    child.on("error", (err) => {
+      resolveRun({ status: 1, stdout, stderr: `${stderr}\n${err.message}`.trim() })
+    })
+    child.on("close", (code) => {
+      resolveRun({ status: code ?? 1, stdout, stderr })
+    })
+  })
+}
+
+async function runWithRetries(target, maxAttempts = 3) {
   let last = null
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    const res = spawnSync(target.cmd, target.args, {
-      cwd: target.dir,
-      encoding: "utf8",
-    })
+    const res = await spawnAsync(target.cmd, target.args, target.dir)
     last = res
     if (res.status === 0) return res
     const combined = `${res.stdout ?? ""}\n${res.stderr ?? ""}`
@@ -107,7 +126,7 @@ function dockerAvailable() {
   return spawnSync("docker", ["info"], { stdio: "ignore" }).status === 0
 }
 
-function main() {
+async function main() {
   const noInfra = process.argv.includes("--no-infra")
   const targets = buildAuditTargets(PARENT_DIR, { includeInfra: !noInfra })
   const hasDocker = noInfra ? false : dockerAvailable()
@@ -115,35 +134,52 @@ function main() {
   let passed = 0
   let skipped = 0
 
-  for (const target of targets) {
-    if (!existsSync(target.dir)) {
-      if (target.required) {
-        failures.push(`${target.name}: missing directory ${target.dir}`)
-      } else {
-        console.log(`[SKIP] ${target.name}: sibling checkout not present`)
-        skipped++
+  const outcomes = await Promise.all(
+    targets.map(async (target) => {
+      if (!existsSync(target.dir)) {
+        if (target.required) {
+          return {
+            kind: "fail",
+            target,
+            message: `${target.name}: missing directory ${target.dir}`,
+          }
+        }
+        return {
+          kind: "skip",
+          target,
+          message: `[SKIP] ${target.name}: sibling checkout not present`,
+        }
       }
-      continue
-    }
-    if (target.needsDocker && !hasDocker) {
-      console.log(`[SKIP] ${target.name}: Docker daemon not running`)
-      skipped++
-      continue
-    }
-    if (target.zeroRuntimeDepsOk && hasZeroRuntimeDependencies(target.dir)) {
-      console.log(`[PASS] ${target.name} (0 runtime dependencies)`)
-      passed++
-      continue
-    }
-
-    const res = runWithRetries(target)
-    if (res.status === 0) {
-      console.log(`[PASS] ${target.name}`)
-      passed++
-    } else {
+      if (target.needsDocker && !hasDocker) {
+        return { kind: "skip", target, message: `[SKIP] ${target.name}: Docker daemon not running` }
+      }
+      if (target.zeroRuntimeDepsOk && hasZeroRuntimeDependencies(target.dir)) {
+        return { kind: "pass", target, message: `[PASS] ${target.name} (0 runtime dependencies)` }
+      }
+      const res = await runWithRetries(target)
+      if (res.status === 0) {
+        return { kind: "pass", target, message: `[PASS] ${target.name}` }
+      }
       const detail = `${res.stdout ?? ""}\n${res.stderr ?? ""}`.trim()
-      console.error(`[FAIL] ${target.name} (exit ${res.status ?? 1}):\n${detail}`)
-      failures.push(`${target.name}: exit ${res.status ?? 1}`)
+      return {
+        kind: "fail",
+        target,
+        message: `${target.name}: exit ${res.status ?? 1}`,
+        stderr: `[FAIL] ${target.name} (exit ${res.status ?? 1}):\n${detail}`,
+      }
+    }),
+  )
+
+  for (const out of outcomes) {
+    if (out.kind === "pass") {
+      console.log(out.message)
+      passed++
+    } else if (out.kind === "skip") {
+      console.log(out.message)
+      skipped++
+    } else {
+      if (out.stderr) console.error(out.stderr)
+      failures.push(out.message)
     }
   }
 
@@ -157,5 +193,5 @@ function main() {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  main()
+  await main()
 }

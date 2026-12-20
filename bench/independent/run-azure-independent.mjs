@@ -40,13 +40,14 @@ const CORPUS_PLAN = [
 
 function selectRows(corpusName, rows, limit) {
   if (!limit || rows.length <= limit) return rows
-  return [...rows]
-    .sort((a, b) => {
-      const ha = createHash("sha256").update(`seed42:${corpusName}:${a.id}`).digest("hex")
-      const hb = createHash("sha256").update(`seed42:${corpusName}:${b.id}`).digest("hex")
-      return ha.localeCompare(hb)
-    })
+  return rows
+    .map((row) => ({
+      row,
+      hash: createHash("sha256").update(`seed42:${corpusName}:${row.id}`).digest("hex"),
+    }))
+    .sort((a, b) => (a.hash < b.hash ? -1 : a.hash > b.hash ? 1 : 0))
     .slice(0, limit)
+    .map((item) => item.row)
 }
 
 function textRecordsOf(rows) {

@@ -21,7 +21,7 @@
  * Run:
  *   pnpm --filter @maskera/demo render:social
  */
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { chromium } from "playwright"
@@ -61,33 +61,76 @@ function iconHtml(size, maskable) {
   </style></head><body><img src="${faviconUri}" alt=""></body></html>`
 }
 
-const browser = await chromium.launch()
-try {
-  const cards = socialCards({ meta, scenes, labels, i18n })
-  for (const card of cards) {
-    const page = await browser.newPage({ viewport: { width: 1200, height: 630 } })
-    await page.setContent(card.html)
-    await page.evaluate(() => document.fonts.ready)
-    mkdirSync(dirname(join(PUBLIC, card.file)), { recursive: true })
-    await page.screenshot({ path: join(PUBLIC, card.file) })
-    await page.close()
-    console.log(`wrote public/${card.file}`)
+const forceRender = process.argv.includes("--force")
+let prevManifest = {}
+if (!forceRender && existsSync(CARDS_LOCK)) {
+  try {
+    prevManifest = JSON.parse(readFileSync(CARDS_LOCK, "utf8"))
+  } catch {
+    prevManifest = {}
   }
-  const manifest = Object.fromEntries(cards.map((card) => [card.file, cardHash(card.html)]))
-  writeFileSync(CARDS_LOCK, `${JSON.stringify(manifest, null, 2)}\n`)
-  console.log("wrote scripts/social-cards.lock.json")
-  const icons = [
-    { file: "icon-192.png", size: 192, maskable: false },
-    { file: "icon-512.png", size: 512, maskable: false },
-    { file: "icon-maskable-512.png", size: 512, maskable: true },
-  ]
-  for (const icon of icons) {
-    const page = await browser.newPage({ viewport: { width: icon.size, height: icon.size } })
-    await page.setContent(iconHtml(icon.size, icon.maskable))
-    await page.screenshot({ path: join(PUBLIC, icon.file), omitBackground: !icon.maskable })
-    await page.close()
-    console.log(`wrote public/${icon.file}`)
-  }
-} finally {
-  await browser.close()
 }
+
+const cards = socialCards({ meta, scenes, labels, i18n })
+const cardHashes = new Map(cards.map((card) => [card.file, cardHash(card.html)]))
+const dirtyCards = cards.filter(
+  (card) =>
+    forceRender ||
+    prevManifest[card.file] !== cardHashes.get(card.file) ||
+    !existsSync(join(PUBLIC, card.file)),
+)
+const icons = [
+  { file: "icon-192.png", size: 192, maskable: false },
+  { file: "icon-512.png", size: 512, maskable: false },
+  { file: "icon-maskable-512.png", size: 512, maskable: true },
+]
+const dirtyIcons = icons.filter((icon) => forceRender || !existsSync(join(PUBLIC, icon.file)))
+
+if (dirtyCards.length > 0 || dirtyIcons.length > 0) {
+  const browser = await chromium.launch()
+  try {
+    if (dirtyCards.length > 0) {
+      const concurrency = Math.min(4, dirtyCards.length)
+      let cursor = 0
+      await Promise.all(
+        Array.from({ length: concurrency }, async () => {
+          const page = await browser.newPage({ viewport: { width: 1200, height: 630 } })
+          try {
+            while (cursor < dirtyCards.length) {
+              const card = dirtyCards[cursor++]
+              await page.setContent(card.html)
+              await page.evaluate(() => document.fonts.ready)
+              mkdirSync(dirname(join(PUBLIC, card.file)), { recursive: true })
+              await page.screenshot({ path: join(PUBLIC, card.file) })
+              console.log(`wrote public/${card.file}`)
+            }
+          } finally {
+            await page.close()
+          }
+        }),
+      )
+    }
+    if (dirtyIcons.length > 0) {
+      await Promise.all(
+        dirtyIcons.map(async (icon) => {
+          const page = await browser.newPage({ viewport: { width: icon.size, height: icon.size } })
+          try {
+            await page.setContent(iconHtml(icon.size, icon.maskable))
+            await page.screenshot({ path: join(PUBLIC, icon.file), omitBackground: !icon.maskable })
+            console.log(`wrote public/${icon.file}`)
+          } finally {
+            await page.close()
+          }
+        }),
+      )
+    }
+  } finally {
+    await browser.close()
+  }
+}
+
+const manifest = Object.fromEntries(cards.map((card) => [card.file, cardHashes.get(card.file)]))
+writeFileSync(CARDS_LOCK, `${JSON.stringify(manifest, null, 2)}\n`)
+console.log(
+  `wrote scripts/social-cards.lock.json (${dirtyCards.length}/${cards.length} cards rendered)`,
+)

@@ -392,8 +392,11 @@ export async function restoreFile(
     const after = await restoreFn(before)
     const placeholderMatches = before.match(/\[[A-ZÅÄÖ][A-ZÅÄÖ0-9_]*_\d+\]/g) ?? []
     let restoredCount = 0
-    for (const token of new Set(placeholderMatches)) {
-      if (!after.includes(token)) restoredCount += 1
+    if (placeholderMatches.length > 0) {
+      const remaining = new Set(after.match(/\[[A-ZÅÄÖ][A-ZÅÄÖ0-9_]*_\d+\]/g) ?? [])
+      for (const token of new Set(placeholderMatches)) {
+        if (!remaining.has(token)) restoredCount += 1
+      }
     }
     return {
       format: "text",

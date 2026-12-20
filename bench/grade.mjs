@@ -46,7 +46,8 @@ function gradeSystem(pred) {
     return { gold: doc.gold, spans: pred.docs[i].spans }
   })
 
-  const overall = aggregate(perDoc.map((d) => scoreDocument(d.gold, d.spans)))
+  const overallDocs = perDoc.map((d) => scoreDocument(d.gold, d.spans))
+  const overall = aggregate(overallDocs)
 
   // Per-label view: gold and predictions both filtered to the label, so a
   // system that only does PERSON (e.g. Privacy Filter) gets a fair per-class
@@ -65,8 +66,7 @@ function gradeSystem(pred) {
 
   // Leak examples make failures concrete in the results doc.
   const leakExamples = []
-  for (const d of perDoc) {
-    const r = scoreDocument(d.gold, d.spans)
+  for (const r of overallDocs) {
     for (const l of r.leaks) leakExamples.push({ value: l.value, label: l.label })
   }
 

@@ -7,8 +7,9 @@
  * Usage from training/:
  *   node check_address_eval_leak.mjs ../bench/corpora/osm-addresses.json
  */
-import { readFileSync } from "node:fs"
+import { createReadStream, readFileSync } from "node:fs"
 import { resolve } from "node:path"
+import { createInterface } from "node:readline"
 import { fileURLToPath } from "node:url"
 
 export function normalizeAddressSurface(value) {
@@ -43,30 +44,47 @@ export function extractAddressSurfaces(row) {
   return surfaces
 }
 
+function buildHeldOutAddressSet(corpus) {
+  const heldOut = new Set()
+  for (const document of corpus) {
+    for (const span of document.gold ?? []) {
+      if (span.label !== "ADDRESS") continue
+      heldOut.add(normalizeAddressSurface(span.value ?? document.text.slice(span.start, span.end)))
+    }
+  }
+  return heldOut
+}
+
+function scanJsonlLineForLeaks(line, file, lineNumber, heldOut, leaks) {
+  if (!line || (!line.includes("-ADR") && !line.includes("\\u"))) return
+  if (!line.trim()) return
+  const row = JSON.parse(line)
+  for (const surface of extractAddressSurfaces(row)) {
+    if (heldOut.has(surface)) leaks.push({ file, line: lineNumber, surface })
+  }
+}
+
 export function findAddressEvalLeaks(corpus, jsonlInputs) {
-  const heldOut = new Set(
-    corpus.flatMap((document) =>
-      (document.gold ?? [])
-        .filter((span) => span.label === "ADDRESS")
-        .map((span) =>
-          normalizeAddressSurface(span.value ?? document.text.slice(span.start, span.end)),
-        ),
-    ),
-  )
+  const heldOut = buildHeldOutAddressSet(corpus)
   const leaks = []
   for (const input of jsonlInputs) {
-    for (const [index, line] of input.text.split("\n").entries()) {
-      if (!line.trim()) continue
-      const row = JSON.parse(line)
-      for (const surface of extractAddressSurfaces(row)) {
-        if (heldOut.has(surface)) leaks.push({ file: input.file, line: index + 1, surface })
-      }
+    const text = input.text
+    const len = text.length
+    let pos = 0
+    let lineNumber = 1
+    while (pos <= len) {
+      const nl = text.indexOf("\n", pos)
+      const line = nl < 0 ? text.slice(pos) : text.slice(pos, nl)
+      scanJsonlLineForLeaks(line, input.file, lineNumber, heldOut, leaks)
+      if (nl < 0) break
+      pos = nl + 1
+      lineNumber += 1
     }
   }
   return leaks
 }
 
-function runCli() {
+async function runCli() {
   const corpusPath = process.argv[2]
   const dataPaths = process.argv.slice(3)
   if (!corpusPath) {
@@ -75,8 +93,19 @@ function runCli() {
   }
   const paths = dataPaths.length > 0 ? dataPaths : ["data/train.jsonl", "data/val.jsonl"]
   const corpus = JSON.parse(readFileSync(corpusPath, "utf8"))
-  const inputs = paths.map((file) => ({ file, text: readFileSync(file, "utf8") }))
-  const leaks = findAddressEvalLeaks(corpus, inputs)
+  const heldOut = buildHeldOutAddressSet(corpus)
+  const leaks = []
+  for (const file of paths) {
+    const rl = createInterface({
+      input: createReadStream(file, { encoding: "utf8" }),
+      crlfDelay: Number.POSITIVE_INFINITY,
+    })
+    let lineNumber = 0
+    for await (const line of rl) {
+      lineNumber += 1
+      scanJsonlLineForLeaks(line, file, lineNumber, heldOut, leaks)
+    }
+  }
   if (leaks.length > 0) {
     console.error(`ADDRESS eval leakage: ${leaks.length} exact training matches`)
     for (const leak of leaks.slice(0, 20)) {
@@ -87,4 +116,6 @@ function runCli() {
   console.log(`ADDRESS eval leakage check passed (${paths.join(", ")})`)
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) runCli()
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  await runCli()
+}

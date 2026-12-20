@@ -38,6 +38,27 @@ describe("bounded wire transport utilities", () => {
 
   it("rejects duplicate JSON object keys, deep nesting, and oversized node graphs", () => {
     expect(() => parseBoundedJson('{"a":1,"a":2}')).toThrow()
+    expect(() => parseBoundedJson('{"a":1,"\\u0061":2}')).toThrow()
+    expect(() =>
+      parseBoundedJson('{"k1":1,"k2":2,"k3":3,"k4":4,"k5":5,"k6":6,"k7":7,"k8":8,"k9":9,"k3":10}'),
+    ).toThrow()
+    expect(
+      parseBoundedJson(
+        '{"escaped":"a\\\\\\"b","plain":"after","k1":1,"k2":2,"k3":3,"k4":4,"k5":5,"k6":6,"k7":7,"k8":8,"k9":9}',
+      ),
+    ).toEqual({
+      escaped: 'a\\"b',
+      plain: "after",
+      k1: 1,
+      k2: 2,
+      k3: 3,
+      k4: 4,
+      k5: 5,
+      k6: 6,
+      k7: 7,
+      k8: 8,
+      k9: 9,
+    })
     expect(() => parseBoundedJson(`${"[".repeat(65)}${"]".repeat(65)}`)).toThrow(MessageLimitError)
     let measured = 0
     expect(parseBoundedJson('{"ok":true,"items":[1,2,3]}', (n) => (measured = n))).toEqual({
@@ -45,6 +66,13 @@ describe("bounded wire transport utilities", () => {
       items: [1, 2, 3],
     })
     expect(measured).toBeGreaterThan(0)
+
+    // Large string with repeated backslash escapes exercises indexOf jump loop
+    const escapedBig = JSON.stringify({
+      payload: `${'rad\\med\\escapes\n"citat"'.repeat(2_000)}`,
+      tail: "ok",
+    })
+    expect((parseBoundedJson(escapedBig) as { tail: string }).tail).toBe("ok")
   })
 
   it("allows only plain HTTP loopback origins without credentials or fragments", () => {

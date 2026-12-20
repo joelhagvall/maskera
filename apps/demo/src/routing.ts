@@ -89,27 +89,20 @@ function applyViewMeta(view: View, locale = activeLocale) {
     ?.setAttribute("href", locale === "sv" ? "/llms-full-sv.txt" : "/llms-full.txt")
 }
 
+const VIEW_BY_PATH: ReadonlyMap<string, View> = (() => {
+  const map = new Map<string, View>()
+  for (const locale of ["sv", "en"] as const) {
+    const paths = getViewPaths(locale)
+    for (const [view, path] of Object.entries(paths) as Array<[View, string]>) {
+      map.set(path, view)
+    }
+  }
+  return map
+})()
+
 export function viewFromPath(pathname: string): View {
   const path = pathname.replace(/\/+$/, "") || "/"
-  const paths = getViewPaths(localeFromPath(path))
-  if (path === paths.docs) return "docs"
-  if (path === paths.docsMcp) return "docsMcp"
-  if (path === paths.docsClients) return "docsClients"
-  if (path === paths.docsSdk) return "docsSdk"
-  if (path === paths.docsTroubleshooting) return "docsTroubleshooting"
-  if (path === paths.transparency) return "transparency"
-  if (path === paths.testdata) return "testdata"
-  if (path === paths.privacy) return "privacy"
-  if (path === paths.services) return "services"
-  if (path === paths.accuracy) return "accuracy"
-  if (path === paths.security) return "security"
-  if (path === paths.about) return "about"
-  if (path === paths.faq) return "faq"
-  if (path === paths.industries) return "industries"
-  if (path === paths.vsPresidio) return "vsPresidio"
-  if (path === paths.vsAvidentifiera) return "vsAvidentifiera"
-  if (path === paths.guideChatgptGdpr) return "guideChatgptGdpr"
-  return "demo"
+  return VIEW_BY_PATH.get(path) ?? "demo"
 }
 
 export function useRoute(initialView?: View) {

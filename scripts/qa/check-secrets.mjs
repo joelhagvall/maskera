@@ -46,14 +46,19 @@ const SKIP_EXTENSIONS = new Set([
   ".mov",
 ])
 
+// Single combined pre-check skips line splitting and per-rule scanning on clean files.
+const ANY_SECRET_RE = new RegExp(SECRET_RULES.map((r) => r.re.source).join("|"))
+
 // Intentional dummy/test placeholder allowlist (never real credentials)
 const DUMMY_VALUE_RE = /(?:test|dummy|example|placeholder|fake|mock|0{10,}|x{10,}|1234567890)/i
 
 export function scanTextForSecrets(text, filePath = "<memory>") {
+  if (!ANY_SECRET_RE.test(text)) return []
   const findings = []
   const lines = text.split(/\r?\n/)
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i] ?? ""
+    if (!ANY_SECRET_RE.test(line)) continue
     for (const rule of SECRET_RULES) {
       const m = line.match(rule.re)
       if (!m) continue

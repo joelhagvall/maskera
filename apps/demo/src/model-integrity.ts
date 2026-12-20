@@ -36,6 +36,7 @@ const MAX_PREALLOC_BYTES = 200_000_000
 async function readResponseWithProgress(
   res: Response,
   onLoaded?: (loaded: number) => void,
+  fallbackSizeHint?: number,
 ): Promise<Uint8Array> {
   if (!res.body || !onLoaded) {
     const buf = new Uint8Array(await res.arrayBuffer())
@@ -43,10 +44,13 @@ async function readResponseWithProgress(
     return buf
   }
   const contentLength = Number(res.headers.get("content-length"))
-  const preallocSize =
-    Number.isInteger(contentLength) && contentLength > 0 && contentLength <= MAX_PREALLOC_BYTES
+  const hintedLength =
+    Number.isInteger(contentLength) && contentLength > 0
       ? contentLength
-      : 0
+      : fallbackSizeHint && Number.isInteger(fallbackSizeHint) && fallbackSizeHint > 0
+        ? fallbackSizeHint
+        : 0
+  const preallocSize = hintedLength > 0 && hintedLength <= MAX_PREALLOC_BYTES ? hintedLength : 0
   const reader = res.body.getReader()
   let direct: Uint8Array | null = preallocSize > 0 ? new Uint8Array(preallocSize) : null
   let chunks: Uint8Array[] | null = direct ? null : []
@@ -148,6 +152,7 @@ export async function loadVerifiedModelFiles(
       const bytes = await readResponseWithProgress(
         res,
         entry.isOnnx ? options.onOnnxLoaded : undefined,
+        entry.isOnnx ? modelMeta.onnxBytes : undefined,
       )
       const actualHex = await sha256Hex(bytes)
       if (actualHex !== entry.expectedHex) {

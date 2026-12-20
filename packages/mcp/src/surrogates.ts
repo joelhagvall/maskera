@@ -212,8 +212,129 @@ const SV_DATE_RE = new RegExp(
   `(?<![\\p{L}\\p{N}])([1-9]|[12]\\d|3[01])\\s+(${SV_MONTHS.join("|")})\\s+(202\\d)(?![\\p{L}\\p{N}])`,
   "giu",
 )
-const FORBIDDEN_WORD_RE = /[\p{L}\p{N}]+/gu
-const MULTI_SPACE_RE = /\s+/g
+const WORD_CHAR_RE = /[\p{L}\p{N}]/u
+const WORD_TOKEN_SCAN_RE = /[\p{L}\p{N}]+/gu
+const CANDIDATE_WORD_RE_CACHE = new Map<string, RegExp>()
+const CANDIDATE_SUBSTR_RE_CACHE = new Map<string, RegExp>()
+
+function isWordCharAt(str: string, index: number): boolean {
+  const c = str.charCodeAt(index)
+  if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57)) return true
+  if (c < 128) return false
+  return WORD_CHAR_RE.test(str[index] ?? "")
+}
+
+function containsWholeWordOrGenitive(hay: string, lc: string): boolean {
+  let re = CANDIDATE_WORD_RE_CACHE.get(lc)
+  if (!re) {
+    re = new RegExp(`${escapeRegExp(lc)}s?`, "gi")
+    CANDIDATE_WORD_RE_CACHE.set(lc, re)
+  }
+  re.lastIndex = 0
+  for (let m = re.exec(hay); m !== null; m = re.exec(hay)) {
+    const start = m.index
+    const end = start + m[0].length
+    if (
+      (start === 0 || !isWordCharAt(hay, start - 1)) &&
+      (end === hay.length || !isWordCharAt(hay, end))
+    ) {
+      return true
+    }
+  }
+  return false
+}
+
+function containsSubstringCi(hay: string, lc: string): boolean {
+  let re = CANDIDATE_SUBSTR_RE_CACHE.get(lc)
+  if (!re) {
+    re = new RegExp(escapeRegExp(lc), "i")
+    CANDIDATE_SUBSTR_RE_CACHE.set(lc, re)
+  }
+  return re.test(hay)
+}
+
+interface NonPersonTrieNode {
+  next: Map<number, NonPersonTrieNode>
+  value?: string
+}
+
+interface CompiledNonPersonTrie {
+  root: NonPersonTrieNode
+  firstAscii: Uint8Array
+  hasNonAsciiFirst: boolean
+}
+
+function buildNonPersonTrie(map: Map<string, string>): CompiledNonPersonTrie {
+  const root: NonPersonTrieNode = { next: new Map() }
+  const firstAscii = new Uint8Array(128)
+  let hasNonAsciiFirst = false
+  for (const [sur, original] of map) {
+    if (!sur) continue
+    const c0 = sur.charCodeAt(0)
+    if (c0 < 128) firstAscii[c0] = 1
+    else hasNonAsciiFirst = true
+    let node = root
+    for (let i = 0; i < sur.length; i++) {
+      const code = sur.charCodeAt(i)
+      let child = node.next.get(code)
+      if (!child) {
+        child = { next: new Map() }
+        node.next.set(code, child)
+      }
+      node = child
+    }
+    node.value = original
+  }
+  return { root, firstAscii, hasNonAsciiFirst }
+}
+
+function replaceWithNonPersonTrie(text: string, trie: CompiledNonPersonTrie): string {
+  const len = text.length
+  if (len === 0) return text
+  const { root, firstAscii, hasNonAsciiFirst } = trie
+  let out = ""
+  let lastEmit = 0
+  let i = 0
+  while (i < len) {
+    const c = text.charCodeAt(i)
+    if (c < 128 ? firstAscii[c] === 0 : !hasNonAsciiFirst) {
+      i += 1
+      continue
+    }
+    let node: NonPersonTrieNode | undefined = root.next.get(c)
+    if (!node) {
+      i += 1
+      continue
+    }
+    let j = i + 1
+    let matchEnd = -1
+    let matchVal: string | undefined
+    if (node.value !== undefined) {
+      matchEnd = j
+      matchVal = node.value
+    }
+    while (j < len) {
+      node = node.next.get(text.charCodeAt(j))
+      if (!node) break
+      j += 1
+      if (node.value !== undefined) {
+        matchEnd = j
+        matchVal = node.value
+      }
+    }
+    if (matchVal !== undefined) {
+      if (i > lastEmit) out += text.slice(lastEmit, i)
+      out += matchVal
+      lastEmit = matchEnd
+      i = matchEnd
+    } else {
+      i += 1
+    }
+  }
+  if (lastEmit === 0) return text
+  if (lastEmit < len) out += text.slice(lastEmit)
+  return out
+}
 
 const TOKEN_RE = /\[([A-ZÅÄÖ][A-ZÅÄÖ0-9_]*)_\d+\]/g
 
@@ -303,31 +424,51 @@ export function applySurrogates(
   const rawShift = 15 + (baseHash % 76)
   const dateShiftDays = shiftDates ? (((baseHash >>> 8) & 1) === 0 ? rawShift : -rawShift) : 0
 
-  const forbiddenWords = new Set<string>()
-  const addForbiddenWords = (s: string) => {
-    FORBIDDEN_WORD_RE.lastIndex = 0
-    for (let m = FORBIDDEN_WORD_RE.exec(s); m !== null; m = FORBIDDEN_WORD_RE.exec(s)) {
-      forbiddenWords.add(m[0].toLowerCase())
+  const entries = Object.entries(result.map)
+  if (entries.length === 0 && dateShiftDays === 0) {
+    return {
+      text: result.text,
+      map: Object.create(null),
+      tokenToSurrogate: Object.create(null),
+      replacements: [],
+      dateShiftDays: 0,
+      restore: (reply: string) => result.restore(reply),
     }
-  }
-  addForbiddenWords(result.text)
-  const mapValues = Object.values(result.map)
-  for (let i = 0; i < mapValues.length; i++) {
-    addForbiddenWords(mapValues[i] as string)
   }
 
-  let lazyForbiddenLower: string | null = null
+  const mapValues = Object.values(result.map)
+  const forbiddenResultCache = new Map<string, boolean>()
+
   const isForbidden = (lc: string, singleWord: boolean): boolean => {
+    const cacheKey = singleWord ? `w:${lc}` : `s:${lc}`
+    const cached = forbiddenResultCache.get(cacheKey)
+    if (cached !== undefined) return cached
+    let hit = false
     if (singleWord) {
-      return forbiddenWords.has(lc) || forbiddenWords.has(`${lc}s`)
+      if (containsWholeWordOrGenitive(result.text, lc)) {
+        hit = true
+      } else {
+        for (let i = 0; i < mapValues.length; i++) {
+          if (containsWholeWordOrGenitive(mapValues[i] as string, lc)) {
+            hit = true
+            break
+          }
+        }
+      }
+    } else {
+      if (containsSubstringCi(result.text, lc)) {
+        hit = true
+      } else {
+        for (let i = 0; i < mapValues.length; i++) {
+          if (containsSubstringCi(mapValues[i] as string, lc)) {
+            hit = true
+            break
+          }
+        }
+      }
     }
-    if (lazyForbiddenLower === null) {
-      lazyForbiddenLower = [
-        result.text.toLowerCase(),
-        ...mapValues.map((v) => v.toLowerCase()),
-      ].join(" ")
-    }
-    return lazyForbiddenLower.includes(lc)
+    forbiddenResultCache.set(cacheKey, hit)
+    return hit
   }
 
   let cursor = (baseHash >>> 16) % 997
@@ -358,16 +499,38 @@ export function applySurrogates(
   const surnameRealMap = new Map<string, string>() // realLowerSur -> realSur
   const firstNameMap = new Map<string, PersonTwin>() // realLowerFirst -> first matching PersonTwin
   const personTwins: PersonTwin[] = []
+  const byPairSlug = new Map<string, { idx: number; twin: PersonTwin }>()
+  const bySurSlug = new Map<string, { idx: number; twin: PersonTwin }>()
+  const byFirstSlug = new Map<string, { idx: number; twin: PersonTwin }>()
+  const indexPersonTwin = (twinObj: PersonTwin) => {
+    const idx = personTwins.length
+    personTwins.push(twinObj)
+    const fSlug = twinObj.realFirstSlug
+    const sSlug = twinObj.realSurSlug
+    if (fSlug.length >= 3 && sSlug.length >= 3) {
+      const pk = `${fSlug}\0${sSlug}`
+      if (!byPairSlug.has(pk)) byPairSlug.set(pk, { idx, twin: twinObj })
+    }
+    if (sSlug.length >= 4 && !bySurSlug.has(sSlug)) {
+      bySurSlug.set(sSlug, { idx, twin: twinObj })
+    }
+    if (fSlug.length >= 4 && !byFirstSlug.has(fSlug)) {
+      byFirstSlug.set(fSlug, { idx, twin: twinObj })
+    }
+  }
 
   // First pass: assign NAMN tokens (full names first so shared family surnames stay linked).
-  const entries = Object.entries(result.map)
-  const nameEntries = entries
-    .filter(([token]) => labelFromToken(token) === "NAMN")
-    .sort(([, a], [, b]) => b.split(/\s+/).length - a.split(/\s+/).length)
-
-  for (const [token, original] of nameEntries) {
+  const nameItems: Array<{ token: string; original: string; trimmed: string; parts: string[] }> = []
+  for (let i = 0; i < entries.length; i++) {
+    const [token, original] = entries[i] as [string, string]
+    if (labelFromToken(token) !== "NAMN") continue
     const trimmed = original.trim()
     const parts = trimmed.split(/\s+/).filter(Boolean)
+    nameItems.push({ token, original, trimmed, parts })
+  }
+  nameItems.sort((a, b) => b.parts.length - a.parts.length)
+
+  for (const { token, original, trimmed, parts } of nameItems) {
     if (parts.length >= 2) {
       const realFirst = parts[0] as string
       const realSur = parts.slice(1).join(" ")
@@ -399,7 +562,7 @@ export function applySurrogates(
         twinFull,
         realFull: trimmed,
       }
-      personTwins.push(twinObj)
+      indexPersonTwin(twinObj)
       if (!firstNameMap.has(firstKey)) firstNameMap.set(firstKey, twinObj)
     } else {
       const single = parts[0] ?? trimmed
@@ -441,7 +604,7 @@ export function applySurrogates(
           twinFull: twin,
           realFull: trimmed,
         }
-        personTwins.push(twinObj)
+        indexPersonTwin(twinObj)
         if (!firstNameMap.has(lc)) firstNameMap.set(lc, twinObj)
       }
       tokenToSurrogate[token] = twin
@@ -458,18 +621,57 @@ export function applySurrogates(
 
     if (label === "EPOST") {
       const localPart = (original.split("@")[0] ?? "").toLowerCase()
-      const linked = personTwins.find((p) => {
-        const fSlug = p.realFirstSlug
-        const sSlug = p.realSurSlug
-        return (
-          (fSlug.length >= 3 &&
-            sSlug.length >= 3 &&
-            localPart.includes(fSlug) &&
-            localPart.includes(sSlug)) ||
-          (sSlug.length >= 4 && localPart.includes(sSlug)) ||
-          (fSlug.length >= 4 && localPart === fSlug)
-        )
-      })
+      let linked: PersonTwin | undefined
+      if (personTwins.length <= 16) {
+        linked = personTwins.find((p) => {
+          const fSlug = p.realFirstSlug
+          const sSlug = p.realSurSlug
+          return (
+            (fSlug.length >= 3 &&
+              sSlug.length >= 3 &&
+              localPart.includes(fSlug) &&
+              localPart.includes(sSlug)) ||
+            (sSlug.length >= 4 && localPart.includes(sSlug)) ||
+            (fSlug.length >= 4 && localPart === fSlug)
+          )
+        })
+      } else {
+        const tokens = localPart.split(/[^a-z0-9]+/).filter(Boolean)
+        let bestIdx = Number.POSITIVE_INFINITY
+        let bestTwin: PersonTwin | undefined
+        const consider = (hit: { idx: number; twin: PersonTwin } | undefined) => {
+          if (hit && hit.idx < bestIdx) {
+            bestIdx = hit.idx
+            bestTwin = hit.twin
+          }
+        }
+        consider(byFirstSlug.get(localPart))
+        for (let ti = 0; ti < tokens.length; ti++) {
+          const tok = tokens[ti] as string
+          if (tok.length >= 4) consider(bySurSlug.get(tok))
+          if (tok.length >= 3) {
+            for (let tj = 0; tj < tokens.length; tj++) {
+              if (ti === tj) continue
+              const tok2 = tokens[tj] as string
+              if (tok2.length >= 3) consider(byPairSlug.get(`${tok}\0${tok2}`))
+            }
+          }
+        }
+        linked = bestTwin
+        if (!linked && tokens.length === 1 && localPart.length >= 4) {
+          linked = personTwins.find((p) => {
+            const fSlug = p.realFirstSlug
+            const sSlug = p.realSurSlug
+            return (
+              (fSlug.length >= 3 &&
+                sSlug.length >= 3 &&
+                localPart.includes(fSlug) &&
+                localPart.includes(sSlug)) ||
+              (sSlug.length >= 4 && localPart.includes(sSlug))
+            )
+          })
+        }
+      }
       if (linked) {
         const base = linked.twinSur
           ? `${emailSlug(linked.twinFirst)}.${emailSlug(linked.twinSur)}`
@@ -602,12 +804,17 @@ export function applySurrogates(
     })
   }
 
-  // Lazily compiled combined longest-first alternation regexes for restoreReply().
+  // Lazily compiled O(N) prefix trie (non-person) + word-token Map scanner (persons)
+  // for restoreReply(), eliminating giant alternation regex compilation and backtracking.
+  type PersonRestoreHandler = (surface: string, gen: string) => string
   interface CompiledRestoreMatchers {
-    nonPersonRe: RegExp | null
-    nonPersonMap: Map<string, string>
-    personRe: RegExp | null
-    personHandlers: Map<string, (surface: string, gen: string) => string>
+    nonPersonTrie: CompiledNonPersonTrie | null
+    hasPersons: boolean
+    fullFirstSet: Set<string>
+    initFirstSet: Set<string>
+    fullHandlers: Map<string, PersonRestoreHandler>
+    initHandlers: Map<string, PersonRestoreHandler>
+    singleHandlers: Map<string, PersonRestoreHandler>
   }
   let compiledMatchers: CompiledRestoreMatchers | null = null
 
@@ -615,7 +822,6 @@ export function applySurrogates(
     if (compiledMatchers) return compiledMatchers
 
     const nonPersonMap = new Map<string, string>()
-    const nonPersonPatterns: string[] = []
     const nonPersonEntries = Object.entries(tokenToSurrogate)
       .filter(([token, sur]) => labelFromToken(token) !== "NAMN" && sur !== token)
       .sort(([, a], [, b]) => b.length - a.length)
@@ -624,104 +830,181 @@ export function applySurrogates(
       const original = result.map[token]
       if (!original || nonPersonMap.has(sur)) continue
       nonPersonMap.set(sur, original)
-      nonPersonPatterns.push(escapeRegExp(sur))
     }
-    const nonPersonRe =
-      nonPersonPatterns.length > 0 ? new RegExp(nonPersonPatterns.join("|"), "g") : null
+    const nonPersonTrie = nonPersonMap.size > 0 ? buildNonPersonTrie(nonPersonMap) : null
 
-    // Combine full person twin names, initials, standalone first names, and
-    // standalone surnames into one longest-first alternation regex.
-    const personHandlers = new Map<string, (surface: string, gen: string) => string>()
-    const personPatternItems: Array<{ sortLen: number; pattern: string }> = []
-
-    const addPersonPattern = (
-      keyLower: string,
-      pattern: string,
-      sortLen: number,
-      handler: (surface: string, gen: string) => string,
-    ) => {
-      if (personHandlers.has(keyLower)) return
-      personHandlers.set(keyLower, handler)
-      personPatternItems.push({ sortLen, pattern })
-    }
+    const fullFirstSet = new Set<string>()
+    const initFirstSet = new Set<string>()
+    const fullHandlers = new Map<string, PersonRestoreHandler>()
+    const initHandlers = new Map<string, PersonRestoreHandler>()
+    const singleHandlers = new Map<string, PersonRestoreHandler>()
 
     for (const p of personTwins) {
       if (p.twinSur) {
-        const fullTwin = `${p.twinFirst} ${p.twinSur}`
-        addPersonPattern(
-          fullTwin.toLowerCase(),
-          escapeRegExp(fullTwin),
-          fullTwin.length,
-          (surface, gen) =>
+        const firstLc = p.twinFirst.toLowerCase()
+        const surLc = p.twinSur.toLowerCase()
+        const fullKey = `${firstLc} ${surLc}`
+        if (!fullHandlers.has(fullKey)) {
+          fullFirstSet.add(firstLc)
+          fullHandlers.set(fullKey, (surface, gen) =>
             matchSurfaceCase(surface, `${p.realFirst} ${swedishGenitive(p.realSur, Boolean(gen))}`),
-        )
+          )
+        }
         const twinInitial = p.twinFirst[0] ?? ""
         if (twinInitial) {
-          const initKey = `${twinInitial}. ${p.twinSur}`.toLowerCase()
-          const initPat = `${escapeRegExp(twinInitial)}\\.\\s+${escapeRegExp(p.twinSur)}`
-          addPersonPattern(initKey, initPat, initKey.length, (surface, gen) =>
-            matchSurfaceCase(
-              surface,
-              `${p.realFirst[0] ?? ""}. ${swedishGenitive(p.realSur, Boolean(gen))}`,
-            ),
-          )
+          const initLc = twinInitial.toLowerCase()
+          const initKey = `${initLc} ${surLc}`
+          if (!initHandlers.has(initKey)) {
+            initFirstSet.add(initLc)
+            initHandlers.set(initKey, (surface, gen) =>
+              matchSurfaceCase(
+                surface,
+                `${p.realFirst[0] ?? ""}. ${swedishGenitive(p.realSur, Boolean(gen))}`,
+              ),
+            )
+          }
         }
       }
     }
 
     for (const p of personTwins) {
       if (!p.twinFirst) continue
-      addPersonPattern(
-        p.twinFirst.toLowerCase(),
-        escapeRegExp(p.twinFirst),
-        p.twinFirst.length,
-        (surface, gen) => matchSurfaceCase(surface, swedishGenitive(p.realFirst, Boolean(gen))),
-      )
+      const key = p.twinFirst.toLowerCase()
+      if (!singleHandlers.has(key)) {
+        singleHandlers.set(key, (surface, gen) =>
+          matchSurfaceCase(surface, swedishGenitive(p.realFirst, Boolean(gen))),
+        )
+      }
     }
 
     for (const [realSurLc, twinSur] of surnameMap.entries()) {
       const realSur = surnameRealMap.get(realSurLc)
       if (!realSur) continue
-      addPersonPattern(
-        twinSur.toLowerCase(),
-        escapeRegExp(twinSur),
-        twinSur.length,
-        (surface, gen) => matchSurfaceCase(surface, swedishGenitive(realSur, Boolean(gen))),
-      )
+      const key = twinSur.toLowerCase()
+      if (!singleHandlers.has(key)) {
+        singleHandlers.set(key, (surface, gen) =>
+          matchSurfaceCase(surface, swedishGenitive(realSur, Boolean(gen))),
+        )
+      }
     }
 
-    personPatternItems.sort((a, b) => b.sortLen - a.sortLen)
-    const personRe =
-      personPatternItems.length > 0
-        ? new RegExp(
-            `(?<![\\p{L}\\p{N}])(${personPatternItems.map((item) => item.pattern).join("|")})(s?)(?![\\p{L}\\p{N}])`,
-            "giu",
-          )
-        : null
-
-    compiledMatchers = { nonPersonRe, nonPersonMap, personRe, personHandlers }
+    const hasPersons = fullHandlers.size > 0 || initHandlers.size > 0 || singleHandlers.size > 0
+    compiledMatchers = {
+      nonPersonTrie,
+      hasPersons,
+      fullFirstSet,
+      initFirstSet,
+      fullHandlers,
+      initHandlers,
+      singleHandlers,
+    }
     return compiledMatchers
+  }
+
+  const restorePersonsLinear = (text: string, matchers: CompiledRestoreMatchers): string => {
+    const { fullFirstSet, initFirstSet, fullHandlers, initHandlers, singleHandlers } = matchers
+    const len = text.length
+    WORD_TOKEN_SCAN_RE.lastIndex = 0
+    let out = ""
+    let lastEmit = 0
+
+    const readNextWordAt = (startPos: number): { end: number; raw: string } | null => {
+      if (startPos >= len || !isWordCharAt(text, startPos)) return null
+      let end = startPos + 1
+      while (end < len && isWordCharAt(text, end)) end += 1
+      return { end, raw: text.slice(startPos, end) }
+    }
+
+    const matchWordWithGenitive = (
+      map: Map<string, PersonRestoreHandler>,
+      prefix: string,
+      wRaw: string,
+    ): { handler: PersonRestoreHandler; gen: string } | null => {
+      const wLc = wRaw.toLowerCase()
+      const exact = map.get(prefix ? `${prefix} ${wLc}` : wLc)
+      if (exact) return { handler: exact, gen: "" }
+      if (wLc.length > 1 && wLc.endsWith("s")) {
+        const stem = wLc.slice(0, -1)
+        const genHandler = map.get(prefix ? `${prefix} ${stem}` : stem)
+        if (genHandler) return { handler: genHandler, gen: wRaw.slice(-1) }
+      }
+      return null
+    }
+
+    for (let m = WORD_TOKEN_SCAN_RE.exec(text); m !== null; m = WORD_TOKEN_SCAN_RE.exec(text)) {
+      const s1 = m.index
+      const w1 = m[0]
+      const e1 = s1 + w1.length
+      const lo1 = w1.toLowerCase()
+
+      // 1) Full name: "<First> <Surname>[s]"
+      if (fullFirstSet.has(lo1) && e1 < len && text.charCodeAt(e1) === 32) {
+        const w2 = readNextWordAt(e1 + 1)
+        if (w2) {
+          const hit = matchWordWithGenitive(fullHandlers, lo1, w2.raw)
+          if (hit) {
+            const surfaceEnd = hit.gen ? w2.end - 1 : w2.end
+            if (s1 > lastEmit) out += text.slice(lastEmit, s1)
+            out += hit.handler(text.slice(s1, surfaceEnd), hit.gen)
+            lastEmit = w2.end
+            WORD_TOKEN_SCAN_RE.lastIndex = w2.end
+            continue
+          }
+        }
+      }
+
+      // 2) Initial + surname: "<Initial>.<ws+><Surname>[s]"
+      if (w1.length === 1 && initFirstSet.has(lo1) && e1 < len && text.charCodeAt(e1) === 46) {
+        let wsPos = e1 + 1
+        while (wsPos < len) {
+          const ch = text.charCodeAt(wsPos)
+          if (ch === 32 || (ch >= 9 && ch <= 13) || ch === 160) wsPos += 1
+          else break
+        }
+        if (wsPos > e1 + 1) {
+          const w2 = readNextWordAt(wsPos)
+          if (w2) {
+            const hit = matchWordWithGenitive(initHandlers, lo1, w2.raw)
+            if (hit) {
+              const surfaceEnd = hit.gen ? w2.end - 1 : w2.end
+              if (s1 > lastEmit) out += text.slice(lastEmit, s1)
+              out += hit.handler(text.slice(s1, surfaceEnd), hit.gen)
+              lastEmit = w2.end
+              WORD_TOKEN_SCAN_RE.lastIndex = w2.end
+              continue
+            }
+          }
+        }
+      }
+
+      // 3) Standalone first name or surname (+ optional genitive -s)
+      const hit = matchWordWithGenitive(singleHandlers, "", w1)
+      if (hit) {
+        const surface = hit.gen ? w1.slice(0, -1) : w1
+        if (s1 > lastEmit) out += text.slice(lastEmit, s1)
+        out += hit.handler(surface, hit.gen)
+        lastEmit = e1
+      }
+    }
+
+    if (lastEmit === 0) return text
+    if (lastEmit < len) out += text.slice(lastEmit)
+    return out
   }
 
   const restoreReply = (reply: string): string => {
     // 1. Restore any literal placeholders that might still appear.
     let restored = result.restore(reply)
-    const { nonPersonRe, nonPersonMap, personRe, personHandlers } = getRestoreMatchers()
+    const matchers = getRestoreMatchers()
 
-    // 2. Restore all non-person surrogates in one longest-first pass.
-    if (nonPersonRe) {
-      nonPersonRe.lastIndex = 0
-      restored = restored.replace(nonPersonRe, (matched) => nonPersonMap.get(matched) ?? matched)
+    // 2. Restore all non-person surrogates in one longest-first trie pass.
+    if (matchers.nonPersonTrie) {
+      restored = replaceWithNonPersonTrie(restored, matchers.nonPersonTrie)
     }
 
-    // 3. Restore person twin full names, initials, first names, and surnames in one pass.
-    if (personRe) {
-      personRe.lastIndex = 0
-      restored = restored.replace(personRe, (full, surface: string, gen: string) => {
-        const key = surface.toLowerCase().replace(MULTI_SPACE_RE, " ")
-        const handler = personHandlers.get(key)
-        return handler ? handler(surface, gen) : full
-      })
+    // 3. Restore person twin full names, initials, first names, and surnames in O(N).
+    if (matchers.hasPersons) {
+      restored = restorePersonsLinear(restored, matchers)
     }
 
     // 4. Reverse constant-offset dates (both echoed and newly computed dates in the reply).

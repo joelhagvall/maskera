@@ -1,5 +1,5 @@
 import type { RedactionProfile } from "maskera"
-import type { MaskeraEngine, MaskMode } from "./engine"
+import { getFastDetectSpans, type MaskeraEngine, type MaskMode } from "./engine"
 
 export interface GuardResult {
   blocked: boolean
@@ -75,8 +75,10 @@ export async function runGuard(
     profile?: RedactionProfile
     customTerms?: readonly string[]
     preserveJsonStructure?: boolean
+    includeRedacted?: boolean
   } = {},
 ): Promise<GuardResult> {
+  const fastDetect = getFastDetectSpans(engine)
   const trimmed = rawInput.trim()
   if (options.preserveJsonStructure && trimmed.startsWith("{") && trimmed.endsWith("}")) {
     try {
@@ -85,6 +87,32 @@ export async function runGuard(
         const counts: Record<string, number> = {}
         let totalRedactions = 0
         let modeUsed: "hybrid" | "rules" = options.mode === "rules" ? "rules" : "hybrid"
+
+        if (fastDetect && options.mode !== "rules") {
+          const leafSet = new Set<string>()
+          const collectLeaves = (v: unknown, key?: string): void => {
+            if (key && HOOK_META_SKIP_KEYS.has(key)) return
+            if (typeof v === "string") {
+              if (v.trim() && v.length <= 16_384) leafSet.add(v)
+            } else if (Array.isArray(v)) {
+              for (const item of v) collectLeaves(item)
+            } else if (v && typeof v === "object") {
+              for (const [k, child] of Object.entries(v)) collectLeaves(child, k)
+            }
+          }
+          collectLeaves(parsed)
+          if (leafSet.size >= 2) {
+            await Promise.all(
+              [...leafSet].map((leaf) =>
+                fastDetect(leaf, {
+                  mode: options.mode,
+                  profile: options.profile,
+                  customTerms: options.customTerms,
+                }).catch(() => {}),
+              ),
+            )
+          }
+        }
 
         const redactJson = async (value: unknown, key?: string): Promise<unknown> => {
           if (key && HOOK_META_SKIP_KEYS.has(key)) return value
@@ -157,6 +185,25 @@ export async function runGuard(
       counts: {},
       redacted: text,
       modeUsed: options.mode === "rules" ? "rules" : "hybrid",
+    }
+  }
+
+  if (options.includeRedacted === false && fastDetect) {
+    const { spans, modeUsed } = await fastDetect(text, {
+      mode: options.mode,
+      profile: options.profile,
+      customTerms: options.customTerms,
+    })
+    const counts: Record<string, number> = {}
+    for (const s of spans) {
+      counts[s.label] = (counts[s.label] ?? 0) + 1
+    }
+    return {
+      blocked: spans.length > 0,
+      totalRedactions: spans.length,
+      counts,
+      redacted: "",
+      modeUsed,
     }
   }
 

@@ -15,12 +15,17 @@ function fill(template: string, values: Record<string, string | null>): string {
   return template.replace(/\{(\w+)\}/g, (_, key: string) => values[key] ?? "")
 }
 
+const SURROGATE_TOKEN_RE = /\[[A-ZÅÄÖ0-9_]+\]/g
+
+const hasOwnProp = Object.prototype.hasOwnProperty
+
 /** First placeholder token in `map` matching any of the given label prefixes. */
 function pickToken(map: Record<string, string>, ...labels: string[]): string | null {
-  const keys = Object.keys(map)
   for (const label of labels) {
-    const token = keys.find((k) => k.startsWith(`[${label}_`))
-    if (token) return token
+    const prefix = `[${label}_`
+    for (const k in map) {
+      if (hasOwnProp.call(map, k) && k.startsWith(prefix)) return k
+    }
   }
   return null
 }
@@ -267,11 +272,10 @@ export const RestoreDemo = memo(function RestoreDemo({
   const autoPlaceholderReply = useMemo(() => sampleAiReply(map, scenarioId), [map, scenarioId])
   const auto = useMemo(() => {
     if (!surrogateResult) return autoPlaceholderReply
-    let swapped = autoPlaceholderReply
-    for (const [token, sur] of Object.entries(surrogateResult.tokenToSurrogate)) {
-      swapped = swapped.replaceAll(token, sur)
-    }
-    return swapped
+    const tokenMap = surrogateResult.tokenToSurrogate
+    return autoPlaceholderReply.replace(SURROGATE_TOKEN_RE, (token) =>
+      hasOwnProp.call(tokenMap, token) ? (tokenMap[token] ?? token) : token,
+    )
   }, [autoPlaceholderReply, surrogateResult])
   const [state, dispatch] = useReducer(reduceRestoreDemo, INITIAL_RESTORE_DEMO_STATE)
   const reply = state.draft.kind === "custom" ? state.draft.text : auto

@@ -9,7 +9,7 @@
  * 3. Explicitly reports unavailable GUI/daemon/paid-cloud clients as NOT_TESTED.
  */
 import assert from "node:assert/strict"
-import { spawn, spawnSync } from "node:child_process"
+import { spawn } from "node:child_process"
 import { existsSync, readdirSync } from "node:fs"
 import { mkdtemp, rm } from "node:fs/promises"
 import { createServer } from "node:http"
@@ -23,7 +23,7 @@ import {
   getLocalNerOptions,
   hasLocalNerModel,
   installPackedTarballs,
-  packWorkspaceTarballs,
+  packWorkspaceTarballsAsync,
   pkgRoot,
   runProcess,
 } from "../lib/harness.mjs"
@@ -62,10 +62,10 @@ function hasAnyFile(dir) {
   return false
 }
 
-function detectBinary(name) {
-  const res = spawnSync("which", [name], { encoding: "utf8" })
-  if (res.status !== 0 || !res.stdout.trim()) return null
-  const ver = spawnSync(name, ["--version"], { encoding: "utf8", timeout: 5_000 })
+async function detectBinary(name) {
+  const res = await runProcess("which", [name], { timeoutMs: 5_000 })
+  if (res.code !== 0 || !res.stdout.trim()) return null
+  const ver = await runProcess(name, ["--version"], { timeoutMs: 5_000 })
   return {
     path: res.stdout.trim(),
     version: (ver.stdout || ver.stderr || "").trim().split("\n")[0] || "unknown",
@@ -76,10 +76,12 @@ export async function runClientsAudit(options = {}) {
   const suite = createSuiteCollector("clients")
   const live = options.live === true
   const maxUsd = parseMaxUsd(options.maxUsd)
-  const claudeBin = detectBinary("claude")
-  const codexBin = detectBinary("codex")
-  const opencodeBin = detectBinary("opencode")
-  const ollamaBin = detectBinary("ollama")
+  const [claudeBin, codexBin, opencodeBin, ollamaBin] = await Promise.all([
+    detectBinary("claude"),
+    detectBinary("codex"),
+    detectBinary("opencode"),
+    detectBinary("ollama"),
+  ])
   const hasClaudeDesktopApp = existsSync("/Applications/Claude.app")
   const hasCursorApp = existsSync("/Applications/Cursor.app")
 
@@ -108,13 +110,17 @@ export async function runClientsAudit(options = {}) {
         "No real AI CLI client binaries (claude, codex, opencode) found on PATH in this environment",
       )
     } else {
-      // Pack & install real tarball once so both mock and opt-in --live runs
-      // execute the ACTUAL distributable artifact.
-      installDir = await mkdtemp(join(tmpdir(), "maskera-audit-clients-"))
-      const packed = packWorkspaceTarballs(installDir)
-      installedCli = installPackedTarballs(installDir, packed, {
-        packageName: "maskera-audit-client-install",
-      }).cliPath
+      // Reuse an already-packed clean install (e.g. from the `package` suite in
+      // the `full` lane) when provided, otherwise pack & install once here.
+      if (options.sharedInstalledCli && existsSync(options.sharedInstalledCli)) {
+        installedCli = options.sharedInstalledCli
+      } else {
+        installDir = await mkdtemp(join(tmpdir(), "maskera-audit-clients-"))
+        const packed = await packWorkspaceTarballsAsync(installDir)
+        installedCli = installPackedTarballs(installDir, packed, {
+          packageName: "maskera-audit-client-install",
+        }).cliPath
+      }
 
       const modeArg = hasLocalNerModel ? "both" : "rules"
       const args = [

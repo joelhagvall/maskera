@@ -73,17 +73,39 @@ const ALL_SYSTEMS = [
 ]
 
 function readJsonl(path) {
-  return readFileSync(path, "utf8")
-    .split("\n")
-    .filter(Boolean)
-    .map((line) => JSON.parse(line))
+  const content = readFileSync(path, "utf8")
+  const rows = []
+  let pos = 0
+  const len = content.length
+  while (pos <= len) {
+    const nl = content.indexOf("\n", pos)
+    const line = nl < 0 ? content.slice(pos) : content.slice(pos, nl)
+    if (line.length > 0) rows.push(JSON.parse(line))
+    if (nl < 0) break
+    pos = nl + 1
+  }
+  return rows
 }
 
+const predMapCache = new Map()
 function loadPredMap(path) {
-  const map = new Map()
-  for (const row of readJsonl(path)) {
-    map.set(row.id, row.preds)
+  let map = predMapCache.get(path)
+  if (map) return map
+  map = new Map()
+  const content = readFileSync(path, "utf8")
+  let pos = 0
+  const len = content.length
+  while (pos <= len) {
+    const nl = content.indexOf("\n", pos)
+    const line = nl < 0 ? content.slice(pos) : content.slice(pos, nl)
+    if (line.length > 0) {
+      const row = JSON.parse(line)
+      map.set(row.id, row.preds)
+    }
+    if (nl < 0) break
+    pos = nl + 1
   }
+  predMapCache.set(path, map)
   return map
 }
 
@@ -162,8 +184,8 @@ function main() {
       hasAzure = false
       break
     }
-    const ids = new Set(readJsonl(p).map((r) => r.id))
-    azureSubsetCorpora[corpus] = fullCorpora[corpus].filter((r) => ids.has(r.id))
+    const predMap = loadPredMap(p)
+    azureSubsetCorpora[corpus] = fullCorpora[corpus].filter((r) => predMap.has(r.id))
   }
 
   const matched = hasAzure ? scoreSet(azureSubsetCorpora, predsDir, ALL_SYSTEMS) : null

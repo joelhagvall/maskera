@@ -23,24 +23,50 @@ export interface CompiledTrieNode {
   next: Map<number, CompiledTrieNode>
 }
 
+function escapeJsonStringValue(value: string): string {
+  return JSON.stringify(value).slice(1, -1)
+}
+
 /**
- * Immutable, charCode-indexed Trie compiled once per session map version and
- * shared across streaming and non-streaming restorers.
+ * Immutable, charCode-indexed restorer compiled once per session map version
+ * and shared across streaming and non-streaming restorers.
+ *
+ * Uses an O(1) bracket-delimited snapshot (`[TOKEN]` with no interior `[`/`]`)
+ * when all keys follow the standard Maskera placeholder shape, avoiding
+ * O(tokens × tokenLen) per-character `Map` node allocations on incremental
+ * turns, and falls back to a full charCode Trie for arbitrary custom tokens.
  */
 export class CompiledRestorerTrie {
-  readonly root: CompiledTrieNode = { next: new Map() }
+  private _root: CompiledTrieNode | null = null
   readonly size: number
   readonly sharedLead: string | null
+  readonly bracketDelimited: boolean
+  readonly minTokenLen: number
+  readonly maxTokenLen: number
+  readonly bracketMap: Readonly<Record<string, string>> | null
+  readonly bodyAscii: Uint8Array | null
+  readonly hasNonAsciiBody: boolean
+  private readonly jsonCache: Record<string, string> | null
+  private readonly rawSnapshot: Record<string, string> | null
 
   constructor(map: Readonly<Record<string, string>>) {
     let count = 0
     let sharedLead: string | null = null
     let leadInitialized = false
+    let bracketDelimited = true
+    let minLen = Number.POSITIVE_INFINITY
+    let maxLen = 0
+    const snapshot: Record<string, string> = Object.create(null)
+
     for (const token in map) {
       if (!Object.hasOwn(map, token) || !token) continue
       const value = map[token]
       if (value === undefined) continue
+      snapshot[token] = value
       count += 1
+      const len = token.length
+      if (len < minLen) minLen = len
+      if (len > maxLen) maxLen = len
       const firstChar = token[0] as string
       if (!leadInitialized) {
         sharedLead = firstChar
@@ -48,7 +74,55 @@ export class CompiledRestorerTrie {
       } else if (sharedLead !== null && firstChar !== sharedLead) {
         sharedLead = null
       }
-      let node = this.root
+      if (
+        bracketDelimited &&
+        (len < 2 ||
+          token.charCodeAt(0) !== 91 ||
+          token.charCodeAt(len - 1) !== 93 ||
+          token.indexOf("]", 1) !== len - 1 ||
+          token.indexOf("[", 1) !== -1)
+      ) {
+        bracketDelimited = false
+      }
+    }
+
+    this.size = count
+    this.sharedLead = sharedLead
+    this.bracketDelimited = count > 0 && bracketDelimited
+    this.minTokenLen = count > 0 ? minLen : 0
+    this.maxTokenLen = maxLen
+
+    if (this.bracketDelimited) {
+      const bodyAscii = new Uint8Array(128)
+      let hasNonAsciiBody = false
+      for (const token in snapshot) {
+        for (let i = 1, lim = token.length - 1; i < lim; i++) {
+          const code = token.charCodeAt(i)
+          if (code < 128) bodyAscii[code] = 1
+          else hasNonAsciiBody = true
+        }
+      }
+      this.bracketMap = snapshot
+      this.bodyAscii = bodyAscii
+      this.hasNonAsciiBody = hasNonAsciiBody
+      this.jsonCache = Object.create(null) as Record<string, string>
+      this.rawSnapshot = snapshot
+    } else {
+      this.bracketMap = null
+      this.bodyAscii = null
+      this.hasNonAsciiBody = false
+      this.jsonCache = null
+      this.rawSnapshot = null
+      this._root = CompiledRestorerTrie.buildRoot(snapshot)
+    }
+  }
+
+  private static buildRoot(snapshot: Record<string, string>): CompiledTrieNode {
+    const root: CompiledTrieNode = { next: new Map() }
+    for (const token in snapshot) {
+      const value = snapshot[token]
+      if (value === undefined) continue
+      let node = root
       for (let i = 0; i < token.length; i++) {
         const code = token.charCodeAt(i)
         let child = node.next.get(code)
@@ -61,13 +135,36 @@ export class CompiledRestorerTrie {
       node.v = value
       node.token = token
     }
-    this.size = count
-    this.sharedLead = sharedLead
+    return root
+  }
+
+  get root(): CompiledTrieNode {
+    if (this._root === null) {
+      this._root = this.rawSnapshot
+        ? CompiledRestorerTrie.buildRoot(this.rawSnapshot)
+        : { next: new Map() }
+    }
+    return this._root
+  }
+
+  getJsonEscaped(token: string, rawValue: string): string {
+    const cache = this.jsonCache
+    if (!cache) return escapeJsonStringValue(rawValue)
+    let escaped = cache[token]
+    if (escaped === undefined) {
+      escaped = escapeJsonStringValue(rawValue)
+      cache[token] = escaped
+    }
+    return escaped
   }
 
   restoreText(text: string): string {
     if (this.size === 0 || !text) return text
+    if (this.bracketDelimited && this.bracketMap) {
+      return restoreBracketDelimited(text, this.bracketMap, this.minTokenLen, this.maxTokenLen)
+    }
     const lead = this.sharedLead
+    const root = this.root
     let out = ""
     let last = 0
     let i = 0
@@ -78,7 +175,7 @@ export class CompiledRestorerTrie {
         if (nextPos < 0) break
         i = nextPos
       }
-      let node = this.root.next.get(text.charCodeAt(i))
+      let node = root.next.get(text.charCodeAt(i))
       let matchEnd = -1
       let matchValue: string | undefined
       let j = i
@@ -113,6 +210,10 @@ interface SessionEntry {
   tokenByKey: Map<string, string>
   /** Placeholder -> original value (for restore) */
   map: Record<string, string>
+  /** Fast-path invariants: true iff every key in `map` is `[...]` with no interior `]`. */
+  bracketDelimited: boolean
+  minTokenLen: number
+  maxTokenLen: number
   /** Cached version-stamped Trie for fast restore without rebuilding. */
   restorerTrie: CompiledRestorerTrie | null
   restorerTrieVersion: number
@@ -122,6 +223,38 @@ interface SessionEntry {
   counters: Map<PiiLabel, number>
   /** Per-label distinct entity count */
   countsByLabel: Record<string, number>
+}
+
+function restoreBracketDelimited(
+  text: string,
+  map: Record<string, string>,
+  minLen: number,
+  maxLen: number,
+): string {
+  if (!text) return text
+  let out = ""
+  let last = 0
+  let i = 0
+  for (let cp = -1; ; ) {
+    const p = text.indexOf("[", i)
+    if (p < 0) break
+    if (cp <= p) {
+      cp = text.indexOf("]", p + 1)
+      if (cp < 0) break
+    }
+    const n = cp - p + 1
+    if (n >= minLen && n <= maxLen) {
+      const tok = text.slice(p, cp + 1)
+      const val = map[tok]
+      if (val !== undefined) {
+        out += text.slice(last, p) + val
+        i = last = cp + 1
+        continue
+      }
+    }
+    i = p + 1
+  }
+  return last === 0 ? text : out + text.slice(last)
 }
 
 const DEFAULT_MAX_SESSIONS = 100
@@ -217,6 +350,9 @@ export class SessionVault {
       version: 0,
       tokenByKey: new Map(),
       map: Object.create(null) as Record<string, string>,
+      bracketDelimited: true,
+      minTokenLen: Number.POSITIVE_INFINITY,
+      maxTokenLen: 0,
       restorerTrie: null,
       restorerTrieVersion: -1,
       reservedTokens: new Set(),
@@ -309,7 +445,7 @@ export class SessionVault {
     // Track all tokens from the current input without cap so large inputs never collide,
     // and remember up to `maxReserved` unmapped literal tokens across turns in the session
     // so a later document cannot allocate a placeholder that collides with an earlier one.
-    const existingTokens = new Set<string>()
+    let existingTokens: Set<string> | null = null
     if (originalInput.includes("[")) {
       EXISTING_TOKEN_RE.lastIndex = 0
       for (
@@ -318,6 +454,7 @@ export class SessionVault {
         m = EXISTING_TOKEN_RE.exec(originalInput)
       ) {
         const literal = m[0]
+        if (!existingTokens) existingTokens = new Set<string>()
         existingTokens.add(literal)
         if (!hasOwn(session.map, literal) && session.reservedTokens.size < maxReserved) {
           session.reservedTokens.add(literal)
@@ -346,7 +483,7 @@ export class SessionVault {
           const candidate = `[${r.label}_${next}]`
           if (
             !hasOwn(session.map, candidate) &&
-            !existingTokens.has(candidate) &&
+            !existingTokens?.has(candidate) &&
             !session.reservedTokens.has(candidate)
           ) {
             token = candidate
@@ -369,6 +506,17 @@ export class SessionVault {
         session.counters.set(r.label, next)
         session.tokenByKey.set(key, token)
         session.map[token] = value
+        if (token.length < session.minTokenLen) session.minTokenLen = token.length
+        if (token.length > session.maxTokenLen) session.maxTokenLen = token.length
+        if (
+          session.bracketDelimited &&
+          (token.length < 2 ||
+            token.charCodeAt(0) !== 91 ||
+            token.charCodeAt(token.length - 1) !== 93 ||
+            token.indexOf("]", 1) !== token.length - 1)
+        ) {
+          session.bracketDelimited = false
+        }
         session.countsByLabel[r.label] = (session.countsByLabel[r.label] ?? 0) + 1
         session.version += 1
       }
@@ -416,10 +564,16 @@ export class SessionVault {
     if (!session) {
       throw new Error(`Unknown session_id "${normalizedId}".`)
     }
+    const known = session.tokenByKey.size
     return {
-      restored: this.getSessionTrie(session).restoreText(text),
+      restored:
+        known === 0 || !text
+          ? text
+          : session.bracketDelimited
+            ? restoreBracketDelimited(text, session.map, session.minTokenLen, session.maxTokenLen)
+            : this.getSessionTrie(session).restoreText(text),
       sessionId: session.id,
-      knownPlaceholders: session.tokenByKey.size,
+      knownPlaceholders: known,
     }
   }
 

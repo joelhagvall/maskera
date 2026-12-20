@@ -25,7 +25,7 @@
  */
 import { execFileSync } from "node:child_process"
 import { existsSync } from "node:fs"
-import { mkdir, readFile, writeFile } from "node:fs/promises"
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { arch, cpus, platform, totalmem } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -101,15 +101,29 @@ async function main() {
   }
 
   const mcpPkg = JSON.parse(await readFile(join(pkgRoot, "package.json"), "utf8"))
+  const sharePackInstall = opts.lane === "full"
+  let sharedInstall = null
   const suiteRunners = {
     protocol: () => runProtocolAudit(),
     privacy: () => runPrivacyAudit(),
     security: () => runSecurityAudit(),
     e2e: () => runExistingE2eSuite(),
     adversarial: () => runAdversarialAudit(),
-    package: () => runPackageAudit(),
+    package: async () => {
+      const res = await runPackageAudit({ keepInstallDir: sharePackInstall })
+      if (res._sharedInstall) {
+        sharedInstall = res._sharedInstall
+        delete res._sharedInstall
+      }
+      return res
+    },
     offline: () => runOfflineAudit(),
-    clients: () => runClientsAudit({ live: opts.live, maxUsd: opts.maxUsd }),
+    clients: () =>
+      runClientsAudit({
+        live: opts.live,
+        maxUsd: opts.maxUsd,
+        sharedInstalledCli: sharedInstall?.cliPath,
+      }),
     benchmark: () => runBenchmarkAudit(),
   }
 
@@ -139,16 +153,22 @@ async function main() {
   const selected = lanePlan[opts.lane]
   const startedAt = performance.now()
   const results = []
-  for (const name of selected) {
-    if (!opts.jsonOut) {
-      process.stderr.write(`[audit] running ${name}...\n`)
+  try {
+    for (const name of selected) {
+      if (!opts.jsonOut) {
+        process.stderr.write(`[audit] running ${name}...\n`)
+      }
+      const res = await suiteRunners[name]()
+      results.push(res)
+      if (!opts.jsonOut) {
+        process.stderr.write(
+          `[audit] ${name}: ${res.status} (${res.passed}/${res.total} pass, ${res.failed} fail, ${res.notTested} not_tested, ${res.durationMs}ms)\n`,
+        )
+      }
     }
-    const res = await suiteRunners[name]()
-    results.push(res)
-    if (!opts.jsonOut) {
-      process.stderr.write(
-        `[audit] ${name}: ${res.status} (${res.passed}/${res.total} pass, ${res.failed} fail, ${res.notTested} not_tested, ${res.durationMs}ms)\n`,
-      )
+  } finally {
+    if (sharedInstall?.dir) {
+      await rm(sharedInstall.dir, { recursive: true, force: true })
     }
   }
 

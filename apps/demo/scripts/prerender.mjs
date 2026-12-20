@@ -17,7 +17,7 @@ import {
   buildLlmsFullSvHeader,
   buildMcpServerCard,
   buildOpenApiSpec,
-  htmlToMarkdown,
+  htmlToMarkdownPair,
 } from "./html-to-markdown.mjs"
 
 const root = fileURLToPath(new URL("..", import.meta.url))
@@ -75,6 +75,7 @@ const LLMS_VIEW_ORDER = [
 ]
 
 const llmsPagesByLocale = { en: new Map(), sv: new Map() }
+const cssCache = new Map()
 
 let count = 0
 for (const file of htmlFiles(dist)) {
@@ -91,7 +92,12 @@ for (const file of htmlFiles(dist)) {
   // the bundle uses absolute /fonts/... URLs, so depth-relative pages are safe.
   const styles = []
   html = html.replace(STYLESHEET_LINK, (_tag, href) => {
-    styles.push(readFileSync(join(dist, href), "utf8"))
+    let css = cssCache.get(href)
+    if (css === undefined) {
+      css = readFileSync(join(dist, href), "utf8")
+      cssCache.set(href, css)
+    }
+    styles.push(css)
     return ""
   })
   if (styles.length === 0) throw new Error(`no stylesheet link found in ${file}`)
@@ -128,13 +134,13 @@ for (const file of htmlFiles(dist)) {
   // /index.md, /tjanster -> /tjanster.md). worker/index.ts rewrites
   // Accept: text/markdown requests here; the file is also fetchable directly.
   const info = routeInfo(pathname)
-  const markdown = htmlToMarkdown(markup, info)
+  const { full: markdown, withoutFooter } = htmlToMarkdownPair(markup, info)
   if (markdown.length < 500) throw new Error(`markdown for ${pathname} is implausibly short`)
   writeFileSync(join(dist, pathname === "/" ? "index.md" : `${pathname.slice(1)}.md`), markdown)
 
   llmsPagesByLocale[info.lang].set(info.view, {
     url: info.url,
-    markdown: htmlToMarkdown(markup, info, { stripFooter: true }),
+    markdown: withoutFooter,
   })
   count += 1
 }

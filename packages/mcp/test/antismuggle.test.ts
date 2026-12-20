@@ -137,4 +137,25 @@ describe("AntiSmugglingGuard (CaMeL-lite exfiltration defense)", () => {
       false,
     )
   })
+
+  it("handles overlapping dictionary-fail chains and multi-byte Swedish base64 at every alignment", () => {
+    const overlapGuard = new AntiSmugglingGuard({
+      "[NAMN_1]": "Åsa Öberg",
+      "[NAMN_2]": "Öbergsson",
+      "[NAMN_3]": "Åsa Öbergsson",
+      "[NAMN_4]": "Älvsjö Ångström",
+    })
+    // Test multi-byte Swedish UTF-8 base64 at all 3 byte alignments (prefix 0, 1, 2 ASCII chars)
+    for (const prefix of ["", "x", "xy"]) {
+      for (const secret of ["Åsa Öberg", "Älvsjö Ångström"]) {
+        const b64 = Buffer.from(`${prefix}${secret}`, "utf8").toString("base64")
+        const b64Url = b64.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
+        expect(overlapGuard.inspect({ d: b64 }).blocked).toBe(true)
+        expect(overlapGuard.inspect({ d: b64Url }).blocked).toBe(true)
+      }
+    }
+    // Overlapping suffix/prefix match via dictFail links
+    expect(overlapGuard.inspect("prefix Åsa Öbergsson suffix").blocked).toBe(true)
+    expect(overlapGuard.inspect("prefix Öbergsson suffix").matchedToken).toBe("[NAMN_2]")
+  })
 })

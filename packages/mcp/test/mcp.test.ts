@@ -1404,6 +1404,14 @@ describe("Security audit regression guards", () => {
     expect(seenLengths).toHaveLength(2)
     expect(seenLengths[0]).toBe(bigText.length)
     expect(seenLengths[1]).toBeLessThan(600)
+
+    // Non-proper-noun English/Swedish hyphenated words must not trigger a second ONNX pass.
+    seenLengths.length = 0
+    const techText =
+      "Client-side, Self-hosted, Real-time, Read-only, Open-source och Kund-tjänst utan egennamn."
+    const techRes = await bigEngine.redact(techText, { mode: "auto" })
+    expect(techRes.result.text).toBe(techText)
+    expect(seenLengths).toHaveLength(1)
   })
 
   it("redacts PII in filenames across list/search/read/write while preserving code paths and owner isolation", async () => {

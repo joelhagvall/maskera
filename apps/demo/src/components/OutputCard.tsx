@@ -1,14 +1,18 @@
 import type { RedactResult } from "@maskera/core"
 import type { ImageRedactionBoxInfo, ManualRedactionBox } from "@maskera/files"
-import { memo, useEffect, useState } from "react"
+import { lazy, memo, Suspense, useEffect, useState } from "react"
 import copy from "../i18n"
 import { ArrowUpRightIcon, KeyIcon, ReceiptIcon } from "../icons"
-import { C413_MODEL_SHA256, type SurrogateResult, sha256HexLocal } from "../privacyLab"
+import type { SurrogateResult } from "../privacyLab"
+import { C413_MODEL_SHA256, sha256HexLocal } from "../receiptCrypto"
 import { navClick, viewPaths } from "../routing"
 import { RedactedText, SurrogateText } from "../segments"
 import { CopyButton } from "./CopyButton"
-import { ImageRedactionPreview } from "./ImageRedactionPreview"
 import { TryStep } from "./TryStep"
+
+const ImageRedactionPreview = lazy(() =>
+  import("./ImageRedactionPreview").then((m) => ({ default: m.ImageRedactionPreview })),
+)
 
 export type OutputMode = "placeholders" | "surrogates"
 
@@ -207,15 +211,17 @@ export const OutputCard = memo(function OutputCard({
       }
     >
       {imagePreview ? (
-        <ImageRedactionPreview
-          imageBytes={imagePreview.bytes}
-          mimeType={imagePreview.mimeType}
-          autoBoxes={imagePreview.autoBoxes}
-          manualBoxes={imagePreview.manualBoxes}
-          onAddManualBox={imagePreview.onAddManualBox}
-          onUndoManualBox={imagePreview.onUndoManualBox}
-          onClearManualBoxes={imagePreview.onClearManualBoxes}
-        />
+        <Suspense fallback={null}>
+          <ImageRedactionPreview
+            imageBytes={imagePreview.bytes}
+            mimeType={imagePreview.mimeType}
+            autoBoxes={imagePreview.autoBoxes}
+            manualBoxes={imagePreview.manualBoxes}
+            onAddManualBox={imagePreview.onAddManualBox}
+            onUndoManualBox={imagePreview.onUndoManualBox}
+            onClearManualBoxes={imagePreview.onClearManualBoxes}
+          />
+        </Suspense>
       ) : null}
 
       <div className={`output ${analyzing ? "analyzing" : ""}`} lang="sv" translate="no">

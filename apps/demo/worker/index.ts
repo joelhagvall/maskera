@@ -119,6 +119,21 @@ function buildPageLinkHeader(pathname: string, markdownPath: string): string {
   return links.join(", ")
 }
 
+const MARKDOWN_LINK_HEADERS = new Map<string, string>()
+const PAGE_LINK_HEADERS = new Map<string, string>()
+for (const pagePath of PAGE_PATHS) {
+  MARKDOWN_LINK_HEADERS.set(pagePath, buildMarkdownLinkHeader(pagePath))
+  PAGE_LINK_HEADERS.set(pagePath, buildPageLinkHeader(pagePath, markdownPathFor(pagePath)))
+}
+
+function getMarkdownLinkHeader(canonicalHtmlPath: string): string {
+  return MARKDOWN_LINK_HEADERS.get(canonicalHtmlPath) ?? buildMarkdownLinkHeader(canonicalHtmlPath)
+}
+
+function getPageLinkHeader(pathname: string, markdownPath: string): string {
+  return PAGE_LINK_HEADERS.get(pathname) ?? buildPageLinkHeader(pathname, markdownPath)
+}
+
 async function respondWithMarkdownTokens(
   upstream: Response,
   method: string,
@@ -442,9 +457,9 @@ export async function handleRequest(
   // Only allowlisted large binary assets (ONNX weights + WASM runtimes) live
   // in R2. Small model metadata and executable /ort/*.mjs loaders fall through
   // to immutable Workers Static Assets below.
-  const r2Key = r2KeyForPathname(url.pathname)
-  if (r2Key) {
-    return handleR2Asset(request, url, r2Key, env, ctx)
+  const r2Candidate = pathname.slice(1)
+  if (ALLOWED_R2_KEYS.has(r2Candidate)) {
+    return handleR2Asset(request, url, r2Candidate, env, ctx)
   }
 
   // Locale-less redirect aliases (permanent 308).
@@ -483,7 +498,7 @@ export async function handleRequest(
     applyStaticHeaders(pathname, headers)
     const canonicalHtmlPath = MARKDOWN_TO_PAGE[pathname]
     if (canonicalHtmlPath) {
-      headers.set("Link", buildMarkdownLinkHeader(canonicalHtmlPath))
+      headers.set("Link", getMarkdownLinkHeader(canonicalHtmlPath))
     } else if (pathname === "/whitepaper.pdf") {
       headers.set("Link", `<${SITE_ORIGIN}/whitepaper.pdf>; rel="canonical"`)
     }
@@ -544,6 +559,7 @@ export async function handleRequest(
       request.headers,
     )
     if (!mdResponse.ok && mdResponse.status !== 304) {
+      await cancelStream(mdResponse.body)
       return notFound(request, pathname, false)
     }
     const headers = new Headers(mdResponse.headers)
@@ -553,7 +569,7 @@ export async function handleRequest(
     headers.set("Cache-Control", PAGE_CACHE_CONTROL)
     headers.set("Vary", "Accept")
     headers.set("Content-Location", markdownPath)
-    headers.set("Link", buildMarkdownLinkHeader(pathname))
+    headers.set("Link", getMarkdownLinkHeader(pathname))
     return respondWithMarkdownTokens(mdResponse, request.method, headers)
   }
 
@@ -566,6 +582,7 @@ export async function handleRequest(
     request.headers,
   )
   if (!htmlResponse.ok && htmlResponse.status !== 304) {
+    await cancelStream(htmlResponse.body)
     return notFound(request, pathname, false)
   }
   const headers = new Headers(htmlResponse.headers)
@@ -574,7 +591,7 @@ export async function handleRequest(
   headers.set("Content-Type", "text/html; charset=utf-8")
   headers.set("Cache-Control", PAGE_CACHE_CONTROL)
   headers.set("Vary", "Accept")
-  headers.set("Link", buildPageLinkHeader(pathname, markdownPath))
+  headers.set("Link", getPageLinkHeader(pathname, markdownPath))
   if (request.method === "HEAD") {
     await cancelStream(htmlResponse.body)
     return new Response(null, { status: htmlResponse.status, headers })

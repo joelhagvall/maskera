@@ -65,6 +65,11 @@ const DTYPE_ONNX_FILENAMES = {
 
 const overlaps = (a, b) => Math.max(a.start, b.start) < Math.min(a.end, b.end)
 const baseType = (type) => type.replace(/\*$/, "")
+function isWsCharCode(c) {
+  return (
+    c === 32 || (c >= 9 && c <= 13) || c === 160 || c === 0xfeff || (c >= 0x2000 && c <= 0x200a)
+  )
+}
 
 /**
  * Inspect the actual candidate ONNX artifact on disk so candidate evals never
@@ -258,7 +263,14 @@ export function isFullyCovered(text, gold, preds) {
   let mIdx = 0
   let sawNonWs = false
   for (let i = start; i < end; i++) {
-    if (/\s/.test(text[i])) continue
+    const code = text.charCodeAt(i)
+    if (
+      code < 128
+        ? code === 32 || (code >= 9 && code <= 13)
+        : isWsCharCode(code) || /\s/.test(text[i])
+    ) {
+      continue
+    }
     sawNonWs = true
     while (mIdx < merged.length && merged[mIdx][1] <= i) mIdx++
     if (mIdx >= merged.length || merged[mIdx][0] > i) return false
@@ -357,6 +369,11 @@ export function scoreCandidateCorpus(system, rows, alignedPreds, { countCleanFp 
   const cleanByLabel = {}
   const isIndexedArray = Array.isArray(alignedPreds)
 
+  const typeMeta = types.map((t) => {
+    const base = baseType(t)
+    return { t, base, accepts: new Set([base, ...(ALSO_ACCEPTS[base] ?? [])]) }
+  })
+
   for (let rowIdx = 0; rowIdx < rows.length; rowIdx++) {
     const row = rows[rowIdx]
     const rawPreds = (
@@ -372,9 +389,12 @@ export function scoreCandidateCorpus(system, rows, alignedPreds, { countCleanFp 
           cleanByLabel[p.label] = (cleanByLabel[p.label] ?? 0) + 1
         }
       }
-      if (countCleanFp) {
-        for (const t of types) {
-          typed[t].fp += preds.filter((p) => typeOf(system, p.label) === baseType(t)).length
+      if (countCleanFp && preds.length > 0) {
+        const predBases = preds.map((p) => typeOf(system, p.label))
+        for (const { t, base } of typeMeta) {
+          let fp = 0
+          for (let i = 0; i < predBases.length; i++) if (predBases[i] === base) fp += 1
+          typed[t].fp += fp
         }
       }
       continue
@@ -382,13 +402,25 @@ export function scoreCandidateCorpus(system, rows, alignedPreds, { countCleanFp 
     if (row.gold.length === 0) continue
     docsWithGold += 1
     let docLeaked = false
-    for (const t of types) {
-      const base = baseType(t)
-      const accepts = new Set([base, ...(ALSO_ACCEPTS[base] ?? [])])
-      const typedPreds = preds.filter((p) => accepts.has(typeOf(system, p.label)))
-      const own = preds.filter((p) => typeOf(system, p.label) === base)
-      const matched = new Set()
-      for (const g of row.gold.filter((x) => x.type === t)) {
+    const predTypes = preds.map((p) => typeOf(system, p.label))
+    for (const { t, base, accepts } of typeMeta) {
+      const typedPreds = []
+      const typedIsOwn = []
+      let ownCount = 0
+      for (let i = 0; i < preds.length; i++) {
+        const pt = predTypes[i]
+        const isOwn = pt === base
+        if (isOwn) ownCount += 1
+        if (accepts.has(pt)) {
+          typedPreds.push(preds[i])
+          typedIsOwn.push(isOwn)
+        }
+      }
+      const matched = new Uint8Array(typedPreds.length)
+      let matchedOwn = 0
+      for (let gi = 0; gi < row.gold.length; gi++) {
+        const g = row.gold[gi]
+        if (g.type !== t) continue
         assertValidSpan(row.text, g, "gold")
         typed[t].total += 1
         const anyOverlap = preds.some((p) => overlaps(g, p))
@@ -396,16 +428,22 @@ export function scoreCandidateCorpus(system, rows, alignedPreds, { countCleanFp 
         const full = anyOverlap && isFullyCovered(row.text, g, preds)
         if (full) typed[t].fullMasked += 1
         else docLeaked = true
-        const index = typedPreds.findIndex((p, i) => !matched.has(i) && overlaps(g, p))
-        if (index >= 0) {
+        let foundIdx = -1
+        for (let pi = 0; pi < typedPreds.length; pi++) {
+          if (!matched[pi] && overlaps(g, typedPreds[pi])) {
+            foundIdx = pi
+            break
+          }
+        }
+        if (foundIdx >= 0) {
           typed[t].tp += 1
-          matched.add(index)
+          matched[foundIdx] = 1
+          if (typedIsOwn[foundIdx]) matchedOwn += 1
         } else {
           typed[t].fn += 1
         }
       }
-      const matchedOwn = [...matched].filter((i) => own.includes(typedPreds[i])).length
-      typed[t].fp += own.length - matchedOwn
+      typed[t].fp += ownCount - matchedOwn
     }
     if (docLeaked) docsWithAnyLeak += 1
   }
@@ -568,17 +606,27 @@ async function runInferenceMode(args, flag) {
   mkdirSync(resolve(outDir, "maskera"), { recursive: true })
 
   const byStem = new Map(files.map((file) => [basename(file, ".jsonl"), resolve(repoRoot, file)]))
+  const rowsByPath = new Map()
+  const loadRows = (p) => {
+    let rows = rowsByPath.get(p)
+    if (!rows) {
+      rows = readJsonl(p)
+      rowsByPath.set(p, rows)
+    }
+    return rows
+  }
   const sampleTexts = []
   for (const stem of LATENCY_CORPORA) {
     const path = byStem.get(stem)
     if (!path) continue
-    const rows = readJsonl(path)
-    rows.sort((a, b) => {
-      const ha = createHash("sha256").update(`${LATENCY_SEED}:${a.id}`).digest("hex")
-      const hb = createHash("sha256").update(`${LATENCY_SEED}:${b.id}`).digest("hex")
-      return ha < hb ? -1 : ha > hb ? 1 : 0
-    })
-    for (const row of rows.slice(0, LATENCY_PER_CORPUS)) sampleTexts.push(row.text)
+    const keyed = loadRows(path).map((row) => ({
+      row,
+      hash: createHash("sha256").update(`${LATENCY_SEED}:${row.id}`).digest("hex"),
+    }))
+    keyed.sort((a, b) => (a.hash < b.hash ? -1 : a.hash > b.hash ? 1 : 0))
+    for (let i = 0, lim = Math.min(LATENCY_PER_CORPUS, keyed.length); i < lim; i++) {
+      sampleTexts.push(keyed[i].row.text)
+    }
   }
   for (const text of sampleTexts.slice(0, 10)) {
     await redactWithNer(text, { recognizer })
@@ -609,17 +657,21 @@ async function runInferenceMode(args, flag) {
     textsPerSec: totalMs > 0 ? Math.round((nLat / (totalMs / 1000)) * 10) / 10 : null,
   }
 
+  const INFER_BATCH_SIZE = 16
   const corpusTimings = {}
   for (const file of files) {
-    const rows = readJsonl(resolve(repoRoot, file))
+    const rows = loadRows(resolve(repoRoot, file))
     const startedAt = performance.now()
-    const out = []
-    for (const row of rows) {
-      const { redactions } = await redactWithNer(row.text, { recognizer })
-      out.push({
-        id: row.id,
-        preds: redactions.map((r) => ({ start: r.start, end: r.end, label: r.label })),
-      })
+    const out = new Array(rows.length)
+    for (let i = 0; i < rows.length; i += INFER_BATCH_SIZE) {
+      const slice = rows.slice(i, i + INFER_BATCH_SIZE)
+      const results = await Promise.all(slice.map((row) => redactWithNer(row.text, { recognizer })))
+      for (let j = 0; j < slice.length; j++) {
+        out[i + j] = {
+          id: slice[j].id,
+          preds: results[j].redactions.map((r) => ({ start: r.start, end: r.end, label: r.label })),
+        }
+      }
     }
     const name = basename(file, ".jsonl")
     writeFileSync(

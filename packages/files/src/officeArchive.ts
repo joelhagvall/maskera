@@ -1,13 +1,15 @@
 // Import diagnostics only. Reject ambiguous package layouts before selecting
 // XML parts.
-import { inflateSync, type Unzipped } from "fflate"
-import { crc32 } from "./zipChecksum"
+import { deflateSync, inflateSync, type Unzipped } from "fflate"
+import { crc32, deflateRawNative, inflateRawNative } from "./zipChecksum"
 
 const MAX_ENTRIES = 2_000
 const MAX_EXPANDED = 100 * 1024 * 1024
 const MAX_RATIO = 200
 const RATIO_THRESHOLD = 1024 * 1024
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
+const utf8Enc = new TextEncoder()
+const PRECOMPRESSED_EXT_RE = /\.(?:png|jpe?g|gif|webp|zip|mp4|woff2)$/i
 
 type Part = {
   name: string
@@ -47,6 +49,7 @@ function nameKey(name: string) {
 export type OfficeArchive = {
   format: "docx" | "xlsx" | null
   read: (filter?: (name: string) => boolean) => Unzipped
+  repack: (modified: Readonly<Record<string, Uint8Array>>) => Uint8Array<ArrayBuffer>
 }
 
 /** Single-disk ZIP32. Read the central index once, reconcile every local
@@ -165,12 +168,123 @@ export function inspectArchive(bytes: Uint8Array): OfficeArchive {
         const packed = bytes.subarray(part.start, part.end)
         // One sentinel byte detects expansion beyond a dishonest declared
         // length even when the inflater truncates to its provided capacity.
-        const raw = part.stored
-          ? new Uint8Array(packed)
-          : inflateSync(packed, { out: new Uint8Array(part.expanded + 1) })
+        let raw: Uint8Array<ArrayBuffer>
+        if (part.stored) {
+          raw = new Uint8Array(packed)
+        } else {
+          const inflated = inflateRawNative(packed, part.expanded + 1)
+          raw =
+            inflated ??
+            (inflateSync(packed, {
+              out: new Uint8Array(part.expanded + 1),
+            }) as Uint8Array<ArrayBuffer>)
+        }
         requireZip(raw.length === part.expanded && crc32(raw) === part.crc)
         out[part.name] = raw
       }
+      return out
+    },
+    repack(modified) {
+      const count = parts.length
+      const records: Array<{
+        nameBytes: Uint8Array
+        payload: Uint8Array
+        crc: number
+        expanded: number
+        method: number
+        offset: number
+      }> = new Array(count)
+      let localTotal = 0
+      let cdTotal = 0
+      for (let i = 0; i < count; i++) {
+        const part = parts[i] as Part
+        const nameBytes = utf8Enc.encode(part.name)
+        const nextData = Object.hasOwn(modified, part.name) ? modified[part.name] : undefined
+        let payload: Uint8Array
+        let crc: number
+        let expanded: number
+        let method: number
+        if (nextData !== undefined) {
+          expanded = nextData.byteLength
+          crc = crc32(nextData)
+          method = 0
+          payload = nextData
+          if (expanded >= 64 && !PRECOMPRESSED_EXT_RE.test(part.name)) {
+            const deflated = deflateRawNative(nextData, 1) ?? deflateSync(nextData, { level: 1 })
+            if (deflated.byteLength > 0 && deflated.byteLength < expanded) {
+              method = 8
+              payload = deflated
+            }
+          }
+        } else {
+          // Copy already-validated unmodified entries verbatim (zero inflate/deflate/CRC32).
+          payload = bytes.subarray(part.start, part.end)
+          crc = part.crc
+          expanded = part.expanded
+          method = part.stored ? 0 : 8
+        }
+        records[i] = { nameBytes, payload, crc, expanded, method, offset: localTotal }
+        localTotal += 30 + nameBytes.byteLength + payload.byteLength
+        cdTotal += 46 + nameBytes.byteLength
+      }
+
+      const out = new Uint8Array(localTotal + cdTotal + 22)
+      const view = new DataView(out.buffer)
+      let pos = 0
+      for (let i = 0; i < count; i++) {
+        const r = records[i] as (typeof records)[number]
+        const nl = r.nameBytes.byteLength
+        const cl = r.payload.byteLength
+        view.setUint32(pos, 0x04034b50, true)
+        view.setUint16(pos + 4, 20, true)
+        view.setUint16(pos + 6, 0x0800, true)
+        view.setUint16(pos + 8, r.method, true)
+        view.setUint16(pos + 10, 0, true)
+        view.setUint16(pos + 12, 0x0021, true)
+        view.setUint32(pos + 14, r.crc, true)
+        view.setUint32(pos + 18, cl, true)
+        view.setUint32(pos + 22, r.expanded, true)
+        view.setUint16(pos + 26, nl, true)
+        view.setUint16(pos + 28, 0, true)
+        pos += 30
+        out.set(r.nameBytes, pos)
+        pos += nl
+        out.set(r.payload, pos)
+        pos += cl
+      }
+      const cdOffset = pos
+      for (let i = 0; i < count; i++) {
+        const r = records[i] as (typeof records)[number]
+        const nl = r.nameBytes.byteLength
+        view.setUint32(pos, 0x02014b50, true)
+        view.setUint16(pos + 4, 20, true)
+        view.setUint16(pos + 6, 20, true)
+        view.setUint16(pos + 8, 0x0800, true)
+        view.setUint16(pos + 10, r.method, true)
+        view.setUint16(pos + 12, 0, true)
+        view.setUint16(pos + 14, 0x0021, true)
+        view.setUint32(pos + 16, r.crc, true)
+        view.setUint32(pos + 20, r.payload.byteLength, true)
+        view.setUint32(pos + 24, r.expanded, true)
+        view.setUint16(pos + 28, nl, true)
+        view.setUint16(pos + 30, 0, true)
+        view.setUint16(pos + 32, 0, true)
+        view.setUint16(pos + 34, 0, true)
+        view.setUint16(pos + 36, 0, true)
+        view.setUint32(pos + 38, 0, true)
+        view.setUint32(pos + 42, r.offset, true)
+        pos += 46
+        out.set(r.nameBytes, pos)
+        pos += nl
+      }
+      view.setUint32(pos, 0x06054b50, true)
+      view.setUint16(pos + 4, 0, true)
+      view.setUint16(pos + 6, 0, true)
+      view.setUint16(pos + 8, count, true)
+      view.setUint16(pos + 10, count, true)
+      view.setUint32(pos + 12, cdTotal, true)
+      view.setUint32(pos + 16, cdOffset, true)
+      view.setUint16(pos + 20, 0, true)
       return out
     },
   }

@@ -70,6 +70,35 @@ describe("long-text chunking", () => {
     expect(calls.length).toBe(1)
     expect(out.map((d) => d.value)).toEqual(["Anna"])
   })
+
+  it("reuses cached lines on single-newline tail edits without splitting wrapped names or abbreviations", async () => {
+    const rec = createNerRecognizer()
+    const lines = Array.from(
+      { length: 12 },
+      (_, i) => `Rad ${i}: Kontakta Anna i Uppsala angående ärendet idag.`,
+    )
+    const doc = lines.join("\n")
+    const edited = [...lines.slice(0, 11), "Rad 11: Kontakta Erik i Malmö idag."].join("\n")
+
+    calls = []
+    const first = await rec.detect(doc)
+    expect(first.length).toBe(12)
+    expect(calls.length).toBe(12)
+
+    calls = []
+    const second = await rec.detect(edited)
+    expect(second.length).toBe(12)
+    // Only the edited tail line runs through the model; the 11 unchanged lines hit spanCache.
+    expect(calls.length).toBe(1)
+    expect(calls[0]).toContain("Erik")
+
+    // Mid-sentence and abbreviation line breaks stay joined so cross-line entities survive.
+    const wrapped = `${"Fyllnadstext utan avslutning på raden ".repeat(12)}Kontakta Dr.\nNils Åberg om ärendet.`
+    calls = []
+    const wrappedOut = await rec.detect(wrapped)
+    expect(calls.length).toBe(1)
+    expect(wrappedOut.map((d) => d.value)).toContain("Nils Åberg")
+  })
 })
 // The no-tokenizer fallback (single pass, previous behaviour) is covered by
 // denylist.test.ts, whose mocked pipeline has no .tokenizer.

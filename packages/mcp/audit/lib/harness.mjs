@@ -35,6 +35,35 @@ const WORKSPACE_TARBALL_PACKAGES = ["@maskera/core", "maskera", "@maskera/mcp"]
 
 /**
  * Packs `@maskera/core`, `maskera`, and `@maskera/mcp` into `targetDir` via
+ * parallel `pnpm pack` calls and returns their absolute tarball paths.
+ */
+export async function packWorkspaceTarballsAsync(targetDir) {
+  const packed = await Promise.all(
+    WORKSPACE_TARBALL_PACKAGES.map(async (name) => {
+      const run = await runProcess(
+        "pnpm",
+        ["--filter", name, "pack", "--pack-destination", targetDir],
+        { cwd: repoRoot, timeoutMs: 120_000 },
+      )
+      assert.equal(run.code, 0, `Failed to pack ${name}: ${run.stderr || run.stdout}`)
+      const tgz = run.stdout.trim().split("\n").filter(Boolean).pop()
+      assert.ok(tgz && existsSync(tgz), `Failed to pack ${name}`)
+      return [name, tgz]
+    }),
+  )
+  const byName = Object.fromEntries(packed)
+  const paths = packed.map(([, tgz]) => tgz)
+  return {
+    core: byName["@maskera/core"],
+    ner: byName.maskera,
+    mcp: byName["@maskera/mcp"],
+    byName,
+    paths,
+  }
+}
+
+/**
+ * Packs `@maskera/core`, `maskera`, and `@maskera/mcp` into `targetDir` via
  * `pnpm pack` and returns their absolute tarball paths.
  */
 export function packWorkspaceTarballs(targetDir) {

@@ -52,8 +52,7 @@ function specificity(range: MediaRange): number {
   return 2 + range.params
 }
 
-function matches(range: MediaRange, offered: string): boolean {
-  const [type, subtype] = offered.toLowerCase().split("/")
+function matchesParts(range: MediaRange, type: string, subtype: string): boolean {
   if (range.type === "*") return true
   if (range.type !== type) return false
   return range.subtype === "*" || range.subtype === subtype
@@ -71,29 +70,43 @@ export function selectMediaType(
   acceptHeader: string | null | undefined,
   offered: readonly string[],
 ): string | null {
-  const ranges = parseAccept(acceptHeader)
-  let best: { type: string; q: number; position: number; offerIndex: number } | null = null
-  offered.forEach((type, offerIndex) => {
+  if (offered.length === 0) return null
+  const trimmed = (acceptHeader ?? "").trim()
+  if (!trimmed || trimmed === "*/*") return offered[0] ?? null
+  const ranges = parseAccept(trimmed)
+  let bestType: string | null = null
+  let bestQ = -1
+  let bestPos = Number.POSITIVE_INFINITY
+  for (let offerIndex = 0; offerIndex < offered.length; offerIndex++) {
+    const offeredType = offered[offerIndex] as string
+    const slash = offeredType.indexOf("/")
+    const oType = (slash >= 0 ? offeredType.slice(0, slash) : offeredType).toLowerCase()
+    const oSub = slash >= 0 ? offeredType.slice(slash + 1).toLowerCase() : ""
     let chosen: MediaRange | null = null
-    for (const range of ranges) {
-      if (!matches(range, type)) continue
+    let chosenSpec = -1
+    for (let i = 0; i < ranges.length; i++) {
+      const range = ranges[i] as MediaRange
+      if (!matchesParts(range, oType, oSub)) continue
+      const spec = specificity(range)
       if (
         !chosen ||
-        specificity(range) > specificity(chosen) ||
-        (specificity(range) === specificity(chosen) && range.position < chosen.position)
+        spec > chosenSpec ||
+        (spec === chosenSpec && range.position < chosen.position)
       ) {
         chosen = range
+        chosenSpec = spec
       }
     }
-    if (!chosen || chosen.q <= 0) return
-    const candidate = { type, q: chosen.q, position: chosen.position, offerIndex }
+    if (!chosen || chosen.q <= 0) continue
     if (
-      !best ||
-      candidate.q > best.q ||
-      (candidate.q === best.q && candidate.position < best.position)
+      bestType === null ||
+      chosen.q > bestQ ||
+      (chosen.q === bestQ && chosen.position < bestPos)
     ) {
-      best = candidate
+      bestType = offeredType
+      bestQ = chosen.q
+      bestPos = chosen.position
     }
-  })
-  return best ? (best as { type: string }).type : null
+  }
+  return bestType
 }

@@ -235,12 +235,14 @@ describe("useSwedishNer model activation", () => {
     expect(worker.postMessage).toHaveBeenNthCalledWith(2, {
       id: expect.any(Number),
       text: examples[0],
+      priority: "prewarm",
     })
     answer(worker, 1, { "[NAMN_1]": "Bo" })
     act(() => vi.advanceTimersByTime(PREWARM_DELAY_MS))
     expect(worker.postMessage).toHaveBeenNthCalledWith(3, {
       id: expect.any(Number),
       text: examples[1],
+      priority: "prewarm",
     })
     answer(worker, 2, { "[NAMN_1]": "Liv" })
 

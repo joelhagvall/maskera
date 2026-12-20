@@ -134,6 +134,7 @@ export class ApprovalBroker {
   }
 
   private notify(): void {
+    if (this.listeners.size === 0) return
     const snapshot = this.list()
     for (const listener of this.listeners) {
       try {
@@ -142,6 +143,15 @@ export class ApprovalBroker {
         // Ignore listener errors.
       }
     }
+  }
+
+  pendingCount(): number {
+    this.expireStale()
+    let count = 0
+    for (const record of this.records.values()) {
+      if (record.state.status === "pending") count += 1
+    }
+    return count
   }
 
   onChange(listener: (summaries: ApprovalSummary[]) => void): () => void {

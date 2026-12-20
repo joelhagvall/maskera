@@ -69,7 +69,15 @@ function isNonNegFiniteNum(value: unknown): value is number {
  * aggregate counters across proxy restarts. Strictly whitelists metadata
  * fields only and never imports raw text or preview payloads.
  */
-export function parseAuditLogContent(content: string): AuditLogHydration {
+/**
+ * Incremental streaming hydrator for JSONL audit logs so startup hydration runs
+ * in O(1) memory even for multi-hundred-megabyte log files. Imports metadata
+ * fields only and never imports raw text or preview payloads.
+ */
+export function createAuditLogHydrator(): {
+  pushLine: (rawLine: string) => void
+  finish: () => AuditLogHydration
+} {
   const totals: AuditLogTotals = {
     requests: 0,
     redactions: 0,
@@ -84,24 +92,19 @@ export function parseAuditLogContent(content: string): AuditLogHydration {
   let ringCount = 0
   let skippedLines = 0
 
-  let pos = 0
-  const len = content.length
-  while (pos <= len) {
-    const nl = content.indexOf("\n", pos)
-    const rawLine = nl < 0 ? content.slice(pos) : content.slice(pos, nl)
-    pos = nl < 0 ? len + 1 : nl + 1
+  const pushLine = (rawLine: string): void => {
     const line = rawLine.trim()
-    if (!line) continue
+    if (!line) return
     let parsed: unknown
     try {
       parsed = JSON.parse(line)
     } catch {
       skippedLines += 1
-      continue
+      return
     }
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       skippedLines += 1
-      continue
+      return
     }
     const obj = parsed as Record<string, unknown>
     if (
@@ -123,7 +126,7 @@ export function parseAuditLogContent(content: string): AuditLogHydration {
       !isNonNegFiniteInt(obj.redactions)
     ) {
       skippedLines += 1
-      continue
+      return
     }
 
     const cleanCounts: Record<string, number> = {}
@@ -201,12 +204,29 @@ export function parseAuditLogContent(content: string): AuditLogHydration {
     }
   }
 
-  const entries: Omit<InspectedRequest, "id">[] = new Array(ringCount)
-  for (let i = 0; i < ringCount; i++) {
-    entries[i] = ring[(ringHead + i) % MAX_EVENTS] as Omit<InspectedRequest, "id">
+  return {
+    pushLine,
+    finish(): AuditLogHydration {
+      const entries: Omit<InspectedRequest, "id">[] = new Array(ringCount)
+      for (let i = 0; i < ringCount; i++) {
+        entries[i] = ring[(ringHead + i) % MAX_EVENTS] as Omit<InspectedRequest, "id">
+      }
+      return { entries, totals, skippedLines }
+    },
   }
+}
 
-  return { entries, totals, skippedLines }
+export function parseAuditLogContent(content: string): AuditLogHydration {
+  const hydrator = createAuditLogHydrator()
+  let pos = 0
+  const len = content.length
+  while (pos <= len) {
+    const nl = content.indexOf("\n", pos)
+    const rawLine = nl < 0 ? content.slice(pos) : content.slice(pos, nl)
+    pos = nl < 0 ? len + 1 : nl + 1
+    hydrator.pushLine(rawLine)
+  }
+  return hydrator.finish()
 }
 
 /**
@@ -856,10 +876,10 @@ export function renderInspectorHtml(info: {
         state.items.unshift(event.item);
         if (state.items.length > 100) state.items.length = 100;
         renderConnection();
-        render();
-        void refreshStatus();
-        if (state.vaultView === "revealed") void refreshVault();
-        if (state.activeTab === "receipts") void refreshReceipts();
+        prependFeedItem(event.item);
+        scheduleRefresh("status");
+        if (state.vaultView === "revealed") scheduleRefresh("vault");
+        if (state.activeTab === "receipts") scheduleRefresh("receipts");
         return;
       case "switch_tab":
         state.activeTab = event.tab === "receipts" ? "receipts" : "feed";
@@ -1146,6 +1166,31 @@ export function renderInspectorHtml(info: {
     }
   }
 
+  const refreshJobs = {
+    status: { running: false, dirty: false, fn: () => refreshStatus() },
+    vault: { running: false, dirty: false, fn: () => refreshVault() },
+    receipts: { running: false, dirty: false, fn: () => refreshReceipts() },
+  };
+  function scheduleRefresh(key) {
+    const job = refreshJobs[key];
+    if (!job) return;
+    if (job.running) {
+      job.dirty = true;
+      return;
+    }
+    job.running = true;
+    void (async () => {
+      try {
+        do {
+          job.dirty = false;
+          await job.fn();
+        } while (job.dirty);
+      } finally {
+        job.running = false;
+      }
+    })();
+  }
+
   async function refreshReceipts() {
     transition({ type: "receipts_loading" });
     try {
@@ -1263,6 +1308,75 @@ export function renderInspectorHtml(info: {
     }
   }
 
+  function renderItemHtml(it, idx) {
+    const time = formatLocalTime(it.timestamp);
+    const tags = Object.entries(it.counts || {}).map(([k, v]) => '<span class="count-tag">' + esc(k) + " ×" + esc(v) + "</span>").join("");
+    const previews = (it.redactedPreview || []).map((p) => '<pre class="preview">' + highlightTokens(p) + "</pre>").join("");
+    const errBlock = it.errorDetail ? '<p class="body-label">Svar från API (fel):</p><pre class="preview err-preview">' + esc(it.errorDetail) + "</pre>" : "";
+    const warnList = Array.isArray(it.warnings) ? it.warnings.filter(Boolean) : [];
+    const warnBadge = warnList.length > 0
+      ? '<span class="badge err">' + esc(warnList.length === 1 ? "1 varning" : warnList.length + " varningar") + "</span>"
+      : "";
+    const warnBlock = warnList.length > 0
+      ? '<div class="warn-box" role="alert"><strong>Varningar</strong><ul>' + warnList.map((w) => "<li>" + esc(w) + "</li>").join("") + "</ul></div>"
+      : "";
+    const modeBadge = it.modeUsed === "rules-fallback"
+      ? '<span class="badge err">Regler (fallback)</span>'
+      : it.modeUsed === "hybrid"
+        ? '<span class="badge">AI + regler</span>'
+        : it.modeUsed === "rules"
+          ? '<span class="badge">Regler</span>'
+          : "";
+    const restored = it.restore?.restored ?? 0;
+    const unmatched = it.restore?.unmatched ?? 0;
+    const restoreTotal = restored + unmatched;
+    const restoreBadge = restoreTotal > 0
+      ? '<span class="badge' + (unmatched > 0 ? " err" : "") + '">Återställt ' + esc(restored) + "/" + esc(restoreTotal) + "</span>"
+      : "";
+    const restoreLine = restoreTotal > 0
+      ? '<p class="restore-line' + (unmatched > 0 ? " is-err" : "") + '">Återställning: ' + esc(restored) + " av " + esc(restoreTotal) + (unmatched > 0 ? " (" + esc(unmatched) + " okända platshållare kvar i svaret)" : "") + "</p>"
+      : "";
+    const logBadge = it.fromAuditLog ? '<span class="badge">Från logg</span>' : "";
+    const maskTiming = typeof it.maskingMs === "number" ? "<span>" + esc(it.maskingMs) + " ms maskering</span>" : "";
+    const statusCls = it.status >= 200 && it.status < 400 ? "" : " err";
+    const isOpen = isExpanded(it.id, idx);
+    const emptyPreview = it.fromAuditLog
+      ? '<pre class="preview">(endast metadata från loggfil)</pre>'
+      : '<pre class="preview">(ingen text i anropet)</pre>';
+    return '<details class="item" data-id="' + esc(it.id) + '"' + (isOpen ? " open" : "") + '>' +
+      '<summary><span class="left"><span class="badge' + statusCls + '">' + esc(it.status) + '</span><span class="path">' + esc(it.method + " " + it.path) + '</span>' + modeBadge + restoreBadge + warnBadge + logBadge + tags + (it.redactions === 0 ? '<span style="color:var(--muted);font-size:12px">0 PII</span>' : "") + '</span>' +
+      '<span class="right"><span>' + (it.streamed ? "SSE" : "JSON") + '</span>' + maskTiming + '<span>' + esc(it.durationMs) + ' ms</span><span>' + esc(time) + '</span></span></summary>' +
+      '<div class="body">' + warnBlock + restoreLine + errBlock + '<p class="body-label">Skickat vidare:</p>' + (previews || emptyPreview) + '</div></details>';
+  }
+
+  function bindItemToggle(det) {
+    det.addEventListener("toggle", () => {
+      const id = det.getAttribute("data-id");
+      if (!id) return;
+      transition({ type: "toggle_item", id, open: det.open });
+    });
+  }
+
+  function prependFeedItem(it) {
+    const listEl = feedEl.querySelector(".list");
+    if (!listEl) {
+      render();
+      return;
+    }
+    const tpl = document.createElement("template");
+    tpl.innerHTML = renderItemHtml(it, 0);
+    const node = tpl.content.firstElementChild;
+    if (!node) {
+      render();
+      return;
+    }
+    bindItemToggle(node);
+    listEl.insertBefore(node, listEl.firstChild);
+    while (listEl.children.length > 100) {
+      listEl.removeChild(listEl.lastElementChild);
+    }
+  }
+
   function render() {
     if (!state.items.length) {
       feedEl.innerHTML =
@@ -1282,52 +1396,9 @@ export function renderInspectorHtml(info: {
       }
       return;
     }
-    feedEl.innerHTML = '<div class="list">' + state.items.map((it, idx) => {
-      const time = formatLocalTime(it.timestamp);
-      const tags = Object.entries(it.counts || {}).map(([k, v]) => '<span class="count-tag">' + esc(k) + " ×" + esc(v) + "</span>").join("");
-      const previews = (it.redactedPreview || []).map((p) => '<pre class="preview">' + highlightTokens(p) + "</pre>").join("");
-      const errBlock = it.errorDetail ? '<p class="body-label">Svar från API (fel):</p><pre class="preview err-preview">' + esc(it.errorDetail) + "</pre>" : "";
-      const warnList = Array.isArray(it.warnings) ? it.warnings.filter(Boolean) : [];
-      const warnBadge = warnList.length > 0
-        ? '<span class="badge err">' + esc(warnList.length === 1 ? "1 varning" : warnList.length + " varningar") + "</span>"
-        : "";
-      const warnBlock = warnList.length > 0
-        ? '<div class="warn-box" role="alert"><strong>Varningar</strong><ul>' + warnList.map((w) => "<li>" + esc(w) + "</li>").join("") + "</ul></div>"
-        : "";
-      const modeBadge = it.modeUsed === "rules-fallback"
-        ? '<span class="badge err">Regler (fallback)</span>'
-        : it.modeUsed === "hybrid"
-          ? '<span class="badge">AI + regler</span>'
-          : it.modeUsed === "rules"
-            ? '<span class="badge">Regler</span>'
-            : "";
-      const restored = it.restore?.restored ?? 0;
-      const unmatched = it.restore?.unmatched ?? 0;
-      const restoreTotal = restored + unmatched;
-      const restoreBadge = restoreTotal > 0
-        ? '<span class="badge' + (unmatched > 0 ? " err" : "") + '">Återställt ' + esc(restored) + "/" + esc(restoreTotal) + "</span>"
-        : "";
-      const restoreLine = restoreTotal > 0
-        ? '<p class="restore-line' + (unmatched > 0 ? " is-err" : "") + '">Återställning: ' + esc(restored) + " av " + esc(restoreTotal) + (unmatched > 0 ? " (" + esc(unmatched) + " okända platshållare kvar i svaret)" : "") + "</p>"
-        : "";
-      const logBadge = it.fromAuditLog ? '<span class="badge">Från logg</span>' : "";
-      const maskTiming = typeof it.maskingMs === "number" ? "<span>" + esc(it.maskingMs) + " ms maskering</span>" : "";
-      const statusCls = it.status >= 200 && it.status < 400 ? "" : " err";
-      const isOpen = isExpanded(it.id, idx);
-      const emptyPreview = it.fromAuditLog
-        ? '<pre class="preview">(endast metadata från loggfil)</pre>'
-        : '<pre class="preview">(ingen text i anropet)</pre>';
-      return '<details class="item" data-id="' + esc(it.id) + '"' + (isOpen ? " open" : "") + '>' +
-        '<summary><span class="left"><span class="badge' + statusCls + '">' + esc(it.status) + '</span><span class="path">' + esc(it.method + " " + it.path) + '</span>' + modeBadge + restoreBadge + warnBadge + logBadge + tags + (it.redactions === 0 ? '<span style="color:var(--muted);font-size:12px">0 PII</span>' : "") + '</span>' +
-        '<span class="right"><span>' + (it.streamed ? "SSE" : "JSON") + '</span>' + maskTiming + '<span>' + esc(it.durationMs) + ' ms</span><span>' + esc(time) + '</span></span></summary>' +
-        '<div class="body">' + warnBlock + restoreLine + errBlock + '<p class="body-label">Skickat vidare:</p>' + (previews || emptyPreview) + '</div></details>';
-    }).join("") + "</div>";
+    feedEl.innerHTML = '<div class="list">' + state.items.map((it, idx) => renderItemHtml(it, idx)).join("") + "</div>";
     for (const det of feedEl.querySelectorAll("details.item")) {
-      det.addEventListener("toggle", () => {
-        const id = det.getAttribute("data-id");
-        if (!id) return;
-        transition({ type: "toggle_item", id, open: det.open });
-      });
+      bindItemToggle(det);
     }
   }
 

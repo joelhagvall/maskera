@@ -18,15 +18,47 @@ export function splitPoint(chunk: string): { leftEnd: number; rightStart: number
   return { leftEnd: mid + overlap, rightStart: mid - overlap }
 }
 
+const ABBREV_NL =
+  /(?:^|[\s(,])(?:ab|bl\.a|ca|d\.v\.s|dr|ev|fr|kl|kr|m\.fl|m\.m|nr|o\.s\.v|obs|org\.nr|p\.g\.a|s:t|st|t\.ex|tel|\p{Lu})\.$/iu
+
 export function splitParagraphSpans(text: string): Array<{ start: number; end: number }> {
   const spans: Array<{ start: number; end: number }> = []
+  const push = (s: number, e: number) => {
+    if (e - s <= 400 || text.indexOf("\n", s) < 0) {
+      spans.push({ start: s, end: e })
+      return
+    }
+    let cur = s
+    for (let nl = text.indexOf("\n", cur); nl !== -1 && nl < e; nl = text.indexOf("\n", nl + 1)) {
+      let p = nl
+      while (
+        p > cur &&
+        (text.charCodeAt(p - 1) === 13 ||
+          text.charCodeAt(p - 1) === 32 ||
+          text.charCodeAt(p - 1) === 9)
+      )
+        p--
+      const ch = p > cur ? text.charCodeAt(p - 1) : 0
+      if (
+        ch === 33 ||
+        ch === 63 ||
+        (ch === 46 && !ABBREV_NL.test(text.slice(Math.max(cur, p - 12), p)))
+      ) {
+        const segEnd = nl > cur && text.charCodeAt(nl - 1) === 13 ? nl - 1 : nl
+        if (segEnd > cur) spans.push({ start: cur, end: segEnd })
+        cur = nl + 1
+        while (cur < e && (text.charCodeAt(cur) === 32 || text.charCodeAt(cur) === 9)) cur++
+      }
+    }
+    if (cur < e) spans.push({ start: cur, end: e })
+  }
   const sep = /\r?\n[ \t]*\r?\n+/g
   let last = 0
   for (let m = sep.exec(text); m !== null; m = sep.exec(text)) {
-    if (m.index > last) spans.push({ start: last, end: m.index })
+    if (m.index > last) push(last, m.index)
     last = m.index + m[0].length
   }
-  if (last < text.length) spans.push({ start: last, end: text.length })
+  if (last < text.length) push(last, text.length)
   return spans
 }
 

@@ -1,6 +1,6 @@
 /** Validate the provenance metadata that must travel with every model artifact. */
 import { createHash } from "node:crypto"
-import { readFileSync } from "node:fs"
+import { closeSync, openSync, readFileSync, readSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
@@ -22,17 +22,44 @@ function digest(path) {
 }
 
 function describeJsonl(path) {
-  const bytes = readFileSync(path)
-  const rows = bytes
-    .toString("utf8")
-    .split(/\r?\n/)
-    .filter((line) => line.trim()).length
-  return { rows, sha256: createHash("sha256").update(bytes).digest("hex") }
+  const fd = openSync(path, "r")
+  const buf = Buffer.allocUnsafe(65_536)
+  const hash = createHash("sha256")
+  const decoder = new TextDecoder("utf-8")
+  let rows = 0
+  let carry = ""
+  const countLines = (chunkStr) => {
+    const combined = carry + chunkStr
+    let pos = 0
+    for (;;) {
+      const nl = combined.indexOf("\n", pos)
+      if (nl < 0) break
+      if (combined.slice(pos, nl).trim()) rows += 1
+      pos = nl + 1
+    }
+    carry = combined.slice(pos)
+  }
+  try {
+    for (;;) {
+      const n = readSync(fd, buf, 0, buf.length, null)
+      if (n === 0) break
+      const slice = buf.subarray(0, n)
+      hash.update(slice)
+      countLines(decoder.decode(slice, { stream: true }))
+    }
+    const tail = carry + decoder.decode()
+    if (tail.trim()) rows += 1
+  } finally {
+    closeSync(fd)
+  }
+  return { rows, sha256: hash.digest("hex") }
 }
 
 export function validateAttestation(value, trainingDir) {
   const manifestPath = join(trainingDir, "data/source-manifest.json")
-  const manifest = JSON.parse(readFileSync(manifestPath, "utf8"))
+  const manifestBytes = readFileSync(manifestPath)
+  const manifest = JSON.parse(manifestBytes.toString("utf8"))
+  const manifestSha256 = createHash("sha256").update(manifestBytes).digest("hex")
   const exactManifestPolicy =
     manifest.schemaVersion === 1 &&
     manifest.dataPolicy === "synthetic-task-data-only" &&
@@ -58,7 +85,7 @@ export function validateAttestation(value, trainingDir) {
       digest(join(trainingDir, "privacy_attestation.mjs")) &&
     value.auditCode?.attestationVerifierSha256 ===
       digest(join(trainingDir, "verify_attestation.mjs"))
-  const exactManifest = value.sourceManifestSha256 === digest(manifestPath)
+  const exactManifest = value.sourceManifestSha256 === manifestSha256
   const exactSplits =
     JSON.stringify(value.train) === JSON.stringify(manifest.train) &&
     JSON.stringify(value.validation) === JSON.stringify(manifest.validation) &&

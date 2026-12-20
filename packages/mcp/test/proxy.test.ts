@@ -11,12 +11,15 @@ import type { NerRecognizer } from "maskera"
 import { afterEach, describe, expect, it } from "vitest"
 import {
   type C413EgressReceipt,
+  CompiledRestorerTrie,
   createMaskeraEngine,
   createSseRestorer,
   deriveProxySessionId,
   extractGuardText,
   isLikelyEnglishSystemPrompt,
   type RunningMaskeraProxy,
+  redactLlmRequestBody,
+  restoreLlmResponseBody,
   runGuard,
   StreamingRestorer,
   startMaskeraProxy,
@@ -126,6 +129,17 @@ describe("StreamingRestorer", () => {
     )
     const out = `${r.push('{"note":"Se [EGE')}${r.push('NT_1]"}')}${r.flush()}`
     expect(JSON.parse(out)).toEqual({ note: 'Se Projekt "Orion"' })
+  })
+
+  it("tracks split unmatched placeholders across long plain slices without scanning entire buffers", () => {
+    const r = new StreamingRestorer({ "[NAMN_1]": "Anna Lindqvist" })
+    const out =
+      r.push("Start [OKÄND_") +
+      r.push(`99] ${"x".repeat(10_000)} [NAMN_1] `) +
+      r.push(`[LITERAL ${"y".repeat(5_000)}`) +
+      r.flush()
+    expect(out).toContain("Anna Lindqvist")
+    expect(r.stats()).toEqual({ restored: 1, unmatched: 1 })
   })
 })
 
@@ -1357,5 +1371,118 @@ describe("guard (harness-agnostic pre-prompt / pre-tool / pipe check)", () => {
     expect(data.receipts.length).toBeGreaterThanOrEqual(1)
     expect(data.publicKeyPem).toContain("BEGIN PUBLIC KEY")
     expect(verifyC413Ledger(data.receipts, proxy.receiptLedger.publicKey).ok).toBe(true)
+  })
+
+  it("pre-warms multi-paragraph Swedish system prompts concurrently while keeping deterministic token order", async () => {
+    let inFlight = 0
+    let maxInFlight = 0
+    const base = stubRecognizer([
+      { value: "Anna Svensson", label: "NAMN" },
+      { value: "Erik Holm", label: "NAMN" },
+      { value: "Karin Lind", label: "NAMN" },
+    ])
+    const concurrentRecognizer: NerRecognizer = {
+      ready: Promise.resolve(),
+      async detect(text: string) {
+        inFlight += 1
+        if (inFlight > maxInFlight) maxInFlight = inFlight
+        await new Promise((r) => setTimeout(r, 10))
+        try {
+          return await base.detect(text)
+        } finally {
+          inFlight -= 1
+        }
+      },
+    }
+    const engine = createMaskeraEngine({ defaultMode: "auto", recognizer: concurrentRecognizer })
+    const upstream = await startMockUpstream(() => ({
+      body: JSON.stringify({
+        id: "msg_sys",
+        type: "message",
+        role: "assistant",
+        content: [{ type: "text", text: "OK" }],
+      }),
+    }))
+    const proxy = await startMaskeraProxy({
+      port: 0,
+      upstream: upstream.url,
+      engine,
+    })
+    cleanups.push(() => proxy.close())
+
+    const sysText = [
+      "Första stycket handlar om Anna Svensson i Göteborg och ärendet idag.",
+      "Andra stycket handlar om Erik Holm i Uppsala och underlaget.",
+      "Tredje stycket handlar om Karin Lind i Malmö och tidsplanen.",
+    ].join("\n\n")
+
+    const res = await fetch(`${proxy.url}/v1/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-maskera-session": "sys-prewarm-1" },
+      body: JSON.stringify({
+        model: "claude-sonnet-4-6",
+        system: sysText,
+        messages: [{ role: "user", content: "Sammanfatta." }],
+      }),
+    })
+    expect(res.status).toBe(200)
+    expect(maxInFlight).toBeGreaterThanOrEqual(3)
+
+    const forwarded = JSON.parse(upstream.seen[0]?.body ?? "{}") as { system?: string }
+    expect(forwarded.system).toBe(
+      [
+        "Första stycket handlar om [NAMN_1] i Göteborg och ärendet idag.",
+        "Andra stycket handlar om [NAMN_2] i Uppsala och underlaget.",
+        "Tredje stycket handlar om [NAMN_3] i Malmö och tidsplanen.",
+      ].join("\n\n"),
+    )
+  })
+
+  it("handles unclosed <system-reminder> linearly and restores \\u005b-escaped JSON tool arguments", async () => {
+    const badReminder = "<system-reminder>abc ".repeat(4000) + " slut"
+    const t0 = performance.now()
+    const red = await redactLlmRequestBody(
+      { messages: [{ role: "user", content: badReminder }] },
+      async (s) => s,
+    )
+    expect(performance.now() - t0).toBeLessThan(500)
+    expect((red.messages as Array<{ content: string }>)[0]?.content).toBe(badReminder)
+
+    const trie = new CompiledRestorerTrie({ "[NAMN_1]": "Anna Lindqvist" })
+    const resp = restoreLlmResponseBody(
+      {
+        choices: [
+          {
+            message: {
+              content: "Klart",
+              tool_calls: [
+                {
+                  function: {
+                    name: "send_note",
+                    arguments: '{"recipient":"\\u005bNAMN_1]","tags":["a","b"]}',
+                  },
+                },
+                {
+                  function: {
+                    name: "noop",
+                    arguments: '{"ids":[1,2,3],"tags":["x","y"]}',
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      },
+      trie,
+      { mutate: true },
+    ) as {
+      choices: Array<{ message: { tool_calls: Array<{ function: { arguments: string } }> } }>
+    }
+    expect(resp.choices[0]?.message.tool_calls[0]?.function.arguments).toBe(
+      '{"recipient":"Anna Lindqvist","tags":["a","b"]}',
+    )
+    expect(resp.choices[0]?.message.tool_calls[1]?.function.arguments).toBe(
+      '{"ids":[1,2,3],"tags":["x","y"]}',
+    )
   })
 })

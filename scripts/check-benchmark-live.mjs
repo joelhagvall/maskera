@@ -104,49 +104,59 @@ async function checkNpmPackage(name, version, readmePath) {
   }
 }
 
+const tasks = []
+
 if (checkUpstreams) {
   if (!args.has("--skip-npm")) {
-    await Promise.all([
+    tasks.push(
       checkNpmPackage("maskera", contract.packages.maskera, "packages/ner/README.md"),
       checkNpmPackage("@maskera/core", contract.packages.core, "packages/core/README.md"),
-    ])
+    )
   }
 
   if (!args.has("--skip-hf")) {
     const hubBase = `https://huggingface.co/${contract.artifact.hubRepo}`
-    await expectRemoteText(
-      "Hugging Face model card",
-      `${hubBase}/resolve/${contract.artifact.revision}/README.md`,
-      await readFile(resolve(repoRoot, "training/maskera-sv-ner-card/README.md"), "utf8"),
-    )
-    try {
-      const hubMetadata = JSON.parse(
-        await fetchText(`https://huggingface.co/api/models/${contract.artifact.hubRepo}`),
-      )
-      if (hubMetadata.sha !== contract.artifact.revision) {
-        drift(
-          "Hugging Face head revision",
-          `${hubBase}/tree/main`,
-          contract.artifact.revision,
-          hubMetadata.sha,
+    tasks.push(
+      (async () => {
+        await expectRemoteText(
+          "Hugging Face model card",
+          `${hubBase}/resolve/${contract.artifact.revision}/README.md`,
+          await readFile(resolve(repoRoot, "training/maskera-sv-ner-card/README.md"), "utf8"),
         )
-      }
-    } catch (error) {
-      drift(
-        "Hugging Face metadata",
-        `${hubBase}/tree/main`,
-        contract.artifact.revision,
-        error instanceof Error ? error.message : String(error),
-      )
-    }
+      })(),
+      (async () => {
+        try {
+          const hubMetadata = JSON.parse(
+            await fetchText(`https://huggingface.co/api/models/${contract.artifact.hubRepo}`),
+          )
+          if (hubMetadata.sha !== contract.artifact.revision) {
+            drift(
+              "Hugging Face head revision",
+              `${hubBase}/tree/main`,
+              contract.artifact.revision,
+              hubMetadata.sha,
+            )
+          }
+        } catch (error) {
+          drift(
+            "Hugging Face metadata",
+            `${hubBase}/tree/main`,
+            contract.artifact.revision,
+            error instanceof Error ? error.message : String(error),
+          )
+        }
+      })(),
+    )
   }
 
   if (!args.has("--skip-github")) {
     const revision = process.env.MASKERA_GITHUB_REVISION ?? "main"
-    await expectRemoteJson(
-      "GitHub benchmark contract",
-      `https://raw.githubusercontent.com/joelhagvall/maskera/${revision}/docs/benchmark-release.json`,
-      contract,
+    tasks.push(
+      expectRemoteJson(
+        "GitHub benchmark contract",
+        `https://raw.githubusercontent.com/joelhagvall/maskera/${revision}/docs/benchmark-release.json`,
+        contract,
+      ),
     )
   }
 }
@@ -158,25 +168,31 @@ if (checkDeployed) {
     "",
   )
   if (!args.has("--skip-site")) {
-    await expectRemoteJson(
-      "maskera.dev benchmark contract",
-      `${site}/benchmark-release.json`,
-      contract,
-    )
-    await expectRemoteHash(
-      "maskera.dev whitepaper",
-      `${site}/whitepaper.pdf`,
-      contract.whitepaper.pdfSha256,
+    tasks.push(
+      expectRemoteJson(
+        "maskera.dev benchmark contract",
+        `${site}/benchmark-release.json`,
+        contract,
+      ),
+      expectRemoteHash(
+        "maskera.dev whitepaper",
+        `${site}/whitepaper.pdf`,
+        contract.whitepaper.pdfSha256,
+      ),
     )
   }
   if (!args.has("--skip-cloud")) {
-    await expectRemoteJson(
-      "app.maskera.dev benchmark contract",
-      `${cloudSite}/maskera-benchmark-release.json`,
-      contract,
+    tasks.push(
+      expectRemoteJson(
+        "app.maskera.dev benchmark contract",
+        `${cloudSite}/maskera-benchmark-release.json`,
+        contract,
+      ),
     )
   }
 }
+
+await Promise.all(tasks)
 
 if (errors.length > 0) {
   console.error(`LIVE BENCHMARK DRIFT (${errors.length} problem${errors.length === 1 ? "" : "s"})`)

@@ -15,6 +15,7 @@ import {
   checkPackageManagerLockfiles,
   checkSecuritySurfaceFuzzCoverage,
   checkTransformersPatch,
+  parseLockfileHeader,
 } from "./repo-invariants.mjs"
 
 test("checkBranchPolicy allows main, detached HEAD, CI, and explicit override; blocks task branches", () => {
@@ -281,6 +282,28 @@ test("checkLockfileConfigParity catches override and patchedDependencies drift b
   assert.match(drift[1], /esbuild/)
   assert.match(drift[2], /undici/)
   assert.match(drift[3], /@huggingface\/transformers@4\.2\.0/)
+})
+
+test("parseLockfileHeader slices header before importers/packages and falls back when overrides appear later", () => {
+  const normal = [
+    "lockfileVersion: '9.0'",
+    "overrides:",
+    "  esbuild: 0.28.1",
+    "importers:",
+    "  .: {}",
+    "packages:",
+    "  esbuild@0.28.1: {}",
+  ].join("\n")
+  assert.deepEqual(parseLockfileHeader(normal).overrides, { esbuild: "0.28.1" })
+
+  const lateOverrides = [
+    "lockfileVersion: '9.0'",
+    "importers:",
+    "  .: {}",
+    "overrides:",
+    "  undici: 7.30.1",
+  ].join("\n")
+  assert.deepEqual(parseLockfileHeader(lateOverrides).overrides, { undici: "7.30.1" })
 })
 
 test("current repository passes all repo invariants", () => {

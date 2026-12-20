@@ -116,7 +116,7 @@ const importers: ViewImporters = {
   faq: () => import("./components/Faq").then((m) => m.Faq),
   industries: () => import("./components/Industries").then((m) => m.Industries),
   vsPresidio: () => import("./components/ComparePages").then((m) => m.VsPresidio),
-  vsAvidentifiera: () => import("./components/ComparePages").then((m) => m.VsAvidentifiera),
+  vsAvidentifiera: () => import("./components/VsAvidentifieraPage").then((m) => m.VsAvidentifiera),
   guideChatgptGdpr: () => import("./components/GdprAiGuide").then((m) => m.GdprAiGuide),
 }
 

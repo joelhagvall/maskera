@@ -91,6 +91,8 @@ export class C413ReceiptLedger {
   private cachedList: readonly C413EgressReceipt[] | null = null
   private readonly sessionHashCache = new Map<string, string>()
   private readonly keyIdJson: string
+  private readonly modelSha256Json: string
+  private readonly policyVersionJson: string
   private prevHash = GENESIS_HASH
   private seq = 0
 
@@ -108,6 +110,8 @@ export class C413ReceiptLedger {
     this.keyIdJson = JSON.stringify(this.keyId)
     this.modelSha256 = options.modelSha256 ?? DEFAULT_MODEL_SHA256
     this.policyVersion = options.policyVersion ?? DEFAULT_POLICY_VERSION
+    this.modelSha256Json = JSON.stringify(this.modelSha256)
+    this.policyVersionJson = JSON.stringify(this.policyVersion)
     this.maxReceipts = Math.max(1, options.maxReceipts ?? 500)
     this.ring = new Array<C413EgressReceipt | undefined>(this.maxReceipts)
   }
@@ -152,7 +156,21 @@ export class C413ReceiptLedger {
       prevReceiptSha256: this.prevHash,
     }
 
-    const bodyJson = canonicalJson(body)
+    // Schema-ordered canonical JSON matching `canonicalJson(body)` byte-for-byte
+    // without recursive Object.keys().sort() overhead (`cleanCounts` is pre-sorted).
+    const bodyJson =
+      `{"c413DomainStatus":"ATTESTED_PSEUDONYMISATION_DOMAIN",` +
+      `"directRedaction":{"countsByLabel":${JSON.stringify(cleanCounts)},"totalCount":${body.directRedaction.totalCount}},` +
+      `"keyBoundary":{"keyTransmitted":false,"vaultStorage":"local-ram-ephemeral"},` +
+      `"modelSha256":${this.modelSha256Json},` +
+      `"policyVersion":${this.policyVersionJson},` +
+      `"prevReceiptSha256":${JSON.stringify(body.prevReceiptSha256)},` +
+      `"redactedPayloadSha256":${JSON.stringify(body.redactedPayloadSha256)},` +
+      `"schema":"maskera.c413.egress-receipt.v1",` +
+      `"seq":${body.seq},` +
+      `"sessionHash":${JSON.stringify(body.sessionHash)},` +
+      `"timestamp":${JSON.stringify(body.timestamp)},` +
+      `"upstreamHost":${JSON.stringify(body.upstreamHost)}}`
     const signature = sign(null, Buffer.from(bodyJson, "utf8"), this.privateKey).toString("base64")
     const receipt: C413EgressReceipt = {
       body,
@@ -175,6 +193,10 @@ export class C413ReceiptLedger {
     }
     this.cachedList = null
     return receipt
+  }
+
+  get size(): number {
+    return this.ringCount
   }
 
   list(): readonly C413EgressReceipt[] {

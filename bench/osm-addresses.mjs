@@ -79,13 +79,21 @@ export function selectAddresses(
     const key = addressKey(address)
     if (excludeKeys.has(key)) continue
     const existing = unique.get(key)
-    const sourceKey = `${address.osmType}/${address.osmId}/${address.region}`
-    const existingSourceKey = existing
-      ? `${existing.osmType}/${existing.osmId}/${existing.region}`
-      : null
-    if (!existing || stableHash(sourceKey) < stableHash(existingSourceKey)) {
-      unique.set(key, address)
+    const sourceHash = stableHash(`${address.osmType}/${address.osmId}/${address.region}`)
+    if (!existing || sourceHash < existing.sourceHash) {
+      unique.set(key, { address, key, sourceHash })
     }
+  }
+
+  const byRegion = new Map()
+  for (const entry of unique.values()) {
+    const regionName = entry.address.region
+    let list = byRegion.get(regionName)
+    if (!list) {
+      list = []
+      byRegion.set(regionName, list)
+    }
+    list.push(entry)
   }
 
   const perRegionTarget = Math.ceil(targetTotal / regions.length)
@@ -94,36 +102,36 @@ export function selectAddresses(
   const leftovers = []
 
   for (const region of regions) {
-    const candidates = [...unique.values()]
-      .filter((address) => address.region === region.name)
-      .sort((a, b) => {
-        const aSource = `${a.osmType}/${a.osmId}/${a.street}/${a.houseNumber}`
-        const bSource = `${b.osmType}/${b.osmId}/${b.street}/${b.houseNumber}`
-        const aHash = stableHash(selectionSalt ? `${selectionSalt}/${aSource}` : aSource)
-        const bHash = stableHash(selectionSalt ? `${selectionSalt}/${bSource}` : bSource)
-        return aHash.localeCompare(bHash)
-      })
+    const regionEntries = byRegion.get(region.name) ?? []
+    const keyed = regionEntries.map((entry) => {
+      const a = entry.address
+      const src = `${a.osmType}/${a.osmId}/${a.street}/${a.houseNumber}`
+      return {
+        entry,
+        hash: stableHash(selectionSalt ? `${selectionSalt}/${src}` : src),
+      }
+    })
+    keyed.sort((a, b) => (a.hash < b.hash ? -1 : a.hash > b.hash ? 1 : 0))
+
     const perStreet = new Map()
-    for (const address of candidates) {
+    let regionCount = 0
+    for (let i = 0; i < keyed.length; i++) {
+      const { address, key } = keyed[i].entry
       const streetKey = address.street.toLocaleLowerCase("sv-SE")
       const count = perStreet.get(streetKey) ?? 0
-      if (
-        selected.length < targetTotal &&
-        count < 2 &&
-        countRegion(selected, region.name) < perRegionTarget
-      ) {
+      if (selected.length < targetTotal && count < 2 && regionCount < perRegionTarget) {
         selected.push(address)
-        selectedKeys.add(addressKey(address))
+        selectedKeys.add(key)
         perStreet.set(streetKey, count + 1)
+        regionCount += 1
       } else {
-        leftovers.push(address)
+        leftovers.push({ address, key })
       }
     }
   }
 
-  for (const address of leftovers) {
+  for (const { address, key } of leftovers) {
     if (selected.length >= targetTotal) break
-    const key = addressKey(address)
     if (selectedKeys.has(key)) continue
     selected.push(address)
     selectedKeys.add(key)
@@ -136,10 +144,6 @@ export function addressKey(address) {
     .replace(/\s+/g, " ")
     .trim()
     .toLocaleLowerCase("sv-SE")
-}
-
-function countRegion(addresses, region) {
-  return addresses.reduce((count, address) => count + Number(address.region === region), 0)
 }
 
 export function buildCorpus(addresses) {

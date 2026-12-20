@@ -154,15 +154,18 @@ function organisationCore(value) {
   return core
 }
 
+const TEST_PERSONNUMMER_LIST = [...TEST_PERSONNUMMER]
+const TEST_SAMORDNINGSNUMMER_LIST = [...TEST_SAMORDNINGSNUMMER]
+
 function approvedIdentity(value, kind) {
   const digits = value.replace(/\D/g, "")
   if (kind === "personnummer") {
-    return [...TEST_PERSONNUMMER].some((testValue) =>
+    return TEST_PERSONNUMMER_LIST.some((testValue) =>
       digits.length === 12 ? testValue === digits : testValue.endsWith(digits),
     )
   }
   if (kind === "samordningsnummer") {
-    return [...TEST_SAMORDNINGSNUMMER].some((testValue) =>
+    return TEST_SAMORDNINGSNUMMER_LIST.some((testValue) =>
       digits.length === 12 ? testValue === digits : testValue.endsWith(digits),
     )
   }
@@ -216,10 +219,36 @@ function approvedIp(value) {
   )
 }
 
+const IDENTITY_PATTERN = /\b(?:(?:19|20)\d{6}[-+]?\d{4}|\d{6}[-+]?\d{4}|16\d{10})\b/g
+const IBAN_PATTERN = /\bSE\d{2}(?:\s?\d){20}\b/gi
+const CARD_PATTERN = /\b\d(?:[ -]?\d){12,18}\b/g
+const BANKGIRO_PATTERN = /\b\d{3,4}-\d{4}\b/g
+const HASH_SPAN_PATTERN = /\b[a-f0-9]{40}(?:[a-f0-9]{24})?\b/gi
+const PHONE_PATTERN =
+  /(?:^|[^\d])((?:\+46[\s-]?(?:\(0\)[\s-]?)?|0)(?:7[02369]|[1-9]\d?)(?:[\s-]{0,3}\d){6,8})\b/g
+const EMAIL_PATTERN = /[A-ZÅÄÖ0-9._%+-]+@[A-ZÅÄÖ0-9.-]+\.[A-Z]{2,}\b/gi
+const ISO_DATE_ONLY_PATTERN = /^\d{4}-\d{2}-\d{2}$/
+const LABELLED_RECORD_PATTERN =
+  /\b(?:ärende(?:nummer|nr)?|kund(?:nummer|nr)?|referensnummer|journalnummer|ordernummer|fastighetsbeteckning)\s*[:#]?\s*((?!(?:TEST|PROV|FIKTIV|EXEMPEL|SYNTET)[-:])(?=[\p{L}\p{N}:/.-]*\d)[\p{L}\p{N}][\p{L}\p{N}:/.-]{2,})\b/giu
+const PLUSGIRO_WORD_PATTERN = /plusgiro/i
+const PLUSGIRO_PATTERN = /\b\d(?:\s?\d){1,6}-\d\b/g
+const IP_PATTERN = /\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b/g
+const POSTNUMMER_PATTERN = /\b[1-9]\d{2}\s\d{2}\b|\b[1-9]\d{4}\b(?=\s+[A-ZÅÄÖ])/g
+const ADDRESS_PATTERN =
+  /\b(?:[\p{L}-]+(?:gatan|vägen|gränd|torget|allén|stigen|backen|kajen|stranden)|(?:[\p{L}-]+\s+){1,3}(?:gata|väg|gränd|torg|allé|allén|stig|backe|plats|kaj|strand))\s+(?:nr\s+)?\d{1,3}[A-Da-d]?\b/giu
+const ANNOTATED_ADDRESS_PATTERNS = [
+  /\{\s*value:\s*["']([^"']+)["'],\s*label:\s*["']ADDRESS["']/giu,
+  /\[ADR:([^\]]+)\]/giu,
+  /"label"\s*:\s*"ADDRESS"\s*,\s*"value"\s*:\s*"([^"]+)"/giu,
+]
+
 const issues = []
 
 function report(file, text, index, kind) {
-  const line = text.slice(0, index).split("\n").length
+  let line = 1
+  for (let p = text.indexOf("\n"); p !== -1 && p < index; p = text.indexOf("\n", p + 1)) {
+    line += 1
+  }
   issues.push({ file, line, kind })
 }
 
@@ -237,22 +266,22 @@ for (const file of repoFiles) {
   if (buffer.includes(0)) continue
   const text = buffer.toString("utf8")
 
-  const identityPattern = /\b(?:(?:19|20)\d{6}[-+]?\d{4}|\d{6}[-+]?\d{4}|16\d{10})\b/g
-  const identityMatches = [...text.matchAll(identityPattern)]
-  const ibanPattern = /\bSE\d{2}(?:\s?\d){20}\b/gi
-  const ibanMatches = [...text.matchAll(ibanPattern)]
-  const cardPattern = /\b\d(?:[ -]?\d){12,18}\b/g
-  const cardMatches = [...text.matchAll(cardPattern)]
-  const bankgiroPattern = /\b\d{3,4}-\d{4}\b/g
-  const bankgiroMatches = [...text.matchAll(bankgiroPattern)]
+  const identityMatches = [...text.matchAll(IDENTITY_PATTERN)]
+  const ibanMatches =
+    text.includes("SE") || text.includes("se") || text.includes("Se") || text.includes("sE")
+      ? [...text.matchAll(IBAN_PATTERN)]
+      : []
+  const cardMatches = [...text.matchAll(CARD_PATTERN)]
+  const bankgiroMatches = text.includes("-") ? [...text.matchAll(BANKGIRO_PATTERN)] : []
   // Model revisions and SHA-256 attestations are opaque hexadecimal values.
   // Numeric runs inside them can look like Swedish phone prefixes; protect
   // only the exact 40/64-character hash span, never the rest of the file.
-  const hashSpans = [...text.matchAll(/\b[a-f0-9]{40}(?:[a-f0-9]{24})?\b/gi)].map((match) => [
+  const hashSpans = [...text.matchAll(HASH_SPAN_PATTERN)].map((match) => [
     match.index,
     match.index + match[0].length,
   ])
   const overlapsHash = (start, end) =>
+    hashSpans.length > 0 &&
     hashSpans.some(([hashStart, hashEnd]) => hashStart < end && hashEnd > start)
   const accountMatches = [...text.matchAll(ACCOUNT_PATTERN)]
   // A registered test account written as clearing, comma and account
@@ -285,9 +314,7 @@ for (const file of repoFiles) {
   if (!file.endsWith(".css")) {
     // Keep in sync with the phone detector in packages/core/src/detectors:
     // up to three separator characters between digits ("070 - 174 06 58").
-    const phonePattern =
-      /(?:^|[^\d])((?:\+46[\s-]?(?:\(0\)[\s-]?)?|0)(?:7[02369]|[1-9]\d?)(?:[\s-]{0,3}\d){6,8})\b/g
-    for (const match of text.matchAll(phonePattern)) {
+    for (const match of text.matchAll(PHONE_PATTERN)) {
       const value = match[1]
       const start = match.index + match[0].indexOf(value)
       const end = start + value.length
@@ -307,10 +334,11 @@ for (const file of repoFiles) {
     }
   }
 
-  const emailPattern = /[A-ZÅÄÖ0-9._%+-]+@[A-ZÅÄÖ0-9.-]+\.[A-Z]{2,}\b/gi
-  for (const match of text.matchAll(emailPattern)) {
-    if (match.index > 0 && text[match.index - 1] === "@") continue
-    if (!approvedEmail(match[0])) report(file, text, match.index, "email", match[0])
+  if (text.includes("@")) {
+    for (const match of text.matchAll(EMAIL_PATTERN)) {
+      if (match.index > 0 && text[match.index - 1] === "@") continue
+      if (!approvedEmail(match[0])) report(file, text, match.index, "email", match[0])
+    }
   }
 
   for (const match of ibanMatches) {
@@ -337,7 +365,7 @@ for (const file of repoFiles) {
   }
 
   for (const match of accountMatches) {
-    if (/^\d{4}-\d{2}-\d{2}$/.test(match[1])) continue
+    if (ISO_DATE_ONLY_PATTERN.test(match[1])) continue
     const digits = match[1].replace(/\D/g, "")
     if (!TEST_BANK_ACCOUNTS.has(digits)) {
       report(file, text, match.index + match[0].indexOf(match[1]), "bank account", match[1])
@@ -347,45 +375,42 @@ for (const file of repoFiles) {
   // Case/customer/order-style identifiers are linkable even when they are
   // shorter than an account number. Product fixtures must mark them as
   // conspicuous test data instead of inventing a plausible live reference.
-  const labelledRecordPattern =
-    /\b(?:ärende(?:nummer|nr)?|kund(?:nummer|nr)?|referensnummer|journalnummer|ordernummer|fastighetsbeteckning)\s*[:#]?\s*((?!(?:TEST|PROV|FIKTIV|EXEMPEL|SYNTET)[-:])(?=[\p{L}\p{N}:/.-]*\d)[\p{L}\p{N}][\p{L}\p{N}:/.-]{2,})\b/giu
-  for (const match of text.matchAll(labelledRecordPattern)) {
+  for (const match of text.matchAll(LABELLED_RECORD_PATTERN)) {
     report(file, text, match.index, "record reference", match[1])
   }
 
-  const lines = text.split("\n")
-  let offset = 0
-  for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
-    const line = lines[lineIndex]
-    if (/plusgiro/i.test(line)) {
-      const plusgiroPattern = /\b\d(?:\s?\d){1,6}-\d\b/g
-      for (const match of line.matchAll(plusgiroPattern)) {
-        const digits = match[0].replace(/\D/g, "")
-        if (digits.length >= 3 && luhnValid(digits) && !TEST_PLUSGIRO.has(digits)) {
-          report(file, text, offset + match.index, "plusgiro", match[0])
+  if (PLUSGIRO_WORD_PATTERN.test(text)) {
+    const lines = text.split("\n")
+    let offset = 0
+    for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
+      const line = lines[lineIndex]
+      if (PLUSGIRO_WORD_PATTERN.test(line)) {
+        for (const match of line.matchAll(PLUSGIRO_PATTERN)) {
+          const digits = match[0].replace(/\D/g, "")
+          if (digits.length >= 3 && luhnValid(digits) && !TEST_PLUSGIRO.has(digits)) {
+            report(file, text, offset + match.index, "plusgiro", match[0])
+          }
         }
       }
+      offset += line.length + 1
     }
-    offset += line.length + 1
   }
 
   // Natural-language corpora contain dotted bibliography/section references.
   // They are not IP fixtures; source templates and product fixtures remain
   // covered by the IP rule.
-  if (!file.startsWith("training/data")) {
-    const ipPattern = /\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b/g
-    for (const match of text.matchAll(ipPattern)) {
+  if (!file.startsWith("training/data") && text.includes(".")) {
+    for (const match of text.matchAll(IP_PATTERN)) {
       if (!approvedIp(match[0])) report(file, text, match.index, "public IP address", match[0])
     }
   }
 
   if (requiresSyntheticStreet(file)) {
-    const postnummerPattern = /\b[1-9]\d{2}\s\d{2}\b|\b[1-9]\d{4}\b(?=\s+[A-ZÅÄÖ])/g
-    for (const match of text.matchAll(postnummerPattern)) {
+    for (const match of text.matchAll(POSTNUMMER_PATTERN)) {
       const end = match.index + match[0].length
-      const overlapsStructuredValue = [...protectedSpans, ...phoneSpans].some(
-        ([start, protectedEnd]) => start < end && protectedEnd > match.index,
-      )
+      const overlapsStructuredValue =
+        protectedSpans.some(([start, protectedEnd]) => start < end && protectedEnd > match.index) ||
+        phoneSpans.some(([start, protectedEnd]) => start < end && protectedEnd > match.index)
       if (overlapsStructuredValue) continue
       const digits = match[0].replace(/\s/g, "")
       if (!TEST_POSTNUMMER.has(digits)) {
@@ -393,9 +418,7 @@ for (const file of repoFiles) {
       }
     }
 
-    const addressPattern =
-      /\b(?:[\p{L}-]+(?:gatan|vägen|gränd|torget|allén|stigen|backen|kajen|stranden)|(?:[\p{L}-]+\s+){1,3}(?:gata|väg|gränd|torg|allé|allén|stig|backe|plats|kaj|strand))\s+(?:nr\s+)?\d{1,3}[A-Da-d]?\b/giu
-    for (const match of text.matchAll(addressPattern)) {
+    for (const match of text.matchAll(ADDRESS_PATTERN)) {
       if (!approvedSyntheticAddress(match[0])) {
         report(file, text, match.index, "street address", match[0])
       }
@@ -403,15 +426,12 @@ for (const file of repoFiles) {
 
     // Catch annotated address shapes such as farm addresses, free-word
     // endings and abbreviations that the generic street regex cannot parse.
-    const annotatedAddressPatterns = [
-      /\{\s*value:\s*["']([^"']+)["'],\s*label:\s*["']ADDRESS["']/giu,
-      /\[ADR:([^\]]+)\]/giu,
-      /"label"\s*:\s*"ADDRESS"\s*,\s*"value"\s*:\s*"([^"]+)"/giu,
-    ]
-    for (const pattern of annotatedAddressPatterns) {
-      for (const match of text.matchAll(pattern)) {
-        if (!approvedSyntheticAddress(match[1])) {
-          report(file, text, match.index, "annotated street address", match[1])
+    if (text.includes("ADDRESS") || text.includes("[ADR:") || text.includes("[adr:")) {
+      for (const pattern of ANNOTATED_ADDRESS_PATTERNS) {
+        for (const match of text.matchAll(pattern)) {
+          if (!approvedSyntheticAddress(match[1])) {
+            report(file, text, match.index, "annotated street address", match[1])
+          }
         }
       }
     }

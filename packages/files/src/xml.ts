@@ -1,5 +1,6 @@
-import { type Unzipped, type Zippable, zipSync } from "fflate"
+import { deflateSync, type Unzipped } from "fflate"
 import { inspectArchive, type OfficeArchive } from "./officeArchive"
+import { crc32, deflateRawNative } from "./zipChecksum"
 
 const UTF8_DECODER = new TextDecoder("utf-8", { fatal: false })
 const UTF8_ENCODER = new TextEncoder()
@@ -71,11 +72,100 @@ export function decodeOfficeXml(raw: Uint8Array): string {
 const PRECOMPRESSED_EXT_RE = /\.(?:png|jpe?g|gif|webp|zip|mp4|woff2)$/i
 
 export function zipFiles(files: Record<string, Uint8Array>): Uint8Array<ArrayBuffer> {
-  const entries: Zippable = {}
-  for (const [name, data] of Object.entries(files)) {
-    entries[name] = PRECOMPRESSED_EXT_RE.test(name) ? [data, { level: 0 }] : data
+  const names = Object.keys(files)
+  const count = names.length
+  const records: Array<{
+    nameBytes: Uint8Array
+    payload: Uint8Array
+    crc: number
+    expanded: number
+    method: number
+    offset: number
+  }> = new Array(count)
+
+  let localTotal = 0
+  let cdTotal = 0
+  for (let i = 0; i < count; i++) {
+    const name = names[i] as string
+    const data = files[name] as Uint8Array
+    const nameBytes = UTF8_ENCODER.encode(name)
+    const expanded = data.byteLength
+    const crc = crc32(data)
+    let method = 0
+    let payload: Uint8Array = data
+    if (expanded >= 64 && !PRECOMPRESSED_EXT_RE.test(name)) {
+      const deflated = deflateRawNative(data, 1) ?? deflateSync(data, { level: 1 })
+      if (deflated.byteLength > 0 && deflated.byteLength < expanded) {
+        method = 8
+        payload = deflated
+      }
+    }
+    records[i] = { nameBytes, payload, crc, expanded, method, offset: localTotal }
+    localTotal += 30 + nameBytes.byteLength + payload.byteLength
+    cdTotal += 46 + nameBytes.byteLength
   }
-  return zipSync(entries, { level: 1 }) as Uint8Array<ArrayBuffer>
+
+  const out = new Uint8Array(localTotal + cdTotal + 22)
+  const view = new DataView(out.buffer)
+  let pos = 0
+
+  for (let i = 0; i < count; i++) {
+    const r = records[i] as (typeof records)[number]
+    const nl = r.nameBytes.byteLength
+    const cl = r.payload.byteLength
+    view.setUint32(pos, 0x04034b50, true)
+    view.setUint16(pos + 4, 20, true)
+    view.setUint16(pos + 6, 0x0800, true)
+    view.setUint16(pos + 8, r.method, true)
+    view.setUint16(pos + 10, 0, true)
+    view.setUint16(pos + 12, 0x0021, true)
+    view.setUint32(pos + 14, r.crc, true)
+    view.setUint32(pos + 18, cl, true)
+    view.setUint32(pos + 22, r.expanded, true)
+    view.setUint16(pos + 26, nl, true)
+    view.setUint16(pos + 28, 0, true)
+    pos += 30
+    out.set(r.nameBytes, pos)
+    pos += nl
+    out.set(r.payload, pos)
+    pos += cl
+  }
+
+  const cdOffset = pos
+  for (let i = 0; i < count; i++) {
+    const r = records[i] as (typeof records)[number]
+    const nl = r.nameBytes.byteLength
+    view.setUint32(pos, 0x02014b50, true)
+    view.setUint16(pos + 4, 20, true)
+    view.setUint16(pos + 6, 20, true)
+    view.setUint16(pos + 8, 0x0800, true)
+    view.setUint16(pos + 10, r.method, true)
+    view.setUint16(pos + 12, 0, true)
+    view.setUint16(pos + 14, 0x0021, true)
+    view.setUint32(pos + 16, r.crc, true)
+    view.setUint32(pos + 20, r.payload.byteLength, true)
+    view.setUint32(pos + 24, r.expanded, true)
+    view.setUint16(pos + 28, nl, true)
+    view.setUint16(pos + 30, 0, true)
+    view.setUint16(pos + 32, 0, true)
+    view.setUint16(pos + 34, 0, true)
+    view.setUint16(pos + 36, 0, true)
+    view.setUint32(pos + 38, 0, true)
+    view.setUint32(pos + 42, r.offset, true)
+    pos += 46
+    out.set(r.nameBytes, pos)
+    pos += nl
+  }
+
+  view.setUint32(pos, 0x06054b50, true)
+  view.setUint16(pos + 4, 0, true)
+  view.setUint16(pos + 6, 0, true)
+  view.setUint16(pos + 8, count, true)
+  view.setUint16(pos + 10, count, true)
+  view.setUint32(pos + 12, cdTotal, true)
+  view.setUint32(pos + 16, cdOffset, true)
+  view.setUint16(pos + 20, 0, true)
+  return out
 }
 
 export function unescapeXml(value: string): string {
@@ -146,8 +236,28 @@ function escapeRegexLiteral(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }
 
-const XML_SCAN_RE_CACHE = new Map<string, RegExp>()
+function isXmlNameChar(c: number): boolean {
+  return (
+    (c >= 97 && c <= 122) ||
+    (c >= 65 && c <= 90) ||
+    (c >= 48 && c <= 57) ||
+    c === 58 ||
+    c === 95 ||
+    c === 45 ||
+    c === 46
+  )
+}
 
+function isXmlWs(c: number): boolean {
+  return c === 32 || c === 9 || c === 10 || c === 13
+}
+
+/**
+ * Strictly linear-time O(N) XML container/text-node scanner using `indexOf("<")`.
+ * Handles XML comments (`<!--...-->`) and CDATA sections without regex
+ * backtracking, avoiding ReDoS on malformed/unclosed tags and skipping
+ * `openTag` allocations unless needed.
+ */
 export function extractXmlTextContainers(
   xml: string,
   containerTag: string,
@@ -160,85 +270,168 @@ export function extractXmlTextContainers(
 ): XmlTextContainer[] {
   const sTags = options?.separatorTags ?? {}
   const rTags = options?.removableTags ?? {}
-  const simple = !xml.includes("<![CDATA[") && !xml.includes("<!--")
-  const key = `${simple ? 1 : 0}${options?.allowPrefix ? 1 : 0}\0${containerTag}\0${textTags.join(",")}\0${Object.keys(sTags).join(",")}\0${Object.keys(rTags).join(",")}`
-  let scanRe = XML_SCAN_RE_CACHE.get(key)
-  if (!scanRe) {
-    const pfx = options?.allowPrefix ? "(?:[A-Za-z_][\\w.-]*:)?" : ""
-    const esc = (t: string) => `${pfx}${escapeRegexLiteral(t)}`
-    const ec = esc(containerTag)
-    const sepNames = [...Object.keys(sTags), ...Object.keys(rTags)]
-    const sepAlt = sepNames.map(esc).join("|")
-    const scAlt = [...textTags, ...sepNames].map(esc).join("|")
-    const tAlt = textTags.map(esc).join("|")
-    const parts = [
-      `<(${ec})(?:\\s[^>]*)?>`,
-      `<\\/(${ec})>`,
-      `<(${scAlt})(?:\\s[^>]*)?\\/>`,
-      `<(${tAlt})(\\s[^>]*)?>(${simple ? "[^<]*" : "[\\s\\S]*?"})<\\/\\4>`,
-    ]
-    if (sepAlt) parts.push(`<(${sepAlt})(?:\\s[^>]*)?><\\/\\7>`)
-    scanRe = new RegExp(parts.join("|"), "g")
-    if (XML_SCAN_RE_CACHE.size < 64) XML_SCAN_RE_CACHE.set(key, scanRe)
+  const allowPrefix = options?.allowPrefix === true
+  const textTagSet = new Set(textTags)
+  const hasSep = Object.keys(sTags).length > 0
+  const hasRem = Object.keys(rTags).length > 0
+
+  const matchTag = (rawName: string): string => {
+    if (!allowPrefix) return rawName
+    const colon = rawName.indexOf(":")
+    return colon >= 0 ? rawName.slice(colon + 1) : rawName
   }
-  scanRe.lastIndex = 0
 
   const containers: XmlTextContainer[] = []
   const stack: Array<{ nodes: XmlTextNodeSpan[]; rem: XmlRemovableTagSpan[]; text: string }> = []
-  let tok: RegExpExecArray | null = scanRe.exec(xml)
-  while (tok !== null) {
-    if (tok[1] !== undefined) {
-      if (!tok[0].endsWith("/>")) stack.push({ nodes: [], rem: [], text: "" })
-    } else if (tok[2] !== undefined) {
-      const f = stack.pop()
-      if (f && f.nodes.length > 0) {
-        containers.push({
-          text: f.text,
-          nodes: f.nodes,
-          ...(f.rem.length > 0 ? { removableTags: f.rem } : {}),
-        })
+  const len = xml.length
+  let pos = 0
+
+  while (pos < len) {
+    const lt = xml.indexOf("<", pos)
+    if (lt < 0) break
+    const nextCode = lt + 1 < len ? xml.charCodeAt(lt + 1) : 0
+
+    // Skip comments, CDATA, PI, DOCTYPE in O(N).
+    if (nextCode === 33) {
+      if (xml.startsWith("<!--", lt)) {
+        const end = xml.indexOf("-->", lt + 4)
+        pos = end < 0 ? len : end + 3
+        continue
       }
-    } else if (tok[3] !== undefined || tok[7] !== undefined) {
-      const top = stack[stack.length - 1]
-      if (top) {
-        let tag = tok[3] ?? tok[7] ?? ""
-        if (options?.allowPrefix) {
-          const ci = tag.indexOf(":")
-          if (ci >= 0) tag = tag.slice(ci + 1)
-        }
-        if (Object.hasOwn(rTags, tag)) {
-          const cs = top.text.length
-          top.text += rTags[tag] ?? ""
-          top.rem.push({
-            start: tok.index,
-            end: tok.index + tok[0].length,
-            combinedStart: cs,
-            combinedEnd: top.text.length,
-          })
-        } else if (sTags[tag]) top.text += sTags[tag]
+      if (xml.startsWith("<![CDATA[", lt)) {
+        const end = xml.indexOf("]]>", lt + 9)
+        pos = end < 0 ? len : end + 3
+        continue
       }
-    } else if (tok[4] !== undefined) {
-      const top = stack[stack.length - 1]
-      if (top) {
-        const openTag = `<${tok[4]}${tok[5] ?? ""}>`
-        const raw = tok[6] ?? ""
-        const text = unescapeXml(raw)
-        const contentStart = tok.index + openTag.length
-        const cs = top.text.length
-        top.text += text
-        top.nodes.push({
-          tagStart: tok.index,
-          contentStart,
-          contentEnd: contentStart + raw.length,
-          openTag,
-          text,
-          combinedStart: cs,
-          combinedEnd: top.text.length,
-        })
-      }
+      const gt = xml.indexOf(">", lt + 2)
+      pos = gt < 0 ? len : gt + 1
+      continue
     }
-    tok = scanRe.exec(xml)
+    if (nextCode === 63) {
+      const end = xml.indexOf("?>", lt + 2)
+      pos = end < 0 ? len : end + 2
+      continue
+    }
+
+    const isClose = nextCode === 47 // '/'
+    const nameStart = isClose ? lt + 2 : lt + 1
+    let nameEnd = nameStart
+    while (nameEnd < len && isXmlNameChar(xml.charCodeAt(nameEnd))) nameEnd++
+    if (nameEnd === nameStart) {
+      pos = lt + 1
+      continue
+    }
+
+    const gt = xml.indexOf(">", nameEnd)
+    if (gt < 0) break
+    const afterNameCode = nameEnd < gt ? xml.charCodeAt(nameEnd) : 62
+    const selfClose = !isClose && xml.charCodeAt(gt - 1) === 47
+    if (afterNameCode !== 62 && !isXmlWs(afterNameCode) && !(selfClose && nameEnd === gt - 1)) {
+      pos = gt + 1
+      continue
+    }
+
+    const rawName = xml.slice(nameStart, nameEnd)
+    const localName = matchTag(rawName)
+
+    if (isClose) {
+      if (localName === containerTag) {
+        const f = stack.pop()
+        if (f && f.nodes.length > 0) {
+          containers.push({
+            text: f.text,
+            nodes: f.nodes,
+            ...(f.rem.length > 0 ? { removableTags: f.rem } : {}),
+          })
+        }
+      }
+      pos = gt + 1
+      continue
+    }
+
+    if (localName === containerTag) {
+      if (!selfClose) stack.push({ nodes: [], rem: [], text: "" })
+      pos = gt + 1
+      continue
+    }
+
+    const top = stack[stack.length - 1]
+    if (!top) {
+      pos = gt + 1
+      continue
+    }
+
+    if (textTagSet.has(localName)) {
+      if (selfClose) {
+        pos = gt + 1
+        continue
+      }
+      const closeTag = `</${rawName}>`
+      const contentStart = gt + 1
+      const closeIdx = xml.indexOf(closeTag, contentStart)
+      if (closeIdx < 0) {
+        pos = contentStart
+        continue
+      }
+      const raw = xml.slice(contentStart, closeIdx)
+      const text = unescapeXml(raw)
+      const cs = top.text.length
+      top.text += text
+      top.nodes.push({
+        tagStart: lt,
+        contentStart,
+        contentEnd: closeIdx,
+        openTag: "",
+        text,
+        combinedStart: cs,
+        combinedEnd: top.text.length,
+      })
+      pos = closeIdx + closeTag.length
+      continue
+    }
+
+    if (hasRem && Object.hasOwn(rTags, localName)) {
+      let tagEnd = gt + 1
+      if (!selfClose) {
+        const closeTag = `</${rawName}>`
+        if (xml.startsWith(closeTag, tagEnd)) {
+          tagEnd += closeTag.length
+        } else {
+          pos = gt + 1
+          continue
+        }
+      }
+      const cs = top.text.length
+      top.text += rTags[localName] ?? ""
+      top.rem.push({
+        start: lt,
+        end: tagEnd,
+        combinedStart: cs,
+        combinedEnd: top.text.length,
+      })
+      pos = tagEnd
+      continue
+    }
+
+    if (hasSep && Object.hasOwn(sTags, localName)) {
+      let tagEnd = gt + 1
+      if (!selfClose) {
+        const closeTag = `</${rawName}>`
+        if (xml.startsWith(closeTag, tagEnd)) {
+          tagEnd += closeTag.length
+        } else {
+          pos = gt + 1
+          continue
+        }
+      }
+      top.text += sTags[localName] ?? ""
+      pos = tagEnd
+      continue
+    }
+
+    pos = gt + 1
   }
+
   return containers
 }
 
@@ -250,6 +443,7 @@ function ensurePreserveSpace(openTag: string, nextText: string): string {
 export function collectXmlContainerPatches(
   containers: readonly XmlTextContainer[],
   replacementsByContainer: ReadonlyMap<number, readonly TextReplacementSpan[]>,
+  sourceXml?: string,
 ): RawPatch[] {
   const patches: RawPatch[] = []
   for (const [ci, spans] of replacementsByContainer.entries()) {
@@ -257,27 +451,30 @@ export function collectXmlContainerPatches(
     if (!c || spans.length === 0) continue
     const nodes = c.nodes
     const sorted = spans.length > 1 ? [...spans].sort((a, b) => a.start - b.start) : spans
-    const nextTexts = nodes.map((n) => n.text)
-    let ne = nodes.length - 1
+    const editsByNode = new Map<number, Array<{ start: number; end: number; rep: string }>>()
+    let ne = 0
 
-    for (let s = sorted.length - 1; s >= 0; s--) {
+    for (let s = 0; s < sorted.length; s++) {
       const sp = sorted[s]
       if (!sp || sp.end <= sp.start) continue
-      while (ne + 1 < nodes.length && nodes[ne + 1]!.combinedStart < sp.end) ne++
-      while (ne >= 0 && nodes[ne]!.combinedStart >= sp.end) ne--
-      let ns = ne
-      while (ns > 0 && nodes[ns - 1]!.combinedEnd > sp.start) ns--
+      while (ne < nodes.length && (nodes[ne] as XmlTextNodeSpan).combinedEnd <= sp.start) ne++
       let placed = false
-      for (let n = Math.max(0, ns); n <= ne; n++) {
-        const node = nodes[n]!
+      for (let n = ne; n < nodes.length; n++) {
+        const node = nodes[n] as XmlTextNodeSpan
+        if (node.combinedStart >= sp.end) break
         const os = Math.max(sp.start, node.combinedStart)
         const oe = Math.min(sp.end, node.combinedEnd)
         if (oe <= os) continue
-        const cur = nextTexts[n] ?? ""
-        nextTexts[n] =
-          cur.slice(0, os - node.combinedStart) +
-          (placed ? "" : sp.replacement) +
-          cur.slice(oe - node.combinedStart)
+        let list = editsByNode.get(n)
+        if (!list) {
+          list = []
+          editsByNode.set(n, list)
+        }
+        list.push({
+          start: os - node.combinedStart,
+          end: oe - node.combinedStart,
+          rep: placed ? "" : sp.replacement,
+        })
         placed = true
       }
       if (c.removableTags) {
@@ -291,14 +488,27 @@ export function collectXmlContainerPatches(
       }
     }
 
-    for (let n = 0; n < nodes.length; n++) {
-      const node = nodes[n]!
-      const nt = nextTexts[n]
-      if (nt !== undefined && nt !== node.text) {
+    for (const [n, edits] of editsByNode.entries()) {
+      const node = nodes[n] as XmlTextNodeSpan
+      const orig = node.text
+      const parts: string[] = []
+      let cur = 0
+      for (let i = 0; i < edits.length; i++) {
+        const ed = edits[i] as { start: number; end: number; rep: string }
+        if (ed.start < cur) continue
+        if (ed.start > cur) parts.push(orig.slice(cur, ed.start))
+        if (ed.rep.length > 0) parts.push(ed.rep)
+        cur = ed.end
+      }
+      if (cur < orig.length) parts.push(orig.slice(cur))
+      const nt = parts.join("")
+      if (nt !== orig) {
+        const openTag =
+          node.openTag || (sourceXml ? sourceXml.slice(node.tagStart, node.contentStart) : "")
         patches.push({
           start: node.tagStart,
           end: node.contentEnd,
-          replacement: `${ensurePreserveSpace(node.openTag, nt)}${escapeXml(nt)}`,
+          replacement: `${ensurePreserveSpace(openTag, nt)}${escapeXml(nt)}`,
         })
       }
     }
@@ -311,7 +521,7 @@ export function applyXmlContainerReplacements(
   containers: readonly XmlTextContainer[],
   replacementsByContainer: ReadonlyMap<number, readonly TextReplacementSpan[]>,
 ): string {
-  return applyRawPatches(xml, collectXmlContainerPatches(containers, replacementsByContainer))
+  return applyRawPatches(xml, collectXmlContainerPatches(containers, replacementsByContainer, xml))
 }
 
 export function scrubXmlMetadata(
@@ -323,18 +533,37 @@ export function scrubXmlMetadata(
   let nextXml = xml
 
   for (const tag of tagNames) {
+    const closeToken = `</${tag}>`
+    if (!nextXml.includes(closeToken)) continue
     const escaped = escapeRegexLiteral(tag)
-    const re = new RegExp(`(<${escaped}(?:\\s[^>]*)?>)([\\s\\S]*?)(<\\/${escaped}>)`, "g")
+    const openRe = new RegExp(`<${escaped}(?:\\s[^>]*)?>`, "g")
     let occurrence = 0
-    nextXml = nextXml.replace(re, (_match, open: string, inner: string, close: string) => {
-      const text = unescapeXml(inner).trim()
-      if (text.length > 0) {
-        found[occurrence === 0 ? tag : `${tag}#${occurrence + 1}`] = text
-        cleared.push(tag)
-        occurrence += 1
+    const parts: string[] = []
+    let cursor = 0
+    let m: RegExpExecArray | null = openRe.exec(nextXml)
+    while (m !== null) {
+      const openStart = m.index
+      const openEnd = openStart + m[0].length
+      if (!m[0].endsWith("/>")) {
+        const closeIdx = nextXml.indexOf(closeToken, openEnd)
+        if (closeIdx < 0) break
+        const inner = nextXml.slice(openEnd, closeIdx)
+        const text = unescapeXml(inner).trim()
+        if (text.length > 0) {
+          found[occurrence === 0 ? tag : `${tag}#${occurrence + 1}`] = text
+          cleared.push(tag)
+          occurrence += 1
+        }
+        parts.push(nextXml.slice(cursor, openEnd), closeToken)
+        cursor = closeIdx + closeToken.length
+        openRe.lastIndex = cursor
       }
-      return `${open}${close}`
-    })
+      m = openRe.exec(nextXml)
+    }
+    if (parts.length > 0) {
+      parts.push(nextXml.slice(cursor))
+      nextXml = parts.join("")
+    }
   }
 
   return { xml: nextXml, found, cleared }
@@ -467,8 +696,10 @@ export async function redactXmlAttributes(
   }> = []
 
   for (const spec of specs) {
-    if (!xml.includes(spec.attr) || (!spec.allowPrefix && !xml.includes(`<${spec.tag}`))) continue
-    const tagPat = `${spec.allowPrefix ? "(?:[A-Za-z_][\\w.-]*:)?" : ""}${escapeRegexLiteral(spec.tag)}`
+    if (!xml.includes(spec.attr) || !xml.includes(spec.tag)) continue
+    const usePrefix = Boolean(spec.allowPrefix) && xml.includes(`:${spec.tag}`)
+    if (!usePrefix && !xml.includes(`<${spec.tag}`)) continue
+    const tagPat = `${usePrefix ? "(?:[A-Za-z_][\\w.-]*:)?" : ""}${escapeRegexLiteral(spec.tag)}`
     const tagRe = new RegExp(`<(${tagPat})\\b[^>]*>`, "g")
     const attrRe = new RegExp(`\\b${escapeRegexLiteral(spec.attr)}=(?:"([^"]*)"|'([^']*)')`)
     let m: RegExpExecArray | null = tagRe.exec(xml)
@@ -528,17 +759,31 @@ export async function redactXmlAttributes(
   return { xml: applyRawPatches(xml, patches), originalValues, matchedTags: [...matchedTags] }
 }
 
+const EXACT_TAG_FILTER_RE = /^\^([A-Za-z_][\w:.-]*)\$$/
+
 export async function redactXmlLeafElements(
   xml: string,
   redactFn: RedactLike,
   tagFilterRe?: RegExp,
 ): Promise<{ xml: string; originalValues: string[] }> {
-  const leafRe = /<([A-Za-z_][\w:.-]*)(?:\s[^>/]*)?>([^<]+)<\/\1>/g
+  let leafRe: RegExp
+  let filterNeeded = Boolean(tagFilterRe)
+  const exactMatch =
+    tagFilterRe && !tagFilterRe.ignoreCase ? EXACT_TAG_FILTER_RE.exec(tagFilterRe.source) : null
+  if (exactMatch?.[1]) {
+    const tag = exactMatch[1]
+    if (!xml.includes(`<${tag}`)) return { xml, originalValues: [] }
+    const esc = escapeRegexLiteral(tag)
+    leafRe = new RegExp(`<(${esc})(?:\\s[^>/]*)?>([^<]+)<\\/${esc}>`, "g")
+    filterNeeded = false
+  } else {
+    leafRe = /<([A-Za-z_][\w:.-]*)(?:\s[^>/]*)?>([^<]+)<\/\1>/g
+  }
   const cands: Array<{ openEnd: number; len: number; text: string }> = []
   let m: RegExpExecArray | null = leafRe.exec(xml)
   while (m !== null) {
     const raw = m[2] ?? ""
-    if ((!tagFilterRe || tagFilterRe.test(m[1] ?? "")) && raw.trim()) {
+    if ((!filterNeeded || tagFilterRe?.test(m[1] ?? "")) && raw.trim()) {
       cands.push({
         openEnd: m.index + m[0].indexOf(">") + 1,
         len: raw.length,

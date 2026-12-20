@@ -159,11 +159,38 @@ const CYRILLIC_CONFUSABLES: Readonly<Record<string, string>> = {
   "\u0445": "x",
 }
 
+const CYRILLIC_CONFUSABLE_BYTE = new Uint8Array(256)
+for (const [cyr, lat] of Object.entries(CYRILLIC_CONFUSABLES)) {
+  CYRILLIC_CONFUSABLE_BYTE[cyr.charCodeAt(0) - 0x0400] = lat.charCodeAt(0)
+}
+
+function isLatinCode(c: number): boolean {
+  return (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 0x00c0 && c <= 0x024f)
+}
+
 const HAS_CYRILLIC_RE = /[\u0400-\u04ff]/
-const LATIN_LETTER_RE = /[A-Za-z\u00c0-\u024f]/
 const WORD_TOKEN_RE = /\p{L}+/gu
 const SWEDISH_HYPHEN_COMPOUND_RE = /(?<!\p{L})([A-ZÅÄÖÉ][a-zåäöé]{2,})-([a-zåäöé]{3,})(?!\p{L})/gu
 const COMPOUND_NER_LABELS = new Set<PiiLabel>(["NAMN", "ORG", "PLATS"])
+/**
+ * Common non-proper-noun English/Swedish hyphenated prefixes (e.g. "Client-side",
+ * "Self-hosted", "Read-only", "Kund-tjänst") that otherwise trigger a wasted
+ * second ONNX pass on coding/agent prompts.
+ */
+const NON_PROPER_COMPOUND_PREFIXES: ReadonlySet<string> = new Set(
+  (
+    "anti,auto,back,best,client,code,cold,cross,data,deep,double,down,dual,edge,end,fast,file," +
+    "first,front,full,half,hard,high,hot,inline,inter,intra,last,left,line,live,load,local,lock," +
+    "long,low,main,meta,micro,mid,mini,mock,multi,near,next,non,off,one,open,out,over,page,pass," +
+    "path,peer,per,post,pre,prev,pull,push,rate,raw,read,real,right,root,round,rule,run,safe,same," +
+    "self,semi,server,short,side,single,slow,soft,span,state,step,sub,sync,task,test,text,time," +
+    "tool,top,tree,true,turn,two,type,under,unit,user,warm,web,well,wide,word,work,write,zero," +
+    "användar,arbets,avtals,bank,bolags,dag,del,drift,efter,företags,för,grund,hel,hem,huvud," +
+    "hyres,höst,journal,konto,kort,krav,kund,kväll,mail,mejl,morgon,mål,månad,natt,person,plan," +
+    "post,pris,sam,sjuk,skatte,slut,sommar,start,stöd,säkerhets,telefon,tid,tilläggs,vecka,vinter," +
+    "vår,ärende,års"
+  ).split(","),
+)
 
 /**
  * Folds Cyrillic homoglyphs back to their 1-to-1 Latin equivalents inside
@@ -178,37 +205,44 @@ export function normalizeMixedScriptHomoglyphs(text: string): {
 
   let latinCount = 0
   let cyrillicCount = 0
-  for (const ch of text) {
-    if (LATIN_LETTER_RE.test(ch)) latinCount += 1
-    else if (HAS_CYRILLIC_RE.test(ch)) cyrillicCount += 1
+  for (let i = 0, len = text.length; i < len; i++) {
+    const c = text.charCodeAt(i)
+    if (isLatinCode(c)) latinCount += 1
+    else if (c >= 0x0400 && c <= 0x04ff) cyrillicCount += 1
   }
   const majorityLatin = latinCount > 0 && latinCount >= cyrillicCount * 2
 
   let changed = false
   const normalized = text.replace(WORD_TOKEN_RE, (word) => {
-    if (!HAS_CYRILLIC_RE.test(word)) return word
-    const hasLatin = LATIN_LETTER_RE.test(word)
-    if (!hasLatin && !majorityLatin) return word
-    // Only fold an all-Cyrillic word if every Cyrillic letter in it is a
-    // confusable (so genuine Russian loanwords with non-confusables stay intact).
-    if (!hasLatin) {
-      for (const ch of word) {
-        if (HAS_CYRILLIC_RE.test(ch) && !(ch in CYRILLIC_CONFUSABLES)) return word
+    let hasCyr = false
+    let hasLat = false
+    let hasNonConfusableCyr = false
+    for (let i = 0, wlen = word.length; i < wlen; i++) {
+      const c = word.charCodeAt(i)
+      if (c >= 0x0400 && c <= 0x04ff) {
+        hasCyr = true
+        if (CYRILLIC_CONFUSABLE_BYTE[c - 0x0400] === 0) hasNonConfusableCyr = true
+      } else if (isLatinCode(c)) {
+        hasLat = true
       }
     }
+    if (!hasCyr) return word
+    if (!hasLat && (!majorityLatin || hasNonConfusableCyr)) return word
     let out = ""
-    let wordChanged = false
-    for (const ch of word) {
-      const mapped = CYRILLIC_CONFUSABLES[ch]
-      if (mapped !== undefined) {
-        out += mapped
-        wordChanged = true
-      } else {
-        out += ch
+    let last = 0
+    for (let i = 0, wlen = word.length; i < wlen; i++) {
+      const c = word.charCodeAt(i)
+      if (c >= 0x0400 && c <= 0x04ff) {
+        const mapped = CYRILLIC_CONFUSABLE_BYTE[c - 0x0400] as number
+        if (mapped !== 0) {
+          out += word.slice(last, i) + String.fromCharCode(mapped)
+          last = i + 1
+        }
       }
     }
-    if (wordChanged) changed = true
-    return out
+    if (last === 0) return word
+    changed = true
+    return out + word.slice(last)
   })
   return { text: normalized, changed }
 }
@@ -231,6 +265,18 @@ async function detectHyphenatedCompoundPrefixes(
 ): Promise<Detection[]> {
   if (!text.includes("-")) return []
   const candidates: Array<{ prefixStart: number; prefixEnd: number; hyphenIndex: number }> = []
+  let sortedExisting = existing
+  if (existing.length > 1) {
+    let isSorted = true
+    for (let i = 1; i < existing.length; i++) {
+      if ((existing[i] as Detection).start < (existing[i - 1] as Detection).start) {
+        isSorted = false
+        break
+      }
+    }
+    if (!isSorted) sortedExisting = [...existing].sort((a, b) => a.start - b.start)
+  }
+  let exIdx = 0
   SWEDISH_HYPHEN_COMPOUND_RE.lastIndex = 0
   for (
     let m = SWEDISH_HYPHEN_COMPOUND_RE.exec(text);
@@ -238,10 +284,24 @@ async function detectHyphenatedCompoundPrefixes(
     m = SWEDISH_HYPHEN_COMPOUND_RE.exec(text)
   ) {
     const prefix = m[1]
-    if (!prefix) continue
+    if (!prefix || NON_PROPER_COMPOUND_PREFIXES.has(prefix.toLowerCase())) continue
     const prefixStart = m.index
     const prefixEnd = prefixStart + prefix.length
-    const alreadyCovered = existing.some((d) => d.start < prefixEnd && d.end > prefixStart)
+    while (
+      exIdx < sortedExisting.length &&
+      (sortedExisting[exIdx] as Detection).end <= prefixStart
+    ) {
+      exIdx += 1
+    }
+    let alreadyCovered = false
+    for (let j = exIdx; j < sortedExisting.length; j++) {
+      const d = sortedExisting[j] as Detection
+      if (d.start >= prefixEnd) break
+      if (d.end > prefixStart) {
+        alreadyCovered = true
+        break
+      }
+    }
     if (!alreadyCovered) {
       candidates.push({ prefixStart, prefixEnd, hyphenIndex: prefixEnd })
     }
@@ -320,8 +380,14 @@ async function detectHyphenatedCompoundPrefixes(
   const extra: Detection[] = []
   const clinical = profile === "clinical"
 
-  for (const batch of batches) {
-    const rawDetections = await ner.detect(batch.packedText)
+  const batchDetections =
+    batches.length === 1
+      ? [await ner.detect((batches[0] as (typeof batches)[number]).packedText)]
+      : await Promise.all(batches.map((batch) => ner.detect(batch.packedText)))
+
+  for (let bi = 0; bi < batches.length; bi++) {
+    const batch = batches[bi] as (typeof batches)[number]
+    const rawDetections = batchDetections[bi] ?? []
     let entryIdx = 0
     for (const d of rawDetections) {
       if (!COMPOUND_NER_LABELS.has(d.label)) continue
@@ -388,24 +454,32 @@ function normalizeCustomTerms(rawTerms: readonly string[]): string[] {
  * Builds a deterministic, case-insensitive, longest-first detector for caller-
  * supplied custom protected terms (client names, case IDs, codenames).
  */
-export function buildCustomTermsDetector(rawTerms: readonly string[]): Detector | null {
-  const sorted = normalizeCustomTerms(rawTerms)
+function buildCustomTermsDetectorFromSorted(sorted: readonly string[]): Detector | null {
   if (sorted.length === 0) return null
 
-  // Embed per-term word boundaries inside the alternation so a longer term
-  // whose trailing boundary fails (e.g. "Acme Corp" inside "Acme Corporation")
-  // backtracks to the shorter valid whole-word term ("Acme").
-  const pattern = new RegExp(
-    sorted
-      .map((term) => {
-        const escaped = escapeRegExp(term)
-        const startGuard = WORD_CHAR.test(term[0] ?? "") ? "(?<![\\p{L}\\p{N}_])" : ""
-        const endGuard = WORD_CHAR.test(term[term.length - 1] ?? "") ? "(?![\\p{L}\\p{N}_])" : ""
-        return `${startGuard}${escaped}${endGuard}`
-      })
-      .join("|"),
-    "giu",
-  )
+  let allWordBounded = true
+  for (let i = 0; i < sorted.length; i++) {
+    const term = sorted[i] as string
+    if (!WORD_CHAR.test(term[0] ?? "") || !WORD_CHAR.test(term[term.length - 1] ?? "")) {
+      allWordBounded = false
+      break
+    }
+  }
+
+  // Factor common word-boundary guards outside the alternation when all terms
+  // are word-bounded (preserving exact longest-first backtracking semantics),
+  // falling back to per-term guards only for punctuation-bounded terms.
+  const source = allWordBounded
+    ? `(?<![\\p{L}\\p{N}_])(?:${sorted.map(escapeRegExp).join("|")})(?![\\p{L}\\p{N}_])`
+    : sorted
+        .map((term) => {
+          const escaped = escapeRegExp(term)
+          const startGuard = WORD_CHAR.test(term[0] ?? "") ? "(?<![\\p{L}\\p{N}_])" : ""
+          const endGuard = WORD_CHAR.test(term[term.length - 1] ?? "") ? "(?![\\p{L}\\p{N}_])" : ""
+          return `${startGuard}${escaped}${endGuard}`
+        })
+        .join("|")
+  const pattern = new RegExp(source, "giu")
 
   return {
     label: "EGENT",
@@ -424,6 +498,10 @@ export function buildCustomTermsDetector(rawTerms: readonly string[]): Detector 
       return out
     },
   }
+}
+
+export function buildCustomTermsDetector(rawTerms: readonly string[]): Detector | null {
+  return buildCustomTermsDetectorFromSorted(normalizeCustomTerms(rawTerms))
 }
 
 function sameStringList(a: readonly string[], b: readonly string[]): boolean {
@@ -546,7 +624,10 @@ export function createMaskeraEngine(options: EngineOptions = {}): MaskeraEngine 
   const customDetectorCache = new Map<string, Detector | null>()
   const customTermsRefCache = new WeakMap<
     readonly string[],
-    { snapshot: readonly string[]; value: { detector: Detector | null; termsKey: string } }
+    {
+      snapshot: readonly string[]
+      value: { detector: Detector | null; detectors: Detector[]; termsKey: string }
+    }
   >()
   let cacheHits = 0
   let cacheMisses = 0
@@ -598,16 +679,19 @@ export function createMaskeraEngine(options: EngineOptions = {}): MaskeraEngine 
 
   function getCustomDetector(rawTerms: readonly string[] | undefined): {
     detector: Detector | null
+    detectors: Detector[]
     termsKey: string
   } {
-    if (!rawTerms || rawTerms.length === 0) return { detector: null, termsKey: "" }
+    if (!rawTerms || rawTerms.length === 0) {
+      return { detector: null, detectors: hybridDefaultDetectors, termsKey: "" }
+    }
     const refCached = customTermsRefCache.get(rawTerms)
     if (refCached && sameStringList(refCached.snapshot, rawTerms)) {
       return refCached.value
     }
     const sorted = normalizeCustomTerms(rawTerms)
     if (sorted.length === 0) {
-      const emptyVal = { detector: null, termsKey: "" }
+      const emptyVal = { detector: null, detectors: hybridDefaultDetectors, termsKey: "" }
       customTermsRefCache.set(rawTerms, { snapshot: [...rawTerms], value: emptyVal })
       return emptyVal
     }
@@ -618,14 +702,15 @@ export function createMaskeraEngine(options: EngineOptions = {}): MaskeraEngine 
       customDetectorCache.delete(termsKey)
       customDetectorCache.set(termsKey, detector)
     } else {
-      detector = buildCustomTermsDetector(sorted)
+      detector = buildCustomTermsDetectorFromSorted(sorted)
       if (customDetectorCache.size >= MAX_CUSTOM_DETECTOR_CACHE) {
         const oldest = customDetectorCache.keys().next().value
         if (oldest !== undefined) customDetectorCache.delete(oldest)
       }
       customDetectorCache.set(termsKey, detector)
     }
-    const value = { detector, termsKey }
+    const detectors = detector ? [...hybridDefaultDetectors, detector] : hybridDefaultDetectors
+    const value = { detector, detectors, termsKey }
     customTermsRefCache.set(rawTerms, { snapshot: [...rawTerms], value })
     return value
   }
@@ -679,7 +764,7 @@ export function createMaskeraEngine(options: EngineOptions = {}): MaskeraEngine 
     modeUsed: "hybrid" | "rules"
   }> {
     const requestedMode = req.mode ?? defaultMode
-    const { detector: customDetector, termsKey } = getCustomDetector(req.customTerms)
+    const { detectors, termsKey } = getCustomDetector(req.customTerms)
 
     const cacheKey =
       maxCacheEntries > 0 && text.length > 0
@@ -701,10 +786,6 @@ export function createMaskeraEngine(options: EngineOptions = {}): MaskeraEngine 
       }
       cacheMisses += 1
     }
-
-    const detectors = customDetector
-      ? [...hybridDefaultDetectors, customDetector]
-      : hybridDefaultDetectors
 
     if (requestedMode === "rules") {
       const canonical = canonicalize(text)
@@ -763,20 +844,23 @@ export function createMaskeraEngine(options: EngineOptions = {}): MaskeraEngine 
         detectors,
         profile: req.profile,
       })
-      const baseDetections: Detection[] = baseRes.redactions.map((r) => ({
-        start: r.start,
-        end: r.end,
-        label: r.label,
-        value: nerInput.slice(r.start, r.end),
-      }))
-      const compoundExtras = await detectHyphenatedCompoundPrefixes(
-        nerInput,
-        ner,
-        req.profile,
-        baseDetections,
-      )
-      const combined =
-        compoundExtras.length > 0 ? [...baseDetections, ...compoundExtras] : baseDetections
+      const needsCompoundPass = nerInput.includes("-")
+      let baseDetections: Detection[] | null = null
+      let compoundExtras: Detection[] = []
+      if (needsCompoundPass) {
+        baseDetections = baseRes.redactions.map((r) => ({
+          start: r.start,
+          end: r.end,
+          label: r.label,
+          value: nerInput.slice(r.start, r.end),
+        }))
+        compoundExtras = await detectHyphenatedCompoundPrefixes(
+          nerInput,
+          ner,
+          req.profile,
+          baseDetections,
+        )
+      }
 
       let spans: readonly DetectedSpan[]
       let result: RedactResult | undefined
@@ -787,6 +871,15 @@ export function createMaskeraEngine(options: EngineOptions = {}): MaskeraEngine 
             ? EMPTY_SPANS
             : baseRes.redactions.map((r) => ({ start: r.start, end: r.end, label: r.label }))
       } else {
+        const baseList =
+          baseDetections ??
+          baseRes.redactions.map((r) => ({
+            start: r.start,
+            end: r.end,
+            label: r.label,
+            value: nerInput.slice(r.start, r.end),
+          }))
+        const combined = compoundExtras.length > 0 ? [...baseList, ...compoundExtras] : baseList
         const mapped = combined.flatMap((d) => {
           const [start, end] = canonical.span(d.start, d.end)
           return end > start ? [{ start, end, label: d.label, value: text.slice(start, end) }] : []

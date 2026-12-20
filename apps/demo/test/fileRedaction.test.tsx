@@ -80,7 +80,7 @@ function buildStoredZip(files: Record<string, string>): Uint8Array {
 }
 
 describe("demo file & PDF support", () => {
-  it("computes normalized image preview boxes and supports manual paint-over controls", () => {
+  it("computes normalized image preview boxes and supports manual paint-over controls", async () => {
     const loaded: LoadedDemoFile = {
       name: "crm.png",
       bytes: new Uint8Array([137, 80, 78, 71]),
@@ -148,7 +148,7 @@ describe("demo file & PDF support", () => {
       />,
     )
     expect(
-      screen.getByLabelText(/Förhandsvisning av maskerad bild|Preview of masked image/i),
+      await screen.findByLabelText(/Förhandsvisning av maskerad bild|Preview of masked image/i),
     ).toBeTruthy()
     fireEvent.click(screen.getByRole("button", { name: /Ångra ruta|Undo box/i }))
     expect(onUndo).toHaveBeenCalledTimes(1)
@@ -537,7 +537,7 @@ describe("demo file & PDF support", () => {
     }
   })
 
-  it("handles 20 manual paint-over drags including reverse drags and ignores tiny clicks", () => {
+  it("handles 20 manual paint-over drags including reverse drags and ignores tiny clicks", async () => {
     const added: Array<{ x: number; y: number; width: number; height: number }> = []
     render(
       <OutputCard
@@ -561,9 +561,9 @@ describe("demo file & PDF support", () => {
       />,
     )
 
-    const canvas = screen.getByLabelText(
+    const canvas = (await screen.findByLabelText(
       /Förhandsvisning av maskerad bild|Preview of masked image/i,
-    ) as HTMLCanvasElement
+    )) as HTMLCanvasElement
     vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue({
       left: 0,
       top: 0,

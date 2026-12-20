@@ -106,4 +106,44 @@ describe("applySurrogates (Ghost Twins)", () => {
       expect(restored).toContain("lindring")
     }
   })
+
+  it("links >20 persons via slug maps, avoids forbidden words, and restores initials/genitives/non-persons in O(N)", () => {
+    const map: Record<string, string> = {}
+    const chunks: string[] = ["Torstens avtal med Astrid och Provgatan 14 gäller."]
+    for (let i = 1; i <= 25; i++) {
+      const f = i % 2 === 0 ? `Kund${i}` : `Handlaggare${i}`
+      const s = `Efternamn${i}`
+      map[`[NAMN_${i}]`] = `${f} ${s}`
+      map[`[EPOST_${i}]`] = `${f.toLowerCase()}.${s.toLowerCase()}@example.com`
+      chunks.push(`[NAMN_${i}] nås på [EPOST_${i}].`)
+    }
+    const fakeResult = {
+      text: chunks.join(" "),
+      map,
+      redactions: [],
+      counts: {},
+      restore: (s: string) => s,
+    } as Parameters<typeof applySurrogates>[0]
+
+    const twin = applySurrogates(fakeResult, { seed: "scale-test", shiftDates: false })
+    // Forbidden words already in input ("Torsten", "Astrid") must not be picked as first names
+    for (let i = 1; i <= 25; i++) {
+      const surName = twin.tokenToSurrogate[`[NAMN_${i}]`] ?? ""
+      const first = surName.split(" ")[0] ?? ""
+      expect(first.toLowerCase()).not.toBe("torsten")
+      expect(first.toLowerCase()).not.toBe("astrid")
+      // Each email must link to the person twin rather than falling back to kontaktN
+      expect(twin.tokenToSurrogate[`[EPOST_${i}]`]).not.toMatch(/^kontakt\d+@/)
+    }
+
+    // Verify full name, initial + multi-space + genitive -s, uppercase, and email restore
+    const p1Twin = twin.tokenToSurrogate["[NAMN_1]"] ?? ""
+    const [f1, s1] = p1Twin.split(" ")
+    const e1Twin = twin.tokenToSurrogate["[EPOST_1]"] ?? ""
+    const reply = `${p1Twin.toUpperCase()} (${f1?.[0]}.   ${s1}s) svarade från ${e1Twin}.`
+    const restored = twin.restore(reply)
+    expect(restored).toContain("HANDLAGGARE1 EFTERNAMN1")
+    expect(restored).toContain("H. Efternamn1s")
+    expect(restored).toContain("handlaggare1.efternamn1@example.com")
+  })
 })

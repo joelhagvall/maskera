@@ -22,7 +22,7 @@ import {
   getLocalNerEnv,
   hasLocalNerModel,
   installPackedTarballs,
-  packWorkspaceTarballs,
+  packWorkspaceTarballsAsync,
   pkgRoot,
   runProcess,
 } from "../lib/harness.mjs"
@@ -38,8 +38,9 @@ const FORBIDDEN_TARBALL_PATTERNS = [
   /secret/i,
 ]
 
-export async function runPackageAudit() {
+export async function runPackageAudit(options = {}) {
   const suite = createSuiteCollector("package")
+  const keepInstallDir = options.keepInstallDir === true
   const dir = await mkdtemp(join(tmpdir(), "maskera-audit-pkg-"))
   const mcpPkg = JSON.parse(await readFile(join(pkgRoot, "package.json"), "utf8"))
   const metrics = {
@@ -52,6 +53,7 @@ export async function runPackageAudit() {
   }
 
   let installedBin = ""
+  let installedCli = ""
 
   try {
     // 1. Pack & inspect tarball contents + checksums
@@ -59,12 +61,14 @@ export async function runPackageAudit() {
       "pack-and-inspect-contents",
       "Packs tarballs, verifies license/metadata, SHA-256 checksums, and 0 forbidden/dev/secret files",
       async () => {
-        const packed = packWorkspaceTarballs(dir)
-        for (const [name, tgz] of Object.entries(packed.byName)) {
-          const bytes = await readFile(tgz)
-          const sha256 = createHash("sha256").update(bytes).digest("hex")
-          metrics.tarballs[name] = { bytes: bytes.byteLength, sha256 }
-        }
+        const packed = await packWorkspaceTarballsAsync(dir)
+        await Promise.all(
+          Object.entries(packed.byName).map(async ([name, tgz]) => {
+            const bytes = await readFile(tgz)
+            const sha256 = createHash("sha256").update(bytes).digest("hex")
+            metrics.tarballs[name] = { bytes: bytes.byteLength, sha256 }
+          }),
+        )
 
         const mcpTgz = packed.mcp
         const listing = execFileSync("tar", ["-tzf", mcpTgz], { encoding: "utf8" })
@@ -104,6 +108,7 @@ export async function runPackageAudit() {
         })
         metrics.installMs = installed.installMs
         installedBin = installed.binPath
+        installedCli = installed.cliPath
         return `Packed ${listing.length} files (${metrics.tarballs["@maskera/mcp"].bytes} bytes), clean install ${metrics.installMs}ms`
       },
     )
@@ -233,8 +238,14 @@ export async function runPackageAudit() {
       },
     )
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    if (!keepInstallDir) {
+      await rm(dir, { recursive: true, force: true })
+    }
   }
 
-  return suite.finish(metrics)
+  const finished = suite.finish(metrics)
+  if (keepInstallDir) {
+    finished._sharedInstall = { dir, binPath: installedBin, cliPath: installedCli }
+  }
+  return finished
 }

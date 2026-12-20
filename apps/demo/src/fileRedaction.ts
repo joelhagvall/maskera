@@ -18,10 +18,15 @@ let pdfWorkerPromise: Promise<string> | null = null
 
 function ensurePdfWorkerUrl(): Promise<string> {
   if (!pdfWorkerPromise) {
-    pdfWorkerPromise = import("pdfjs-dist/build/pdf.worker.min.mjs?url").then((mod) => {
-      configurePdfWorker(mod.default)
-      return mod.default
-    })
+    pdfWorkerPromise = import("pdfjs-dist/build/pdf.worker.min.mjs?url")
+      .then((mod) => {
+        configurePdfWorker(mod.default)
+        return mod.default
+      })
+      .catch((err) => {
+        pdfWorkerPromise = null
+        throw err
+      })
   }
   return pdfWorkerPromise
 }
@@ -56,6 +61,10 @@ let sharedBrowserOcrProvider: OcrProvider | null = null
 
 export function getBrowserOcrProvider(): OcrProvider {
   if (!sharedBrowserOcrProvider) {
+    const cores =
+      typeof navigator !== "undefined" && typeof navigator.hardwareConcurrency === "number"
+        ? navigator.hardwareConcurrency
+        : 2
     sharedBrowserOcrProvider = createTesseractOcrProvider({
       lang: "swe+eng",
       workerPath: "/ocr/worker.min.js",
@@ -63,6 +72,7 @@ export function getBrowserOcrProvider(): OcrProvider {
       langPath: "/ocr",
       workerBlobURL: false,
       cacheMethod: "none",
+      maxWorkers: Math.min(3, Math.max(1, cores >> 1)),
     })
   }
   return sharedBrowserOcrProvider

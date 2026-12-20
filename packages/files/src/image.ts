@@ -201,22 +201,32 @@ export function inspectImageHeaderDimensions(
 
 function extractPrintableAsciiRuns(bytes: Uint8Array, maxChars = 4_000): string {
   const runs: string[] = []
-  let cur = ""
+  let runStart = -1
   let total = 0
-  for (let i = 0; i < bytes.byteLength && total < maxChars; i++) {
-    const b = bytes[i]!
-    if ((b >= 0x20 && b <= 0x7e) || b >= 0xc0) cur += String.fromCharCode(b)
-    else {
-      const t = cur.trim()
-      if (t.length >= 4) {
-        runs.push(t)
-        total += cur.length
+  const n = bytes.byteLength
+  for (let i = 0; i < n && total < maxChars; i++) {
+    const b = bytes[i] as number
+    if ((b >= 0x20 && b <= 0x7e) || b >= 0xc0) {
+      if (runStart === -1) runStart = i
+    } else if (runStart !== -1) {
+      if (i - runStart >= 4) {
+        const s = LATIN1_DECODER.decode(bytes.subarray(runStart, i))
+        const t = s.trim()
+        if (t.length >= 4) {
+          runs.push(t)
+          total += s.length
+        }
       }
-      cur = ""
+      runStart = -1
     }
   }
-  const t = cur.trim()
-  if (t.length >= 4 && total < maxChars) runs.push(t)
+  if (runStart !== -1 && total < maxChars) {
+    const end = Math.min(n, runStart + (maxChars - total))
+    if (end - runStart >= 4) {
+      const t = LATIN1_DECODER.decode(bytes.subarray(runStart, end)).trim()
+      if (t.length >= 4) runs.push(t)
+    }
+  }
   return runs.join(" ")
 }
 
@@ -553,55 +563,119 @@ export async function prepareCanvasForOcr(
     const lut = OCR_GAMMA_LUT
     const grayLut = invert ? OCR_GAMMA_INV_LUT : lut
     const invMask = invert ? 255 : 0
-    const isP5 = pnmKind === 5
-    const inv255 = 1 / 255
+    const len = data.length
 
-    for (let i = 0, len = data.length; i < len; i += 4) {
-      let r = data[i]!
-      let g = data[i + 1]!
-      let b = data[i + 2]!
-      const aB = data[i + 3]!
-      if (aB === 255 && r === g && g === b) {
-        const v = grayLut[r]!
-        if (isP5) pnm![o++] = v
-        else if (pnm) {
-          pnm[o++] = v
-          pnm[o++] = v
-          pnm[o++] = v
-        } else data[i] = data[i + 1] = data[i + 2] = v
-        continue
-      }
-      if (aB < 255) {
-        const a = aB * inv255
-        const k = bg * (1 - a) + 0.5
-        r = (r * a + k) | 0
-        g = (g * a + k) | 0
-        b = (b * a + k) | 0
-      }
-      r ^= invMask
-      g ^= invMask
-      b ^= invMask
-      const l = (r * 77 + g * 150 + b * 29 + 128) >> 8
-      const pastel =
-        l >= 200 &&
-        (r > g ? (r > b ? r : b) : g > b ? g : b) - (r < g ? (r < b ? r : b) : g < b ? g : b) > 20
-      if (isP5) {
-        pnm![o++] = pastel ? 255 : lut[l]!
-      } else {
-        if (pastel) r = g = b = 255
-        else {
-          r = lut[r]!
-          g = lut[g]!
-          b = lut[b]!
-        }
-        if (pnm) {
-          pnm[o++] = r
-          pnm[o++] = g
-          pnm[o++] = b
+    if (pnm && pnmKind === 5) {
+      for (let i = 0; i < len; i += 4) {
+        let r = data[i] as number
+        let g = data[i + 1] as number
+        let b = data[i + 2] as number
+        const aB = data[i + 3] as number
+        if (aB === 255) {
+          if (r === g && g === b) {
+            pnm[o++] = grayLut[r] as number
+            continue
+          }
         } else {
-          data[i] = r
-          data[i + 1] = g
-          data[i + 2] = b
+          const invA = 255 - aB
+          const bgTerm = bg * invA + 127
+          const xr = r * aB + bgTerm
+          const xg = g * aB + bgTerm
+          const xb = b * aB + bgTerm
+          r = (xr + 1 + (xr >> 8)) >> 8
+          g = (xg + 1 + (xg >> 8)) >> 8
+          b = (xb + 1 + (xb >> 8)) >> 8
+        }
+        r ^= invMask
+        g ^= invMask
+        b ^= invMask
+        const l = (r * 77 + g * 150 + b * 29 + 128) >> 8
+        const pastel =
+          l >= 200 &&
+          (r > g ? (r > b ? r : b) : g > b ? g : b) - (r < g ? (r < b ? r : b) : g < b ? g : b) > 20
+        pnm[o++] = pastel ? 255 : (lut[l] as number)
+      }
+    } else if (pnm) {
+      for (let i = 0; i < len; i += 4) {
+        let r = data[i] as number
+        let g = data[i + 1] as number
+        let b = data[i + 2] as number
+        const aB = data[i + 3] as number
+        if (aB === 255) {
+          if (r === g && g === b) {
+            const v = grayLut[r] as number
+            pnm[o++] = v
+            pnm[o++] = v
+            pnm[o++] = v
+            continue
+          }
+        } else {
+          const invA = 255 - aB
+          const bgTerm = bg * invA + 127
+          const xr = r * aB + bgTerm
+          const xg = g * aB + bgTerm
+          const xb = b * aB + bgTerm
+          r = (xr + 1 + (xr >> 8)) >> 8
+          g = (xg + 1 + (xg >> 8)) >> 8
+          b = (xb + 1 + (xb >> 8)) >> 8
+        }
+        r ^= invMask
+        g ^= invMask
+        b ^= invMask
+        const l = (r * 77 + g * 150 + b * 29 + 128) >> 8
+        if (
+          l >= 200 &&
+          (r > g ? (r > b ? r : b) : g > b ? g : b) - (r < g ? (r < b ? r : b) : g < b ? g : b) > 20
+        ) {
+          pnm[o++] = 255
+          pnm[o++] = 255
+          pnm[o++] = 255
+        } else {
+          pnm[o++] = lut[r] as number
+          pnm[o++] = lut[g] as number
+          pnm[o++] = lut[b] as number
+        }
+      }
+    } else {
+      for (let i = 0; i < len; i += 4) {
+        let r = data[i] as number
+        let g = data[i + 1] as number
+        let b = data[i + 2] as number
+        const aB = data[i + 3] as number
+        if (aB === 255) {
+          if (r === g && g === b) {
+            const v = grayLut[r] as number
+            data[i] = v
+            data[i + 1] = v
+            data[i + 2] = v
+            continue
+          }
+        } else {
+          const invA = 255 - aB
+          const bgTerm = bg * invA + 127
+          const xr = r * aB + bgTerm
+          const xg = g * aB + bgTerm
+          const xb = b * aB + bgTerm
+          r = (xr + 1 + (xr >> 8)) >> 8
+          g = (xg + 1 + (xg >> 8)) >> 8
+          b = (xb + 1 + (xb >> 8)) >> 8
+        }
+        r ^= invMask
+        g ^= invMask
+        b ^= invMask
+        const l = (r * 77 + g * 150 + b * 29 + 128) >> 8
+        if (
+          l >= 200 &&
+          (r > g ? (r > b ? r : b) : g > b ? g : b) - (r < g ? (r < b ? r : b) : g < b ? g : b) > 20
+        ) {
+          data[i] = 255
+          data[i + 1] = 255
+          data[i + 2] = 255
+          data[i + 3] = 255
+        } else {
+          data[i] = lut[r] as number
+          data[i + 1] = lut[g] as number
+          data[i + 2] = lut[b] as number
           data[i + 3] = 255
         }
       }
@@ -850,32 +924,41 @@ export function drawPixelRedactionBoxes(
   boxes: readonly PixelRedactionBox[],
   style: ImageRedactionStyle = {},
 ): void {
+  if (boxes.length === 0) return
   const c = ctx as Canvas2DContextLike
   const fill = style.fillColor ?? "#111111"
   const tc = style.textColor ?? "#ffffff"
   const labels = style.showLabels !== false
 
+  c.save()
+  c.textAlign = "center"
+  c.textBaseline = "middle"
+  let curFont = ""
   for (const b of boxes) {
     const w = Math.max(2, b.x1 - b.x0)
     const h = Math.max(2, b.y1 - b.y0)
-    c.save()
     c.fillStyle = fill
     c.fillRect(b.x0, b.y0, w, h)
     if (labels && b.replacement && h >= 10 && w >= 20) {
       const fs = clamp(Math.floor(h * 0.68), 9, 20)
-      if (c.beginPath && c.rect && c.clip) {
-        c.beginPath()
-        c.rect(b.x0, b.y0, w, h)
-        c.clip()
+      const font = `600 ${fs}px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif`
+      if (curFont !== font) {
+        c.font = font
+        curFont = font
+      }
+      const canClip = Boolean(c.beginPath && c.rect && c.clip)
+      if (canClip) {
+        c.save()
+        c.beginPath?.()
+        c.rect?.(b.x0, b.y0, w, h)
+        c.clip?.()
       }
       c.fillStyle = tc
-      c.font = `600 ${fs}px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif`
-      c.textAlign = "center"
-      c.textBaseline = "middle"
       c.fillText(b.replacement, b.x0 + w / 2, b.y0 + h / 2, Math.max(4, w - 6))
+      if (canClip) c.restore()
     }
-    c.restore()
   }
+  c.restore()
 }
 
 async function openValidatedImage(
@@ -1050,15 +1133,27 @@ export function buildOcrNormalizedText(text: string): { normalized: string; norm
     if (p1.length + (m[2]?.length ?? 0) === 8) drop.add(m.index + p1.length)
   }
   if (drop.size === 0 && rep.size === 0) return { normalized: text, normToOrig: [] }
-  let normalized = ""
-  const normToOrig: number[] = []
+  const parts: string[] = []
+  const normToOrig = new Array<number>(text.length - drop.size + 1)
+  let runStart = 0
+  let k = 0
   for (let i = 0; i < text.length; i++) {
-    if (drop.has(i)) continue
-    normToOrig.push(i)
-    normalized += rep.get(i) ?? text[i]
+    if (drop.has(i)) {
+      if (i > runStart) parts.push(text.slice(runStart, i))
+      runStart = i + 1
+      continue
+    }
+    normToOrig[k++] = i
+    const r = rep.get(i)
+    if (r !== undefined) {
+      if (i > runStart) parts.push(text.slice(runStart, i))
+      parts.push(r)
+      runStart = i + 1
+    }
   }
-  normToOrig.push(text.length)
-  return { normalized, normToOrig }
+  if (runStart < text.length) parts.push(text.slice(runStart))
+  normToOrig[k] = text.length
+  return { normalized: parts.join(""), normToOrig }
 }
 
 function withOcrEmailNormalization(redactFn: TextRedactor): TextRedactor {
@@ -1300,10 +1395,16 @@ export function createTesseractOcrProvider(options: TesseractOcrOptions = {}): O
   const maxWorkers = clamp(options.maxWorkers ?? (isNode ? 4 : 1), 1, 8)
   interface Slot {
     w: Promise<TesseractWorkerLike> | null
-    q: Promise<unknown>
-    n: number
+    busy: boolean
+  }
+  interface PendingJob {
+    imageBytes: Uint8Array
+    resolve: (res: OcrResult) => void
+    reject: (err: unknown) => void
   }
   const slots: Slot[] = []
+  const pending: PendingJob[] = []
+  let pendingHead = 0
 
   const getWorker = (slot: Slot) =>
     (slot.w ??= (async () => {
@@ -1322,29 +1423,26 @@ export function createTesseractOcrProvider(options: TesseractOcrOptions = {}): O
       throw err
     }))
 
-  const pickSlot = (): Slot => {
-    let best: Slot | undefined
+  const acquireSlot = (): Slot | undefined => {
     for (const s of slots) {
-      if (s.n === 0) return s
-      if (!best || s.n < best.n) best = s
+      if (!s.busy) return s
     }
     if (slots.length < maxWorkers) {
-      const s: Slot = { w: null, q: Promise.resolve(), n: 0 }
+      const s: Slot = { w: null, busy: false }
       slots.push(s)
       return s
     }
-    return best!
+    return undefined
   }
 
-  const provider: OcrProvider = {
-    recognize(imageBytes: Uint8Array): Promise<OcrResult> {
-      const slot = pickSlot()
-      slot.n++
-      const run = async (): Promise<OcrResult> => {
+  const runOnSlot = (slot: Slot, job: PendingJob): void => {
+    slot.busy = true
+    void (async () => {
+      try {
         const worker = await getWorker(slot)
         let resp: Awaited<ReturnType<TesseractWorkerLike["recognize"]>>
         try {
-          resp = await worker.recognize(imageBytes, {}, { blocks: true })
+          resp = await worker.recognize(job.imageBytes, {}, { blocks: true })
         } catch (err) {
           slot.w = null
           void worker.terminate().catch(() => undefined)
@@ -1372,16 +1470,48 @@ export function createTesseractOcrProvider(options: TesseractOcrOptions = {}): O
             }
           }
         }
-        return { text: resp.data?.text ?? "", words }
+        job.resolve({ text: resp.data?.text ?? "", words })
+      } catch (err) {
+        job.reject(err)
+      } finally {
+        slot.busy = false
+        drain()
       }
-      const next = slot.q.then(run, run)
-      const done = () => {
-        slot.n = Math.max(0, slot.n - 1)
+    })()
+  }
+
+  const drain = (): void => {
+    while (pendingHead < pending.length) {
+      const slot = acquireSlot()
+      if (!slot) break
+      const job = pending[pendingHead++]
+      if (pendingHead >= pending.length) {
+        pending.length = 0
+        pendingHead = 0
+      } else if (pendingHead >= 32) {
+        pending.splice(0, pendingHead)
+        pendingHead = 0
       }
-      slot.q = next.then(done, done)
-      return next
+      if (job) runOnSlot(slot, job)
+    }
+  }
+
+  const provider: OcrProvider = {
+    recognize(imageBytes: Uint8Array): Promise<OcrResult> {
+      return new Promise<OcrResult>((resolve, reject) => {
+        const slot = acquireSlot()
+        if (slot) {
+          runOnSlot(slot, { imageBytes, resolve, reject })
+        } else {
+          pending.push({ imageBytes, resolve, reject })
+        }
+      })
     },
     async terminate(): Promise<void> {
+      const queued = pending.splice(pendingHead)
+      pending.length = 0
+      pendingHead = 0
+      for (const job of queued) job.reject(new Error("OCR provider terminated."))
       await Promise.all(
         slots.splice(0).map(async (s) => {
           const p = s.w

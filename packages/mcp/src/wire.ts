@@ -79,36 +79,101 @@ export function isPlainObject(value: unknown): value is Record<string, unknown> 
 /** Strict bounded JSON parser: enforces size, nesting depth, node count, and
  * rejects duplicate object keys so ambiguous JSON-RPC frames fail closed. */
 export function parseBoundedJson(raw: string, measure?: (nodes: number) => void): unknown {
-  if (raw.length > MAX_BODY_CHARS) throw new MessageLimitError()
-  const stack: Array<Set<string> | null> = []
+  const len = raw.length
+  if (len > MAX_BODY_CHARS) throw new MessageLimitError()
+  const stack: Array<string[] | Set<string> | null> = []
   let fields = 0
   let containers = 0
-  for (let i = 0; i < raw.length; i++) {
-    if (raw[i] === "{" || raw[i] === "[") {
+  let nextBs = raw.indexOf("\\")
+  for (let i = 0; i < len; i++) {
+    const ch = raw.charCodeAt(i)
+    if (ch === 123 || ch === 91) {
+      // '{' or '['
       if (stack.length >= 64 || ++containers > 200_000) throw new MessageLimitError()
-      stack.push(raw[i] === "{" ? new Set() : null)
-    } else if (raw[i] === "," && stack.at(-1) === null) {
+      stack.push(ch === 123 ? [] : null)
+    } else if (ch === 44 && stack.length > 0 && stack[stack.length - 1] === null) {
+      // ',' inside array
       if (++fields > 200_000) throw new MessageLimitError()
-    } else if (raw[i] === "}" || raw[i] === "]") {
+    } else if (ch === 125 || ch === 93) {
+      // '}' or ']'
       stack.pop()
-    } else if (raw[i] === '"') {
+    } else if (ch === 34) {
+      // '"'
       const start = i
-      while (++i < raw.length && raw[i] !== '"') if (raw[i] === "\\") i++
-      let next = i + 1
-      while (next < raw.length && /\s/.test(raw.charAt(next))) next++
-      if (raw[next] !== ":") continue
-      const object = stack.at(-1)
-      const name: unknown = JSON.parse(raw.slice(start, i + 1))
+      let close = raw.indexOf('"', start + 1)
+      let hasEscape = false
+      if (close < 0) {
+        i = len
+        break
+      }
+      if (nextBs >= 0 && nextBs <= start) {
+        nextBs = raw.indexOf("\\", start + 1)
+      }
+      if (nextBs >= 0 && nextBs < close) {
+        hasEscape = true
+        let p = nextBs
+        for (;;) {
+          p += 2
+          if (p >= len) {
+            close = len
+            break
+          }
+          if (close < p) {
+            close = raw.indexOf('"', p)
+            if (close < 0) {
+              close = len
+              break
+            }
+          }
+          nextBs = raw.indexOf("\\", p)
+          if (nextBs < 0 || nextBs > close) break
+          p = nextBs
+        }
+        i = close
+      } else {
+        i = close
+      }
+      let next = close + 1
+      while (next < len) {
+        const ws = raw.charCodeAt(next)
+        if (ws === 32 || ws === 9 || ws === 10 || ws === 13) next++
+        else break
+      }
+      if (next >= len || raw.charCodeAt(next) !== 58) continue // ':'
+      const topIdx = stack.length - 1
+      const object = topIdx >= 0 ? stack[topIdx] : undefined
+      let name: unknown
+      if (!hasEscape) {
+        if (close - start - 1 > MAX_MEMBER_CHARS) {
+          throw new Error("Invalid or ambiguous JSON object member")
+        }
+        name = raw.slice(start + 1, close)
+      } else {
+        name = JSON.parse(raw.slice(start, close + 1))
+      }
       if (
         typeof name !== "string" ||
         name.length > MAX_MEMBER_CHARS ||
         !object ||
-        object.has(name) ||
         ++fields > 200_000
       ) {
         throw new Error("Invalid or ambiguous JSON object member")
       }
-      object.add(name)
+      if (Array.isArray(object)) {
+        for (let k = 0; k < object.length; k++) {
+          if (object[k] === name) throw new Error("Invalid or ambiguous JSON object member")
+        }
+        if (object.length >= 8) {
+          const set = new Set<string>(object)
+          set.add(name)
+          stack[topIdx] = set
+        } else {
+          object.push(name)
+        }
+      } else {
+        if (object.has(name)) throw new Error("Invalid or ambiguous JSON object member")
+        object.add(name)
+      }
     }
   }
   measure?.(containers + fields)

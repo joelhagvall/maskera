@@ -790,13 +790,6 @@ function applyCompiledSecretEnforcer(
   return { text: out, extraRedactions }
 }
 
-function enforceSessionSecretsRedacted(
-  text: string,
-  sessionMap: Readonly<Record<string, string>>,
-): { text: string; extraRedactions: number } {
-  return applyCompiledSecretEnforcer(text, compileSecretEnforcer(sessionMap))
-}
-
 export interface MaskeraMcpOptions extends MaskeraMcpPolicy {
   engine?: MaskeraEngine
   vault?: SessionVault
@@ -937,6 +930,49 @@ export function createMaskeraMcpServer(options: MaskeraMcpOptions = {}): Maskera
     bucket.toReal.set(aliasPath, realPath)
   }
 
+  const fastDetect = getFastDetectSpans(engine)
+
+  function buildPathNerProbe(segment: string, isFinalSegment: boolean): string | null {
+    const ext = isFinalSegment ? extname(segment) : ""
+    const stem = ext ? segment.slice(0, -ext.length) : segment
+    if (!stem.trim()) return null
+    const isCodeFile = ext !== "" && CODE_FILE_EXTENSIONS.has(ext.toLowerCase())
+    if (isCodeFile) return null
+    const alphaWords = stem.match(/[A-Za-zÅÄÖåäöÉé]{2,}/g) ?? []
+    if (alphaWords.length < 2) return null
+    const titleProbe = stem
+      .replace(/[_-]/g, " ")
+      .replace(/(^| )([a-zåäöé])/g, (_m, lead: string, ch: string) => `${lead}${ch.toUpperCase()}`)
+    return `${PATH_NER_PREFIX}${titleProbe}`
+  }
+
+  async function prewarmPathProbes(
+    relPaths: readonly string[],
+    opts: { mode?: MaskMode; profile?: RedactionProfile; customTerms?: readonly string[] },
+  ): Promise<void> {
+    if (!fastDetect) return
+    const effectiveMode = opts.mode ?? engine.status().defaultMode
+    if (effectiveMode !== "auto") return
+    const probes = new Set<string>()
+    for (const relPath of relPaths) {
+      const parts = relPath.split("/")
+      for (let i = 0; i < parts.length; i++) {
+        const probe = buildPathNerProbe(parts[i] ?? "", i === parts.length - 1)
+        if (probe) probes.add(probe)
+      }
+    }
+    if (probes.size < 2) return
+    await Promise.all(
+      [...probes].map((framed) =>
+        fastDetect(framed, {
+          mode: "auto",
+          profile: opts.profile,
+          customTerms: opts.customTerms,
+        }).catch(() => {}),
+      ),
+    )
+  }
+
   async function redactPathSegment(
     segment: string,
     isFinalSegment: boolean,
@@ -955,40 +991,61 @@ export function createMaskeraMcpServer(options: MaskeraMcpOptions = {}): Maskera
     // 1. Always run fast deterministic rules + customTerms with `_` turned into
     // spaces (preserving `-` so personnummer/phone/orgnr match cleanly).
     const rulesProbe = stem.replace(/_/g, " ")
-    const { result: rulesRes } = await engine.redact(rulesProbe, {
-      mode: "rules",
-      profile: opts.profile,
-      customTerms: opts.customTerms,
-    })
-    const detections: Detection[] = rulesRes.redactions.map((r) => ({
-      start: r.start,
-      end: r.end,
-      label: r.label,
-      value: stem.slice(r.start, r.end),
-    }))
+    const detections: Detection[] = []
+    if (fastDetect) {
+      const { spans } = await fastDetect(rulesProbe, {
+        mode: "rules",
+        profile: opts.profile,
+        customTerms: opts.customTerms,
+      })
+      for (const r of spans) {
+        detections.push({
+          start: r.start,
+          end: r.end,
+          label: r.label,
+          value: stem.slice(r.start, r.end),
+        })
+      }
+    } else {
+      const { result: rulesRes } = await engine.redact(rulesProbe, {
+        mode: "rules",
+        profile: opts.profile,
+        customTerms: opts.customTerms,
+      })
+      for (const r of rulesRes.redactions) {
+        detections.push({
+          start: r.start,
+          end: r.end,
+          label: r.label,
+          value: stem.slice(r.start, r.end),
+        })
+      }
+    }
 
     // 2. For non-code document filenames in hybrid auto mode, also probe with
     // ONNX NER using a 1-to-1 title-cased copy so names like `anna-lindqvist.txt`
     // are masked while code filenames (`index.ts`, `package.json`) stay untouched.
     const effectiveMode = opts.mode ?? engine.status().defaultMode
-    const isCodeFile = ext !== "" && CODE_FILE_EXTENSIONS.has(ext.toLowerCase())
-    if (effectiveMode === "auto" && !isCodeFile) {
-      const alphaWords = stem.match(/[A-Za-zÅÄÖåäöÉé]{2,}/g) ?? []
-      if (alphaWords.length >= 2) {
-        const titleProbe = stem
-          .replace(/[_-]/g, " ")
-          .replace(
-            /(^| )([a-zåäöé])/g,
-            (_m, lead: string, ch: string) => `${lead}${ch.toUpperCase()}`,
-          )
-        const framed = `${PATH_NER_PREFIX}${titleProbe}`
-        const { result: nerRes } = await engine.redact(framed, {
-          mode: "auto",
-          profile: opts.profile,
-          customTerms: opts.customTerms,
-        })
+    if (effectiveMode === "auto") {
+      const framed = buildPathNerProbe(segment, isFinalSegment)
+      if (framed) {
+        const nerSpans = fastDetect
+          ? (
+              await fastDetect(framed, {
+                mode: "auto",
+                profile: opts.profile,
+                customTerms: opts.customTerms,
+              })
+            ).spans
+          : (
+              await engine.redact(framed, {
+                mode: "auto",
+                profile: opts.profile,
+                customTerms: opts.customTerms,
+              })
+            ).result.redactions
         const offset = PATH_NER_PREFIX.length
-        for (const r of nerRes.redactions) {
+        for (const r of nerSpans) {
           if (!PATH_NER_LABELS.has(r.label)) continue
           const start = r.start - offset
           const end = r.end - offset
@@ -1570,6 +1627,12 @@ export function createMaskeraMcpServer(options: MaskeraMcpOptions = {}): Maskera
             maxDepth: asOptionalInt(args.max_depth),
           },
         )
+        if (listed.files.length >= 2) {
+          await prewarmPathProbes(
+            listed.files.map((e) => e.path),
+            { profile: defaultProfile, customTerms: defaultCustomTerms },
+          )
+        }
         let pathSessionId: string | undefined
         const dirSegmentCache = new Map<string, { segment: string; changed: boolean }>()
         const safeFiles = []
@@ -1611,12 +1674,13 @@ export function createMaskeraMcpServer(options: MaskeraMcpOptions = {}): Maskera
           typeof args.session_id === "string" && args.session_id.trim()
             ? args.session_id.trim()
             : undefined
-        const existingSessionMap = requestedSession ? vault.getMap(requestedSession, owner) : {}
         let resolvedQuery = args.query.trim()
         // Allow searching by an existing Maskera placeholder (e.g. [NAMN_1])
         // by resolving it locally from the session vault without exposing it.
         if (requestedSession && PLACEHOLDER_QUERY_RE.test(resolvedQuery)) {
-          const mapped = existingSessionMap[resolvedQuery]
+          const mapped = vault.getReadonlyMapWithVersion(requestedSession, owner)?.map[
+            resolvedQuery
+          ]
           if (mapped) {
             resolvedQuery = mapped
           }
@@ -1629,10 +1693,34 @@ export function createMaskeraMcpServer(options: MaskeraMcpOptions = {}): Maskera
         const profile = asProfile(args.profile) ?? defaultProfile
         const customTerms = mergeCustomTerms(asStringArray(args.custom_terms))
 
+        // Batch-prewarm unique matched lines and path probes via ONNX coalescing
+        // before assigning deterministic vault tokens in match order.
+        if (fastDetect && mode !== "rules" && engine.status().defaultMode !== "rules") {
+          const uniqueLines = new Set<string>()
+          for (const m of search.matches) {
+            if (m.lineText.trim() && m.lineText.length <= 16_384) uniqueLines.add(m.lineText)
+          }
+          const warmups: Promise<unknown>[] = []
+          if (uniqueLines.size >= 2) {
+            for (const line of uniqueLines) {
+              warmups.push(fastDetect(line, { mode, profile, customTerms }).catch(() => {}))
+            }
+          }
+          if (search.matches.length >= 2) {
+            warmups.push(
+              prewarmPathProbes(
+                search.matches.map((m) => m.path),
+                { mode, profile, customTerms },
+              ),
+            )
+          }
+          if (warmups.length > 0) await Promise.all(warmups)
+        }
+
         let activeSessionId = requestedSession
         const totalCounts: Record<string, number> = {}
         let totalRedactions = 0
-        const redactedMatches: Array<{ path: string; line: number; redacted_line: string }> = []
+        const pendingMatches: Array<{ path: string; line: number; redactedLine: string }> = []
         const safePathByRaw = new Map<string, string>()
         const dirSegmentCache = new Map<string, { segment: string; changed: boolean }>()
 
@@ -1649,12 +1737,6 @@ export function createMaskeraMcpServer(options: MaskeraMcpOptions = {}): Maskera
           for (const [label, count] of Object.entries(applied.counts)) {
             totalCounts[label] = (totalCounts[label] ?? 0) + count
           }
-          // Guarantee that any vault secret already known in this session
-          // (including placeholder-resolved search terms) can never leak in
-          // plaintext when isolated single-line context weakens NER recall.
-          const enforcer = getCachedSecretEnforcer(activeSessionId, owner)
-          const safeguarded = applyCompiledSecretEnforcer(applied.redacted, enforcer)
-          totalRedactions += safeguarded.extraRedactions
           let safePath = safePathByRaw.get(match.path)
           if (safePath === undefined) {
             const safeMatchPath = await redactRelativePath(match.path, {
@@ -1670,11 +1752,30 @@ export function createMaskeraMcpServer(options: MaskeraMcpOptions = {}): Maskera
             safePath = safeMatchPath.path
             safePathByRaw.set(match.path, safePath)
           }
-          redactedMatches.push({
+          pendingMatches.push({
             path: safePath,
             line: match.line,
-            redacted_line: truncatePreservingPlaceholders(safeguarded.text, 500),
+            redactedLine: applied.redacted,
           })
+        }
+
+        // Compile the session secret enforcer ONCE after all lines are redacted
+        // (avoids O(M^2) RegExp recompilation across M matches and protects early
+        // lines with secrets discovered on later lines too).
+        const finalEnforcer = activeSessionId
+          ? getCachedSecretEnforcer(activeSessionId, owner)
+          : EMPTY_SECRET_ENFORCER
+        const redactedMatches: Array<{ path: string; line: number; redacted_line: string }> =
+          new Array(pendingMatches.length)
+        for (let i = 0; i < pendingMatches.length; i++) {
+          const pm = pendingMatches[i] as (typeof pendingMatches)[number]
+          const safeguarded = applyCompiledSecretEnforcer(pm.redactedLine, finalEnforcer)
+          totalRedactions += safeguarded.extraRedactions
+          redactedMatches[i] = {
+            path: pm.path,
+            line: pm.line,
+            redacted_line: truncatePreservingPlaceholders(safeguarded.text, 500),
+          }
         }
 
         const ensuredSessionId =
@@ -1729,12 +1830,13 @@ export function createMaskeraMcpServer(options: MaskeraMcpOptions = {}): Maskera
       let message = err instanceof Error ? err.message : String(err)
       // Never leak vault secrets back to the LLM through FileGuard/OS error
       // messages when resolveInputPath expanded a placeholder in an argument.
-      const combinedOwnerMap: Record<string, string> = {}
+      // Reuse cached per-session compiled enforcers instead of cloning every map.
       for (const summary of vault.list(owner)) {
-        Object.assign(combinedOwnerMap, vault.getMap(summary.sessionId, owner))
-      }
-      if (Object.keys(combinedOwnerMap).length > 0) {
-        message = enforceSessionSecretsRedacted(message, combinedOwnerMap).text
+        if (summary.entityCount === 0) continue
+        message = applyCompiledSecretEnforcer(
+          message,
+          getCachedSecretEnforcer(summary.sessionId, owner),
+        ).text
       }
       return finish(toolError(message))
     }

@@ -50,7 +50,7 @@ export type NerMachineEvent =
   | { type: "WORKER_RESULT"; msg: Extract<NerWorkerMsg, { type: "result" }> }
 
 export type NerMachineEffect =
-  | { type: "post_job"; id: number; text: string }
+  | { type: "post_job"; id: number; text: string; priority?: "prewarm" }
   | { type: "schedule_debounce"; text: string }
   | { type: "cancel_debounce" }
   | { type: "schedule_prewarm" }
@@ -142,7 +142,7 @@ function pumpPrewarm(
     idx += 1
     if (candidate && !state.answers.has(candidate)) {
       const id = state.nextJobId + 1
-      effects.push({ type: "post_job", id, text: candidate })
+      effects.push({ type: "post_job", id, text: candidate, priority: "prewarm" })
       return {
         state: {
           ...state,
@@ -583,7 +583,20 @@ export function useSwedishNer(
       const { state: next, effects } = transitionNerMachine(prev, event)
       if (next !== prev) {
         machineRef.current = next
-        setMachine(next)
+        const curText = textRef.current
+        const isSilentPrewarmTransition =
+          (event.type === "PREWARM_TICK" || event.type === "WORKER_RESULT") &&
+          prev.phase === next.phase &&
+          prev.failedText === next.failedText &&
+          deriveIsAnalyzing(prev) === deriveIsAnalyzing(next) &&
+          prev.answers.get(curText) === next.answers.get(curText)
+        if (!isSilentPrewarmTransition) {
+          setMachine(next)
+        }
+      } else if (event.type === "TEXT_CHANGED") {
+        // Ensure any answers populated during silent background prewarm transitions
+        // become visible as soon as the user selects that text.
+        setMachine((rendered) => (rendered === next ? rendered : next))
       }
       if (event.type === "WORKER_RESULT" && next !== prev) {
         clearWatchdog()
@@ -629,7 +642,11 @@ export function useSwedishNer(
               watchdogTimerRef.current = null
               dispatch({ type: "JOB_TIMEOUT", id: effect.id })
             }, WORKER_JOB_TIMEOUT_MS)
-            workerRef.current?.postMessage({ id: effect.id, text: effect.text })
+            workerRef.current?.postMessage(
+              effect.priority
+                ? { id: effect.id, text: effect.text, priority: effect.priority }
+                : { id: effect.id, text: effect.text },
+            )
             break
         }
       }
