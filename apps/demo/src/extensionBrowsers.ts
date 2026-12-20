@@ -15,10 +15,10 @@ export type ExtensionBrowser = {
  * install card switch from "Snart" to the store link on that value alone.
  */
 export const EXTENSION_BROWSERS: readonly ExtensionBrowser[] = [
-  // Temporarily null while Chrome Web Store reviews 0.3.15 after the 2026-12-11
-  // takedown of 0.3.13. Restore "https://chromewebstore.google.com/detail/maskera/gjllhfldkkmbdhjhldjkglcihjdicbbe"
-  // once the listing is public again and check-extension-download.mjs passes.
-  { id: "chrome", storeUrl: null },
+  {
+    id: "chrome",
+    storeUrl: "https://chromewebstore.google.com/detail/maskera/gjllhfldkkmbdhjhldjkglcihjdicbbe",
+  },
   { id: "edge", storeUrl: null },
   {
     id: "firefox",
@@ -32,7 +32,7 @@ export const EXTENSION_BROWSERS: readonly ExtensionBrowser[] = [
  * `bun run release --upload` in maskera-extension; a production build refuses
  * a link that does not answer 200 (scripts/check-extension-download.mjs).
  */
-export const EXTENSION_ZIP_VERSION = "0.3.16"
+export const EXTENSION_ZIP_VERSION = "0.3.17"
 
 /** Manual-install fallback (load unpacked) until the stores are live. */
 export const EXTENSION_DOWNLOAD_URL = `${PORTAL_ORIGIN}/downloads/maskera-extension-${EXTENSION_ZIP_VERSION}.zip`
