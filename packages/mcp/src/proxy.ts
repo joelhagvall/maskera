@@ -684,7 +684,13 @@ function shouldSkipToolArgRestore(toolName: unknown, argsText: string): boolean 
   return false
 }
 
-export type RedactFieldKind = "message" | "system" | "tool_description" | "reasoning"
+export type RedactFieldKind =
+  | "message"
+  | "system"
+  | "tool_description"
+  | "tool_result"
+  | "tool_input"
+  | "reasoning"
 
 const SWEDISH_STOP_WORDS = new Set([
   "och",
@@ -872,6 +878,300 @@ const ENGLISH_BOILERPLATE_WORDS = new Set([
   "status",
   "current",
   "recent",
+  "while",
+  "auto",
+  "mode",
+  "active",
+  "links",
+  "link",
+  "attachments",
+  "attachment",
+  "outreach",
+  "external",
+  "device",
+  "names",
+  "name",
+  "inbox",
+  "query",
+  "stdin",
+  "stdout",
+  "stderr",
+  "alias",
+  "draft",
+  "drafts",
+  "send",
+  "sent",
+  "search",
+  "browser",
+  "script",
+  "scripts",
+  "business",
+  "company",
+  "voice",
+  "signature",
+  "signatures",
+  "header",
+  "headers",
+  "option",
+  "options",
+  "flag",
+  "flags",
+  "usage",
+  "example",
+  "examples",
+  "prefer",
+  "avoid",
+  "verify",
+  "apply",
+  "once",
+  "both",
+  "between",
+  "through",
+  "during",
+  "however",
+  "otherwise",
+  "directly",
+  "automatically",
+  "explicitly",
+  "single",
+  "multiple",
+  "exact",
+  "plain",
+  "raw",
+  "private",
+  "public",
+  "personal",
+  "general",
+  "specific",
+  "different",
+  "another",
+  "english",
+  "swedish",
+  "email",
+  "support",
+  "content",
+  "body",
+  "subject",
+  "metadata",
+  "description",
+  "section",
+  "reference",
+  "settings",
+  "config",
+  "token",
+  "tokens",
+  "cache",
+  "profile",
+  "profiles",
+  "global",
+  "preferences",
+  "note",
+  "notes",
+  "still",
+  "already",
+  "just",
+  "even",
+  "onto",
+  "over",
+  "under",
+  "within",
+  "since",
+  "until",
+  "whether",
+  "rather",
+  "either",
+  "neither",
+  "would",
+  "could",
+  "might",
+  "may",
+  "was",
+  "were",
+  "had",
+  "did",
+  "own",
+  "new",
+  "old",
+  "full",
+  "line",
+  "lines",
+  "text",
+  "value",
+  "values",
+  "field",
+  "fields",
+  "entry",
+  "entries",
+  "item",
+  "items",
+  "list",
+  "table",
+  "folder",
+  "dir",
+  "url",
+  "page",
+  "tab",
+  "window",
+  "app",
+  "server",
+  "client",
+  "service",
+  "process",
+  "daemon",
+  "proxy",
+  "cli",
+  "shell",
+  "terminal",
+  "json",
+  "yaml",
+  "markdown",
+  "html",
+  "mime",
+  "http",
+  "https",
+  "api",
+  "sdk",
+  "mcp",
+  "ssh",
+  "diff",
+  "log",
+  "logs",
+  "merge",
+  "pull",
+  "fix",
+  "create",
+  "update",
+  "delete",
+  "remove",
+  "add",
+  "set",
+  "get",
+  "start",
+  "stop",
+  "open",
+  "close",
+  "save",
+  "load",
+  "sync",
+  "fetch",
+  "filter",
+  "match",
+  "replace",
+  "skip",
+  "pass",
+  "fail",
+  "errors",
+  "warning",
+  "warnings",
+  "retry",
+  "timeout",
+  "limit",
+  "count",
+  "size",
+  "time",
+  "date",
+  "day",
+  "days",
+  "week",
+  "month",
+  "year",
+  "positional",
+  "arguments",
+  "optional",
+  "required",
+  "help",
+  "version",
+  "connector",
+  "redirect",
+  "stored",
+  "append",
+  "custom",
+  "saved",
+  "contains",
+  "approval",
+  "batch",
+  "sender",
+  "recipient",
+  "recipients",
+  "reply",
+  "replies",
+  "thread",
+  "threads",
+  "account",
+  "accounts",
+  "sessions",
+  "workspace",
+  "workspaces",
+  "environment",
+  "host",
+  "hosts",
+  "port",
+  "ports",
+  "network",
+  "access",
+  "permission",
+  "permissions",
+  "security",
+  "policy",
+  "policies",
+  "summary",
+  "details",
+  "info",
+  "format",
+  "schema",
+  "type",
+  "types",
+  "state",
+  "states",
+  "target",
+  "source",
+  "sources",
+  "index",
+  "find",
+  "show",
+  "print",
+  "display",
+  "view",
+  "ensure",
+  "allow",
+  "allowed",
+  "block",
+  "blocked",
+  "enable",
+  "enabled",
+  "disable",
+  "disabled",
+  "include",
+  "included",
+  "exclude",
+  "excluded",
+  "require",
+  "need",
+  "needs",
+  "want",
+  "wants",
+  "gmail",
+  "github",
+  "safari",
+  "chrome",
+  "claude",
+  "codex",
+  "cursor",
+  "opencode",
+  "npm",
+  "pnpm",
+  "npx",
+  "bun",
+  "node",
+  "python",
+  "docker",
+  "bash",
+  "zsh",
+  "macos",
+  "linux",
+  "windows",
+  "key",
+  "keys",
 ])
 const SYSTEM_REMINDER_OPEN = "<system-reminder>"
 const SYSTEM_REMINDER_CLOSE = "</system-reminder>"
@@ -881,6 +1181,18 @@ const XML_TAG_ONLY_RE = /^<\/?[a-z][a-z0-9_-]*(?:\s[^>]*)?>$/i
 const MARKDOWN_HEADING_RE = /^#{1,6}\s+\S/
 const CODE_SIGNATURE_RE =
   /(?:\/\*\*|\?\s*:\s*(?:string|number|boolean|object|unknown|any|Record|Array)\b|\b(?:string|number|boolean)\s*\||\b(?:interface|namespace|type)\s+[A-Z]\w*|\bPromise<|=>\s*\{)/
+const LINE_NUMBER_PREFIX_RE = /^\s*\d+(?:→|\t)/
+const CLI_USAGE_START_RE =
+  /^(?:usage:|positional arguments:|optional arguments:|options:|commands:)/i
+const CLI_FLAG_LINE_RE = /^\s*(?:--?[a-z0-9][a-z0-9_-]*|\{[a-z0-9_,|-]+\})/i
+const CLI_HELP_COLUMN_RE = /^\s{2,}[a-z0-9_-]{2,28}\s{3,}\S/i
+const DIFF_LINE_RE = /^(?:diff --git\s|@@\s[-+]\d|(?:\+\+\+|---)\s+[ab]\/|index\s+[0-9a-f]{7,}\.\.)/
+const YAML_KEY_LINE_RE =
+  /^(?:---|[a-zA-Z_][a-zA-Z0-9_.-]*\s*:|\s+[a-zA-Z_][a-zA-Z0-9_.-]*\s*:|\s*-\s+\S)/
+const TECHNICAL_SYNTAX_RE =
+  /(?:`[^`\n]+`|(?:^|\s)--[a-z0-9][a-z0-9_-]*|(?:^|[\s(`"'])(?:~\/|\/(?:Users|home|opt|usr|etc|var|tmp|Applications|Library)\/)|\]\([^)\n]+\))/
+const CLI_COMMAND_INPUT_RE =
+  /^(?:env\s|sudo\s|[a-z0-9_.-]+(?:-[a-z0-9_.-]+)+\s|(?:git|pnpm|npm|npx|bun|node|python3?|uv|curl|ssh|rg|grep|find|ls|cat|head|tail|sed|awk|mkdir|rm|cp|mv|chmod|open|lsof|pgrep|ps|claude|codex|maskera-mcp|gmail-ctl|safari-ctl)\s)/
 const BROWSER_PROBE_PATHS = new Set([
   "/favicon.ico",
   "/apple-touch-icon.png",
@@ -972,25 +1284,138 @@ function isToolCatalogJson(text: string): boolean {
   }
 }
 
-function isEnglishSystemParagraph(paragraph: string): boolean {
-  const trimmed = paragraph.trim()
-  if (!trimmed) return true
-  if (XML_TAG_ONLY_RE.test(trimmed)) return true
-  if (trimmed.startsWith("```") && trimmed.endsWith("```")) return true
-  if (CLI_SYSTEM_HEADER_RE.test(trimmed)) return true
+function stripOptionalLineNumber(rawLine: string): string {
+  const m = LINE_NUMBER_PREFIX_RE.exec(rawLine)
+  return m ? rawLine.slice(m[0].length) : rawLine
+}
 
-  // Git status / commit log / file-path lists inside system context (single pass, no array alloc).
+function isUpperAsciiOrSv(c: number): boolean {
+  return (c >= 65 && c <= 90) || c === 197 || c === 196 || c === 214
+}
+
+function isLowerAsciiOrSv(c: number): boolean {
+  return (c >= 97 && c <= 122) || c === 229 || c === 228 || c === 246
+}
+
+/**
+ * Detects whether text contains Title Case proper-noun signals outside
+ * `ENGLISH_BOILERPLATE_WORDS` / `SWEDISH_STOP_WORDS` (e.g. "Anna Lindqvist").
+ * Used to keep customer/person prose on full hybrid NER even inside short
+ * English lines or `tool_result` blocks.
+ */
+function analyzeTitleCaseNames(text: string): {
+  hasProperNamePair: boolean
+  hasNonInitialTitleWord: boolean
+} {
+  let hasProperNamePair = false
+  let hasNonInitialTitleWord = false
+  let prevWasProperTitle = false
+  let sentenceStart = true
+  let inBacktick = false
+  let i = 0
+  const len = text.length
+
+  while (i < len) {
+    const c = text.charCodeAt(i)
+    if (c === 96) {
+      // Backtick-enclosed inline code (`gmail-ctl`, `Read`) is technical syntax.
+      inBacktick = !inBacktick
+      prevWasProperTitle = false
+      i += 1
+      continue
+    }
+    if (inBacktick) {
+      i += 1
+      continue
+    }
+    if (isUpperAsciiOrSv(c) || isLowerAsciiOrSv(c)) {
+      const start = i
+      const startsUpper = isUpperAsciiOrSv(c)
+      let hasLower = isLowerAsciiOrSv(c)
+      i += 1
+      while (i < len) {
+        const c2 = text.charCodeAt(i)
+        if (isUpperAsciiOrSv(c2)) {
+          i += 1
+        } else if (isLowerAsciiOrSv(c2)) {
+          hasLower = true
+          i += 1
+        } else if (
+          c2 === 45 &&
+          i + 1 < len &&
+          (isUpperAsciiOrSv(text.charCodeAt(i + 1)) || isLowerAsciiOrSv(text.charCodeAt(i + 1)))
+        ) {
+          i += 1
+        } else {
+          break
+        }
+      }
+      const prevChar = start > 0 ? text.charCodeAt(start - 1) : 0
+      const nextChar = i < len ? text.charCodeAt(i) : 0
+      // Skip path/URL/flag segments like `/Users/foo`, `foo/bar`, `--flag`, `foo.bar`
+      const isCodeLikeToken =
+        prevChar === 47 || // /
+        nextChar === 47 || // /
+        prevChar === 92 || // \
+        prevChar === 45 || // -
+        prevChar === 95 || // _
+        nextChar === 95 // _
+      const wordLen = i - start
+      let isProperTitle = false
+      if (startsUpper && hasLower && wordLen >= 2 && !isCodeLikeToken) {
+        const lowerWord = text.slice(start, i).toLowerCase()
+        if (!ENGLISH_BOILERPLATE_WORDS.has(lowerWord) && !SWEDISH_STOP_WORDS.has(lowerWord)) {
+          isProperTitle = true
+          if (!sentenceStart) hasNonInitialTitleWord = true
+          if (prevWasProperTitle) hasProperNamePair = true
+        }
+      }
+      prevWasProperTitle = isProperTitle
+      sentenceStart = false
+    } else {
+      if (c === 46 || c === 33 || c === 63 || c === 10 || c === 13 || c === 58) {
+        // . ! ? \n \r :
+        sentenceStart = true
+        prevWasProperTitle = false
+      } else if (c !== 32 && c !== 9) {
+        // Punctuation/delimiters break adjacent proper-name pairs
+        prevWasProperTitle = false
+      }
+      i += 1
+    }
+  }
+
+  return { hasProperNamePair, hasNonInitialTitleWord }
+}
+
+function isStructuralTechnicalBlock(
+  trimmed: string,
+  svTotal: number,
+  svDiacriticWords: number,
+): boolean {
   let nonEmptyLineCount = 0
   let allGitOrHeader = true
+  let allYaml = true
+  let cliFlagLines = 0
+  let cliHelpColLines = 0
+  let diffLines = 0
+  let startsWithUsage = false
+  let startsWithFrontmatter = false
   let linePos = 0
   const len = trimmed.length
+
   while (linePos <= len) {
     const nl = trimmed.indexOf("\n", linePos)
     const rawLine = nl < 0 ? trimmed.slice(linePos) : trimmed.slice(linePos, nl)
     linePos = nl < 0 ? len + 1 : nl + 1
-    const line = rawLine.trim()
+    const unnumbered = stripOptionalLineNumber(rawLine)
+    const line = unnumbered.trim()
     if (!line) continue
     nonEmptyLineCount += 1
+    if (nonEmptyLineCount === 1) {
+      if (CLI_USAGE_START_RE.test(line)) startsWithUsage = true
+      if (line === "---") startsWithFrontmatter = true
+    }
     if (
       allGitOrHeader &&
       !GIT_STATUS_LINE_RE.test(line) &&
@@ -1000,12 +1425,44 @@ function isEnglishSystemParagraph(paragraph: string): boolean {
     ) {
       allGitOrHeader = false
     }
-    if (!allGitOrHeader && nonEmptyLineCount >= 2) break
-  }
-  if (nonEmptyLineCount > 0 && allGitOrHeader) {
-    return true
+    if (allYaml && !YAML_KEY_LINE_RE.test(unnumbered)) {
+      allYaml = false
+    }
+    if (CLI_FLAG_LINE_RE.test(unnumbered)) cliFlagLines += 1
+    if (CLI_HELP_COLUMN_RE.test(unnumbered)) cliHelpColLines += 1
+    if (DIFF_LINE_RE.test(line)) diffLines += 1
   }
 
+  if (nonEmptyLineCount > 0 && allGitOrHeader) return true
+  if (nonEmptyLineCount >= 2 && diffLines >= 2) return true
+  if (svTotal === 0) {
+    if (startsWithUsage) return true
+    if (cliFlagLines >= 2 || cliHelpColLines >= 2) return true
+    if (startsWithFrontmatter && allYaml && nonEmptyLineCount >= 2 && svDiacriticWords === 0) {
+      return true
+    }
+  }
+  if (
+    nonEmptyLineCount === 1 &&
+    svTotal === 0 &&
+    svDiacriticWords === 0 &&
+    trimmed.length < 120 &&
+    MARKDOWN_HEADING_RE.test(stripOptionalLineNumber(trimmed).trim())
+  ) {
+    return true
+  }
+  if (svTotal === 0 && svDiacriticWords === 0 && CODE_SIGNATURE_RE.test(trimmed)) {
+    return true
+  }
+  return false
+}
+
+function countLanguageSignals(trimmed: string): {
+  enTotal: number
+  enDistinctSize: number
+  svTotal: number
+  svDiacriticWords: number
+} {
   let enTotal = 0
   const enDistinct = new Set<string>()
   let svTotal = 0
@@ -1047,36 +1504,92 @@ function isEnglishSystemParagraph(paragraph: string): boolean {
       i += 1
     }
   }
+  return { enTotal, enDistinctSize: enDistinct.size, svTotal, svDiacriticWords }
+}
 
-  // Short markdown headings without Swedish signals (e.g. "## Git", "## Code", "# gitStatus")
-  if (
-    nonEmptyLineCount === 1 &&
-    MARKDOWN_HEADING_RE.test(trimmed) &&
-    svTotal === 0 &&
-    svDiacriticWords === 0 &&
-    trimmed.length < 120
-  ) {
+function isEnglishSystemParagraph(paragraph: string): boolean {
+  const trimmed = paragraph.trim()
+  if (!trimmed) return true
+  if (XML_TAG_ONLY_RE.test(trimmed)) return true
+  if (trimmed.startsWith("```") && trimmed.endsWith("```")) return true
+  if (CLI_SYSTEM_HEADER_RE.test(trimmed)) return true
+
+  const { enTotal, enDistinctSize, svTotal, svDiacriticWords } = countLanguageSignals(trimmed)
+  if (isStructuralTechnicalBlock(trimmed, svTotal, svDiacriticWords)) {
     return true
   }
-
-  // Unfenced TypeScript / JSDoc tool declarations (e.g. OpenCode Code Mode schemas)
-  if (svTotal === 0 && svDiacriticWords === 0 && CODE_SIGNATURE_RE.test(trimmed)) {
-    return true
-  }
-
-  // Keep short prompts (like "Summarize patient Anna Lindqvist.") on full NER.
-  if (trimmed.length < 60 && enDistinct.size < 4) return false
 
   const svSignal = svTotal + svDiacriticWords
+
+  // Keep short prompts (like "Summarize patient Anna Lindqvist.") on full NER,
+  // but allow pure English boilerplate status lines (e.g. "While auto mode is active.")
+  // that have >= 3 English boilerplate words and zero non-initial proper names.
+  if (trimmed.length < 60 && enDistinctSize < 4) {
+    if (svSignal === 0 && enDistinctSize >= 3) {
+      const { hasNonInitialTitleWord } = analyzeTitleCaseNames(trimmed)
+      if (!hasNonInitialTitleWord) return true
+    }
+    return false
+  }
+
   if (svSignal === 0) {
     const minDistinct = trimmed.length >= 240 ? 5 : 3
-    return enDistinct.size >= minDistinct
+    return enDistinctSize >= minDistinct
   }
 
   // Long predominantly-English boilerplate paragraphs (e.g. AGENTS.md or MEMORY.md
   // referencing a single Swedish proper noun or example) still stay on rules +
   // customTerms when English function words vastly outnumber Swedish signals.
-  return enTotal >= 12 && enDistinct.size >= 6 && enTotal >= svSignal * 6
+  return enTotal >= 12 && enDistinctSize >= 6 && enTotal >= svSignal * 6
+}
+
+/**
+ * Classifies one paragraph of a `tool_result` block. Structural technical
+ * outputs (CLI `--help`, YAML frontmatter, diffs, git status, code blocks,
+ * pure-English headings) and English technical documentation stay on
+ * deterministic rules + `customTerms`, while Swedish content and plain English
+ * prose mentioning proper names (`FirstName LastName`) keep full hybrid NER.
+ */
+function isEnglishTechnicalToolResultParagraph(paragraph: string): boolean {
+  const trimmed = paragraph.trim()
+  if (!trimmed) return true
+  if (XML_TAG_ONLY_RE.test(trimmed)) return true
+  if (trimmed.startsWith("```") && trimmed.endsWith("```")) return true
+  if (CLI_SYSTEM_HEADER_RE.test(trimmed)) return true
+
+  const { enTotal, enDistinctSize, svTotal, svDiacriticWords } = countLanguageSignals(trimmed)
+  if (isStructuralTechnicalBlock(trimmed, svTotal, svDiacriticWords)) {
+    return true
+  }
+
+  const svSignal = svTotal + svDiacriticWords
+  const isEnglishDoc =
+    svSignal === 0
+      ? enDistinctSize >= (trimmed.length >= 240 ? 5 : 3)
+      : enTotal >= 12 && enDistinctSize >= 6 && enTotal >= svSignal * 6
+  if (!isEnglishDoc) return false
+
+  if (TECHNICAL_SYNTAX_RE.test(trimmed)) return true
+  const { hasProperNamePair } = analyzeTitleCaseNames(trimmed)
+  return !hasProperNamePair
+}
+
+/**
+ * Recognizes English CLI commands and coding-tool metadata strings inside
+ * `tool_use.input` / `function_call.arguments` (e.g. `gmail-ctl search ...`,
+ * `"Search Gmail for the invoice complaint"`) while keeping Swedish arguments
+ * and any argument containing a capitalized proper-name pair on full hybrid NER.
+ */
+export function isEnglishTechnicalToolInput(text: string): boolean {
+  const trimmed = text.trim()
+  if (!trimmed || trimmed.length > 2048) return false
+  const { enDistinctSize, svTotal, svDiacriticWords } = countLanguageSignals(trimmed)
+  if (svTotal > 0 || svDiacriticWords > 0) return false
+  const { hasProperNamePair, hasNonInitialTitleWord } = analyzeTitleCaseNames(trimmed)
+  if (hasProperNamePair) return false
+  if (CLI_COMMAND_INPUT_RE.test(trimmed)) return true
+  if (enDistinctSize >= 3 && !hasNonInitialTitleWord) return true
+  return false
 }
 
 /**
@@ -1113,11 +1626,15 @@ type SystemClassifyEntry =
 const SYSTEM_CLASSIFY_CACHE = new Map<string, SystemClassifyEntry>()
 const SYSTEM_CLASSIFY_CACHE_MAX = 128
 
-function classifySystemText(text: string): SystemClassifyEntry {
+function classifyStructuredText(
+  text: string,
+  cachePrefix: "s" | "t",
+  isRulesParagraph: (paragraph: string) => boolean,
+): SystemClassifyEntry {
   const useCache = text.length >= 256
   let cacheKey = ""
   if (useCache) {
-    cacheKey = `${text.length}:${createHash("sha256").update(text).digest("hex")}`
+    cacheKey = `${cachePrefix}:${text.length}:${createHash("sha256").update(text).digest("hex")}`
     const cached = SYSTEM_CLASSIFY_CACHE.get(cacheKey)
     if (cached !== undefined) {
       SYSTEM_CLASSIFY_CACHE.delete(cacheKey)
@@ -1136,7 +1653,7 @@ function classifySystemText(text: string): SystemClassifyEntry {
         spans.push({ start: baseOffset, end: baseOffset + segment.length, kind: 0 })
         return
       }
-      const isRules = isEnglishSystemParagraph(segment)
+      const isRules = isRulesParagraph(segment)
       if (!isRules) hasNer = true
       spans.push({ start: baseOffset, end: baseOffset + segment.length, kind: isRules ? 1 : 2 })
       return
@@ -1150,7 +1667,7 @@ function classifySystemText(text: string): SystemClassifyEntry {
       if (i % 2 === 1 || !part.trim()) {
         spans.push({ start: pos, end, kind: 0 })
       } else {
-        const isRules = isEnglishSystemParagraph(part)
+        const isRules = isRulesParagraph(part)
         if (!isRules) hasNer = true
         spans.push({ start: pos, end, kind: isRules ? 1 : 2 })
       }
@@ -1187,14 +1704,23 @@ function classifySystemText(text: string): SystemClassifyEntry {
   return entry
 }
 
-async function redactSystemText(
+function classifySystemText(text: string): SystemClassifyEntry {
+  return classifyStructuredText(text, "s", isEnglishSystemParagraph)
+}
+
+function classifyToolResultText(text: string): SystemClassifyEntry {
+  return classifyStructuredText(text, "t", isEnglishTechnicalToolResultParagraph)
+}
+
+async function redactStructuredText(
   text: string,
+  plan: SystemClassifyEntry,
   redactChunk: (chunk: string, forceRules: boolean, previewable: boolean) => Promise<string>,
-  prewarmNer?: (chunks: readonly string[]) => Promise<void>,
+  prewarmNer: ((chunks: readonly string[]) => Promise<void>) | undefined,
+  previewNer: boolean,
 ): Promise<string> {
   if (!text.trim()) return text
 
-  const plan = classifySystemText(text)
   if (plan.allRules) {
     return redactChunk(text, true, false)
   }
@@ -1253,11 +1779,52 @@ async function redactSystemText(
       trailingSepEnd = -1
     } else {
       await flushRulesBuf()
-      out.push(await redactChunk(text.slice(sp.start, sp.end), false, false))
+      out.push(await redactChunk(text.slice(sp.start, sp.end), false, previewNer))
     }
   }
   await flushRulesBuf()
   return out.join("")
+}
+
+async function redactSystemText(
+  text: string,
+  redactChunk: (chunk: string, forceRules: boolean, previewable: boolean) => Promise<string>,
+  prewarmNer?: (chunks: readonly string[]) => Promise<void>,
+): Promise<string> {
+  if (!text.trim()) return text
+  return redactStructuredText(text, classifySystemText(text), redactChunk, prewarmNer, false)
+}
+
+async function redactToolResultText(
+  text: string,
+  redactChunk: (chunk: string, forceRules: boolean, previewable: boolean) => Promise<string>,
+  prewarmNer?: (chunks: readonly string[]) => Promise<void>,
+): Promise<string> {
+  if (!text.trim()) return text
+  if (text.includes(SYSTEM_REMINDER_OPEN) && text.includes(SYSTEM_REMINDER_CLOSE)) {
+    const segments = splitSystemReminderSegments(text)
+    if (segments.length > 1 || segments[0]?.isReminder) {
+      const out: string[] = new Array(segments.length)
+      for (let i = 0; i < segments.length; i += 1) {
+        const seg = segments[i] as { text: string; isReminder: boolean }
+        if (!seg.text.trim()) {
+          out[i] = seg.text
+        } else if (seg.isReminder) {
+          out[i] = await redactSystemText(seg.text, redactChunk, prewarmNer)
+        } else {
+          out[i] = await redactStructuredText(
+            seg.text,
+            classifyToolResultText(seg.text),
+            redactChunk,
+            prewarmNer,
+            true,
+          )
+        }
+      }
+      return out.join("")
+    }
+  }
+  return redactStructuredText(text, classifyToolResultText(text), redactChunk, prewarmNer, true)
 }
 
 function splitSystemReminderSegments(text: string): Array<{ text: string; isReminder: boolean }> {
@@ -1616,21 +2183,33 @@ export async function redactLlmRequestBody(
       }
       if (typeof block.content === "string") {
         const blockKind: RedactFieldKind =
-          blockType === "tool_result" && isToolCatalogJson(block.content)
-            ? "tool_description"
+          blockType === "tool_result"
+            ? isToolCatalogJson(block.content)
+              ? "tool_description"
+              : "tool_result"
             : kind
         block.content = await redactTextField(block.content, blockKind)
       } else if (Array.isArray(block.content)) {
-        await redactContentBlocks(block.content, kind)
+        await redactContentBlocks(block.content, blockType === "tool_result" ? "tool_result" : kind)
       }
       if (typeof block.output === "string") {
         const blockKind: RedactFieldKind =
-          kind === "message" && isToolCatalogJson(block.output) ? "tool_description" : kind
+          kind === "message" && isToolCatalogJson(block.output)
+            ? "tool_description"
+            : blockType === "function_call_output" || kind === "tool_result"
+              ? "tool_result"
+              : kind
         block.output = await redactTextField(block.output, blockKind)
       } else if (Array.isArray(block.output)) {
-        await redactContentBlocks(block.output, kind)
+        await redactContentBlocks(
+          block.output,
+          blockType === "function_call_output" ? "tool_result" : kind,
+        )
       } else if (isPlainObject(block.output)) {
-        await redactContentBlocks([block.output], kind)
+        await redactContentBlocks(
+          [block.output],
+          blockType === "function_call_output" ? "tool_result" : kind,
+        )
       }
       if (typeof block.file_data === "string") {
         const prevFileData = block.file_data
@@ -1700,13 +2279,15 @@ export async function redactLlmRequestBody(
           await redactContentBlocks(block.source.content, kind)
         }
       }
+      const inputKind: RedactFieldKind =
+        blockType === "tool_use" || blockType === "function_call" ? "tool_input" : kind
       if (typeof block.arguments === "string") {
-        block.arguments = await redactJsonStringOrText(block.arguments, kind)
+        block.arguments = await redactJsonStringOrText(block.arguments, inputKind)
       }
       if (typeof block.input === "string") {
-        block.input = await redactJsonStringOrText(block.input, kind)
+        block.input = await redactJsonStringOrText(block.input, inputKind)
       } else if (isPlainObject(block.input)) {
-        block.input = await redactObjectStrings(block.input, kind)
+        block.input = await redactObjectStrings(block.input, inputKind)
       }
     }
   }
@@ -1875,10 +2456,14 @@ export async function redactLlmRequestBody(
       }
       if (typeof msg.content === "string") {
         const contentKind: RedactFieldKind =
-          msg.role === "tool" && isToolCatalogJson(msg.content) ? "tool_description" : msgKind
+          msg.role === "tool"
+            ? isToolCatalogJson(msg.content)
+              ? "tool_description"
+              : "tool_result"
+            : msgKind
         msg.content = await redactTextField(msg.content, contentKind)
       } else if (Array.isArray(msg.content)) {
-        await redactContentBlocks(msg.content, msgKind)
+        await redactContentBlocks(msg.content, msg.role === "tool" ? "tool_result" : msgKind)
       }
       if (typeof msg.reasoning_content === "string") {
         msg.reasoning_content = await redactTextField(msg.reasoning_content, "reasoning")
@@ -1892,7 +2477,7 @@ export async function redactLlmRequestBody(
       if (isPlainObject(msg.function_call) && typeof msg.function_call.arguments === "string") {
         msg.function_call.arguments = await redactJsonStringOrText(
           msg.function_call.arguments,
-          msgKind,
+          "tool_input",
         )
       }
       if (Array.isArray(msg.tool_calls)) {
@@ -1901,7 +2486,7 @@ export async function redactLlmRequestBody(
             if (typeof call.function.arguments === "string") {
               call.function.arguments = await redactJsonStringOrText(
                 call.function.arguments,
-                msgKind,
+                "tool_input",
               )
             }
           }
@@ -1938,19 +2523,29 @@ export async function redactLlmRequestBody(
         }
         if (typeof item.output === "string") {
           const outKind: RedactFieldKind =
-            item.type === "function_call_output" && isToolCatalogJson(item.output)
-              ? "tool_description"
+            item.type === "function_call_output"
+              ? isToolCatalogJson(item.output)
+                ? "tool_description"
+                : "tool_result"
               : itemKind
           item.output = await redactTextField(item.output, outKind)
         } else if (Array.isArray(item.output)) {
-          await redactContentBlocks(item.output, itemKind)
+          await redactContentBlocks(
+            item.output,
+            item.type === "function_call_output" ? "tool_result" : itemKind,
+          )
         } else if (isPlainObject(item.output)) {
-          await redactContentBlocks([item.output], itemKind)
+          await redactContentBlocks(
+            [item.output],
+            item.type === "function_call_output" ? "tool_result" : itemKind,
+          )
         }
+        const itemInputKind: RedactFieldKind =
+          item.type === "function_call" || item.type === "tool_use" ? "tool_input" : itemKind
         if (typeof item.input === "string") {
-          item.input = await redactJsonStringOrText(item.input, itemKind)
+          item.input = await redactJsonStringOrText(item.input, itemInputKind)
         } else if (isPlainObject(item.input)) {
-          item.input = await redactObjectStrings(item.input, itemKind)
+          item.input = await redactObjectStrings(item.input, itemInputKind)
         }
         if (typeof item.reasoning_content === "string") {
           item.reasoning_content = await redactTextField(item.reasoning_content, "reasoning")
@@ -1965,7 +2560,7 @@ export async function redactLlmRequestBody(
           await redactContentBlocks(item.summary, itemKind)
         }
         if (typeof item.arguments === "string") {
-          item.arguments = await redactJsonStringOrText(item.arguments, itemKind)
+          item.arguments = await redactJsonStringOrText(item.arguments, itemInputKind)
         }
       }
     }
@@ -4424,21 +5019,31 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
               prewarm.push(chunk)
             }
           }
-          const collectSystemSpans = (sysText: string) => {
-            if (!sysText.trim()) return
-            const plan = classifySystemText(sysText)
+          const collectClassifiedSpans = (
+            rawText: string,
+            classifier: (t: string) => SystemClassifyEntry,
+          ) => {
+            if (!rawText.trim()) return
+            const plan = classifier(rawText)
             if (plan.allRules) return
             for (let i = 0; i < plan.spans.length; i++) {
               const sp = plan.spans[i] as SystemClassifySpan
               if (sp.kind === 2 && sp.end - sp.start <= 16_384) {
-                pushCandidate(sysText.slice(sp.start, sp.end))
+                pushCandidate(rawText.slice(sp.start, sp.end))
               }
             }
           }
-          const collectText = (v: unknown, isSystem = false) => {
+          const collectSystemSpans = (sysText: string) =>
+            collectClassifiedSpans(sysText, classifySystemText)
+          const collectToolResultSpans = (toolText: string) =>
+            collectClassifiedSpans(toolText, classifyToolResultText)
+          const collectText = (
+            v: unknown,
+            mode: "message" | "system" | "tool_result" = "message",
+          ) => {
             if (typeof v === "string") {
               if (!v.trim()) return
-              if (isSystem) {
+              if (mode === "system") {
                 collectSystemSpans(v)
                 return
               }
@@ -4446,31 +5051,48 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
                 for (const seg of splitSystemReminderSegments(v)) {
                   if (!seg.text.trim()) continue
                   if (seg.isReminder) collectSystemSpans(seg.text)
-                  else if (!isToolCatalogJson(seg.text)) pushCandidate(seg.text)
+                  else if (mode === "tool_result") {
+                    if (!isToolCatalogJson(seg.text)) collectToolResultSpans(seg.text)
+                  } else if (!isToolCatalogJson(seg.text)) {
+                    pushCandidate(seg.text)
+                  }
                 }
                 return
               }
-              if (!isToolCatalogJson(v)) pushCandidate(v)
+              if (isToolCatalogJson(v)) return
+              if (mode === "tool_result") {
+                collectToolResultSpans(v)
+              } else {
+                pushCandidate(v)
+              }
             } else if (Array.isArray(v)) {
               for (const item of v) {
                 if (item && typeof item === "object") {
                   const rec = item as Record<string, unknown>
-                  const itemIsSys = isSystem || rec.role === "system" || rec.role === "developer"
-                  if (typeof rec.text === "string") collectText(rec.text, itemIsSys)
+                  const itemMode: "message" | "system" | "tool_result" =
+                    mode === "system" || rec.role === "system" || rec.role === "developer"
+                      ? "system"
+                      : mode === "tool_result" ||
+                          rec.role === "tool" ||
+                          rec.type === "tool_result" ||
+                          rec.type === "function_call_output"
+                        ? "tool_result"
+                        : "message"
+                  if (typeof rec.text === "string") collectText(rec.text, itemMode)
                   if (typeof rec.content === "string" || Array.isArray(rec.content)) {
-                    collectText(rec.content, itemIsSys)
+                    collectText(rec.content, itemMode)
                   }
                   if (typeof rec.output === "string" || Array.isArray(rec.output)) {
-                    collectText(rec.output, itemIsSys)
+                    collectText(rec.output, itemMode)
                   }
-                  if (Array.isArray(rec.parts)) collectText(rec.parts, itemIsSys)
+                  if (Array.isArray(rec.parts)) collectText(rec.parts, itemMode)
                 }
               }
             }
           }
           const bodyRec = parsed as Record<string, unknown>
           if (typeof bodyRec.system === "string" || Array.isArray(bodyRec.system)) {
-            collectText(bodyRec.system, true)
+            collectText(bodyRec.system, "system")
           }
           if (typeof bodyRec.instructions === "string") {
             collectSystemSpans(bodyRec.instructions)
@@ -4530,6 +5152,16 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
             if (kind === "system" || kind === "reasoning") {
               if (isRulesOnlyMode) return redactChunk(text, true, false)
               return redactSystemText(text, redactChunk, prewarmSystemNer)
+            }
+            if (kind === "tool_result") {
+              if (isRulesOnlyMode) return redactChunk(text, true, false)
+              return redactToolResultText(text, redactChunk, prewarmSystemNer)
+            }
+            if (kind === "tool_input") {
+              if (isRulesOnlyMode || isEnglishTechnicalToolInput(text)) {
+                return redactChunk(text, true, false)
+              }
+              return redactMessageText(text, redactChunk, prewarmSystemNer, false)
             }
             return redactMessageText(text, redactChunk, prewarmSystemNer, isRulesOnlyMode)
           },

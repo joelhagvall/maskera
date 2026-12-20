@@ -1524,4 +1524,38 @@ describe("Security audit regression guards", () => {
     )
     expect(writtenDisk).toContain("19900101-2385")
   })
+
+  it("trims markdown backticks and single quotes from URLs and filters agent/CLI NER noise without dropping real PII", async () => {
+    const engine = createMaskeraEngine({
+      defaultMode: "auto",
+      recognizer: stubRecognizer([
+        { value: "Users", label: "NAMN" },
+        { value: "stdin", label: "NAMN" },
+        { value: "Always", label: "ORGANISATION" },
+        { value: "Use", label: "NAMN" },
+        { value: "MEMORY", label: "PLATS" },
+        { value: "Friday", label: "NAMN" },
+        { value: "query              Gmail", label: "NAMN" },
+        { value: "Anna Lindqvist", label: "NAMN" },
+      ]),
+    })
+
+    const input = [
+      "See `https://example.org/en` and 'https://example.com/a?x=1' for details.",
+      "Always use stdin in /Users/dev/MEMORY before Friday.",
+      "  query              Gmail search",
+      "Kund Anna Lindqvist (19900101-2385) hörde av sig.",
+    ].join("\n")
+
+    const { result } = await engine.redact(input, { mode: "auto" })
+    expect(result.text).toContain("`[URL_1]`")
+    expect(result.text).toContain("'[URL_2]'")
+    expect(result.map["[URL_1]"]).toBe("https://example.org/en")
+    expect(result.map["[URL_2]"]).toBe("https://example.com/a?x=1")
+    expect(result.text).toContain("Always use stdin in /Users/dev/MEMORY before Friday.")
+    expect(result.text).toContain("query              Gmail")
+    expect(result.text).not.toContain("Anna Lindqvist")
+    expect(result.text).not.toContain("19900101-2385")
+    expect(result.restore(result.text)).toBe(input)
+  })
 })

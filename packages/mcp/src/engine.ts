@@ -7,6 +7,7 @@ import {
   createNerRecognizer,
   type Detection,
   type Detector,
+  type HybridDetectionFilter,
   hybridDefaultDetectors,
   MASKERA_SV_NER_MODEL,
   MASKERA_SV_NER_REVISION,
@@ -173,6 +174,76 @@ const HAS_CYRILLIC_RE = /[\u0400-\u04ff]/
 const WORD_TOKEN_RE = /\p{L}+/gu
 const SWEDISH_HYPHEN_COMPOUND_RE = /(?<!\p{L})([A-ZÅÄÖÉ][a-zåäöé]{2,})-([a-zåäöé]{3,})(?!\p{L})/gu
 const COMPOUND_NER_LABELS = new Set<PiiLabel>(["NAMN", "ORG", "PLATS"])
+
+/**
+ * Unambiguous English function/CLI/OS tokens that the Swedish NER model can
+ * misclassify when coding-agent context reaches hybrid mode. Matched
+ * case-insensitively on whole model spans only (never deterministic rules).
+ */
+const MCP_AGENT_MODEL_DENYLIST: ReadonlySet<string> = new Set([
+  "use",
+  "always",
+  "while",
+  "stdin",
+  "stdout",
+  "stderr",
+  "users",
+  "memory",
+  "alias",
+  "attachments",
+  "outreach",
+  "external",
+  "inbox",
+  "query",
+  "monday",
+  "tuesday",
+  "wednesday",
+  "thursday",
+  "friday",
+  "saturday",
+  "sunday",
+])
+const TABULAR_COLUMN_GAP_RE = /\t| {3,}/
+const URL_MARKDOWN_DELIM_RE = /[`']/
+const URL_TRAILING_PUNCT_RE = /[`'.,;:!?)]+$/
+
+/**
+ * Agent/MCP precision filter applied to NER model detections only.
+ * Preserves 100 % of deterministic rules and multi-word Swedish/person names.
+ */
+const mcpModelNoiseFilter: HybridDetectionFilter = (detection, _input, source) => {
+  if (source === "rule") return true
+  const trimmed = detection.value.trim()
+  if (!trimmed) return false
+  if (MCP_AGENT_MODEL_DENYLIST.has(trimmed.toLowerCase())) return false
+  if (TABULAR_COLUMN_GAP_RE.test(trimmed)) return false
+  return true
+}
+
+function wrapUrlDetectorForMarkdown(base: Detector): Detector {
+  return {
+    label: base.label,
+    detect(text: string) {
+      const raw = base.detect(text)
+      const out: Array<{ start: number; end: number; value: string }> = []
+      for (let i = 0; i < raw.length; i++) {
+        const hit = raw[i]
+        if (!hit) continue
+        let value = hit.value
+        const cut = value.search(URL_MARKDOWN_DELIM_RE)
+        if (cut >= 0) value = value.slice(0, cut)
+        value = value.replace(URL_TRAILING_PUNCT_RE, "")
+        if (value.length < 4) continue
+        out.push({ start: hit.start, end: hit.start + value.length, value })
+      }
+      return out
+    },
+  }
+}
+
+const MCP_DEFAULT_DETECTORS: Detector[] = hybridDefaultDetectors.map((det) =>
+  det.label === "URL" ? wrapUrlDetectorForMarkdown(det) : det,
+)
 /**
  * Common non-proper-noun English/Swedish hyphenated prefixes (e.g. "Client-side",
  * "Self-hosted", "Read-only", "Kund-tjänst") that otherwise trigger a wasted
@@ -402,15 +473,14 @@ async function detectHyphenatedCompoundPrefixes(
       if (!packed || d.start < packed.batchStart || d.end > packed.batchEnd) continue
       const localStart = d.start - packed.batchStart
       const localEnd = d.end - packed.batchStart
-      if (clinical) {
-        const localDet: Detection = {
-          start: localStart,
-          end: localEnd,
-          label: d.label,
-          value: packed.win.probeText.slice(localStart, localEnd),
-        }
-        if (!clinicalPrecisionFilter(localDet, packed.win.probeText, "model")) continue
+      const localDet: Detection = {
+        start: localStart,
+        end: localEnd,
+        label: d.label,
+        value: packed.win.probeText.slice(localStart, localEnd),
       }
+      if (!mcpModelNoiseFilter(localDet, packed.win.probeText, "model")) continue
+      if (clinical && !clinicalPrecisionFilter(localDet, packed.win.probeText, "model")) continue
       const absStart = packed.win.start + localStart
       const absEnd = packed.win.start + localEnd
       for (const c of packed.win.items) {
@@ -675,7 +745,7 @@ export function createMaskeraEngine(options: EngineOptions = {}): MaskeraEngine 
     termsKey: string
   } {
     if (!rawTerms || rawTerms.length === 0) {
-      return { detector: null, detectors: hybridDefaultDetectors, termsKey: "" }
+      return { detector: null, detectors: MCP_DEFAULT_DETECTORS, termsKey: "" }
     }
     const refCached = customTermsRefCache.get(rawTerms)
     if (refCached && sameStringList(refCached.snapshot, rawTerms)) {
@@ -683,7 +753,7 @@ export function createMaskeraEngine(options: EngineOptions = {}): MaskeraEngine 
     }
     const sorted = normalizeCustomTerms(rawTerms)
     if (sorted.length === 0) {
-      const emptyVal = { detector: null, detectors: hybridDefaultDetectors, termsKey: "" }
+      const emptyVal = { detector: null, detectors: MCP_DEFAULT_DETECTORS, termsKey: "" }
       customTermsRefCache.set(rawTerms, { snapshot: [...rawTerms], value: emptyVal })
       return emptyVal
     }
@@ -701,7 +771,7 @@ export function createMaskeraEngine(options: EngineOptions = {}): MaskeraEngine 
       }
       customDetectorCache.set(termsKey, detector)
     }
-    const detectors = detector ? [...hybridDefaultDetectors, detector] : hybridDefaultDetectors
+    const detectors = detector ? [...MCP_DEFAULT_DETECTORS, detector] : MCP_DEFAULT_DETECTORS
     const value = { detector, detectors, termsKey }
     customTermsRefCache.set(rawTerms, { snapshot: [...rawTerms], value })
     return value
@@ -835,6 +905,7 @@ export function createMaskeraEngine(options: EngineOptions = {}): MaskeraEngine 
         recognizer: ner,
         detectors,
         profile: req.profile,
+        detectionFilter: mcpModelNoiseFilter,
       })
       const needsCompoundPass = nerInput.includes("-")
       let baseDetections: Detection[] | null = null

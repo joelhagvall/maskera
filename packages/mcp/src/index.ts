@@ -63,6 +63,7 @@ export {
 export {
   createSseRestorer,
   deriveProxySessionId,
+  isEnglishTechnicalToolInput,
   isLikelyEnglishSystemPrompt,
   type ProxyOptions,
   type ProxyStats,

@@ -16,6 +16,7 @@ import {
   createSseRestorer,
   deriveProxySessionId,
   extractGuardText,
+  isEnglishTechnicalToolInput,
   isLikelyEnglishSystemPrompt,
   type RunningMaskeraProxy,
   redactLlmRequestBody,
@@ -1542,5 +1543,189 @@ describe("guard (harness-agnostic pre-prompt / pre-tool / pipe check)", () => {
     expect(Number(res.headers.get("content-length"))).toBe(Buffer.byteLength(bodyText, "utf8"))
     const json = JSON.parse(bodyText) as { choices: Array<{ message: { content: string } }> }
     expect(json.choices[0]?.message.content).toBe("Svar: Pnr 19900101-2385 tel 070-174 06 58")
+  })
+
+  it("keeps English CLI tool_result/tool_input/short boilerplate on rules while preserving NER on Swedish and named customer prose", async () => {
+    expect(isLikelyEnglishSystemPrompt("While auto mode is active.")).toBe(true)
+    expect(isLikelyEnglishSystemPrompt("Links and attachments")).toBe(true)
+    expect(isLikelyEnglishSystemPrompt("Device names in external support email")).toBe(true)
+    expect(isLikelyEnglishSystemPrompt("Contact Anna about this file")).toBe(false)
+    expect(isEnglishTechnicalToolInput('gmail-ctl search "inbox newer_than:2d"')).toBe(true)
+    expect(isEnglishTechnicalToolInput("Search Gmail for the invoice complaint")).toBe(true)
+    expect(isEnglishTechnicalToolInput('grep "Anna Lindqvist" notes.txt')).toBe(false)
+    expect(isEnglishTechnicalToolInput("Skicka faktura till Erik Lindström")).toBe(false)
+
+    const upstream = await startMockUpstream(() => ({
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ id: "msg_tool_cls", content: [{ type: "text", text: "ok" }] }),
+    }))
+    const engine = createMaskeraEngine({
+      defaultMode: "auto",
+      recognizer: stubRecognizer([
+        { value: "While auto mode is active", label: "ORGANISATION" },
+        { value: "Links and attachments", label: "ORGANISATION" },
+        { value: "gmail-ctl search", label: "ORGANISATION" },
+        { value: "Gmail for the invoice complaint", label: "ORGANISATION" },
+        { value: "the Claude Gmail connector", label: "ORGANISATION" },
+        { value: "Astrid Holm", label: "NAMN" },
+        { value: "Anna Svensson", label: "NAMN" },
+        { value: "Erik Lindström", label: "NAMN" },
+      ]),
+    })
+    const proxy = await startMaskeraProxy({
+      port: 0,
+      anthropicUpstream: upstream.url,
+      engine,
+    })
+    cleanups.push(() => proxy.close())
+
+    const cliHelp = [
+      "usage: gmail-ctl [-h] [--profile PROFILE] {search,read,draft} ...",
+      "",
+      "options:",
+      "  -h, --help      show this help message and exit",
+      "  --profile       OAuth profile to use",
+    ].join("\n")
+
+    const englishTechDoc = [
+      "---",
+      "name: gmail-notes",
+      "description: Always use gmail-ctl for search and drafts",
+      "---",
+      "",
+      "## Links and attachments",
+      "",
+      "Always use `gmail-ctl` (`~/.local/bin/gmail-ctl`) with `--body` and `--stdin` instead of the Claude Gmail connector. Direct link `https://example.org/en` and email provnamn.maskera@example.com.",
+    ].join("\n")
+
+    const res = await fetch(`${proxy.url}/v1/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-maskera-session": "tool-cls" },
+      body: JSON.stringify({
+        model: "claude-sonnet-4-6",
+        system: [{ type: "text", text: "While auto mode is active.\n\nLinks and attachments" }],
+        messages: [
+          { role: "user", content: "Hej Erik Lindström" },
+          {
+            role: "assistant",
+            content: [
+              {
+                type: "tool_use",
+                id: "t1",
+                name: "Bash",
+                input: {
+                  command: 'gmail-ctl search "inbox newer_than:2d"',
+                  description: "Search Gmail for the invoice complaint",
+                },
+              },
+              {
+                type: "tool_use",
+                id: "t2",
+                name: "WriteNote",
+                input: { recipient: "Anna Svensson", body: "Ring 070-174 06 58" },
+              },
+            ],
+          },
+          {
+            role: "user",
+            content: [
+              { type: "tool_result", tool_use_id: "t1", content: cliHelp },
+              { type: "tool_result", tool_use_id: "t2", content: englishTechDoc },
+              {
+                type: "tool_result",
+                tool_use_id: "t3",
+                content:
+                  "Hello team, customer Astrid Holm asked about her invoice and always expects a reply soon.",
+              },
+            ],
+          },
+        ],
+      }),
+    })
+    expect(res.status).toBe(200)
+    const body = upstream.seen[0]?.body ?? ""
+
+    // Technical English system/tool boilerplate stays intact without NER false hits
+    expect(body).toContain("While auto mode is active.")
+    expect(body).toContain("Links and attachments")
+    expect(body).toContain("gmail-ctl search")
+    expect(body).toContain("Search Gmail for the invoice complaint")
+    expect(body).toContain("the Claude Gmail connector")
+    // Markdown URL in technical doc is still masked cleanly without eating its backtick
+    expect(body).toContain("`[URL_")
+    expect(body).not.toContain("https://example.org/en")
+    expect(body).not.toContain("provnamn.maskera@example.com")
+    // Swedish prompt, named tool_use input, and plain English customer tool_result stay on NER
+    expect(body).not.toContain("Erik Lindström")
+    expect(body).not.toContain("Anna Svensson")
+    expect(body).not.toContain("070-174 06 58")
+    expect(body).not.toContain("Astrid Holm")
+  })
+
+  it("satisfies non-vacuous seeded property invariants for English boilerplate & CLI tool-input classifiers", () => {
+    // Deterministic LCG PRNG (400 seeded cases)
+    let state = 0x5eed1234
+    const nextInt = (max: number): number => {
+      state = (Math.imul(state, 1664525) + 1013904223) >>> 0
+      return state % max
+    }
+
+    const swedishNames = ["Anna Lindqvist", "Erik Lindström", "Astrid Holm", "Karin Berg"]
+    const swedishVerbs = ["kontaktade oss om", "skickade faktura till", "ringde angående"]
+    const enPhrases = [
+      "Always check the current status before running git commands.",
+      "While auto mode is active.",
+      "Use the local server config and verify output files.",
+      "Links and attachments",
+    ]
+    const cliCmds = [
+      'gmail-ctl search "inbox newer_than:2d"',
+      "git status --short",
+      "pnpm --filter @maskera/mcp test",
+      "curl -s http://127.0.0.1:8787/_maskera/status",
+    ]
+
+    let trueSystem = 0
+    let falseSystem = 0
+    let trueToolInput = 0
+    let falseToolInput = 0
+
+    for (let i = 0; i < 400; i++) {
+      const name = swedishNames[nextInt(swedishNames.length)] as string
+      const verb = swedishVerbs[nextInt(swedishVerbs.length)] as string
+      const en = enPhrases[nextInt(enPhrases.length)] as string
+      const cmd = cliCmds[nextInt(cliCmds.length)] as string
+
+      // Invariant 1: Pure English agent boilerplate classifies true
+      if (isLikelyEnglishSystemPrompt(en)) trueSystem += 1
+      expect(isLikelyEnglishSystemPrompt(en)).toBe(true)
+
+      // Invariant 2: Swedish sentences with names NEVER classify as English boilerplate
+      const svPrompt = `Kund ${name} ${verb} sitt ärende idag.`
+      if (!isLikelyEnglishSystemPrompt(svPrompt)) falseSystem += 1
+      expect(isLikelyEnglishSystemPrompt(svPrompt)).toBe(false)
+
+      // Invariant 3: Pure CLI commands without proper names classify as technical tool input
+      if (isEnglishTechnicalToolInput(cmd)) trueToolInput += 1
+      expect(isEnglishTechnicalToolInput(cmd)).toBe(true)
+
+      // Invariant 4: Any tool input containing a Title Case person name NEVER bypasses NER
+      const namedCmd = `grep "${name}" notes.txt`
+      if (!isEnglishTechnicalToolInput(namedCmd)) falseToolInput += 1
+      expect(isEnglishTechnicalToolInput(namedCmd)).toBe(false)
+    }
+
+    // Non-vacuity witnesses (>0 true and >0 false for both classifiers)
+    expect(trueSystem).toBeGreaterThan(0)
+    expect(falseSystem).toBeGreaterThan(0)
+    expect(trueToolInput).toBeGreaterThan(0)
+    expect(falseToolInput).toBeGreaterThan(0)
+
+    // Linear-time adversarial input check (no ReDoS under repeated backticks/hyphens)
+    const t0 = Date.now()
+    const adversarial = `${"`".repeat(1500)}${"a-".repeat(1500)}While auto mode is active.`
+    isLikelyEnglishSystemPrompt(adversarial)
+    isEnglishTechnicalToolInput(adversarial.slice(0, 2000))
+    expect(Date.now() - t0).toBeLessThan(100)
   })
 })
