@@ -17,7 +17,7 @@
  *   node scripts/maskera-gmail-draft.mjs --batch <drafts.json>
  */
 import { createHash } from "node:crypto"
-import { readFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
@@ -263,7 +263,20 @@ export function verifyStoredDraft(stored, expected) {
   return errors
 }
 
+const GMAIL_CTL_OAUTH_PATH = path.join(os.homedir(), ".config/gmail-ctl/oauth.json")
+const GMAIL_CTL_TOKEN_CACHE = path.join(os.homedir(), ".cache/gmail-ctl/token-cache.json")
+
 function loadOAuthCredentials() {
+  if (existsSync(GMAIL_CTL_OAUTH_PATH)) {
+    const data = JSON.parse(readFileSync(GMAIL_CTL_OAUTH_PATH, "utf8"))
+    if (data.client_id && data.client_secret && data.refresh_token) {
+      return {
+        clientId: data.client_id,
+        clientSecret: data.client_secret,
+        refreshToken: data.refresh_token,
+      }
+    }
+  }
   const envPath = path.join(os.homedir(), "Documents/GitHub/ruben-prep-portal/.env.local")
   const envText = readFileSync(envPath, "utf8")
   const env = Object.fromEntries(
@@ -290,8 +303,23 @@ function loadOAuthCredentials() {
   }
 }
 
-async function getAccessToken() {
+async function getAccessToken(forceRefresh = false) {
   const creds = loadOAuthCredentials()
+  const fp = createHash("sha256")
+    .update(`${creds.clientId}|${creds.refreshToken}`, "utf8")
+    .digest("hex")
+    .slice(0, 16)
+  if (!forceRefresh && existsSync(GMAIL_CTL_TOKEN_CACHE)) {
+    try {
+      const cache = JSON.parse(readFileSync(GMAIL_CTL_TOKEN_CACHE, "utf8"))
+      const entry = cache?.[fp]
+      if (entry?.access_token && Date.now() / 1000 < Number(entry.expires_at ?? 0) - 120) {
+        return entry.access_token
+      }
+    } catch {
+      // Ignore corrupt cache and refresh cleanly.
+    }
+  }
   const resp = await fetch("https://oauth2.googleapis.com/token", {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -306,7 +334,34 @@ async function getAccessToken() {
   if (!resp.ok || !data.access_token) {
     throw new Error(`Gmail OAuth token refresh failed (${resp.status}): ${data.error ?? "unknown"}`)
   }
+  try {
+    mkdirSync(path.dirname(GMAIL_CTL_TOKEN_CACHE), { recursive: true, mode: 0o700 })
+    const existing = existsSync(GMAIL_CTL_TOKEN_CACHE)
+      ? JSON.parse(readFileSync(GMAIL_CTL_TOKEN_CACHE, "utf8"))
+      : {}
+    existing[fp] = {
+      access_token: data.access_token,
+      expires_at: Date.now() / 1000 + Number(data.expires_in ?? 3600),
+    }
+    writeFileSync(GMAIL_CTL_TOKEN_CACHE, JSON.stringify(existing, null, 2), { mode: 0o600 })
+  } catch {
+    // Cache write is best-effort.
+  }
   return data.access_token
+}
+
+async function mapConcurrent(items, limit, fn) {
+  const out = new Array(items.length)
+  let cursor = 0
+  await Promise.all(
+    Array.from({ length: Math.min(limit, items.length) }, async () => {
+      while (cursor < items.length) {
+        const idx = cursor++
+        out[idx] = await fn(items[idx])
+      }
+    }),
+  )
+  return out
 }
 
 async function upsertAndVerifyDraft(accessToken, spec) {
@@ -414,13 +469,14 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     )
     process.exit(1)
   }
-  const specs = JSON.parse(readFileSync(process.argv[batchIdx + 1], "utf8"))
+  const batchInput = process.argv[batchIdx + 1]
+  const rawJson = batchInput === "-" ? readFileSync(0, "utf8") : readFileSync(batchInput, "utf8")
+  const specs = JSON.parse(rawJson)
   const token = await getAccessToken()
-  const results = []
-  for (const spec of specs) {
+  const results = await mapConcurrent(specs, 4, async (spec) => {
     const res = await upsertAndVerifyDraft(token, spec)
-    results.push(res)
     console.log(`${res.action} & VERIFIED draft ${res.id} -> ${res.to} | ${res.subject}`)
-  }
+    return res
+  })
   console.log(`Processed and verified ${results.length} Maskera Gmail draft(s).`)
 }
