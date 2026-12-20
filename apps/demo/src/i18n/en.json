@@ -3,7 +3,7 @@
     "title": "Use AI without sharing personal data.",
     "titleMobile": "Use AI without\nsharing personal data.",
     "exampleMarker": "[NAMN_1]",
-    "lede": "Maskera is a privacy layer in front of AI: Swedish names, places, personal identity numbers, addresses and other personal data are swapped for placeholders like {marker} before the AI sees them, in the browser, in your AI agents and in your own code.",
+    "lede": "Maskera replaces names, places, personal identity numbers, addresses and other personal data in Swedish text with placeholders like {marker} before the AI sees them. It works in your browser, in your AI agents and in your own code.",
     "browserLead": "Everything runs",
     "browserEmphasis": "locally on your device",
     "productLabel": "Your AI chat",
@@ -121,7 +121,7 @@
     "label": "On this page"
   },
   "homeCoverage": {
-    "title": "What can Maskera detect?",
+    "title": "What can Maskera detect in Swedish text?",
     "showOriginal": "Show originals",
     "showMasked": "Show masked examples",
     "link": "All data types and limitations",

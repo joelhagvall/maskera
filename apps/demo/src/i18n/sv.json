@@ -3,7 +3,7 @@
     "title": "Använd AI utan att dela personuppgifter.",
     "titleMobile": "Använd AI utan att\ndela personuppgifter.",
     "exampleMarker": "[NAMN_1]",
-    "lede": "Maskera är ett skyddslager framför AI: svenska namn, platser, personnummer, adresser och andra personuppgifter byts mot platshållare som {marker} innan AI:n ser dem, i webbläsaren, i dina AI-agenter och i din egen kod.",
+    "lede": "Maskera byter ut namn, platser, personnummer, adresser och andra personuppgifter i svensk text mot platshållare som {marker} innan AI:n ser dem. Det fungerar i webbläsaren, i dina AI-agenter och i din egen kod.",
     "browserLead": "Allt körs",
     "browserEmphasis": "lokalt på din enhet",
     "productLabel": "Din AI-chatt",
@@ -121,7 +121,7 @@
     "label": "På den här sidan"
   },
   "homeCoverage": {
-    "title": "Vad kan Maskera upptäcka?",
+    "title": "Vad kan Maskera hitta i svensk text?",
     "showOriginal": "Visa original",
     "showMasked": "Visa maskerat",
     "link": "Alla uppgifter och begränsningar",

@@ -97,7 +97,8 @@ export function HomeCoverage({ onCoverage }: { onCoverage: () => void }) {
           onClick={() => setShowOriginal((visible) => !visible)}
         >
           <EyeIcon />
-          {showOriginal ? coverage.showMasked : coverage.showOriginal}
+          <span aria-hidden={showOriginal}>{coverage.showOriginal}</span>
+          <span aria-hidden={!showOriginal}>{coverage.showMasked}</span>
         </button>
       </div>
       <ul id="home-coverage-examples" className="home-coverage-grid">

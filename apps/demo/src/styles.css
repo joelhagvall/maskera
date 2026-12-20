@@ -822,11 +822,20 @@ html[data-theme="dark"] .theme-toggle .theme-moon {
   text-decoration: none;
 }
 .home-coverage-head button {
+  display: inline-grid;
+  justify-items: start;
   padding: 0;
   border: 0;
   background: none;
   color: var(--muted);
   cursor: pointer;
+}
+/* Reserve the wider label so switching examples never wraps the button to a new row. */
+.home-coverage-head button span {
+  grid-area: 1 / 2;
+}
+.home-coverage-head button span[aria-hidden="true"] {
+  visibility: hidden;
 }
 .home-coverage > a {
   margin-top: 12px;
@@ -2009,12 +2018,6 @@ html[data-browser="mobile"] .hero-cta-primary[data-for="mobile"] {
   }
 }
 
-@media (max-width: 520px) {
-  .home-coverage-head {
-    flex-direction: column;
-    align-items: flex-start;
-  }
-}
 @media (max-width: 365px) {
   .home-coverage-grid {
     grid-template-columns: 1fr;
