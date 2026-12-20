@@ -2398,13 +2398,31 @@ export function createSseRestorer(
     return false
   }
 
+  /**
+   * Returns true if `block` contains any `[` other than the unescaped top-level
+   * OpenAI Chat Completions `"choices":[` array opener (never skipped if `\"`
+   * precedes `choices`, which can only happen inside a JSON string literal).
+   */
+  function hasNonChoicesBracket(block: string): boolean {
+    let pos = block.indexOf("[")
+    while (pos !== -1) {
+      const isChoicesArray =
+        pos >= 10 &&
+        block.startsWith('"choices":', pos - 10) &&
+        (pos === 10 || block.charCodeAt(pos - 11) !== 92)
+      if (!isChoicesArray) return true
+      pos = block.indexOf("[", pos + 1)
+    }
+    return false
+  }
+
   function processEventBlock(block: string): string {
     // Fast-path: when no channel holds buffered partial-placeholder/execute state
-    // and the raw SSE block contains no bracket, escaped bracket, tool/lifecycle
-    // marker, or error event, forward verbatim without line-splitting or JSON.parse.
+    // and the raw SSE block contains no placeholder bracket, escaped bracket,
+    // tool/lifecycle marker, or error event, forward verbatim without splitting or JSON.parse.
     if (
       !hasPendingChannelState() &&
-      !block.includes("[") &&
+      !(trie.bracketDelimited ? hasNonChoicesBracket(block) : block.includes("[")) &&
       !block.includes("\\u005") &&
       !block.includes("tool_") &&
       !block.includes("function_call") &&

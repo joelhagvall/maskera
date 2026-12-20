@@ -524,6 +524,21 @@ export function applyXmlContainerReplacements(
   return applyRawPatches(xml, collectXmlContainerPatches(containers, replacementsByContainer, xml))
 }
 
+const XML_REGEX_CACHE_MAX = 256
+const xmlRegexCache = new Map<string, RegExp>()
+
+function cachedXmlRegex(source: string, flags: string): RegExp {
+  const key = `${flags}\0${source}`
+  let re = xmlRegexCache.get(key)
+  if (!re) {
+    if (xmlRegexCache.size >= XML_REGEX_CACHE_MAX) xmlRegexCache.clear()
+    re = new RegExp(source, flags)
+    xmlRegexCache.set(key, re)
+  }
+  re.lastIndex = 0
+  return re
+}
+
 export function scrubXmlMetadata(
   xml: string,
   tagNames: readonly string[],
@@ -536,7 +551,7 @@ export function scrubXmlMetadata(
     const closeToken = `</${tag}>`
     if (!nextXml.includes(closeToken)) continue
     const escaped = escapeRegexLiteral(tag)
-    const openRe = new RegExp(`<${escaped}(?:\\s[^>]*)?>`, "g")
+    const openRe = cachedXmlRegex(`<${escaped}(?:\\s[^>]*)?>`, "g")
     let occurrence = 0
     const parts: string[] = []
     let cursor = 0
@@ -577,8 +592,8 @@ export function scrubXmlElementAttrs(
   collectValues = true,
 ): { xml: string; stripped: string[] } {
   const stripped: string[] = []
-  const tagRe = new RegExp(`<${tagPattern}\\b[^>]*>`, "g")
-  const attrRe = new RegExp(
+  const tagRe = cachedXmlRegex(`<${tagPattern}\\b[^>]*>`, "g")
+  const attrRe = cachedXmlRegex(
     `(\\b(?:${attrNames.map(escapeRegexLiteral).join("|")})=)(?:"([^"]*)"|'([^']*)')`,
     "g",
   )
@@ -700,8 +715,8 @@ export async function redactXmlAttributes(
     const usePrefix = Boolean(spec.allowPrefix) && xml.includes(`:${spec.tag}`)
     if (!usePrefix && !xml.includes(`<${spec.tag}`)) continue
     const tagPat = `${usePrefix ? "(?:[A-Za-z_][\\w.-]*:)?" : ""}${escapeRegexLiteral(spec.tag)}`
-    const tagRe = new RegExp(`<(${tagPat})\\b[^>]*>`, "g")
-    const attrRe = new RegExp(`\\b${escapeRegexLiteral(spec.attr)}=(?:"([^"]*)"|'([^']*)')`)
+    const tagRe = cachedXmlRegex(`<(${tagPat})\\b[^>]*>`, "g")
+    const attrRe = cachedXmlRegex(`\\b${escapeRegexLiteral(spec.attr)}=(?:"([^"]*)"|'([^']*)')`, "")
     let m: RegExpExecArray | null = tagRe.exec(xml)
     while (m !== null) {
       const fullTag = m[0]

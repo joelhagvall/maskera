@@ -1348,112 +1348,126 @@ export async function redactPdf(
       const { width: rw, height: rh } = cached ?? inspected.budget.reserve(rvp)
       return { ...plan, page, ocr, rvp, cached, rw, rh }
     })
-    const burnWorkByIdx = new Map(burnWorkList.map((item) => [item.idx, item]))
 
     const cp =
       burned.length > 0 ? (options?.canvasProvider ?? (await resolveDefaultCanvasProvider())) : null
     const jpg = cp !== null && preferJpeg && typeof cp.toJpegBytes === "function"
 
-    let pi = 0
-    while (pi < plans.length) {
-      const pl = plans[pi]
-      if (!pl) break
+    const burnPage = async ({
+      p,
+      reds,
+      ab,
+      page,
+      ocr,
+      rvp,
+      cached,
+      rw,
+      rh,
+    }: (typeof burnWorkList)[number]) => {
+      const uvp = page.getViewport({ scale: 1 })
+      const canvas = cached ?? cp!.createCanvas(rw, rh)
+      const ctx = canvas.getContext("2d") as Canvas2DContextLike | null
+      if (!ctx) throw new Error("Could not acquire 2D canvas context for PDF redaction.")
+      if (!cached) {
+        if (jpg) {
+          ctx.fillStyle = "#ffffff"
+          ctx.fillRect(0, 0, canvas.width, canvas.height)
+        }
+        await page.render({
+          canvasContext: ctx as unknown as CanvasRenderingContext2D,
+          viewport: rvp,
+          canvas: canvas as unknown as HTMLCanvasElement,
+          intent: "print",
+        }).promise
+      }
+      if (ocr) {
+        const sx = ocr.canvasWidth > 0 ? rw / ocr.canvasWidth : 1
+        const sy = ocr.canvasHeight > 0 ? rh / ocr.canvasHeight : 1
+        const scaled: TrackedOcrWord[] = ocr.tracked.map((it) => ({
+          ...it,
+          word: {
+            ...it.word,
+            bbox: {
+              x0: it.word.bbox.x0 * sx,
+              y0: it.word.bbox.y0 * sy,
+              x1: it.word.bbox.x1 * sx,
+              y1: it.word.bbox.y1 * sy,
+            },
+          },
+        }))
+        const { normToOrig: n2o, ocrTextLength: oLen } = ocr
+        const oReds = reds
+          .filter((r) => r.start < oLen)
+          .map((r) => {
+            const ce = Math.min(oLen, r.end)
+            return {
+              ...r,
+              start: n2o.length ? (n2o[r.start] ?? r.start) : r.start,
+              end: n2o.length ? (n2o[ce] ?? ce) : ce,
+            }
+          })
+        drawPixelRedactionBoxes(ctx, computePixelRedactionBoxes(scaled, oReds, rw, rh), style)
+        const ov = [...ab]
+        if (ocr.vectorTextOffset !== undefined && p.items.length > 0) {
+          const vo = ocr.vectorTextOffset
+          const vr = reds
+            .filter((r) => r.end > vo)
+            .map((r) => ({
+              start: Math.max(0, r.start - vo),
+              end: r.end - vo,
+              replacement: r.replacement,
+            }))
+          if (vr.length > 0) ov.push(...computePageRedactionBoxes(p.items, vr, ctx))
+        }
+        if (ov.length > 0) drawRedactionOverlay(ctx, rvp, ov, style)
+        ocr.renderedCanvas = undefined
+      } else {
+        drawRedactionOverlay(
+          ctx,
+          rvp,
+          [...computePageRedactionBoxes(p.items, reds, ctx), ...ab],
+          style,
+        )
+      }
+      const img =
+        jpg && cp!.toJpegBytes
+          ? await cp!.toJpegBytes(canvas, jpegQuality)
+          : await cp!.toPngBytes(canvas)
+      return { img, jpg, w: uvp.width, h: uvp.height }
+    }
+
+    // Keep up to 4 burned pages in flight across clean/unburned page gaps so sparse-PII
+    // multi-page PDFs still achieve full 4-way render/encode parallelism while preserving
+    // exact output page order and a bounded 4-canvas memory ceiling.
+    const BURN_CONCURRENCY = 4
+    let nextBurnToSchedule = 0
+    const inFlightBurns = new Map<number, ReturnType<typeof burnPage>>()
+    const fillBurnWindow = () => {
+      if (!cp) return
+      while (inFlightBurns.size < BURN_CONCURRENCY && nextBurnToSchedule < burnWorkList.length) {
+        const work = burnWorkList[nextBurnToSchedule]!
+        nextBurnToSchedule++
+        inFlightBurns.set(work.idx, burnPage(work))
+      }
+    }
+    fillBurnWindow()
+
+    for (const pl of plans) {
       if (!pl.burn) {
         const cpPage = copiedMap.get(pl.idx)
         if (cpPage) {
           outDoc.addPage(cpPage)
           copiedMap.delete(pl.idx)
         }
-        pi++
         continue
       }
-      const batch: NonNullable<ReturnType<typeof burnWorkByIdx.get>>[] = []
-      while (pi < plans.length && batch.length < 4) {
-        const cur = plans[pi]
-        if (!cur || !cur.burn) break
-        const w = burnWorkByIdx.get(cur.idx)
-        if (w) batch.push(w)
-        pi++
-      }
-      if (!cp || batch.length === 0) continue
-      const encodedBatch = await Promise.all(
-        batch.map(async ({ p, reds, ab, page, ocr, rvp, cached, rw, rh }) => {
-          const uvp = page.getViewport({ scale: 1 })
-          const canvas = cached ?? cp.createCanvas(rw, rh)
-          const ctx = canvas.getContext("2d") as Canvas2DContextLike | null
-          if (!ctx) throw new Error("Could not acquire 2D canvas context for PDF redaction.")
-          if (!cached) {
-            if (jpg) {
-              ctx.fillStyle = "#ffffff"
-              ctx.fillRect(0, 0, canvas.width, canvas.height)
-            }
-            await page.render({
-              canvasContext: ctx as unknown as CanvasRenderingContext2D,
-              viewport: rvp,
-              canvas: canvas as unknown as HTMLCanvasElement,
-              intent: "print",
-            }).promise
-          }
-          if (ocr) {
-            const sx = ocr.canvasWidth > 0 ? rw / ocr.canvasWidth : 1
-            const sy = ocr.canvasHeight > 0 ? rh / ocr.canvasHeight : 1
-            const scaled: TrackedOcrWord[] = ocr.tracked.map((it) => ({
-              ...it,
-              word: {
-                ...it.word,
-                bbox: {
-                  x0: it.word.bbox.x0 * sx,
-                  y0: it.word.bbox.y0 * sy,
-                  x1: it.word.bbox.x1 * sx,
-                  y1: it.word.bbox.y1 * sy,
-                },
-              },
-            }))
-            const { normToOrig: n2o, ocrTextLength: oLen } = ocr
-            const oReds = reds
-              .filter((r) => r.start < oLen)
-              .map((r) => {
-                const ce = Math.min(oLen, r.end)
-                return {
-                  ...r,
-                  start: n2o.length ? (n2o[r.start] ?? r.start) : r.start,
-                  end: n2o.length ? (n2o[ce] ?? ce) : ce,
-                }
-              })
-            drawPixelRedactionBoxes(ctx, computePixelRedactionBoxes(scaled, oReds, rw, rh), style)
-            const ov = [...ab]
-            if (ocr.vectorTextOffset !== undefined && p.items.length > 0) {
-              const vo = ocr.vectorTextOffset
-              const vr = reds
-                .filter((r) => r.end > vo)
-                .map((r) => ({
-                  start: Math.max(0, r.start - vo),
-                  end: r.end - vo,
-                  replacement: r.replacement,
-                }))
-              if (vr.length > 0) ov.push(...computePageRedactionBoxes(p.items, vr, ctx))
-            }
-            if (ov.length > 0) drawRedactionOverlay(ctx, rvp, ov, style)
-            ocr.renderedCanvas = undefined
-          } else {
-            drawRedactionOverlay(
-              ctx,
-              rvp,
-              [...computePageRedactionBoxes(p.items, reds, ctx), ...ab],
-              style,
-            )
-          }
-          const img =
-            jpg && cp.toJpegBytes
-              ? await cp.toJpegBytes(canvas, jpegQuality)
-              : await cp.toPngBytes(canvas)
-          return { img, jpg, w: uvp.width, h: uvp.height }
-        }),
-      )
-      for (const enc of encodedBatch) {
-        const img = enc.jpg ? await outDoc.embedJpg(enc.img) : await outDoc.embedPng(enc.img)
-        outDoc.addPage([enc.w, enc.h]).drawImage(img, { x: 0, y: 0, width: enc.w, height: enc.h })
-      }
+      const pending = inFlightBurns.get(pl.idx)
+      if (!pending) continue
+      const enc = await pending
+      inFlightBurns.delete(pl.idx)
+      fillBurnWindow()
+      const img = enc.jpg ? await outDoc.embedJpg(enc.img) : await outDoc.embedPng(enc.img)
+      outDoc.addPage([enc.w, enc.h]).drawImage(img, { x: 0, y: 0, width: enc.w, height: enc.h })
     }
 
     // Explicitly scrub Info dictionary (new PDFDocument has no XMP / AcroForm / Outlines).

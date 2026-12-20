@@ -17,6 +17,7 @@ import {
   type RedactResult,
   redactFromDetections,
   redactWithNer,
+  runDetectors,
 } from "maskera"
 
 export type MaskMode = "auto" | "rules"
@@ -520,29 +521,20 @@ function runDetectorsOnCanonical(
   profile: RedactionProfile | undefined,
 ): Detection[] {
   const clinical = profile === "clinical"
+  // Delegate to @maskera/core's runDetectors so ScanHints, shared scanPnrRuns,
+  // and creditCard's maxRun gate stay active (targetText is already canonical).
+  const rawDetections = runDetectors(targetText, detectors as Detector[])
+  if (!clinical && canonical.identity) return rawDetections
   const out: Detection[] = []
-  for (let i = 0; i < detectors.length; i++) {
-    const detector = detectors[i] as Detector
-    const matches = detector.detect(targetText)
-    for (let j = 0; j < matches.length; j++) {
-      const m = matches[j] as Omit<Detection, "label">
-      if (canonical.identity) {
-        const det: Detection = { start: m.start, end: m.end, value: m.value, label: detector.label }
-        if (!clinical || clinicalPrecisionFilter(det, targetText, "rule")) {
-          out.push(det)
-        }
-      } else {
-        const detOnTarget: Detection = {
-          start: m.start,
-          end: m.end,
-          value: m.value,
-          label: detector.label,
-        }
-        if (clinical && !clinicalPrecisionFilter(detOnTarget, targetText, "rule")) continue
-        const [start, end] = canonical.span(m.start, m.end)
-        if (end > start) {
-          out.push({ start, end, label: detector.label, value: originalText.slice(start, end) })
-        }
+  for (let i = 0; i < rawDetections.length; i++) {
+    const det = rawDetections[i] as Detection
+    if (clinical && !clinicalPrecisionFilter(det, targetText, "rule")) continue
+    if (canonical.identity) {
+      out.push(det)
+    } else {
+      const [start, end] = canonical.span(det.start, det.end)
+      if (end > start) {
+        out.push({ start, end, label: det.label, value: originalText.slice(start, end) })
       }
     }
   }
