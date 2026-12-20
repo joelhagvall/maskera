@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest"
 import {
   type C413EgressReceipt,
   C413ReceiptLedger,
+  formatReceiptsCsv,
   verifyC413Ledger,
   verifyC413Receipt,
 } from "../src/receipts"
@@ -93,5 +94,36 @@ describe("C413ReceiptLedger (Ed25519 hash-chained zero-PII egress receipts)", ()
       expect(json).not.toContain(`secret-session-${i}`)
     }
     expect(verifyC413Ledger(ledger.list(), ledger.publicKey).ok).toBe(true)
+  })
+
+  it("keeps lazy per-slot JSON and CSV buffer caches byte-identical across interleaved reads and ring wrap-around", () => {
+    const ledger = new C413ReceiptLedger({ maxReceipts: 3 })
+    const assertParity = () => {
+      const expectedJson = JSON.stringify({
+        keyId: ledger.keyId,
+        publicKeyPem: ledger.publicKeyPem,
+        receipts: ledger.list(),
+      })
+      const expectedCsv = formatReceiptsCsv(ledger.list())
+      expect(ledger.toJsonBuffer().toString("utf8")).toBe(expectedJson)
+      expect(ledger.toCsvBuffer().toString("utf8")).toBe(expectedCsv)
+      // Second call hits cached buffers cleanly with identical bytes
+      expect(ledger.toJsonBuffer().toString("utf8")).toBe(expectedJson)
+      expect(ledger.toCsvBuffer().toString("utf8")).toBe(expectedCsv)
+    }
+
+    assertParity()
+    for (let i = 1; i <= 7; i++) {
+      ledger.issue({
+        sessionId: `wrap-sess-${i % 2}`,
+        redactedText: `Turn ${i}: [PERSONNUMMER_1]`,
+        upstreamHost: i % 2 === 0 ? "=cmd,test" : "api.anthropic.com",
+        totalRedactions: i,
+        countsByLabel: { TELEFON: i, PERSONNUMMER: 1 },
+      })
+      assertParity()
+    }
+    expect(ledger.size).toBe(3)
+    expect(ledger.list().map((r) => r.body.seq)).toEqual([5, 6, 7])
   })
 })

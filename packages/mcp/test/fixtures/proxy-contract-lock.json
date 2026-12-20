@@ -1,0 +1,1032 @@
+{
+  "healthz": {
+    "status": 200,
+    "headers": {
+      "cache-control": "no-store",
+      "content-type": "application/json; charset=utf-8",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "DENY"
+    },
+    "body": {
+      "audit_log_enabled": false,
+      "counts": {},
+      "engine": {
+        "cacheHits": 0,
+        "cacheMisses": 0,
+        "cacheSize": 0,
+        "defaultMode": "rules",
+        "model": "joelhagvall/maskera-sv-ner",
+        "nerError": null,
+        "nerLoaded": false,
+        "nerPhase": "idle",
+        "revision": "1cadac20252626c5b1f786b84c2f5cdb624de5ba"
+      },
+      "fallbacks_count": 0,
+      "inspector_url": "http://127.0.0.1:<port>/_maskera",
+      "mcp_url": "http://127.0.0.1:<port>/mcp",
+      "pending_approvals": 0,
+      "receipts_count": 0,
+      "requests_proxied": 0,
+      "restore": {
+        "restored": 0,
+        "unmatched": 0
+      },
+      "sessions": [],
+      "status": "ok",
+      "total_redactions": 0,
+      "warnings_count": 0
+    }
+  },
+  "inspector_html": {
+    "status": 200,
+    "headers": {
+      "cache-control": "no-store",
+      "content-type": "text/html; charset=utf-8",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "DENY"
+    },
+    "body": {
+      "sha256": "43988641c080a81e82c0fd0e6a7840b0f57419bc1487cd0868a1336854d7c5b2",
+      "length": 44729,
+      "hasInspectorTitle": true,
+      "hasEventsPath": true
+    }
+  },
+  "anthropic_messages_json_alpha": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json",
+      "x-maskera-redacted": "4"
+    },
+    "body": {
+      "content": [
+        {
+          "text": "Mottaget: Ärende alpha: pnr 19900101-2385, tel 070-174 06 58, epost alpha@example.com, Projekt Orion.",
+          "type": "text"
+        },
+        {
+          "id": "tu_contract_1",
+          "input": {
+            "summary": "Ärende alpha: pnr 19900101-2385, tel 070-174 06 58, epost alpha@example.com, Projekt Orion."
+          },
+          "name": "log_case",
+          "type": "tool_use"
+        }
+      ],
+      "id": "msg_contract_1",
+      "role": "assistant",
+      "type": "message"
+    },
+    "upstreamBody": "{\"model\":\"claude-sonnet-4-6\",\"messages\":[{\"role\":\"user\",\"content\":\"Ärende alpha: pnr [PERSONNUMMER_1], tel [TELEFON_1], epost [EPOST_1], [EGENT_1].\"}]}"
+  },
+  "anthropic_messages_sse_alpha": {
+    "status": 200,
+    "headers": {
+      "content-type": "text/event-stream; charset=utf-8",
+      "x-maskera-redacted": "2"
+    },
+    "body": "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Svar: Strömma pnr \"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"19900101-2385 och tel 070-174 06 58.\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
+    "upstreamBody": "{\"model\":\"claude-sonnet-4-6\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"Strömma pnr [PERSONNUMMER_1] och tel [TELEFON_1].\"}]}"
+  },
+  "openai_chat_json_alpha": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json",
+      "x-maskera-redacted": "2"
+    },
+    "body": {
+      "choices": [
+        {
+          "index": 0,
+          "message": {
+            "content": "Chat: IBAN SE4280000890119146168423 och org.nr 202100-4748.",
+            "role": "assistant"
+          }
+        }
+      ],
+      "id": "cmpl_contract_1"
+    },
+    "upstreamBody": "{\"model\":\"gpt-4.1\",\"messages\":[{\"role\":\"user\",\"content\":\"IBAN [IBAN_1] och org.nr [ORGANISATIONSNUMMER_1].\"}]}"
+  },
+  "openai_chat_sse_alpha": {
+    "status": 200,
+    "headers": {
+      "content-type": "text/event-stream; charset=utf-8",
+      "x-maskera-redacted": "2"
+    },
+    "body": "data: {\"id\":\"cmpl_contract_1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Chat: Ring 070-174 06 58 el\"}}]}\n\ndata: {\"id\":\"cmpl_contract_1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ler mejla alpha@example.com.\"}}]}\n\ndata: {\"id\":\"cmpl_contract_1\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n",
+    "upstreamBody": "{\"model\":\"gpt-4.1\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"Ring [TELEFON_1] eller mejla [EPOST_1].\"}]}"
+  },
+  "openai_responses_json_alpha": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json",
+      "x-maskera-redacted": "2"
+    },
+    "body": {
+      "id": "resp_contract_1",
+      "output_text": "Resp: Kund org.nr 202100-4748 och pnr 19900101-2385."
+    },
+    "upstreamBody": "{\"model\":\"gpt-5\",\"input\":\"Kund org.nr [ORGANISATIONSNUMMER_1] och pnr [PERSONNUMMER_1].\"}"
+  },
+  "openai_responses_sse_alpha": {
+    "status": 200,
+    "headers": {
+      "content-type": "text/event-stream; charset=utf-8",
+      "x-maskera-redacted": "1"
+    },
+    "body": "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"output_index\":0,\"content_index\":0,\"delta\":\"Resp: Strömma org.nr \"}\n\nevent: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"output_index\":0,\"content_index\":0,\"delta\":\"202100-4748.\"}\n\nevent: response.output_text.done\ndata: {\"type\":\"response.output_text.done\",\"output_index\":0,\"content_index\":0,\"text\":\"Resp: Strömma org.nr 202100-4748.\"}\n\n",
+    "upstreamBody": "{\"model\":\"gpt-5\",\"stream\":true,\"input\":\"Strömma org.nr [ORGANISATIONSNUMMER_1].\"}"
+  },
+  "anthropic_messages_json_beta": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json",
+      "x-maskera-redacted": "3"
+    },
+    "body": {
+      "content": [
+        {
+          "text": "Mottaget: Ärende beta: pnr 19850601-2387, tel 070-174 06 59, epost beta@example.com.",
+          "type": "text"
+        },
+        {
+          "id": "tu_contract_1",
+          "input": {
+            "summary": "Ärende beta: pnr 19850601-2387, tel 070-174 06 59, epost beta@example.com."
+          },
+          "name": "log_case",
+          "type": "tool_use"
+        }
+      ],
+      "id": "msg_contract_1",
+      "role": "assistant",
+      "type": "message"
+    },
+    "upstreamBody": "{\"model\":\"claude-sonnet-4-6\",\"messages\":[{\"role\":\"user\",\"content\":\"Ärende beta: pnr [PERSONNUMMER_1], tel [TELEFON_1], epost [EPOST_1].\"}]}"
+  },
+  "openai_chat_json_beta": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json",
+      "x-maskera-redacted": "2"
+    },
+    "body": {
+      "choices": [
+        {
+          "index": 0,
+          "message": {
+            "content": "Chat: Beta pnr 19850601-2387 försöker nämna 070-174 06 59 och 070-174 06 59.",
+            "role": "assistant"
+          }
+        }
+      ],
+      "id": "cmpl_contract_1"
+    },
+    "upstreamBody": "{\"model\":\"gpt-4.1\",\"messages\":[{\"role\":\"user\",\"content\":\"Beta pnr [PERSONNUMMER_1] försöker nämna [TELEFON_1] och [TELEFON_1].\"}]}"
+  },
+  "guard_plain_include_redacted": {
+    "status": 200,
+    "headers": {
+      "cache-control": "no-store",
+      "content-type": "application/json; charset=utf-8",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "DENY"
+    },
+    "body": {
+      "blocked": true,
+      "counts": {
+        "EGENT": 1,
+        "PERSONNUMMER": 1,
+        "TELEFON": 1
+      },
+      "modeUsed": "rules",
+      "redacted": "Kontakta [TELEFON_1] om [PERSONNUMMER_1] och [EGENT_1].",
+      "totalRedactions": 3
+    }
+  },
+  "guard_plain_no_redacted": {
+    "status": 200,
+    "headers": {
+      "cache-control": "no-store",
+      "content-type": "application/json; charset=utf-8",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "DENY"
+    },
+    "body": {
+      "blocked": true,
+      "counts": {
+        "PERSONNUMMER": 1,
+        "TELEFON": 1
+      },
+      "modeUsed": "rules",
+      "totalRedactions": 2
+    }
+  },
+  "guard_preserve_json_envelope": {
+    "status": 200,
+    "headers": {
+      "cache-control": "no-store",
+      "content-type": "application/json; charset=utf-8",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "DENY"
+    },
+    "body": {
+      "blocked": true,
+      "counts": {
+        "EPOST": 1,
+        "PERSONNUMMER": 1,
+        "TELEFON": 1
+      },
+      "modeUsed": "rules",
+      "redacted": "{\"hook_event_name\":\"PreToolUse\",\"session_id\":\"sess_raw_keep\",\"tool_input\":{\"prompt\":\"Ring [TELEFON_1] eller mejla [EPOST_1]\",\"pnr\":\"[PERSONNUMMER_1]\"}}",
+      "totalRedactions": 3
+    }
+  },
+  "mcp_init_alpha": {
+    "status": 200,
+    "headers": {
+      "cache-control": "no-store",
+      "content-type": "application/json; charset=utf-8",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "DENY",
+      "mcp-session-id": "<mcp-session-id>"
+    },
+    "body": {
+      "id": 1,
+      "jsonrpc": "2.0",
+      "result": {
+        "capabilities": {
+          "prompts": {
+            "listChanged": false
+          },
+          "resources": {
+            "listChanged": false,
+            "subscribe": false
+          },
+          "tools": {
+            "listChanged": false
+          }
+        },
+        "instructions": "Maskera redacts Swedish personal data locally on-device. Use maskera_list_files and maskera_search_files to explore sensitive folders without leaking raw PII via grep. Use maskera_read_file to read sensitive local files already redacted, maskera_redact for raw snippets, and maskera_write_file to restore placeholders directly to disk without exposing real PII to the model. Pass profile=\"clinical\" for Swedish healthcare text and custom_terms for client codenames. Read resource maskera://skills/maskera/SKILL.md or prompt \"maskera-workflow\" for the full operating guide.",
+        "protocolVersion": "2025-11-25",
+        "serverInfo": {
+          "name": "maskera-mcp",
+          "version": "0.6.4"
+        }
+      }
+    }
+  },
+  "mcp_init_beta": {
+    "status": 200,
+    "headers": {
+      "cache-control": "no-store",
+      "content-type": "application/json; charset=utf-8",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "DENY",
+      "mcp-session-id": "<mcp-session-id>"
+    },
+    "body": {
+      "id": 1,
+      "jsonrpc": "2.0",
+      "result": {
+        "capabilities": {
+          "prompts": {
+            "listChanged": false
+          },
+          "resources": {
+            "listChanged": false,
+            "subscribe": false
+          },
+          "tools": {
+            "listChanged": false
+          }
+        },
+        "instructions": "Maskera redacts Swedish personal data locally on-device. Use maskera_list_files and maskera_search_files to explore sensitive folders without leaking raw PII via grep. Use maskera_read_file to read sensitive local files already redacted, maskera_redact for raw snippets, and maskera_write_file to restore placeholders directly to disk without exposing real PII to the model. Pass profile=\"clinical\" for Swedish healthcare text and custom_terms for client codenames. Read resource maskera://skills/maskera/SKILL.md or prompt \"maskera-workflow\" for the full operating guide.",
+        "protocolVersion": "2025-11-25",
+        "serverInfo": {
+          "name": "maskera-mcp",
+          "version": "0.6.4"
+        }
+      }
+    }
+  },
+  "mcp_mask_text_alpha": {
+    "status": 200,
+    "headers": {
+      "cache-control": "no-store",
+      "content-type": "application/json; charset=utf-8",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "DENY",
+      "mcp-session-id": "<mcp-session-id>"
+    },
+    "body": {
+      "id": 2,
+      "jsonrpc": "2.0",
+      "result": {
+        "content": [
+          {
+            "text": "{\"redacted\":\"Pnr [PERSONNUMMER_1] och tel [TELEFON_1].\",\"session_id\":\"s1\",\"counts\":{\"PERSONNUMMER\":1,\"TELEFON\":1},\"total_redactions\":2,\"mode\":\"rules\"}",
+            "type": "text"
+          }
+        ],
+        "structuredContent": {
+          "counts": {
+            "PERSONNUMMER": 1,
+            "TELEFON": 1
+          },
+          "mode": "rules",
+          "redacted": "Pnr [PERSONNUMMER_1] och tel [TELEFON_1].",
+          "session_id": "s1",
+          "total_redactions": 2
+        }
+      }
+    }
+  },
+  "mcp_restore_alpha": {
+    "status": 200,
+    "headers": {
+      "cache-control": "no-store",
+      "content-type": "application/json; charset=utf-8",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "DENY",
+      "mcp-session-id": "<mcp-session-id>"
+    },
+    "body": {
+      "id": 3,
+      "jsonrpc": "2.0",
+      "result": {
+        "content": [
+          {
+            "text": "{\"restored\":\"Återställ 19900101-2385 och 070-174 06 58.\",\"session_id\":\"s1\",\"known_placeholders\":2}",
+            "type": "text"
+          }
+        ],
+        "structuredContent": {
+          "known_placeholders": 2,
+          "restored": "Återställ 19900101-2385 och 070-174 06 58.",
+          "session_id": "s1"
+        }
+      }
+    }
+  },
+  "mcp_restore_beta_isolated": {
+    "status": 200,
+    "headers": {
+      "cache-control": "no-store",
+      "content-type": "application/json; charset=utf-8",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "DENY",
+      "mcp-session-id": "<mcp-session-id>"
+    },
+    "body": {
+      "id": 2,
+      "jsonrpc": "2.0",
+      "result": {
+        "content": [
+          {
+            "text": "Unknown session_id \"s1\".",
+            "type": "text"
+          }
+        ],
+        "isError": true
+      }
+    }
+  },
+  "mcp_delete_beta": {
+    "status": 204,
+    "headers": {
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "DENY"
+    },
+    "body": ""
+  },
+  "status_after_traffic": {
+    "status": 200,
+    "headers": {
+      "cache-control": "no-store",
+      "content-type": "application/json; charset=utf-8",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "DENY"
+    },
+    "body": {
+      "audit_log_enabled": false,
+      "counts": {
+        "EGENT": 1,
+        "EPOST": 3,
+        "IBAN": 1,
+        "ORGANISATIONSNUMMER": 3,
+        "PERSONNUMMER": 6,
+        "TELEFON": 6
+      },
+      "engine": {
+        "cacheHits": 0,
+        "cacheMisses": 13,
+        "cacheSize": 13,
+        "defaultMode": "rules",
+        "model": "joelhagvall/maskera-sv-ner",
+        "nerError": null,
+        "nerLoaded": false,
+        "nerPhase": "idle",
+        "revision": "1cadac20252626c5b1f786b84c2f5cdb624de5ba"
+      },
+      "fallbacks_count": 0,
+      "inspector_url": "http://127.0.0.1:<port>/_maskera",
+      "mcp_url": "http://127.0.0.1:<port>/mcp",
+      "pending_approvals": 0,
+      "receipts_count": 10,
+      "requests_proxied": 11,
+      "restore": {
+        "restored": 26,
+        "unmatched": 0
+      },
+      "sessions": [
+        {
+          "countsByLabel": {
+            "EGENT": 1,
+            "EPOST": 1,
+            "IBAN": 1,
+            "ORGANISATIONSNUMMER": 1,
+            "PERSONNUMMER": 1,
+            "TELEFON": 1
+          },
+          "createdAt": "<iso-timestamp>",
+          "entityCount": 6,
+          "sessionId": "session-alpha",
+          "updatedAt": "<iso-timestamp>"
+        },
+        {
+          "countsByLabel": {
+            "EPOST": 1,
+            "PERSONNUMMER": 1,
+            "TELEFON": 1
+          },
+          "createdAt": "<iso-timestamp>",
+          "entityCount": 3,
+          "sessionId": "session-beta",
+          "updatedAt": "<iso-timestamp>"
+        },
+        {
+          "countsByLabel": {
+            "PERSONNUMMER": 1,
+            "TELEFON": 1
+          },
+          "createdAt": "<iso-timestamp>",
+          "entityCount": 2,
+          "sessionId": "s1",
+          "updatedAt": "<iso-timestamp>"
+        }
+      ],
+      "status": "ok",
+      "total_redactions": 20,
+      "warnings_count": 0
+    }
+  },
+  "vault_revealed": {
+    "status": 200,
+    "headers": {
+      "cache-control": "no-store",
+      "content-type": "application/json; charset=utf-8",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "DENY"
+    },
+    "body": {
+      "entries": [
+        {
+          "sessionId": "session-alpha",
+          "token": "[PERSONNUMMER_1]",
+          "value": "19900101-2385"
+        },
+        {
+          "sessionId": "session-alpha",
+          "token": "[TELEFON_1]",
+          "value": "070-174 06 58"
+        },
+        {
+          "sessionId": "session-alpha",
+          "token": "[EPOST_1]",
+          "value": "alpha@example.com"
+        },
+        {
+          "sessionId": "session-alpha",
+          "token": "[EGENT_1]",
+          "value": "Projekt Orion"
+        },
+        {
+          "sessionId": "session-alpha",
+          "token": "[IBAN_1]",
+          "value": "SE4280000890119146168423"
+        },
+        {
+          "sessionId": "session-alpha",
+          "token": "[ORGANISATIONSNUMMER_1]",
+          "value": "202100-4748"
+        },
+        {
+          "sessionId": "session-beta",
+          "token": "[PERSONNUMMER_1]",
+          "value": "19850601-2387"
+        },
+        {
+          "sessionId": "session-beta",
+          "token": "[TELEFON_1]",
+          "value": "070-174 06 59"
+        },
+        {
+          "sessionId": "session-beta",
+          "token": "[EPOST_1]",
+          "value": "beta@example.com"
+        },
+        {
+          "sessionId": "s1",
+          "token": "[PERSONNUMMER_1]",
+          "value": "19900101-2385"
+        },
+        {
+          "sessionId": "s1",
+          "token": "[TELEFON_1]",
+          "value": "070-174 06 58"
+        }
+      ]
+    }
+  },
+  "receipts_json": {
+    "status": 200,
+    "headers": {
+      "cache-control": "no-store",
+      "content-type": "application/json; charset=utf-8",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "DENY"
+    },
+    "body": {
+      "verified": true,
+      "count": 10,
+      "keyIdPrefix": true,
+      "receipts": [
+        {
+          "seq": 1,
+          "schema": "maskera.c413.egress-receipt.v1",
+          "policyVersion": "maskera-c413-v1",
+          "c413DomainStatus": "ATTESTED_PSEUDONYMISATION_DOMAIN",
+          "keyBoundary": {
+            "vaultStorage": "local-ram-ephemeral",
+            "keyTransmitted": false
+          },
+          "directRedaction": {
+            "totalCount": 4,
+            "countsByLabel": {
+              "EGENT": 1,
+              "EPOST": 1,
+              "PERSONNUMMER": 1,
+              "TELEFON": 1
+            }
+          },
+          "upstreamKind": "upstream-http",
+          "alg": "Ed25519"
+        },
+        {
+          "seq": 2,
+          "schema": "maskera.c413.egress-receipt.v1",
+          "policyVersion": "maskera-c413-v1",
+          "c413DomainStatus": "ATTESTED_PSEUDONYMISATION_DOMAIN",
+          "keyBoundary": {
+            "vaultStorage": "local-ram-ephemeral",
+            "keyTransmitted": false
+          },
+          "directRedaction": {
+            "totalCount": 2,
+            "countsByLabel": {
+              "PERSONNUMMER": 1,
+              "TELEFON": 1
+            }
+          },
+          "upstreamKind": "upstream-http",
+          "alg": "Ed25519"
+        },
+        {
+          "seq": 3,
+          "schema": "maskera.c413.egress-receipt.v1",
+          "policyVersion": "maskera-c413-v1",
+          "c413DomainStatus": "ATTESTED_PSEUDONYMISATION_DOMAIN",
+          "keyBoundary": {
+            "vaultStorage": "local-ram-ephemeral",
+            "keyTransmitted": false
+          },
+          "directRedaction": {
+            "totalCount": 2,
+            "countsByLabel": {
+              "IBAN": 1,
+              "ORGANISATIONSNUMMER": 1
+            }
+          },
+          "upstreamKind": "upstream-http",
+          "alg": "Ed25519"
+        },
+        {
+          "seq": 4,
+          "schema": "maskera.c413.egress-receipt.v1",
+          "policyVersion": "maskera-c413-v1",
+          "c413DomainStatus": "ATTESTED_PSEUDONYMISATION_DOMAIN",
+          "keyBoundary": {
+            "vaultStorage": "local-ram-ephemeral",
+            "keyTransmitted": false
+          },
+          "directRedaction": {
+            "totalCount": 2,
+            "countsByLabel": {
+              "EPOST": 1,
+              "TELEFON": 1
+            }
+          },
+          "upstreamKind": "upstream-http",
+          "alg": "Ed25519"
+        },
+        {
+          "seq": 5,
+          "schema": "maskera.c413.egress-receipt.v1",
+          "policyVersion": "maskera-c413-v1",
+          "c413DomainStatus": "ATTESTED_PSEUDONYMISATION_DOMAIN",
+          "keyBoundary": {
+            "vaultStorage": "local-ram-ephemeral",
+            "keyTransmitted": false
+          },
+          "directRedaction": {
+            "totalCount": 2,
+            "countsByLabel": {
+              "ORGANISATIONSNUMMER": 1,
+              "PERSONNUMMER": 1
+            }
+          },
+          "upstreamKind": "upstream-http",
+          "alg": "Ed25519"
+        },
+        {
+          "seq": 6,
+          "schema": "maskera.c413.egress-receipt.v1",
+          "policyVersion": "maskera-c413-v1",
+          "c413DomainStatus": "ATTESTED_PSEUDONYMISATION_DOMAIN",
+          "keyBoundary": {
+            "vaultStorage": "local-ram-ephemeral",
+            "keyTransmitted": false
+          },
+          "directRedaction": {
+            "totalCount": 1,
+            "countsByLabel": {
+              "ORGANISATIONSNUMMER": 1
+            }
+          },
+          "upstreamKind": "upstream-http",
+          "alg": "Ed25519"
+        },
+        {
+          "seq": 7,
+          "schema": "maskera.c413.egress-receipt.v1",
+          "policyVersion": "maskera-c413-v1",
+          "c413DomainStatus": "ATTESTED_PSEUDONYMISATION_DOMAIN",
+          "keyBoundary": {
+            "vaultStorage": "local-ram-ephemeral",
+            "keyTransmitted": false
+          },
+          "directRedaction": {
+            "totalCount": 3,
+            "countsByLabel": {
+              "EPOST": 1,
+              "PERSONNUMMER": 1,
+              "TELEFON": 1
+            }
+          },
+          "upstreamKind": "upstream-http",
+          "alg": "Ed25519"
+        },
+        {
+          "seq": 8,
+          "schema": "maskera.c413.egress-receipt.v1",
+          "policyVersion": "maskera-c413-v1",
+          "c413DomainStatus": "ATTESTED_PSEUDONYMISATION_DOMAIN",
+          "keyBoundary": {
+            "vaultStorage": "local-ram-ephemeral",
+            "keyTransmitted": false
+          },
+          "directRedaction": {
+            "totalCount": 2,
+            "countsByLabel": {
+              "PERSONNUMMER": 1,
+              "TELEFON": 1
+            }
+          },
+          "upstreamKind": "upstream-http",
+          "alg": "Ed25519"
+        },
+        {
+          "seq": 9,
+          "schema": "maskera.c413.egress-receipt.v1",
+          "policyVersion": "maskera-c413-v1",
+          "c413DomainStatus": "ATTESTED_PSEUDONYMISATION_DOMAIN",
+          "keyBoundary": {
+            "vaultStorage": "local-ram-ephemeral",
+            "keyTransmitted": false
+          },
+          "directRedaction": {
+            "totalCount": 2,
+            "countsByLabel": {
+              "PERSONNUMMER": 1,
+              "TELEFON": 1
+            }
+          },
+          "upstreamKind": "local-mcp",
+          "alg": "Ed25519"
+        },
+        {
+          "seq": 10,
+          "schema": "maskera.c413.egress-receipt.v1",
+          "policyVersion": "maskera-c413-v1",
+          "c413DomainStatus": "ATTESTED_PSEUDONYMISATION_DOMAIN",
+          "keyBoundary": {
+            "vaultStorage": "local-ram-ephemeral",
+            "keyTransmitted": false
+          },
+          "directRedaction": {
+            "totalCount": 0,
+            "countsByLabel": {}
+          },
+          "upstreamKind": "local-mcp",
+          "alg": "Ed25519"
+        }
+      ]
+    }
+  },
+  "receipts_csv": {
+    "status": 200,
+    "headers": {
+      "cache-control": "no-store",
+      "content-disposition": "attachment; filename=\"maskera-c413-receipts.csv\"",
+      "content-type": "text/csv; charset=utf-8",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "DENY"
+    },
+    "body": {
+      "header": "seq,timestamp,upstream_host,total_redactions,counts_by_label,policy_version,model_sha256,redacted_payload_sha256,key_id,signature",
+      "rowCount": 10,
+      "columnCountsConsistent": true
+    }
+  },
+  "unauth_vault_missing_header": {
+    "status": 403,
+    "headers": {
+      "cache-control": "no-store",
+      "content-type": "application/json; charset=utf-8",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "DENY"
+    },
+    "body": {
+      "error": "Pass x-maskera-reveal: 1 to read local vault values."
+    }
+  },
+  "unauth_guard_missing_header": {
+    "status": 403,
+    "headers": {
+      "cache-control": "no-store",
+      "content-type": "application/json; charset=utf-8",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "DENY"
+    },
+    "body": {
+      "error": "Pass x-maskera-action: guard from same-origin loopback."
+    }
+  },
+  "unauth_clear_missing_header": {
+    "status": 403,
+    "headers": {
+      "cache-control": "no-store",
+      "content-type": "application/json; charset=utf-8",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "DENY"
+    },
+    "body": {
+      "error": "Pass x-maskera-action: clear from same-origin loopback."
+    }
+  },
+  "unauth_receipts_cross_origin": {
+    "status": 403,
+    "headers": {
+      "cache-control": "no-store",
+      "content-type": "application/json; charset=utf-8",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "DENY"
+    },
+    "body": {
+      "error": "Cross-origin inspector receipts read is forbidden."
+    }
+  },
+  "unauth_approvals_cross_origin": {
+    "status": 403,
+    "headers": {
+      "cache-control": "no-store",
+      "content-type": "application/json; charset=utf-8",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "DENY"
+    },
+    "body": {
+      "error": "Cross-origin inspector approvals read is forbidden."
+    }
+  },
+  "unauth_mcp_cross_origin": {
+    "status": 403,
+    "headers": {
+      "cache-control": "no-store",
+      "content-type": "application/json; charset=utf-8",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "DENY"
+    },
+    "body": {
+      "error": "Cross-origin requests to local MCP endpoint are forbidden."
+    }
+  },
+  "unauth_healthz_forged_host": {
+    "status": 403,
+    "headers": {
+      "cache-control": "no-store",
+      "content-type": "application/json; charset=utf-8",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "DENY"
+    },
+    "body": {
+      "error": "Forbidden host header for local inspector route."
+    }
+  },
+  "bad_messages_invalid_json": {
+    "status": 400,
+    "headers": {
+      "content-type": "application/json; charset=utf-8"
+    },
+    "body": {
+      "error": {
+        "message": "Invalid JSON request body."
+      }
+    }
+  },
+  "bad_messages_array_json": {
+    "status": 400,
+    "headers": {
+      "content-type": "application/json; charset=utf-8"
+    },
+    "body": {
+      "error": {
+        "message": "Expected JSON object request body."
+      }
+    }
+  },
+  "bad_messages_unsupported_content_type": {
+    "status": 415,
+    "headers": {
+      "content-type": "application/json; charset=utf-8"
+    },
+    "body": {
+      "error": {
+        "message": "Refusing to forward unredacted content-type \"application/octet-stream\" on LLM redaction endpoint."
+      }
+    }
+  },
+  "bad_messages_unsupported_content_encoding": {
+    "status": 415,
+    "headers": {
+      "content-type": "application/json; charset=utf-8"
+    },
+    "body": {
+      "error": {
+        "message": "Unsupported content-encoding: \"bogus-codec\"."
+      }
+    }
+  },
+  "bad_uninspected_post_route": {
+    "status": 415,
+    "headers": {
+      "content-type": "application/json; charset=utf-8"
+    },
+    "body": {
+      "error": {
+        "message": "Uninspected request body. Forwarding disabled."
+      }
+    }
+  },
+  "bad_guard_invalid_json": {
+    "status": 400,
+    "headers": {
+      "cache-control": "no-store",
+      "content-type": "application/json; charset=utf-8",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "DENY"
+    },
+    "body": {
+      "error": "Invalid JSON body for /_maskera/guard."
+    }
+  },
+  "bad_guard_missing_raw": {
+    "status": 400,
+    "headers": {
+      "cache-control": "no-store",
+      "content-type": "application/json; charset=utf-8",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "DENY"
+    },
+    "body": {
+      "error": "Expected JSON object with string field \"raw\"."
+    }
+  },
+  "bad_mcp_invalid_json": {
+    "status": 400,
+    "headers": {
+      "cache-control": "no-store",
+      "content-type": "application/json; charset=utf-8",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "DENY"
+    },
+    "body": {
+      "error": {
+        "code": -32700,
+        "message": "Parse error"
+      },
+      "id": null,
+      "jsonrpc": "2.0"
+    }
+  },
+  "bad_mcp_get_method": {
+    "status": 405,
+    "headers": {
+      "allow": "POST, DELETE",
+      "cache-control": "no-store",
+      "content-type": "application/json; charset=utf-8",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "DENY"
+    },
+    "body": {
+      "error": "Streamable HTTP MCP expects JSON-RPC POST requests on /mcp."
+    }
+  },
+  "bad_mcp_unknown_session": {
+    "status": 404,
+    "headers": {
+      "cache-control": "no-store",
+      "content-type": "application/json; charset=utf-8",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "DENY"
+    },
+    "body": {
+      "error": "Unknown MCP session."
+    }
+  },
+  "bad_mcp_closed_session": {
+    "status": 404,
+    "headers": {
+      "cache-control": "no-store",
+      "content-type": "application/json; charset=utf-8",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "DENY"
+    },
+    "body": {
+      "error": "MCP session has been closed."
+    }
+  },
+  "bad_inspector_unknown_route": {
+    "status": 404,
+    "headers": {
+      "cache-control": "no-store",
+      "content-type": "application/json; charset=utf-8",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "DENY"
+    },
+    "body": {
+      "error": "Unknown inspector route."
+    }
+  }
+}

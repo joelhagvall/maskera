@@ -12,6 +12,7 @@
  * Exits non-zero on any ceiling breach so performance or bundle regressions
  * cannot slip past CI or release verification.
  */
+import { spawnSync } from "node:child_process"
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { createRequire } from "node:module"
 import { dirname, join, resolve } from "node:path"
@@ -181,6 +182,72 @@ async function main() {
     p95: pdfStats.p95,
     max: pdfStats.max,
   })
+
+  // 2b. @maskera/mcp HTTP proxy contract lock & fixed-arrival-rate p99 gate
+  const mcpDistEntry = join(ROOT, "packages/mcp/dist/index.js")
+  if (existsSync(mcpDistEntry)) {
+    const contractRun = spawnSync(
+      process.execPath,
+      [join(ROOT, "packages/mcp/scripts/proxy-contract-lock.mjs")],
+      { cwd: ROOT, encoding: "utf8" },
+    )
+    if (contractRun.status !== 0) {
+      failures.push(
+        `mcp.proxy.contractLock failed:\n${(contractRun.stderr || contractRun.stdout || "").trim()}`,
+      )
+      checks.push({
+        name: "mcp.proxy.contractLock",
+        actual: 1,
+        limit: 0,
+        unit: "diffs",
+        status: "fail",
+      })
+    } else {
+      checks.push({
+        name: "mcp.proxy.contractLock",
+        actual: 0,
+        limit: 0,
+        unit: "diffs",
+        status: "pass",
+      })
+    }
+
+    const loadRun = spawnSync(
+      process.execPath,
+      [join(ROOT, "packages/mcp/scripts/proxy-load-test.mjs"), "--gate", "--json"],
+      { cwd: ROOT, encoding: "utf8" },
+    )
+    if (loadRun.status !== 0) {
+      failures.push(
+        `mcp.proxy.loadGate exited ${loadRun.status}:\n${(loadRun.stderr || loadRun.stdout || "").trim()}`,
+      )
+    } else {
+      const loadReport = JSON.parse(loadRun.stdout)
+      if (loadReport.upstreamLeaks > 0 || loadReport.totalErrors > 0) {
+        failures.push(
+          `mcp.proxy.loadGate reported ${loadReport.upstreamLeaks} upstream leak(s) and ${loadReport.totalErrors} error(s)`,
+        )
+      }
+      const proxyChecks = [
+        ["mcp.proxy.messagesJson.p99", "messages_json", "mcpProxyMessagesJsonP99MaxMs"],
+        ["mcp.proxy.messagesSse.p99", "messages_sse", "mcpProxyMessagesSseP99MaxMs"],
+        ["mcp.proxy.receiptsCsv.p99", "receipts_csv", "mcpProxyReceiptsCsvP99MaxMs"],
+        ["mcp.proxy.combined.p99", "combined", "mcpProxyCombinedP99MaxMs"],
+      ]
+      for (const [checkName, endpointKey, baselineKey] of proxyChecks) {
+        const ep = loadReport.endpoints?.[endpointKey]
+        if (!ep) {
+          failures.push(`mcp.proxy.loadGate missing endpoint "${endpointKey}"`)
+          continue
+        }
+        record(checkName, ep.p99, BASELINES.performance[baselineKey], "ms", {
+          median: ep.p50,
+          p95: ep.p95,
+          max: ep.max,
+        })
+      }
+    }
+  }
 
   // 3. Built bundle size budgets
   const directArtifacts = [

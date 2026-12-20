@@ -6,7 +6,7 @@ import { connect } from "node:net"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
-import { brotliCompressSync } from "node:zlib"
+import { brotliCompressSync, gzipSync } from "node:zlib"
 import type { NerRecognizer } from "maskera"
 import { afterEach, describe, expect, it } from "vitest"
 import {
@@ -1484,5 +1484,63 @@ describe("guard (harness-agnostic pre-prompt / pre-tool / pipe check)", () => {
     expect(resp.choices[0]?.message.tool_calls[1]?.function.arguments).toBe(
       '{"ids":[1,2,3],"tags":["x","y"]}',
     )
+  })
+
+  it("decompresses gzip upstream JSON responses before restoring placeholders and emits exact content-length", async () => {
+    const gzServer = createServer((req, res) => {
+      const chunks: Buffer[] = []
+      req.on("data", (c) => chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c)))
+      req.on("end", () => {
+        const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
+          messages: Array<{ content: string }>
+        }
+        const gz = gzipSync(
+          Buffer.from(
+            JSON.stringify({
+              choices: [
+                { message: { role: "assistant", content: `Svar: ${parsed.messages[0]?.content}` } },
+              ],
+            }),
+            "utf8",
+          ),
+        )
+        res.writeHead(200, {
+          "content-type": "application/json",
+          "content-encoding": "gzip",
+          "content-length": String(gz.byteLength),
+        })
+        res.end(gz)
+      })
+    })
+    await new Promise<void>((resolveListen) => gzServer.listen(0, "127.0.0.1", resolveListen))
+    cleanups.push(
+      () =>
+        new Promise<void>((resolveClose, rejectClose) =>
+          gzServer.close((err) => (err ? rejectClose(err) : resolveClose())),
+        ),
+    )
+    const addr = gzServer.address()
+    const gzPort = typeof addr === "object" && addr ? addr.port : 0
+
+    const proxy = await startMaskeraProxy({
+      port: 0,
+      openaiUpstream: `http://127.0.0.1:${gzPort}`,
+      defaultMode: "rules",
+    })
+    cleanups.push(() => proxy.close())
+
+    const res = await fetch(`${proxy.url}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        model: "gpt-4.1",
+        messages: [{ role: "user", content: "Pnr 19900101-2385 tel 070-174 06 58" }],
+      }),
+    })
+    expect(res.status).toBe(200)
+    const bodyText = await res.text()
+    expect(Number(res.headers.get("content-length"))).toBe(Buffer.byteLength(bodyText, "utf8"))
+    const json = JSON.parse(bodyText) as { choices: Array<{ message: { content: string } }> }
+    expect(json.choices[0]?.message.content).toBe("Svar: Pnr 19900101-2385 tel 070-174 06 58")
   })
 })

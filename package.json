@@ -30,6 +30,8 @@
     "test:mcp:pack": "pnpm --filter @maskera/mcp test:pack",
     "test:mcp:all": "pnpm --filter @maskera/mcp build && pnpm --filter @maskera/mcp test && pnpm test:mcp:e2e && pnpm test:mcp:pack",
     "bench:mcp": "pnpm --filter @maskera/mcp bench",
+    "bench:proxy": "node packages/mcp/scripts/proxy-load-test.mjs",
+    "test:proxy:contract": "node packages/mcp/scripts/proxy-contract-lock.mjs",
     "bench:browser": "pnpm --filter @maskera/demo bench:browser",
     "bench:perf": "node scripts/bench-perf.mjs",
     "bench:presidio": "node bench/independent/run-presidio-bench.mjs",

@@ -17,6 +17,10 @@
     "filesPdfRedactMaxMs": 1374,
     "mcpCliColdStartMaxMs": 2500,
     "mcpStreamingRestorer10kChunksMaxMs": 250,
+    "mcpProxyMessagesJsonP99MaxMs": 15,
+    "mcpProxyMessagesSseP99MaxMs": 15,
+    "mcpProxyReceiptsCsvP99MaxMs": 10,
+    "mcpProxyCombinedP99MaxMs": 20,
     "mcpSoakHeapGrowthMaxMb": 120,
     "mcpSoakOnnxHeapGrowthMaxMb": 120
   },

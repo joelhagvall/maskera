@@ -86,11 +86,16 @@ export class C413ReceiptLedger {
   private readonly policyVersion: string
   private readonly maxReceipts: number
   private readonly ring: (C413EgressReceipt | undefined)[]
+  private readonly jsonRowRing: (string | undefined)[]
+  private readonly csvRowRing: (string | undefined)[]
   private ringHead = 0
   private ringCount = 0
   private cachedList: readonly C413EgressReceipt[] | null = null
+  private cachedJsonBuffer: Buffer | null = null
+  private cachedCsvBuffer: Buffer | null = null
   private readonly sessionHashCache = new Map<string, string>()
   private readonly keyIdJson: string
+  private readonly jsonEnvelopePrefix: string
   private readonly modelSha256Json: string
   private readonly policyVersionJson: string
   private prevHash = GENESIS_HASH
@@ -108,12 +113,15 @@ export class C413ReceiptLedger {
     this.publicKeyPem = this.publicKey.export({ type: "spki", format: "pem" }).toString()
     this.keyId = options.keyId ?? `maskera-ed25519-${sha256Hex(this.publicKeyPem).slice(0, 12)}`
     this.keyIdJson = JSON.stringify(this.keyId)
+    this.jsonEnvelopePrefix = `{"keyId":${this.keyIdJson},"publicKeyPem":${JSON.stringify(this.publicKeyPem)},"receipts":[`
     this.modelSha256 = options.modelSha256 ?? DEFAULT_MODEL_SHA256
     this.policyVersion = options.policyVersion ?? DEFAULT_POLICY_VERSION
     this.modelSha256Json = JSON.stringify(this.modelSha256)
     this.policyVersionJson = JSON.stringify(this.policyVersion)
     this.maxReceipts = Math.max(1, options.maxReceipts ?? 500)
     this.ring = new Array<C413EgressReceipt | undefined>(this.maxReceipts)
+    this.jsonRowRing = new Array<string | undefined>(this.maxReceipts)
+    this.csvRowRing = new Array<string | undefined>(this.maxReceipts)
   }
 
   private getSessionHash(sessionId: string): string {
@@ -185,13 +193,21 @@ export class C413ReceiptLedger {
     this.prevHash = sha256Hex(`{"body":${bodyJson},"proof":${proofJson}}`)
 
     if (this.ringCount < this.maxReceipts) {
-      this.ring[(this.ringHead + this.ringCount) % this.maxReceipts] = receipt
+      const slot = (this.ringHead + this.ringCount) % this.maxReceipts
+      this.ring[slot] = receipt
+      this.jsonRowRing[slot] = undefined
+      this.csvRowRing[slot] = undefined
       this.ringCount += 1
     } else {
-      this.ring[this.ringHead] = receipt
+      const slot = this.ringHead
+      this.ring[slot] = receipt
+      this.jsonRowRing[slot] = undefined
+      this.csvRowRing[slot] = undefined
       this.ringHead = (this.ringHead + 1) % this.maxReceipts
     }
     this.cachedList = null
+    this.cachedJsonBuffer = null
+    this.cachedCsvBuffer = null
     return receipt
   }
 
@@ -207,6 +223,45 @@ export class C413ReceiptLedger {
     }
     this.cachedList = out
     return out
+  }
+
+  /** Pre-encoded UTF-8 JSON payload for `GET /_maskera/receipts`, reusing per-slot JSON strings. */
+  toJsonBuffer(): Buffer {
+    if (this.cachedJsonBuffer !== null) return this.cachedJsonBuffer
+    const count = this.ringCount
+    const parts: string[] = new Array(count)
+    for (let i = 0; i < count; i++) {
+      const slot = (this.ringHead + i) % this.maxReceipts
+      let row = this.jsonRowRing[slot]
+      if (row === undefined) {
+        row = JSON.stringify(this.ring[slot] as C413EgressReceipt)
+        this.jsonRowRing[slot] = row
+      }
+      parts[i] = row
+    }
+    const buf = Buffer.from(`${this.jsonEnvelopePrefix}${parts.join(",")}]}`, "utf8")
+    this.cachedJsonBuffer = buf
+    return buf
+  }
+
+  /** Pre-encoded UTF-8 CSV payload for `GET /_maskera/receipts?format=csv`, reusing per-slot CSV rows. */
+  toCsvBuffer(): Buffer {
+    if (this.cachedCsvBuffer !== null) return this.cachedCsvBuffer
+    const count = this.ringCount
+    const rows: string[] = new Array(count + 1)
+    rows[0] = RECEIPTS_CSV_HEADER
+    for (let i = 0; i < count; i++) {
+      const slot = (this.ringHead + i) % this.maxReceipts
+      let row = this.csvRowRing[slot]
+      if (row === undefined) {
+        row = formatReceiptCsvRow(this.ring[slot] as C413EgressReceipt)
+        this.csvRowRing[slot] = row
+      }
+      rows[i + 1] = row
+    }
+    const buf = Buffer.from(`${rows.join("\n")}\n`, "utf8")
+    this.cachedCsvBuffer = buf
+    return buf
   }
 }
 
@@ -255,40 +310,47 @@ function escapeCsvCell(value: string | number): string {
   return neutralized
 }
 
+const RECEIPTS_CSV_HEADER = [
+  "seq",
+  "timestamp",
+  "upstream_host",
+  "total_redactions",
+  "counts_by_label",
+  "policy_version",
+  "model_sha256",
+  "redacted_payload_sha256",
+  "key_id",
+  "signature",
+].join(",")
+
+function formatReceiptCsvRow(r: C413EgressReceipt): string {
+  const countsSummary = Object.entries(r.body.directRedaction.countsByLabel)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([k, v]) => `${k}:${v}`)
+    .join(";")
+  return [
+    escapeCsvCell(r.body.seq),
+    escapeCsvCell(r.body.timestamp),
+    escapeCsvCell(r.body.upstreamHost),
+    escapeCsvCell(r.body.directRedaction.totalCount),
+    escapeCsvCell(countsSummary),
+    escapeCsvCell(r.body.policyVersion),
+    escapeCsvCell(r.body.modelSha256),
+    escapeCsvCell(r.body.redactedPayloadSha256),
+    escapeCsvCell(r.proof.keyId),
+    escapeCsvCell(r.proof.signature),
+  ].join(",")
+}
+
 /**
  * Formats zero-PII C-413/23 egress receipts as RFC 4180 CSV with spreadsheet
  * formula-injection neutralization.
  */
 export function formatReceiptsCsv(receipts: readonly C413EgressReceipt[]): string {
-  const header = [
-    "seq",
-    "timestamp",
-    "upstream_host",
-    "total_redactions",
-    "counts_by_label",
-    "policy_version",
-    "model_sha256",
-    "redacted_payload_sha256",
-    "key_id",
-    "signature",
-  ].join(",")
-  const rows = receipts.map((r) => {
-    const countsSummary = Object.entries(r.body.directRedaction.countsByLabel)
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([k, v]) => `${k}:${v}`)
-      .join(";")
-    return [
-      escapeCsvCell(r.body.seq),
-      escapeCsvCell(r.body.timestamp),
-      escapeCsvCell(r.body.upstreamHost),
-      escapeCsvCell(r.body.directRedaction.totalCount),
-      escapeCsvCell(countsSummary),
-      escapeCsvCell(r.body.policyVersion),
-      escapeCsvCell(r.body.modelSha256),
-      escapeCsvCell(r.body.redactedPayloadSha256),
-      escapeCsvCell(r.proof.keyId),
-      escapeCsvCell(r.proof.signature),
-    ].join(",")
-  })
-  return `${[header, ...rows].join("\n")}\n`
+  const rows: string[] = new Array(receipts.length + 1)
+  rows[0] = RECEIPTS_CSV_HEADER
+  for (let i = 0; i < receipts.length; i++) {
+    rows[i + 1] = formatReceiptCsvRow(receipts[i] as C413EgressReceipt)
+  }
+  return `${rows.join("\n")}\n`
 }

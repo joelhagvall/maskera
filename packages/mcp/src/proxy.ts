@@ -1,9 +1,19 @@
 import { createHash, randomUUID } from "node:crypto"
 import { createReadStream } from "node:fs"
 import { type FileHandle, mkdir, open } from "node:fs/promises"
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http"
+import {
+  type ClientRequest,
+  createServer,
+  Agent as HttpAgent,
+  request as httpRequest,
+  type IncomingMessage,
+  type Server,
+  type ServerResponse,
+} from "node:http"
+import { Agent as HttpsAgent, request as httpsRequest } from "node:https"
 import { dirname, posix } from "node:path"
 import { createInterface } from "node:readline"
+import { StringDecoder } from "node:string_decoder"
 import { promisify } from "node:util"
 import * as zlib from "node:zlib"
 import type { RedactionProfile } from "maskera"
@@ -24,7 +34,7 @@ import {
   type RestoreOutcome,
   renderInspectorHtml,
 } from "./inspector"
-import { C413ReceiptLedger, formatReceiptsCsv } from "./receipts"
+import { C413ReceiptLedger } from "./receipts"
 import { createMaskeraMcpServer, type MaskeraMcpPolicy } from "./server"
 import { CompiledRestorerTrie, type CompiledTrieNode, SessionVault } from "./vault"
 
@@ -676,7 +686,6 @@ function shouldSkipToolArgRestore(toolName: unknown, argsText: string): boolean 
 
 export type RedactFieldKind = "message" | "system" | "tool_description" | "reasoning"
 
-const SWEDISH_DIACRITIC_RE = /[åäöÅÄÖ]/
 const SWEDISH_STOP_WORDS = new Set([
   "och",
   "att",
@@ -864,7 +873,6 @@ const ENGLISH_BOILERPLATE_WORDS = new Set([
   "current",
   "recent",
 ])
-const WORD_TOKEN_RE = /[a-zåäö]{2,}/gi
 const SYSTEM_REMINDER_OPEN = "<system-reminder>"
 const SYSTEM_REMINDER_CLOSE = "</system-reminder>"
 const FENCED_CODE_SPLIT_RE = /(```[\s\S]*?```)/g
@@ -1003,20 +1011,40 @@ function isEnglishSystemParagraph(paragraph: string): boolean {
   let svTotal = 0
   let svDiacriticWords = 0
   const lower = trimmed.toLowerCase()
-  const hasDiacritics = SWEDISH_DIACRITIC_RE.test(lower)
-  WORD_TOKEN_RE.lastIndex = 0
-  for (let m = WORD_TOKEN_RE.exec(lower); m !== null; m = WORD_TOKEN_RE.exec(lower)) {
-    const word = m[0]
-    if (!word) continue
-    if (SWEDISH_STOP_WORDS.has(word)) {
-      svTotal += 1
-    }
-    if (hasDiacritics && SWEDISH_DIACRITIC_RE.test(word)) {
-      svDiacriticWords += 1
-    }
-    if (ENGLISH_BOILERPLATE_WORDS.has(word)) {
-      enTotal += 1
-      enDistinct.add(word)
+  const lowerLen = lower.length
+  let i = 0
+  while (i < lowerLen) {
+    const c = lower.charCodeAt(i)
+    if ((c >= 97 && c <= 122) || c === 229 || c === 228 || c === 246) {
+      const start = i
+      let wordHasDiacritic = c > 122
+      i += 1
+      while (i < lowerLen) {
+        const c2 = lower.charCodeAt(i)
+        if (c2 >= 97 && c2 <= 122) {
+          i += 1
+        } else if (c2 === 229 || c2 === 228 || c2 === 246) {
+          wordHasDiacritic = true
+          i += 1
+        } else {
+          break
+        }
+      }
+      if (i - start >= 2) {
+        const word = lower.slice(start, i)
+        if (SWEDISH_STOP_WORDS.has(word)) {
+          svTotal += 1
+        }
+        if (wordHasDiacritic) {
+          svDiacriticWords += 1
+        }
+        if (ENGLISH_BOILERPLATE_WORDS.has(word)) {
+          enTotal += 1
+          enDistinct.add(word)
+        }
+      }
+    } else {
+      i += 1
     }
   }
 
@@ -1261,13 +1289,14 @@ async function redactMessageText(
   text: string,
   redactChunk: (chunk: string, forceRules: boolean, previewable: boolean) => Promise<string>,
   prewarmNer?: (chunks: readonly string[]) => Promise<void>,
+  rulesOnly = false,
 ): Promise<string> {
   if (!text.includes(SYSTEM_REMINDER_OPEN) || !text.includes(SYSTEM_REMINDER_CLOSE)) {
-    return redactChunk(text, false, true)
+    return redactChunk(text, rulesOnly, true)
   }
   const segments = splitSystemReminderSegments(text)
   if (segments.length === 1 && !segments[0]?.isReminder) {
-    return redactChunk(text, false, true)
+    return redactChunk(text, rulesOnly, true)
   }
   const out: string[] = new Array(segments.length)
   for (let i = 0; i < segments.length; i += 1) {
@@ -1275,9 +1304,11 @@ async function redactMessageText(
     if (!seg.text.trim()) {
       out[i] = seg.text
     } else if (seg.isReminder) {
-      out[i] = await redactSystemText(seg.text, redactChunk, prewarmNer)
+      out[i] = rulesOnly
+        ? await redactChunk(seg.text, true, false)
+        : await redactSystemText(seg.text, redactChunk, prewarmNer)
     } else {
-      out[i] = await redactChunk(seg.text, false, true)
+      out[i] = await redactChunk(seg.text, rulesOnly, true)
     }
   }
   return out.join("")
@@ -2950,67 +2981,130 @@ class PayloadTooLargeError extends Error {
 
 const MAX_UPSTREAM_BODY_BYTES = 64 * 1024 * 1024 // 64 MiB
 
-async function writeWithBackpressure(
-  res: ServerResponse,
-  chunk: string | Uint8Array,
-  signal: AbortSignal,
-): Promise<boolean> {
-  if (signal.aborted || res.destroyed || res.writableEnded) return false
-  if (res.write(chunk)) return true
-  return await new Promise<boolean>((resolve) => {
-    const cleanup = () => {
-      res.off("drain", onDrain)
-      res.off("close", onAbort)
-      res.off("error", onAbort)
-      signal.removeEventListener("abort", onAbort)
+function readIncomingBodyBounded(upstreamRes: IncomingMessage, maxBytes: number): Promise<Buffer> {
+  return new Promise((resolveBody, rejectBody) => {
+    const chunks: Buffer[] = []
+    let total = 0
+    let done = false
+
+    const finish = (err?: Error, buf?: Buffer) => {
+      if (done) return
+      done = true
+      upstreamRes.off("data", onData)
+      upstreamRes.off("end", onEnd)
+      upstreamRes.off("error", onError)
+      upstreamRes.off("aborted", onAborted)
+      if (err) rejectBody(err)
+      else resolveBody(buf ?? Buffer.alloc(0))
     }
-    const onDrain = () => {
-      cleanup()
-      resolve(true)
+
+    const onData = (chunk: Buffer | string) => {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+      if (buf.byteLength === 0) return
+      total += buf.byteLength
+      if (total > maxBytes) {
+        const err = new PayloadTooLargeError(`Upstream response body exceeds ${maxBytes} bytes.`)
+        upstreamRes.destroy()
+        finish(err)
+        return
+      }
+      chunks.push(buf)
     }
-    const onAbort = () => {
-      cleanup()
-      resolve(false)
+
+    const onEnd = () => {
+      if (chunks.length === 0) finish(undefined, Buffer.alloc(0))
+      else if (chunks.length === 1) finish(undefined, chunks[0])
+      else finish(undefined, Buffer.concat(chunks, total))
     }
-    res.once("drain", onDrain)
-    res.once("close", onAbort)
-    res.once("error", onAbort)
-    signal.addEventListener("abort", onAbort, { once: true })
+
+    const onError = (err: Error) => finish(err)
+    const onAborted = () => finish(new Error("Upstream response aborted."))
+
+    upstreamRes.on("data", onData)
+    upstreamRes.on("end", onEnd)
+    upstreamRes.on("error", onError)
+    upstreamRes.on("aborted", onAborted)
   })
 }
 
-async function readUpstreamBodyBounded(upstreamRes: Response, maxBytes: number): Promise<Buffer> {
-  if (!upstreamRes.body) {
-    const ab = await upstreamRes.arrayBuffer()
-    if (ab.byteLength > maxBytes) {
-      throw new PayloadTooLargeError(`Upstream response body exceeds ${maxBytes} bytes.`)
+function streamUpstreamSse(
+  upstreamRes: IncomingMessage,
+  res: ServerResponse,
+  sse: ReturnType<typeof createSseRestorer> | null,
+  isAborted: () => boolean,
+): Promise<void> {
+  return new Promise((resolveStream, rejectStream) => {
+    const decoder = sse ? new StringDecoder("utf8") : null
+    let settled = false
+    let pausedForDrain = false
+
+    const cleanup = () => {
+      upstreamRes.off("data", onData)
+      upstreamRes.off("end", onEnd)
+      upstreamRes.off("error", onError)
+      upstreamRes.off("close", onClose)
+      res.off("drain", onDrain)
     }
-    return Buffer.from(ab)
-  }
-  const reader = upstreamRes.body.getReader()
-  const chunks: Uint8Array[] = []
-  let total = 0
-  try {
-    for (;;) {
-      const { done, value } = await reader.read()
-      if (done) break
-      if (!value || value.byteLength === 0) continue
-      total += value.byteLength
-      if (total > maxBytes) {
-        void reader.cancel().catch(() => {})
-        throw new PayloadTooLargeError(`Upstream response body exceeds ${maxBytes} bytes.`)
+
+    const settle = (err?: Error) => {
+      if (settled) return
+      settled = true
+      cleanup()
+      if (err && !isAborted()) rejectStream(err)
+      else resolveStream()
+    }
+
+    const onDrain = () => {
+      pausedForDrain = false
+      if (!settled && !isAborted()) upstreamRes.resume()
+    }
+
+    const writeChunk = (chunk: string | Buffer) => {
+      if (isAborted() || res.destroyed || res.writableEnded) {
+        upstreamRes.destroy()
+        settle()
+        return
       }
-      chunks.push(value)
+      if (!res.write(chunk) && !pausedForDrain) {
+        pausedForDrain = true
+        upstreamRes.pause()
+        res.once("drain", onDrain)
+      }
     }
-  } finally {
-    reader.releaseLock()
-  }
-  if (chunks.length === 0) return Buffer.alloc(0)
-  if (chunks.length === 1) {
-    const c = chunks[0] as Uint8Array
-    return Buffer.from(c.buffer, c.byteOffset, c.byteLength)
-  }
-  return Buffer.concat(chunks, total)
+
+    const onData = (chunk: Buffer | string) => {
+      if (settled) return
+      if (sse && decoder) {
+        const text = Buffer.isBuffer(chunk) ? decoder.write(chunk) : chunk
+        const transformed = sse.push(text)
+        if (transformed) writeChunk(transformed)
+      } else {
+        writeChunk(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+      }
+    }
+
+    const onEnd = () => {
+      if (settled) return
+      if (sse && decoder && !isAborted() && !res.destroyed && !res.writableEnded) {
+        const finalText = decoder.end()
+        const tail = (finalText ? sse.push(finalText) : "") + sse.flush()
+        if (tail) res.write(tail)
+      }
+      settle()
+    }
+
+    const onError = (err: Error) => settle(err)
+    const onClose = () => {
+      if (!upstreamRes.complete) {
+        settle(isAborted() ? undefined : new Error("Upstream SSE stream closed prematurely."))
+      }
+    }
+
+    upstreamRes.on("data", onData)
+    upstreamRes.on("end", onEnd)
+    upstreamRes.on("error", onError)
+    upstreamRes.on("close", onClose)
+  })
 }
 
 const INSPECTOR_SECURITY_HEADERS: Record<string, string> = {
@@ -3141,25 +3235,33 @@ const rawZstdDecompress = (
 const zstdDecompressAsync =
   typeof rawZstdDecompress === "function" ? promisify(rawZstdDecompress) : undefined
 
-async function decodeRequestBody(
+async function decodeBodyWithLimit(
   rawBody: Buffer,
   encodingHeader: string | undefined,
+  maxBytes: number,
 ): Promise<Buffer> {
   const enc = (encodingHeader ?? "").trim().toLowerCase()
   if (!enc || enc === "identity") return rawBody
   if (enc === "gzip") {
-    return gunzipAsync(rawBody, { maxOutputLength: MAX_BODY_BYTES })
+    return gunzipAsync(rawBody, { maxOutputLength: maxBytes })
   }
   if (enc === "deflate") {
-    return inflateAsync(rawBody, { maxOutputLength: MAX_BODY_BYTES })
+    return inflateAsync(rawBody, { maxOutputLength: maxBytes })
   }
   if (enc === "br") {
-    return brotliDecompressAsync(rawBody, { maxOutputLength: MAX_BODY_BYTES })
+    return brotliDecompressAsync(rawBody, { maxOutputLength: maxBytes })
   }
   if (enc === "zstd" && zstdDecompressAsync) {
-    return zstdDecompressAsync(rawBody, { maxOutputLength: MAX_BODY_BYTES })
+    return zstdDecompressAsync(rawBody, { maxOutputLength: maxBytes })
   }
   throw new UnsupportedContentEncodingError(`Unsupported content-encoding: "${enc}".`)
+}
+
+async function decodeRequestBody(
+  rawBody: Buffer,
+  encodingHeader: string | undefined,
+): Promise<Buffer> {
+  return decodeBodyWithLimit(rawBody, encodingHeader, MAX_BODY_BYTES)
 }
 
 interface ParsedUpstreamBase {
@@ -3376,6 +3478,18 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
     options.anthropicUpstream ?? DEFAULT_ANTHROPIC_UPSTREAM,
   )
   const openaiUpstreamParsed = parseUpstreamBase(options.openaiUpstream ?? DEFAULT_OPENAI_UPSTREAM)
+  const httpUpstreamAgent = new HttpAgent({
+    keepAlive: true,
+    maxSockets: 64,
+    keepAliveMsecs: 30_000,
+    scheduling: "lifo",
+  })
+  const httpsUpstreamAgent = new HttpsAgent({
+    keepAlive: true,
+    maxSockets: 64,
+    keepAliveMsecs: 30_000,
+    scheduling: "lifo",
+  })
   const auditLogPath = options.auditLogPath
   const log = options.onLog ?? (() => {})
   const baseMcpPolicy: ScopedMcpPolicy = {
@@ -3637,25 +3751,23 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
         }
         const query = urlPath.includes("?") ? new URLSearchParams(urlPath.split("?")[1]) : null
         if (query?.get("format") === "csv") {
+          const csvBuf = receiptLedger.toCsvBuffer()
           res.writeHead(200, {
             ...INSPECTOR_SECURITY_HEADERS,
             "content-type": "text/csv; charset=utf-8",
             "content-disposition": 'attachment; filename="maskera-c413-receipts.csv"',
+            "content-length": String(csvBuf.byteLength),
           })
-          res.end(formatReceiptsCsv(receiptLedger.list()))
+          res.end(csvBuf)
           return
         }
+        const jsonBuf = receiptLedger.toJsonBuffer()
         res.writeHead(200, {
           ...INSPECTOR_SECURITY_HEADERS,
           "content-type": "application/json; charset=utf-8",
+          "content-length": String(jsonBuf.byteLength),
         })
-        res.end(
-          JSON.stringify({
-            keyId: receiptLedger.keyId,
-            publicKeyPem: receiptLedger.publicKeyPem,
-            receipts: receiptLedger.list(),
-          }),
-        )
+        res.end(jsonBuf)
         return
       }
 
@@ -4095,10 +4207,17 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
       throw err
     }
     const upstreamUrl = `${baseUrl}${forwardPath}`
+    let parsedUpstreamUrl: URL
     try {
-      if (baseOrigin === null || new URL(upstreamUrl).origin !== baseOrigin) {
+      parsedUpstreamUrl = new URL(upstreamUrl)
+      if (baseOrigin === null || parsedUpstreamUrl.origin !== baseOrigin) {
         res.writeHead(400, { "content-type": "application/json; charset=utf-8" })
         res.end(JSON.stringify({ error: { message: "Upstream origin mismatch." } }))
+        return
+      }
+      if (parsedUpstreamUrl.protocol !== "http:" && parsedUpstreamUrl.protocol !== "https:") {
+        res.writeHead(400, { "content-type": "application/json; charset=utf-8" })
+        res.end(JSON.stringify({ error: { message: "Unsupported upstream protocol." } }))
         return
       }
     } catch {
@@ -4375,8 +4494,9 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
             )
           }
         }
+        const isRulesOnlyMode = engine.status().defaultMode === "rules"
         const prewarmSystemNer =
-          fastDetect && engine.status().defaultMode !== "rules"
+          fastDetect && !isRulesOnlyMode
             ? async (chunks: readonly string[]) => {
                 await Promise.all(
                   chunks.map(async (chunk) => {
@@ -4403,13 +4523,15 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
             }
             // Long coding-agent system prompts often mix English boilerplate
             // sections with user-supplied Swedish sections (e.g. AGENTS.md).
-            // Evaluate per paragraph/line so English boilerplate runs fast rules +
-            // customTerms without Swedish NER false positives while Swedish
-            // paragraphs keep full hybrid NER protection.
+            // Evaluate per paragraph/line in hybrid mode so English boilerplate
+            // runs fast rules + customTerms without Swedish NER false positives
+            // while Swedish paragraphs keep full hybrid NER protection. In
+            // rules-only mode, skip paragraph language classification entirely.
             if (kind === "system" || kind === "reasoning") {
+              if (isRulesOnlyMode) return redactChunk(text, true, false)
               return redactSystemText(text, redactChunk, prewarmSystemNer)
             }
-            return redactMessageText(text, redactChunk, prewarmSystemNer)
+            return redactMessageText(text, redactChunk, prewarmSystemNer, isRulesOnlyMode)
           },
           {
             mutate: true,
@@ -4466,59 +4588,89 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
       sessionId = deriveProxySessionId(req.headers)
     }
 
-    const connectionHopHeaders = new Set<string>()
+    let connectionHopHeaders: Set<string> | null = null
     const rawConnection = req.headers.connection
-    const connList = Array.isArray(rawConnection)
-      ? rawConnection
-      : rawConnection
-        ? [rawConnection]
-        : []
-    for (const entry of connList) {
-      for (const token of entry.split(",")) {
-        const name = token.trim().toLowerCase()
-        if (name) connectionHopHeaders.add(name)
+    if (rawConnection) {
+      const trimmedConn = rawConnection.trim().toLowerCase()
+      if (trimmedConn && trimmedConn !== "keep-alive" && trimmedConn !== "close") {
+        connectionHopHeaders = new Set<string>()
+        for (const token of trimmedConn.split(",")) {
+          const name = token.trim()
+          if (name) connectionHopHeaders.add(name)
+        }
       }
     }
-    const forwardHeaders = new Headers()
+    const forwardHeaders: Record<string, string | string[]> = {}
     for (const [k, v] of Object.entries(req.headers)) {
       if (v === undefined) continue
       const lower = k.toLowerCase()
       if (
         HOP_BY_HOP_REQUEST_HEADERS.has(lower) ||
-        connectionHopHeaders.has(lower) ||
+        connectionHopHeaders?.has(lower) ||
         lower === "x-maskera-session" ||
         (rewroteRequestBody && lower === "content-encoding")
       ) {
         continue
       }
-      if (Array.isArray(v)) {
-        for (const item of v) forwardHeaders.append(k, item)
-      } else {
-        forwardHeaders.set(k, v)
-      }
+      forwardHeaders[lower] = v
     }
-    forwardHeaders.set("accept-encoding", "identity")
+    forwardHeaders["accept-encoding"] = "identity"
+    if (outgoingBody) {
+      forwardHeaders["content-length"] = String(outgoingBody.byteLength)
+    }
 
-    const abortController = new AbortController()
+    let clientAborted = false
+    let upstreamReq: ClientRequest | null = null
+    let upstreamResStream: IncomingMessage | null = null
     const onClientClose = () => {
-      if (!res.writableEnded) abortController.abort()
+      if (!res.writableEnded) {
+        clientAborted = true
+        upstreamReq?.destroy()
+        upstreamResStream?.destroy()
+      }
     }
     res.on("close", onClientClose)
 
-    let upstreamRes: Response
+    let upstreamRes: IncomingMessage
     try {
-      upstreamRes = await fetch(upstreamUrl, {
-        method,
-        headers: forwardHeaders,
-        body: outgoingBody
-          ? new Uint8Array(outgoingBody.buffer, outgoingBody.byteOffset, outgoingBody.byteLength)
-          : undefined,
-        redirect: "manual",
-        signal: abortController.signal,
+      const isHttps = parsedUpstreamUrl.protocol === "https:"
+      const requestFn = isHttps ? httpsRequest : httpRequest
+      const upstreamPort = parsedUpstreamUrl.port
+        ? Number(parsedUpstreamUrl.port)
+        : isHttps
+          ? 443
+          : 80
+      upstreamRes = await new Promise<IncomingMessage>((resolveUpstream, rejectUpstream) => {
+        const upReq = requestFn(
+          {
+            protocol: parsedUpstreamUrl.protocol,
+            hostname: parsedUpstreamUrl.hostname.replace(/^\[|\]$/g, ""),
+            port: upstreamPort,
+            path: `${parsedUpstreamUrl.pathname}${parsedUpstreamUrl.search}`,
+            method,
+            headers: forwardHeaders,
+            agent: isHttps ? httpsUpstreamAgent : httpUpstreamAgent,
+          },
+          (incoming) => {
+            upstreamResStream = incoming
+            resolveUpstream(incoming)
+          },
+        )
+        upstreamReq = upReq
+        upReq.on("error", rejectUpstream)
+        if (clientAborted) {
+          upReq.destroy(new Error("Client aborted request."))
+          return
+        }
+        if (outgoingBody && outgoingBody.byteLength > 0) {
+          upReq.end(outgoingBody)
+        } else {
+          upReq.end()
+        }
       })
     } catch (err) {
       res.off("close", onClientClose)
-      if (!abortController.signal.aborted) {
+      if (!clientAborted) {
         const durationMs = Date.now() - startedAt
         recordAuditAndInspector("transport-error", {
           timestamp: new Date().toISOString(),
@@ -4540,12 +4692,15 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
       throw err
     }
 
-    const outHeaders: Record<string, string> = {}
-    upstreamRes.headers.forEach((value, key) => {
-      if (!HOP_BY_HOP_RESPONSE_HEADERS.has(key.toLowerCase())) {
-        outHeaders[key] = value
+    const upstreamStatus = upstreamRes.statusCode ?? 502
+    const outHeaders: Record<string, string | string[]> = {}
+    for (const [key, value] of Object.entries(upstreamRes.headers)) {
+      if (value === undefined) continue
+      const lower = key.toLowerCase()
+      if (!HOP_BY_HOP_RESPONSE_HEADERS.has(lower)) {
+        outHeaders[lower] = value
       }
-    })
+    }
     outHeaders["x-maskera-redacted"] = String(stats.redactions)
     const sessionTrie = restoreResponses ? vault.getRestorerTrie(sessionId, proxyVaultOwner) : null
     const externalTokens = externalToolTokensBySession.get(sessionId)
@@ -4560,53 +4715,24 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
       }
     }
     const hasMap = sessionTrie !== null && sessionTrie.size > 0
-    const resContentType = (upstreamRes.headers.get("content-type") ?? "").toLowerCase()
+    const rawResContentType = upstreamRes.headers["content-type"]
+    const resContentType = (
+      Array.isArray(rawResContentType) ? (rawResContentType[0] ?? "") : (rawResContentType ?? "")
+    ).toLowerCase()
     const isSse = resContentType.includes("text/event-stream")
 
-    if (isSse && upstreamRes.body) {
-      res.writeHead(upstreamRes.status, outHeaders)
+    if (isSse) {
+      res.writeHead(upstreamStatus, outHeaders)
       const sse = hasMap
         ? createSseRestorer(sessionTrie, {
             reasoningExcludedTokens: externalTokens,
             skipRestoreTokens,
           })
         : null
-      const decoder = sse ? new TextDecoder() : null
-      const reader = upstreamRes.body.getReader()
-      const onStreamAbort = () => {
-        void reader.cancel().catch(() => {})
-      }
-      abortController.signal.addEventListener("abort", onStreamAbort, { once: true })
       try {
-        for (;;) {
-          const { done, value } = await reader.read()
-          if (done) break
-          if (sse && decoder) {
-            const chunkText = decoder.decode(value, { stream: true })
-            const transformed = sse.push(chunkText)
-            if (
-              transformed &&
-              !(await writeWithBackpressure(res, transformed, abortController.signal))
-            ) {
-              break
-            }
-          } else if (value) {
-            if (!(await writeWithBackpressure(res, value, abortController.signal))) {
-              break
-            }
-          }
-        }
-        if (sse && decoder && !abortController.signal.aborted) {
-          const finalText = decoder.decode()
-          const tail = (finalText ? sse.push(finalText) : "") + sse.flush()
-          if (tail) await writeWithBackpressure(res, tail, abortController.signal)
-        }
-      } catch (err) {
-        if (!abortController.signal.aborted) throw err
+        await streamUpstreamSse(upstreamRes, res, sse, () => clientAborted)
       } finally {
-        abortController.signal.removeEventListener("abort", onStreamAbort)
         res.off("close", onClientClose)
-        reader.releaseLock()
         if (!res.writableEnded) res.end()
       }
       const durationMs = Date.now() - startedAt
@@ -4622,7 +4748,7 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
         path: forwardPath,
         upstream: baseUrl,
         sessionId,
-        status: upstreamRes.status,
+        status: upstreamStatus,
         streamed: true,
         durationMs,
         ...(maskingMs !== undefined ? { maskingMs } : {}),
@@ -4636,18 +4762,25 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
         ...(requestWarningsList.length > 0 ? { warnings: requestWarningsList } : {}),
       })
       log(
-        `[maskera-proxy] ${method} ${forwardPath} ${upstreamRes.status} sse redacted=${stats.redactions} ${durationMs}ms`,
+        `[maskera-proxy] ${method} ${forwardPath} ${upstreamStatus} sse redacted=${stats.redactions} ${durationMs}ms`,
       )
       return
     }
 
     let resBuf: Buffer
     try {
-      resBuf = await readUpstreamBodyBounded(upstreamRes, MAX_UPSTREAM_BODY_BYTES)
+      resBuf = await readIncomingBodyBounded(upstreamRes, MAX_UPSTREAM_BODY_BYTES)
+      const upstreamEncoding = upstreamRes.headers["content-encoding"]
+      if (typeof upstreamEncoding === "string" && upstreamEncoding.trim()) {
+        const enc = upstreamEncoding.trim().toLowerCase()
+        if (enc !== "identity") {
+          resBuf = await decodeBodyWithLimit(resBuf, enc, MAX_UPSTREAM_BODY_BYTES)
+        }
+      }
     } finally {
       res.off("close", onClientClose)
     }
-    const errorDetail = await extractSafeUpstreamError(resBuf, upstreamRes.status, engine)
+    const errorDetail = await extractSafeUpstreamError(resBuf, upstreamStatus, engine)
     if (hasMap && resContentType.includes("application/json")) {
       try {
         const parsed = JSON.parse(resBuf.toString("utf8")) as unknown
@@ -4660,7 +4793,8 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
         })
         const restoredBuf =
           restoreOutcome.restored > 0 ? Buffer.from(JSON.stringify(restored), "utf8") : resBuf
-        res.writeHead(upstreamRes.status, outHeaders)
+        outHeaders["content-length"] = String(restoredBuf.byteLength)
+        res.writeHead(upstreamStatus, outHeaders)
         res.end(restoredBuf)
         const durationMs = Date.now() - startedAt
         if (restoreOutcome.unmatched > 0) {
@@ -4674,7 +4808,7 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
           path: forwardPath,
           upstream: baseUrl,
           sessionId,
-          status: upstreamRes.status,
+          status: upstreamStatus,
           streamed: false,
           durationMs,
           ...(maskingMs !== undefined ? { maskingMs } : {}),
@@ -4689,7 +4823,7 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
           ...(requestWarningsList.length > 0 ? { warnings: requestWarningsList } : {}),
         })
         log(
-          `[maskera-proxy] ${method} ${forwardPath} ${upstreamRes.status} json redacted=${stats.redactions} ${durationMs}ms`,
+          `[maskera-proxy] ${method} ${forwardPath} ${upstreamStatus} json redacted=${stats.redactions} ${durationMs}ms`,
         )
         return
       } catch {
@@ -4697,7 +4831,8 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
       }
     }
 
-    res.writeHead(upstreamRes.status, outHeaders)
+    outHeaders["content-length"] = String(resBuf.byteLength)
+    res.writeHead(upstreamStatus, outHeaders)
     res.end(resBuf)
     const durationMs = Date.now() - startedAt
     recordAuditAndInspector("forwarded", {
@@ -4706,7 +4841,7 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
       path: forwardPath,
       upstream: baseUrl,
       sessionId,
-      status: upstreamRes.status,
+      status: upstreamStatus,
       streamed: isSse,
       durationMs,
       ...(maskingMs !== undefined ? { maskingMs } : {}),
@@ -4718,7 +4853,7 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
       ...(requestWarningsList.length > 0 ? { warnings: requestWarningsList } : {}),
     })
     log(
-      `[maskera-proxy] ${method} ${forwardPath} ${upstreamRes.status} redacted=${stats.redactions} ${durationMs}ms`,
+      `[maskera-proxy] ${method} ${forwardPath} ${upstreamStatus} redacted=${stats.redactions} ${durationMs}ms`,
     )
   }
 
@@ -4801,6 +4936,8 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
           unsubscribeApprovals()
           unsubscribeVaultEvict()
           inspector.closeAll()
+          httpUpstreamAgent.destroy()
+          httpsUpstreamAgent.destroy()
           await new Promise<void>((resolveClose, rejectClose) => {
             server.close((err) => (err ? rejectClose(err) : resolveClose()))
           })

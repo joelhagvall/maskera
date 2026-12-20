@@ -60,6 +60,30 @@ export const METRIC_MAP = {
     minFloor: 150,
     margin: TIMING_HEAP_MARGIN,
   },
+  "mcp.proxy.messagesJson.p99": {
+    section: "performance",
+    key: "mcpProxyMessagesJsonP99MaxMs",
+    minFloor: 5,
+    margin: TIMING_HEAP_MARGIN,
+  },
+  "mcp.proxy.messagesSse.p99": {
+    section: "performance",
+    key: "mcpProxyMessagesSseP99MaxMs",
+    minFloor: 5,
+    margin: TIMING_HEAP_MARGIN,
+  },
+  "mcp.proxy.receiptsCsv.p99": {
+    section: "performance",
+    key: "mcpProxyReceiptsCsvP99MaxMs",
+    minFloor: 3,
+    margin: TIMING_HEAP_MARGIN,
+  },
+  "mcp.proxy.combined.p99": {
+    section: "performance",
+    key: "mcpProxyCombinedP99MaxMs",
+    minFloor: 6,
+    margin: TIMING_HEAP_MARGIN,
+  },
   "stress.core5mb.p99": {
     section: "stress",
     key: "core5mbMaxMs",
