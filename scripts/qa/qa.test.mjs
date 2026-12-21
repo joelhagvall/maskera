@@ -9,6 +9,7 @@ import {
   linkedStoreUrls,
   verifyStoreUrl,
 } from "../../apps/demo/scripts/check-extension-download.mjs"
+import { validateIndexingHeaders, validateRobotsTxtForGoogle } from "./audit-production.mjs"
 import { copySiblingChunks } from "./check-mutations.mjs"
 import {
   buildAdversarial50kbCorpus,
@@ -331,4 +332,145 @@ test("copySiblingChunks stages split dist chunks so mutated entry modules resolv
     rmSync(distDir, { recursive: true, force: true })
     rmSync(stageDir, { recursive: true, force: true })
   }
+})
+
+test("validateRobotsTxtForGoogle accepts Allow:/ without Googlebot Disallow and rejects blocking regressions", () => {
+  const valid = [
+    "User-agent: *",
+    "Content-Signal: search=yes, ai-input=yes, ai-train=yes",
+    "Allow: /",
+    "",
+    "Sitemap: https://maskera.dev/sitemap.xml",
+  ].join("\n")
+  assert.equal(validateRobotsTxtForGoogle(valid).ok, true)
+
+  const regressedGooglebot = `${valid}\n\nUser-agent: Googlebot\nAllow: /\nDisallow: /*.md$\n`
+  const res1 = validateRobotsTxtForGoogle(regressedGooglebot)
+  assert.equal(res1.ok, false)
+  assert.match(res1.detail, /Disallow/)
+
+  const regressedWildcard =
+    "User-agent: *\nAllow: /\nDisallow: /.well-known/\n\nSitemap: https://maskera.dev/sitemap.xml\n"
+  const res2 = validateRobotsTxtForGoogle(regressedWildcard)
+  assert.equal(res2.ok, false)
+  assert.match(res2.detail, /Disallow/)
+
+  // Second duplicate wildcard group with a Disallow must also be caught.
+  const duplicateWildcard = `${valid}\n\nUser-agent: *\nDisallow: /index.md\n`
+  const res3 = validateRobotsTxtForGoogle(duplicateWildcard)
+  assert.equal(res3.ok, false)
+  assert.match(res3.detail, /Disallow/)
+})
+
+test("validateIndexingHeaders enforces canonical pages, googlebot: noindex direct .md and machine files", () => {
+  assert.equal(
+    validateIndexingHeaders(
+      "/",
+      new Headers({
+        "Content-Type": "text/html; charset=utf-8",
+        Link: '<https://maskera.dev/>; rel="canonical"',
+      }),
+      "canonical-page",
+      "text/html",
+    ).ok,
+    true,
+  )
+  assert.equal(
+    validateIndexingHeaders(
+      "/",
+      new Headers({
+        "Content-Type": "text/html; charset=utf-8",
+        Link: '<https://maskera.dev/>; rel="canonical"',
+      }),
+      "canonical-page",
+      "text/markdown",
+    ).ok,
+    false,
+  )
+  assert.equal(
+    validateIndexingHeaders(
+      "/",
+      new Headers({
+        "Content-Type": "text/html; charset=utf-8",
+        "X-Robots-Tag": "googlebot: noindex",
+        Link: '<https://maskera.dev/>; rel="canonical"',
+      }),
+      "canonical-page",
+      "text/html",
+    ).ok,
+    false,
+  )
+
+  assert.equal(
+    validateIndexingHeaders(
+      "/index.md",
+      new Headers({
+        "Content-Type": "text/markdown; charset=utf-8",
+        "X-Robots-Tag": "googlebot: noindex",
+        Link: '<https://maskera.dev/>; rel="alternate"; type="text/html", </llms.txt>; rel="describedby"; type="text/plain"',
+      }),
+      "direct-md",
+      "text/markdown",
+    ).ok,
+    true,
+  )
+  assert.equal(
+    validateIndexingHeaders(
+      "/index.md",
+      new Headers({
+        "Content-Type": "text/markdown; charset=utf-8",
+        "X-Robots-Tag": "googlebot: noindex",
+        Link: '<https://maskera.dev/>; rel="canonical"',
+      }),
+      "direct-md",
+      "text/markdown",
+    ).ok,
+    false,
+  )
+  assert.equal(
+    validateIndexingHeaders(
+      "/index.md",
+      new Headers({
+        "Content-Type": "text/markdown; charset=utf-8",
+        Link: '<https://maskera.dev/>; rel="alternate"; type="text/html"',
+      }),
+      "direct-md",
+      "text/markdown",
+    ).ok,
+    false,
+  )
+
+  assert.equal(
+    validateIndexingHeaders(
+      "/.well-known/security.txt",
+      new Headers({
+        "Content-Type": "text/plain; charset=utf-8",
+        "X-Robots-Tag": "googlebot: noindex",
+      }),
+      "machine-noindex",
+      "text/plain",
+    ).ok,
+    true,
+  )
+  assert.equal(
+    validateIndexingHeaders(
+      "/.well-known/security.txt",
+      new Headers({
+        "Content-Type": "text/html; charset=utf-8",
+        "X-Robots-Tag": "googlebot: noindex",
+      }),
+      "machine-noindex",
+      "text/plain",
+    ).ok,
+    false,
+  )
+  assert.equal(
+    validateIndexingHeaders(
+      "/.well-known/security.txt",
+      new Headers({ "Content-Type": "text/plain; charset=utf-8" }),
+      "machine-noindex",
+      "text/plain",
+    ).ok,
+    false,
+  )
 })

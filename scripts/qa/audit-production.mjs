@@ -48,6 +48,112 @@ function checkTlsDays(host) {
   })
 }
 
+/**
+ * Validates that robots.txt allows Googlebot to crawl the site and machine
+ * files (no Disallow directives for Googlebot or *) so X-Robots-Tag: noindex
+ * headers remain observable and never trigger "Blocked by robots.txt" or
+ * "Indexed, though blocked by robots.txt".
+ */
+export function validateRobotsTxtForGoogle(robotsTxt) {
+  const groups = robotsTxt
+    .split(/\r?\n\s*\r?\n/)
+    .map((block) =>
+      block
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter((line) => line && !line.startsWith("#")),
+    )
+    .filter((lines) => lines.some((line) => /^User-agent:/i.test(line)))
+    .map((lines) => ({
+      agents: lines
+        .filter((l) => /^User-agent:/i.test(l))
+        .map((l) => l.slice(l.indexOf(":") + 1).trim()),
+      rules: lines.filter((l) => !/^User-agent:/i.test(l)),
+    }))
+
+  const groupsFor = (agent) => {
+    const exact = groups.filter((g) =>
+      g.agents.some((a) => a.toLowerCase() === agent.toLowerCase()),
+    )
+    return exact.length > 0 ? exact : groups.filter((g) => g.agents.includes("*"))
+  }
+
+  const problems = []
+  for (const agent of ["Googlebot", "*"]) {
+    const matched = groupsFor(agent)
+    if (matched.length === 0) {
+      problems.push(`missing ${agent} group`)
+      continue
+    }
+    const disallows = matched.flatMap((group) =>
+      group.rules
+        .filter((r) => /^Disallow:/i.test(r))
+        .map((r) => r.slice(r.indexOf(":") + 1).trim())
+        .filter(Boolean),
+    )
+    if (disallows.length > 0) {
+      problems.push(`${agent} has Disallow rules: ${disallows.join(", ")}`)
+    }
+    if (!matched.some((group) => group.rules.some((r) => /^Allow:\s*\/$/i.test(r)))) {
+      problems.push(`${agent} missing Allow: /`)
+    }
+  }
+  if (!/^Sitemap:\s*https:\/\/maskera\.dev\/sitemap\.xml$/im.test(robotsTxt)) {
+    problems.push("missing Sitemap: https://maskera.dev/sitemap.xml")
+  }
+  return problems.length === 0
+    ? { ok: true, detail: "Allow: / with zero Googlebot/* Disallow rules + sitemap" }
+    : { ok: false, detail: problems.join("; ") }
+}
+
+/**
+ * Validates Google indexing headers on live maskera.dev responses:
+ * - "canonical-page": must omit X-Robots-Tag, carry bare self rel="canonical" and match expectedContentType if given
+ * - "direct-md": must send text/markdown, X-Robots-Tag: googlebot: noindex and rel="alternate"; type="text/html" without rel="canonical"
+ * - "machine-noindex": must send X-Robots-Tag: googlebot: noindex (or noindex) without rel="canonical"
+ */
+export function validateIndexingHeaders(path, headers, mode, expectedContentType = null) {
+  const robots = headers.get("x-robots-tag")
+  const link = headers.get("link") ?? ""
+  const contentType = (headers.get("content-type") ?? "").toLowerCase()
+  const problems = []
+
+  if (expectedContentType && !contentType.includes(expectedContentType.toLowerCase())) {
+    problems.push(`expected Content-Type ${expectedContentType}, got ${contentType || "none"}`)
+  }
+
+  if (mode === "canonical-page") {
+    if (robots) problems.push(`unexpected X-Robots-Tag: ${robots}`)
+    const expectedCanonical = `<https://maskera.dev${path}>; rel="canonical"`
+    if (!link.includes(expectedCanonical)) {
+      problems.push(`missing canonical Link ${expectedCanonical}`)
+    }
+  } else if (mode === "direct-md") {
+    if (robots !== "googlebot: noindex") {
+      problems.push(`expected X-Robots-Tag: googlebot: noindex, got ${String(robots)}`)
+    }
+    if (link.includes('rel="canonical"')) {
+      problems.push(`direct .md must not pair noindex with rel="canonical" (${link})`)
+    }
+    if (!link.includes('rel="alternate"; type="text/html"')) {
+      problems.push(`missing rel="alternate"; type="text/html" Link (${link})`)
+    }
+  } else if (mode === "machine-noindex") {
+    if (robots !== "googlebot: noindex" && robots !== "noindex") {
+      problems.push(`expected X-Robots-Tag noindex, got ${String(robots)}`)
+    }
+    if (link.includes('rel="canonical"')) {
+      problems.push(`noindex machine file must not emit rel="canonical" (${link})`)
+    }
+  } else {
+    problems.push(`unknown validation mode: ${mode}`)
+  }
+
+  return problems.length === 0
+    ? { ok: true, detail: `${mode} headers valid` }
+    : { ok: false, detail: problems.join("; ") }
+}
+
 async function fetchWithTimeout(url, options = {}) {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 12_000)
@@ -72,12 +178,17 @@ async function main() {
   const portalPaths = ["/login", "/extension/terms", "/extension/privacy", "/api/me"]
   const canaryScript = join(SIBLING_EXT, "scripts/canary-ai-sites.ts")
 
+  const siteHeadersByPath = new Map()
   const sitePromise = Promise.all(
     sitePaths.map(async (path) => {
       const url = `https://maskera.dev${path}`
       try {
-        const res = await fetchWithTimeout(url)
+        const res = await fetchWithTimeout(
+          url,
+          path === "/" ? { headers: { Accept: "text/html" } } : {},
+        )
         const body = await res.text()
+        siteHeadersByPath.set(path, { status: res.status, headers: res.headers })
         for (const storeUrl of extractStoreUrls(body)) liveStoreUrls.add(storeUrl)
         if (res.status !== 200) {
           return {
@@ -114,6 +225,60 @@ async function main() {
       }
     }),
   )
+
+  const indexingPromise = Promise.all([
+    (async () => {
+      try {
+        const res = await fetchWithTimeout("https://maskera.dev/robots.txt")
+        const body = await res.text()
+        if (res.status !== 200) {
+          return { name: "seo:robots.txt", status: "fail", detail: `HTTP ${res.status}` }
+        }
+        const check = validateRobotsTxtForGoogle(body)
+        return {
+          name: "seo:robots.txt",
+          status: check.ok ? "pass" : "fail",
+          detail: check.detail,
+        }
+      } catch (err) {
+        return {
+          name: "seo:robots.txt",
+          status: "fail",
+          detail: err instanceof Error ? err.message : String(err),
+        }
+      }
+    })(),
+    ...[
+      ["/", "canonical-page", { Accept: "text/markdown" }, "seo:/(markdown)", "text/markdown"],
+      ["/index.md", "direct-md", {}, "seo:/index.md", "text/markdown"],
+      ["/en/security.md", "direct-md", {}, "seo:/en/security.md", "text/markdown"],
+      [
+        "/.well-known/security.txt",
+        "machine-noindex",
+        {},
+        "seo:/.well-known/security.txt",
+        "text/plain",
+      ],
+    ].map(async ([path, mode, reqHeaders, label, expectedType]) => {
+      try {
+        const res = await fetchWithTimeout(`https://maskera.dev${path}`, {
+          method: "HEAD",
+          headers: reqHeaders,
+        })
+        if (res.status !== 200) {
+          return { name: label, status: "fail", detail: `Expected HTTP 200, got ${res.status}` }
+        }
+        const check = validateIndexingHeaders(path, res.headers, mode, expectedType)
+        return { name: label, status: check.ok ? "pass" : "fail", detail: check.detail }
+      } catch (err) {
+        return {
+          name: label,
+          status: "fail",
+          detail: err instanceof Error ? err.message : String(err),
+        }
+      }
+    }),
+  ])
 
   const apiHealthPromise = (async () => {
     try {
@@ -246,6 +411,21 @@ async function main() {
     : Promise.resolve(null)
 
   const siteRows = await sitePromise
+  const reusedSiteSeoRows = [
+    ["/", "canonical-page", "seo:/(html)", "text/html"],
+    ["/llms.txt", "machine-noindex", "seo:/llms.txt", "text/plain"],
+  ].map(([path, mode, label, expectedType]) => {
+    const hit = siteHeadersByPath.get(path)
+    if (hit?.status !== 200) {
+      return {
+        name: label,
+        status: "fail",
+        detail: `Expected HTTP 200, got ${hit ? hit.status : "request failed"}`,
+      }
+    }
+    const check = validateIndexingHeaders(path, hit.headers, mode, expectedType)
+    return { name: label, status: check.ok ? "pass" : "fail", detail: check.detail }
+  })
   const storePromise = Promise.all(
     [...liveStoreUrls].map(async (storeUrl) => {
       const label = `live-store:${new URL(storeUrl).hostname}`
@@ -266,19 +446,30 @@ async function main() {
     }),
   )
 
-  const [storeRows, apiHealthRow, apiPolicyRow, portalRows, tlsRows, liveScriptRows, canaryOut] =
-    await Promise.all([
-      storePromise,
-      apiHealthPromise,
-      apiPolicyPromise,
-      portalPromise,
-      tlsPromise,
-      liveScriptsPromise,
-      canaryPromise,
-    ])
+  const [
+    indexingRows,
+    storeRows,
+    apiHealthRow,
+    apiPolicyRow,
+    portalRows,
+    tlsRows,
+    liveScriptRows,
+    canaryOut,
+  ] = await Promise.all([
+    indexingPromise,
+    storePromise,
+    apiHealthPromise,
+    apiPolicyPromise,
+    portalPromise,
+    tlsPromise,
+    liveScriptsPromise,
+    canaryPromise,
+  ])
 
   for (const row of [
     ...siteRows,
+    ...reusedSiteSeoRows,
+    ...indexingRows,
     ...storeRows,
     apiHealthRow,
     apiPolicyRow,
@@ -335,7 +526,9 @@ async function main() {
   if (failed > 0) process.exit(1)
 }
 
-main().catch((err) => {
-  console.error(err)
-  process.exit(1)
-})
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((err) => {
+    console.error(err)
+    process.exit(1)
+  })
+}

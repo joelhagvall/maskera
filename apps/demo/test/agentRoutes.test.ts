@@ -1,5 +1,5 @@
-import { existsSync, readFileSync } from "node:fs"
-import { resolve } from "node:path"
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
+import { join, relative, resolve } from "node:path"
 import { describe, expect, it } from "vitest"
 import {
   ALIAS_REDIRECTS,
@@ -8,7 +8,7 @@ import {
   pathsByLocale,
   WELL_KNOWN_FILES,
 } from "../src/paths"
-import { renderCloudflareHeadersFile } from "../src/site-headers"
+import { renderCloudflareHeadersFile, robotsTagForStaticPath } from "../src/site-headers"
 import { handleRequest, type WorkerEnv } from "../worker/index"
 
 /**
@@ -185,21 +185,62 @@ describe("robots.txt", () => {
     }
   })
 
-  it("keeps Googlebot allowed to crawl HTML and X-Robots-Tag machine files so noindex can be observed", () => {
+  it("keeps Googlebot and wildcard groups free of Disallow rules", () => {
     expect(groupFor("Googlebot")?.agents).toEqual(["*"])
-    // Never block a URL in robots.txt that relies on X-Robots-Tag noindex:
-    // blocking prevents Googlebot from reading the header and triggers
+    // Never add a Disallow rule for Googlebot or *: blocking crawl prevents
+    // Googlebot from reading X-Robots-Tag: googlebot: noindex and triggers
     // "Indexed, though blocked by robots.txt" and "Blocked by robots.txt".
-    const crawlableForGoogle = [
-      ...PAGE_PATHS,
-      ...PAGE_PATHS.map(markdownPathFor),
-      ...WELL_KNOWN_FILES,
-      "/assets/index.js",
-      "/models/maskera-sv-ner-v28/config.json",
-    ]
-    for (const path of crawlableForGoogle) {
-      expect(isAllowedForAgent("Googlebot", path), `Googlebot allow ${path}`).toBe(true)
+    const matchingGroups = groups.filter((g) =>
+      g.agents.some((a) => a === "*" || a.toLowerCase() === "googlebot"),
+    )
+    expect(matchingGroups.length).toBeGreaterThan(0)
+    for (const group of matchingGroups) {
+      const disallows = group.rules
+        .filter((line) => /^Disallow:/i.test(line))
+        .map((line) => line.slice(line.indexOf(":") + 1).trim())
+        .filter(Boolean)
+      expect(disallows, `${group.agents.join(",")} Disallow rules`).toEqual([])
+      expect(
+        group.rules.some((line) => /^Allow:\s*\/$/i.test(line)),
+        `${group.agents.join(",")} Allow: /`,
+      ).toBe(true)
     }
+  })
+
+  it("classifies every machine-readable static file in public/ and WELL_KNOWN_FILES with noindex", () => {
+    const publicDir = resolve(__dirname, "..", "public")
+    const skipDirs = new Set(["fonts", "hero", "models", "ocr", "og", "ort"])
+    const machineExt = /\.(md|txt|json|xml|webmanifest)$/i
+    const discovered = new Set<string>([...WELL_KNOWN_FILES, ...PAGE_PATHS.map(markdownPathFor)])
+
+    const walk = (dir: string) => {
+      for (const entry of readdirSync(dir)) {
+        if (dir === publicDir && skipDirs.has(entry)) continue
+        const full = join(dir, entry)
+        if (statSync(full).isDirectory()) {
+          walk(full)
+        } else {
+          const rel = `/${relative(publicDir, full).replaceAll("\\", "/")}`
+          if (machineExt.test(rel) || rel.startsWith("/.well-known/")) {
+            discovered.add(rel)
+          }
+        }
+      }
+    }
+    walk(publicDir)
+
+    const allowedWithoutNoindex = new Set(["/robots.txt", "/whitepaper.pdf"])
+    const checked: string[] = []
+    for (const path of discovered) {
+      if (allowedWithoutNoindex.has(path)) continue
+      const tag = robotsTagForStaticPath(path)
+      expect(
+        tag === "noindex" || tag === "googlebot: noindex",
+        `${path} must send X-Robots-Tag noindex or googlebot: noindex (got ${String(tag)})`,
+      ).toBe(true)
+      checked.push(path)
+    }
+    expect(checked.length).toBeGreaterThan(PAGE_PATHS.length)
   })
 
   it("declares search, ai-input and ai-train Content-Signal and points to sitemap and llms files", () => {
