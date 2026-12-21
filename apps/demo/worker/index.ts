@@ -89,6 +89,13 @@ function buildMarkdownLinkHeader(canonicalHtmlPath: string): string {
   return `<${SITE_ORIGIN}${canonicalHtmlPath}>; rel="canonical", </llms.txt>; rel="describedby"; type="text/plain"`
 }
 
+function buildStaticMarkdownLinkHeader(canonicalHtmlPath: string): string {
+  // Direct .md siblings send X-Robots-Tag: googlebot: noindex; link back to
+  // the HTML page with rel="alternate" rather than pairing noindex with a
+  // cross-URL rel="canonical".
+  return `<${SITE_ORIGIN}${canonicalHtmlPath}>; rel="alternate"; type="text/html", </llms.txt>; rel="describedby"; type="text/plain"`
+}
+
 function buildPageLinkHeader(pathname: string, markdownPath: string): string {
   const links = [
     `<${SITE_ORIGIN}${pathname}>; rel="canonical"`,
@@ -498,7 +505,7 @@ export async function handleRequest(
     applyStaticHeaders(pathname, headers)
     const canonicalHtmlPath = MARKDOWN_TO_PAGE[pathname]
     if (canonicalHtmlPath) {
-      headers.set("Link", getMarkdownLinkHeader(canonicalHtmlPath))
+      headers.set("Link", buildStaticMarkdownLinkHeader(canonicalHtmlPath))
     } else if (pathname === "/whitepaper.pdf") {
       headers.set("Link", `<${SITE_ORIGIN}/whitepaper.pdf>; rel="canonical"`)
     }

@@ -196,10 +196,14 @@ describe("Cloudflare Worker routing", () => {
     expect(assetCalls).toEqual([])
   })
 
-  it("emits bare canonical Link headers on direct .md siblings and X-Robots-Tag on machine files", async () => {
+  it("emits googlebot noindex and rel=alternate HTML Link on direct .md siblings and X-Robots-Tag on machine files", async () => {
+    const mdAssets: Record<string, { body: string; contentType: string }> = {}
+    for (const page of PAGE_PATHS) {
+      mdAssets[markdownPathFor(page)] = { body: `# ${page}\n`, contentType: "text/markdown" }
+    }
     const { env } = makeEnv({
       assets: {
-        "/tjanster.md": { body: "# Produkter\n", contentType: "text/markdown" },
+        ...mdAssets,
         "/llms.txt": { body: "# Maskera\n", contentType: "text/plain" },
         "/llms-full.txt": { body: "# Maskera\n", contentType: "text/plain" },
         "/llms-full-sv.txt": { body: "# Maskera\n", contentType: "text/plain" },
@@ -223,21 +227,22 @@ describe("Cloudflare Worker routing", () => {
       },
     })
 
-    const mdRes = await handleRequest(new Request(`${ORIGIN}/tjanster.md`), env)
-    expect(mdRes.status).toBe(200)
-    expect(mdRes.headers.get("content-type")).toBe("text/markdown; charset=utf-8")
-    expect(mdRes.headers.get("content-signal")).toBe("search=yes, ai-input=yes, ai-train=yes")
-    expect(Number(mdRes.headers.get("x-markdown-tokens"))).toBeGreaterThan(0)
-    expect(mdRes.headers.get("link")).toBe(
-      `<${ORIGIN}/tjanster>; rel="canonical", </llms.txt>; rel="describedby"; type="text/plain"`,
-    )
-    // Never combine cross-URL rel="canonical" with noindex, and never attach
-    // type/hreflang/lang/media parameters to rel="canonical" (Google ignores them).
-    expect(mdRes.headers.get("x-robots-tag")).toBeNull()
-    const canonicalPart = (mdRes.headers.get("link") ?? "")
-      .split(",")
-      .find((part) => part.includes('rel="canonical"'))
-    expect(canonicalPart).toBe(`<${ORIGIN}/tjanster>; rel="canonical"`)
+    for (const page of PAGE_PATHS) {
+      const mdPath = markdownPathFor(page)
+      const mdRes = await handleRequest(new Request(`${ORIGIN}${mdPath}`), env)
+      expect(mdRes.status, mdPath).toBe(200)
+      expect(mdRes.headers.get("content-type"), mdPath).toBe("text/markdown; charset=utf-8")
+      expect(mdRes.headers.get("content-signal"), mdPath).toBe(
+        "search=yes, ai-input=yes, ai-train=yes",
+      )
+      expect(Number(mdRes.headers.get("x-markdown-tokens")), mdPath).toBeGreaterThan(0)
+      expect(mdRes.headers.get("x-robots-tag"), mdPath).toBe("googlebot: noindex")
+      // Never combine cross-URL rel="canonical" with noindex; direct .md siblings
+      // link back to the HTML page via rel="alternate".
+      expect(mdRes.headers.get("link"), mdPath).toBe(
+        `<${ORIGIN}${page}>; rel="alternate"; type="text/html", </llms.txt>; rel="describedby"; type="text/plain"`,
+      )
+    }
 
     for (const path of [
       "/llms.txt",

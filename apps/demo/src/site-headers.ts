@@ -49,20 +49,26 @@ const GOOGLEBOT_NOINDEX_PATHS: ReadonlySet<string> = new Set([
   "/llms.txt",
   "/llms-full.txt",
   "/llms-full-sv.txt",
-  "/setup-prompt.md",
   "/benchmark-release.json",
   "/benchmark-release.schema.json",
   "/openapi.json",
 ])
 
 /**
- * Keeps protocol and machine-discovery files out of Google Web Search without
- * blocking AI crawlers (which honor `Content-Signal` and ignore `googlebot:`).
- * Page `.md` siblings omit `noindex` and rely on their clean `rel="canonical"`.
+ * Keeps protocol, machine-discovery and direct `.md` sibling files out of
+ * Google Web Search without blocking AI crawlers (which honor `Content-Signal`
+ * and ignore `googlebot:`). Direct `.md` URLs must remain crawlable in
+ * `robots.txt` so Googlebot observes `googlebot: noindex` and drops any
+ * previously indexed `.md` URLs; negotiated `Accept: text/markdown` responses
+ * on canonical page URLs bypass this function and omit `noindex`.
  */
 export function robotsTagForStaticPath(pathname: string): string | null {
   if (NOINDEX_STATIC_PATHS.has(pathname)) return "noindex"
-  if (pathname.startsWith("/.well-known/") || GOOGLEBOT_NOINDEX_PATHS.has(pathname)) {
+  if (
+    pathname.endsWith(".md") ||
+    pathname.startsWith("/.well-known/") ||
+    GOOGLEBOT_NOINDEX_PATHS.has(pathname)
+  ) {
     return "googlebot: noindex"
   }
   return null

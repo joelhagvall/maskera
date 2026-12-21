@@ -104,6 +104,7 @@ describe("Cloudflare Worker security property fuzz", () => {
     const pageSet = new Set(PAGE_PATHS)
 
     let canonicalLinksChecked = 0
+    let directMarkdownNoindexChecked = 0
 
     for (let i = 0; i < 300; i += 1) {
       const host = pick(rng, HOSTS)
@@ -186,9 +187,18 @@ describe("Cloudflare Worker security property fuzz", () => {
         }
         expect(res.headers.get("x-robots-tag"), `iter ${i} ${normalized} robots`).toBeNull()
       }
+      // Invariant 7: direct .md files always send googlebot: noindex and never rel="canonical".
+      if (res.status === 200 && normalized.endsWith(".md")) {
+        directMarkdownNoindexChecked += 1
+        expect(res.headers.get("x-robots-tag"), `iter ${i} ${normalized} md robots`).toBe(
+          "googlebot: noindex",
+        )
+        expect(linkHeader ?? "", `iter ${i} ${normalized} md link`).not.toContain('rel="canonical"')
+      }
     }
 
     expect(canonicalLinksChecked).toBeGreaterThan(0)
+    expect(directMarkdownNoindexChecked).toBeGreaterThan(0)
 
     // Invariant 5: every key that reached R2 is strictly in ALLOWED_R2_KEYS (never .mjs or unknown).
     for (const key of r2KeysSeen) {

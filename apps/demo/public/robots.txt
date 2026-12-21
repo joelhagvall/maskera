@@ -11,18 +11,4 @@ User-agent: *
 Content-Signal: search=yes, ai-input=yes, ai-train=yes
 Allow: /
 
-# Google Search maps text/markdown and application/json to
-# application/octet-stream and ignores Link rel="canonical" and X-Robots-Tag
-# on them, landing them in "Crawled - currently not indexed". Keep Googlebot
-# on canonical HTML pages and text/plain llms files while leaving AI crawlers
-# and agents unrestricted above.
-User-agent: Googlebot
-Content-Signal: search=yes, ai-input=yes, ai-train=yes
-Allow: /
-Disallow: /*.md$
-Disallow: /benchmark-release.json
-Disallow: /benchmark-release.schema.json
-Disallow: /openapi.json
-Disallow: /.well-known/
-
 Sitemap: https://maskera.dev/sitemap.xml

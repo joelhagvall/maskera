@@ -185,41 +185,20 @@ describe("robots.txt", () => {
     }
   })
 
-  it("keeps Googlebot on canonical HTML and text/plain files while disallowing .md, .well-known and benchmark JSON", () => {
-    expect(groupFor("Googlebot")?.agents).toEqual(["Googlebot"])
-    for (const page of PAGE_PATHS) {
-      expect(isAllowedForAgent("Googlebot", page), `Googlebot HTML ${page}`).toBe(true)
-      expect(
-        isAllowedForAgent("Googlebot", markdownPathFor(page)),
-        `Googlebot MD ${markdownPathFor(page)}`,
-      ).toBe(false)
-    }
-    for (const allowedPath of [
-      "/llms.txt",
-      "/llms-full.txt",
-      "/llms-full-sv.txt",
-      "/whitepaper.pdf",
-      "/sitemap.xml",
+  it("keeps Googlebot allowed to crawl HTML and X-Robots-Tag machine files so noindex can be observed", () => {
+    expect(groupFor("Googlebot")?.agents).toEqual(["*"])
+    // Never block a URL in robots.txt that relies on X-Robots-Tag noindex:
+    // blocking prevents Googlebot from reading the header and triggers
+    // "Indexed, though blocked by robots.txt" and "Blocked by robots.txt".
+    const crawlableForGoogle = [
+      ...PAGE_PATHS,
+      ...PAGE_PATHS.map(markdownPathFor),
+      ...WELL_KNOWN_FILES,
       "/assets/index.js",
       "/models/maskera-sv-ner-v28/config.json",
-    ]) {
-      expect(isAllowedForAgent("Googlebot", allowedPath), `Googlebot allow ${allowedPath}`).toBe(
-        true,
-      )
-    }
-    for (const blockedPath of [
-      "/setup-prompt.md",
-      "/benchmark-release.json",
-      "/benchmark-release.schema.json",
-      "/.well-known/agent-skills/index.json",
-      "/.well-known/agent-skills/maskera/SKILL.md",
-      "/.well-known/mcp/server-card.json",
-      "/openapi.json",
-      "/.well-known/api-catalog",
-    ]) {
-      expect(isAllowedForAgent("Googlebot", blockedPath), `Googlebot block ${blockedPath}`).toBe(
-        false,
-      )
+    ]
+    for (const path of crawlableForGoogle) {
+      expect(isAllowedForAgent("Googlebot", path), `Googlebot allow ${path}`).toBe(true)
     }
   })
 
