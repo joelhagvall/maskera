@@ -26,7 +26,8 @@
  * `--github-releases [--dry-run] [--json]` publishes (or previews) GitHub
  * Releases from each package's CHANGELOG.md for the current tagged versions.
  * A sibling whose release files already hold someone else's uncommitted
- * changes is skipped with a message: this script never sweeps them up.
+ * changes, or whose branch holds unpushed commits, is skipped with a message:
+ * this script never sweeps them up.
  */
 import { spawnSync } from "node:child_process"
 import { existsSync, readFileSync, writeFileSync } from "node:fs"
@@ -403,6 +404,35 @@ async function waitForRegistry(tags) {
   }
 }
 
+/**
+ * What to do with a sibling given `git rev-list --left-right --count
+ * @{upstream}...HEAD`: "skip" when it holds unpushed commits a release would
+ * publish, "fast-forward" when it is only behind, otherwise "deliver".
+ */
+export function siblingAction(leftRightCount) {
+  const [behind, ahead] = leftRightCount.trim().split(/\s+/).map(Number)
+  if (!Number.isInteger(behind) || !Number.isInteger(ahead)) {
+    throw new Error(`unexpected rev-list count: ${leftRightCount}`)
+  }
+  if (ahead > 0) return "skip"
+  return behind > 0 ? "fast-forward" : "deliver"
+}
+
+/** Fast-forwards a sibling that is only behind; false when it has unpushed commits. */
+function prepareSibling(name) {
+  const cwd = join(PARENT, name)
+  run("git", ["fetch", "--quiet"], cwd)
+  const action = siblingAction(
+    git(cwd, "rev-list", "--left-right", "--count", "@{upstream}...HEAD"),
+  )
+  if (action === "skip") {
+    console.log(`${name}: skipped, it has unpushed commits that this release must not publish`)
+    return false
+  }
+  if (action === "fast-forward") run("git", ["merge", "--ff-only", "--quiet", "@{upstream}"], cwd)
+  return true
+}
+
 /** Commits exactly `paths` in a sibling, refusing paths that were dirty before. */
 function deliver(sibling, paths, message, dirtyBefore) {
   const cwd = join(PARENT, sibling)
@@ -523,8 +553,8 @@ async function main() {
     }
   }
 
-  const siblings = ["maskera-cloud", "maskera-extension", "hagvall-labs"].filter((name) =>
-    existsSync(join(PARENT, name)),
+  const siblings = ["maskera-cloud", "maskera-extension", "hagvall-labs"].filter(
+    (name) => existsSync(join(PARENT, name)) && prepareSibling(name),
   )
   const dirtyBefore = Object.fromEntries(
     siblings.map((name) => [name, dirtyPaths(join(PARENT, name))]),

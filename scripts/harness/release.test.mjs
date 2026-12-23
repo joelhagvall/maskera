@@ -19,6 +19,7 @@ import {
   parseSyncModelResult,
   planGitHubReleases,
   releaseTags,
+  siblingAction,
 } from "./release.mjs"
 
 test("bumpMaskeraRange moves every maskera range and leaves other packages alone", () => {
@@ -271,4 +272,12 @@ test("isPackumentVersionReady queries the abbreviated install packument for exac
     url: "https://registry.npmjs.org/@maskera%2fmcp",
     accept: "application/vnd.npm.install-v1+json",
   })
+})
+
+test("siblingAction never publishes a sibling's unpushed commits", () => {
+  assert.equal(siblingAction("0\t0\n"), "deliver")
+  assert.equal(siblingAction("8\t0"), "fast-forward")
+  assert.equal(siblingAction("0\t1"), "skip")
+  assert.equal(siblingAction("8\t1"), "skip")
+  assert.throws(() => siblingAction(""))
 })

@@ -1,5 +1,13 @@
 # maskera
 
+## 0.17.4
+
+### Patch Changes
+
+- Keep long agent sessions and hostile input fast. A new turn on top of 400 earlier turns now takes about 31 ms instead of 4.6 s, because resent history stays cached. Detectors run in linear time on hostile input, and long paragraphs keep their context when names are detected.
+- Updated dependencies
+  - @maskera/core@0.9.7
+
 ## 0.17.3
 
 ### Patch Changes

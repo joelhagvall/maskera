@@ -8,10 +8,10 @@
 
 ## Latest audit run
 
-- **Run:** 2026-12-13 (`full` lane, `--release` gate: every gate must PASS), commit `9422358560d0`
-- **Package:** `@maskera/mcp@0.6.4`
+- **Run:** 2026-12-23 (`full` lane, `--release` gate: every gate must PASS), commit `bbaa39a5cb38`
+- **Package:** `@maskera/mcp@0.6.5`
 - **Model:** `joelhagvall/maskera-sv-ner` (v28, pinned revision `1cadac20252626c5b1f786b84c2f5cdb624de5ba`)
-- **Test machine:** Apple M4 Pro (12 cores), 24 GiB RAM, `darwin/arm64`, Node `v24.22.1`
+- **Test machine:** Apple M4 Pro (12 cores), 24 GiB RAM, `darwin/arm64`, Node `v26.15.1`
 - **Checks:** PASS 36, FAIL 0, BLOCKED 0, NOT TESTED 4
 - **Release gates:** 10/10 PASS, verdict **CONDITIONALLY READY**
 
@@ -26,7 +26,7 @@
 | `offline-operation` | privacy-egress | **PASS** | Offline egress attempts blocked: 0 unexpected outbound connections |
 | `real-client-e2e` | integration | **PASS** | Real-client harnesses: 1 passed, 0 failed, 4 not tested; real CLI agents: PASS (claude, codex, opencode) |
 | `production-pipeline-quality` | probabilistic-ner-baseline | **PASS** | structuredRecall=100.0%, overallRecall=100.0%, roundtrip=100.0%, nonPiiRetention=95.0% |
-| `performance-and-soak` | reliability | **PASS** | coldStart=26.82ms, streaming10k=3.46ms, proxyP95=2.79ms, soakHeapDelta=17.1MB, onnxSoakHeapDelta=1.19MB |
+| `performance-and-soak` | reliability | **PASS** | coldStart=28.07ms, streaming10k=1.07ms, proxyP95=5.32ms, soakHeapDelta=1.38MB, onnxSoakHeapDelta=0MB |
 
 **Checks not tested in this run:**
 
@@ -35,13 +35,13 @@
 - `clients/local-llm-ollama` (NOT_TESTED): Ollama binary found, but no local models are installed
 - `clients/cloud-llm-live-opt-in` (NOT_TESTED): Opt-in only (zero paid API calls by default); run with `pnpm audit:clients -- --live --max-usd 0.25` to execute against live subscriptions
 
-**Real clients over the installed tarball:** 2.1.346 (Claude Code), codex-cli 0.177.1, opencode v2.5.1: claude/rules:pass(3116ms,redactions=8), claude/auto:pass(1579ms,redactions=20), codex/rules:pass(372ms,redactions=3), codex/auto:pass(898ms,redactions=34), opencode/rules:pass(1571ms,redactions=4), opencode/auto:pass(2739ms,redactions=18)
+**Real clients over the installed tarball:** 2.1.356 (Claude Code), codex-cli 0.179.0, opencode v2.6.7: claude/rules:pass(2009ms,redactions=8), claude/auto:pass(1065ms,redactions=17), codex/rules:pass(691ms,redactions=3), codex/auto:pass(759ms,redactions=22), opencode/rules:pass(866ms,redactions=4), opencode/auto:pass(1359ms,redactions=16)
 
 ### Production-pipeline quality (12 unseen documents, `auto` mode)
 
 Measured through the live MCP server and HTTP proxy. The standalone column is the v28 release contract (`docs/benchmark-release.json`, reported in `docs/BENCHMARKS.md`) on its own, larger corpora, so the two columns are not the same test set.
 
-| Metric | Pipeline (`@maskera/mcp@0.6.4`) | Standalone v28 |
+| Metric | Pipeline (`@maskera/mcp@0.6.5`) | Standalone v28 |
 | --- | ---: | ---: |
 | Structured PII recall | 100.0% | 99.1% (structured regression) |
 | Overall entity recall | 100.0% | 100.0% (curated) |
@@ -73,21 +73,21 @@ Measured through the live MCP server and HTTP proxy. The standalone column is th
 
 One run on the machine above; latencies move with machine load, so compare against the gate ceilings in RELEASE_GATES.md, not run to run.
 
-- **CLI cold start (`--version`):** 26.82 ms
-- **Local ONNX model load:** 70 ms
-- **ONNX inference (cache disabled):** p50 13.41 ms, p95 19.05 ms, p99 19.05 ms
-- **HTTP proxy round trip:** p50 1.07 ms, p95 2.79 ms, p99 2.79 ms (median proxy overhead 0 ms)
-- **StreamingRestorer:** 10,000 chunks in 3.46 ms
-- **Concurrent burst:** 1907.87 req/s
-- **Soak:** 500 operations, heap delta 17.1 MB, `SessionVault` bounded: yes
+- **CLI cold start (`--version`):** 28.07 ms
+- **Local ONNX model load:** 72 ms
+- **ONNX inference (cache disabled):** p50 15.07 ms, p95 20.22 ms, p99 20.22 ms
+- **HTTP proxy round trip:** p50 1.36 ms, p95 5.32 ms, p99 5.32 ms (median proxy overhead 0 ms)
+- **StreamingRestorer:** 10,000 chunks in 1.07 ms
+- **Concurrent burst:** 2620.82 req/s
+- **Soak:** 500 operations, heap delta 1.38 MB, `SessionVault` bounded: yes
 
 ### Packed tarballs
 
 | Package | Bytes | SHA-256 |
 | --- | ---: | --- |
-| `@maskera/core` | 69982 | `a21f0ab4a2844b38ba04a83c790546cafe2fd88ca09c6a2d36bde40b4da7d6ad` |
-| `maskera` | 130325 | `e9e5eecd258a4b7bdee8b042d96ae6085b58fb0661dd02f1507797360055e32a` |
-| `@maskera/mcp` | 784079 | `961aa4ac4724bef56c4c36d4c3692b513b1fa249f272d07c4408f9b4f7e6dbd7` |
+| `@maskera/core` | 69655 | `2f0a6991447e7d0c6cffdf6a9987fa2a144717d549553d7154041bffd7fa6db1` |
+| `maskera` | 132476 | `2f91780a36b04694d710e34345a79d2d191ee3c92b1d6dc8b72c308962ff6fe4` |
+| `@maskera/mcp` | 996985 | `a66957700f1d9d6d8100aa75185279b80e5aec58f807583e37f9024a87ce61ee` |
 
 <!-- audit-results:end -->
 

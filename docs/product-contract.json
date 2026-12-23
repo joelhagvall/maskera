@@ -20,9 +20,9 @@
     }
   },
   "packages": {
-    "core": "0.9.6",
-    "maskera": "0.17.3",
-    "mcp": "0.6.4"
+    "core": "0.9.7",
+    "maskera": "0.17.4",
+    "mcp": "0.6.5"
   },
   "sites": {
     "public": "https://maskera.dev",

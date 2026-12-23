@@ -1,5 +1,11 @@
 # @maskera/core
 
+## 0.9.7
+
+### Patch Changes
+
+- Run the detectors in linear time on hostile input.
+
 ## 0.9.6
 
 ### Patch Changes

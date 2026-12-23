@@ -1,5 +1,14 @@
 # @maskera/mcp
 
+## 0.6.5
+
+### Patch Changes
+
+- Keep long agent sessions and hostile input fast. A new turn on top of 400 earlier turns now takes about 31 ms instead of 4.6 s, because resent history stays cached. Detectors run in linear time on hostile input, and long paragraphs keep their context when names are detected.
+- Redesign the local inspector around a searchable live request feed, stop masking English CLI and tool words as names, keep Markdown URL delimiters intact, reuse upstream connections, and read hostile Office and PDF files in linear time.
+- Updated dependencies
+  - maskera@0.17.4
+
 ## 0.6.4
 
 ### Patch Changes
