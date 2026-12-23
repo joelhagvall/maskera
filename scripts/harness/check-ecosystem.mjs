@@ -87,6 +87,22 @@ export function checkSiblingModelSizeCopy(expectedMb, files) {
   return errors
 }
 
+/** Commands that copy the canonical files into each sibling repo. */
+export const SYNC_COMMANDS = {
+  "maskera-cloud": "bun run sync:benchmarks && bun run sync:product",
+  "maskera-extension": "bun run sync:files && bun run sync:product",
+  "n8n-nodes-maskera": "npm run sync:core",
+}
+
+/** One fix command per sibling whose copied files differ from the canonical source. */
+export function syncHints(errors) {
+  return Object.entries(SYNC_COMMANDS)
+    .filter(([repo]) =>
+      errors.some((err) => err.startsWith(repo) && /drifted from|file list mismatch/.test(err)),
+    )
+    .map(([repo, command]) => `fix with (cd ../${repo} && ${command})`)
+}
+
 export function auditEcosystem(maskeraRoot = ROOT) {
   const parent = resolve(maskeraRoot, "..")
   const errors = []
@@ -229,6 +245,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const report = auditEcosystem(ROOT)
   if (!report.ok) {
     for (const err of report.errors) console.error(`check-ecosystem: ${err}`)
+    for (const hint of syncHints(report.errors)) console.error(`check-ecosystem: ${hint}`)
     process.exit(1)
   }
   console.log(

@@ -7,6 +7,7 @@ import {
   checkN8nNoticeAndLockfiles,
   checkSiblingModelSizeCopy,
   diffDirectoryBytes,
+  syncHints,
 } from "./check-ecosystem.mjs"
 
 test("diffDirectoryBytes passes on identical directories and catches content or file drift", () => {
@@ -57,4 +58,18 @@ test("checkSiblingModelSizeCopy rejects stale 43 MB copy including NBSP", () => 
   assert.equal(errs.length, 1)
   assert(errs[0].includes("43 MB"))
   assert(errs[0].includes("68 MB"))
+})
+
+test("syncHints names the sync command only for siblings with copied-file drift", () => {
+  assert.deepEqual(syncHints(["n8n-nodes-maskera: missing NOTICE file"]), [])
+  assert.deepEqual(
+    syncHints([
+      "maskera-cloud: docs/maskera-benchmark-release.json drifted from maskera",
+      "maskera-extension/src/offscreen/files: file list mismatch (source=a.ts, mirror=b.ts)",
+    ]),
+    [
+      "fix with (cd ../maskera-cloud && bun run sync:benchmarks && bun run sync:product)",
+      "fix with (cd ../maskera-extension && bun run sync:files && bun run sync:product)",
+    ],
+  )
 })
