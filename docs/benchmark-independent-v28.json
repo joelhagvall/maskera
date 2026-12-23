@@ -82,43 +82,43 @@
       "latency": {
         "sampleTexts": 400,
         "sampleSeed": "seed42",
-        "meanMs": 14.57,
-        "medianMs": 10.33,
-        "p95Ms": 43.3,
-        "textsPerSec": 68.6
+        "meanMs": 12.41,
+        "medianMs": 8.78,
+        "p95Ms": 37.41,
+        "textsPerSec": 80.6
       },
       "hardware": {
         "cpu": "Apple M4 Pro",
         "cpuCores": 12,
         "ramGb": 24,
-        "os": "darwin 27.2.0 (arm64)",
+        "os": "darwin 27.3.0 (arm64)",
         "device": "cpu",
-        "node": "v24.22.1"
+        "node": "v26.15.1"
       },
       "corpusTimings": {
-        "ai4privacy-sv": {
-          "texts": 8248,
-          "wallSec": 276.35,
-          "workers": 1
-        },
-        "multiconer-sv": {
-          "texts": 2000,
-          "wallSec": 23.57,
-          "workers": 1
-        },
-        "sic2-sv": {
-          "texts": 809,
-          "wallSec": 8.84,
-          "workers": 1
-        },
         "suc3-test-cased": {
           "texts": 12923,
-          "wallSec": 152.66,
+          "wallSec": 102.61,
           "workers": 1
         },
         "suc3-test-lower": {
           "texts": 12923,
-          "wallSec": 137.13,
+          "wallSec": 106.47,
+          "workers": 1
+        },
+        "multiconer-sv": {
+          "texts": 2000,
+          "wallSec": 17.34,
+          "workers": 1
+        },
+        "ai4privacy-sv": {
+          "texts": 8248,
+          "wallSec": 225.47,
+          "workers": 1
+        },
+        "sic2-sv": {
+          "texts": 809,
+          "wallSec": 6.66,
           "workers": 1
         }
       }
@@ -469,12 +469,12 @@
         "masked": 10077,
         "total": 10263,
         "maskedPct": 98.2,
-        "tp": 9830,
-        "fp": 1338,
-        "fn": 433,
-        "precisionPct": 88,
+        "tp": 9829,
+        "fp": 1360,
+        "fn": 434,
+        "precisionPct": 87.8,
         "recallPct": 95.8,
-        "f1Pct": 91.7
+        "f1Pct": 91.6
       },
       "namesLowercase": {
         "masked": 2470,
@@ -488,26 +488,26 @@
         "f1Pct": 90.5
       },
       "places": {
-        "masked": 4396,
+        "masked": 4394,
         "total": 4422,
         "maskedPct": 99.4,
-        "tp": 4260,
-        "fp": 463,
-        "fn": 162,
+        "tp": 4255,
+        "fp": 460,
+        "fn": 167,
         "precisionPct": 90.2,
-        "recallPct": 96.3,
-        "f1Pct": 93.2
+        "recallPct": 96.2,
+        "f1Pct": 93.1
       },
       "addresses": {
         "masked": 5217,
         "total": 5482,
         "maskedPct": 95.2,
-        "tp": 5158,
-        "fp": 113,
-        "fn": 324,
-        "precisionPct": 97.9,
-        "recallPct": 94.1,
-        "f1Pct": 95.9
+        "tp": 5154,
+        "fp": 126,
+        "fn": 328,
+        "precisionPct": 97.6,
+        "recallPct": 94,
+        "f1Pct": 95.8
       },
       "overMasking": {
         "sentences": 639,
@@ -519,12 +519,12 @@
           "masked": 10077,
           "total": 10263,
           "maskedPct": 98.2,
-          "tp": 9830,
-          "fp": 1338,
-          "fn": 433,
-          "precisionPct": 88,
+          "tp": 9829,
+          "fp": 1360,
+          "fn": 434,
+          "precisionPct": 87.8,
           "recallPct": 95.8,
-          "f1Pct": 91.7
+          "f1Pct": 91.6
         },
         "personLowercase": {
           "masked": 2470,
@@ -538,37 +538,37 @@
           "f1Pct": 90.5
         },
         "location": {
-          "masked": 4396,
+          "masked": 4394,
           "total": 4422,
           "maskedPct": 99.4,
-          "tp": 4260,
-          "fp": 463,
-          "fn": 162,
+          "tp": 4255,
+          "fp": 460,
+          "fn": 167,
           "precisionPct": 90.2,
-          "recallPct": 96.3,
-          "f1Pct": 93.2
+          "recallPct": 96.2,
+          "f1Pct": 93.1
         },
         "addressAndPostcode": {
           "masked": 5217,
           "total": 5482,
           "maskedPct": 95.2,
-          "tp": 5158,
-          "fp": 113,
-          "fn": 324,
-          "precisionPct": 97.9,
-          "recallPct": 94.1,
-          "f1Pct": 95.9
+          "tp": 5154,
+          "fp": 126,
+          "fn": 328,
+          "precisionPct": 97.6,
+          "recallPct": 94,
+          "f1Pct": 95.8
         },
         "address": {
           "masked": 2801,
           "total": 3057,
           "maskedPct": 91.6,
-          "tp": 2742,
-          "fp": 95,
-          "fn": 315,
-          "precisionPct": 96.7,
-          "recallPct": 89.7,
-          "f1Pct": 93
+          "tp": 2738,
+          "fp": 108,
+          "fn": 319,
+          "precisionPct": 96.2,
+          "recallPct": 89.6,
+          "f1Pct": 92.8
         },
         "postcode": {
           "masked": 2416,
@@ -2374,12 +2374,12 @@
           "ADDRESS": {
             "entities": 3057,
             "masked": 2801,
-            "tp": 2742,
-            "fp": 95,
-            "fn": 315,
-            "precisionPct": 96.7,
-            "recallPct": 89.7,
-            "f1Pct": 93,
+            "tp": 2738,
+            "fp": 108,
+            "fn": 319,
+            "precisionPct": 96.2,
+            "recallPct": 89.6,
+            "f1Pct": 92.8,
             "maskedRecallPct": 91.6
           },
           "CARD*": {
@@ -2406,24 +2406,24 @@
           },
           "LOC": {
             "entities": 4375,
-            "masked": 4366,
-            "tp": 4244,
-            "fp": 459,
-            "fn": 131,
-            "precisionPct": 90.2,
-            "recallPct": 97,
+            "masked": 4364,
+            "tp": 4239,
+            "fp": 456,
+            "fn": 136,
+            "precisionPct": 90.3,
+            "recallPct": 96.9,
             "f1Pct": 93.5,
-            "maskedRecallPct": 99.8
+            "maskedRecallPct": 99.7
           },
           "PER": {
             "entities": 7571,
             "masked": 7486,
-            "tp": 7421,
-            "fp": 1062,
-            "fn": 150,
-            "precisionPct": 87.5,
+            "tp": 7420,
+            "fp": 1084,
+            "fn": 151,
+            "precisionPct": 87.3,
             "recallPct": 98,
-            "f1Pct": 92.5,
+            "f1Pct": 92.3,
             "maskedRecallPct": 98.9
           },
           "PERSONNUMMER*": {

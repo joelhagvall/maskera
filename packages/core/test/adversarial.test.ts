@@ -1,6 +1,14 @@
 import fc from "fast-check"
 import { describe, expect, it } from "vitest"
-import { defaultDetectors, redact, restore } from "../src/index"
+import {
+  contextualDetectors,
+  defaultDetectors,
+  heuristicDetectors,
+  redact,
+  restore,
+} from "../src/index"
+
+const ALL_DETECTORS = [...defaultDetectors, ...contextualDetectors, ...heuristicDetectors]
 
 /**
  * Generates a syntactically valid Swedish personnummer with a correct Luhn check digit
@@ -54,11 +62,15 @@ describe("@maskera/core adversarial, ReDoS and fuzzing", () => {
       { name: "50KB zero-width spam", text: "1\u200B9\u200C9\u200D0\uFEFF".repeat(6_250) },
       { name: "50KB bracket collision soup", text: "[PERSONNUMMER_1][EPOST_999][".repeat(1_800) },
       { name: "50KB Swedish diacritics and spaces", text: "ÅÄÖ åäö 070 ".repeat(4_200) },
+      ...["journalnr", "född", "fastighet", "konto"].map((word) => ({
+        name: `50KB blank run after "${word}"`,
+        text: `${word} ${" ".repeat(50_000)}x 1:2`,
+      })),
     ]
 
     for (const c of pathologicalCases) {
       const started = performance.now()
-      const res = redact(c.text, { detectors: defaultDetectors })
+      const res = redact(c.text, { detectors: ALL_DETECTORS })
       const elapsed = performance.now() - started
       expect(typeof res.text).toBe("string")
       expect(elapsed, `${c.name} took ${elapsed.toFixed(1)}ms`).toBeLessThan(500)

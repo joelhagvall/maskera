@@ -273,7 +273,7 @@
           {
             "id": "jamforelse",
             "q": "Hur står sig Maskera mot Microsoft Presidio på svenska?",
-            "a": "På oberoende svensk text som Maskera aldrig tränats på döljer den klart fler svenska namn, namn i gemener och gatuadresser än Microsoft Presidio, swedish-pii och OpenAI Privacy Filter, med en mindre modell som körs lokalt. Se fullständiga siffror och metod på /traffsakerhet."
+            "a": "På oberoende svensk text som Maskera aldrig tränats på döljer den klart fler svenska namn, även i gemener, än Microsoft Presidio, swedish-pii och OpenAI Privacy Filter. På gatuadresser ligger den jämnt med den bästa Presidio-varianten. Modellen är mindre än Presidios och körs lokalt. Se fullständiga siffror och metod på /traffsakerhet."
           }
         ]
       },
@@ -1909,7 +1909,7 @@
     "benchmarkCaption": "Jämförelse mellan Maskera v28 och Microsoft Presidio 2.2.366 (konfiguration A-D) utan SUC 3.0",
     "latencyCol": "Latens (CPU)",
     "cleanSic2Col": "Falsklarm SIC2 (639)",
-    "benchmarkNote": "Andel dolda värden på 11 057 texter (ai4privacy, MultiCoNER v2, SIC2). På gatuadresser + postnummer når Presidio C 94,9 % dolda med Helsingborgs postnummer-regex men 88,8 % typad F1 mot Maskeras 95,9 % F1. På SIC2-bloggarnas personnamn (n=170) leder Presidio C med 76,9 % F1 mot Maskeras 74,3 %. Kombinerad D når 99,6 % dolda platser mot Maskeras 99,4 % men har 4,9 % falsklarm på SIC2.",
+    "benchmarkNote": "Andel dolda värden på 11 057 texter (ai4privacy, MultiCoNER v2, SIC2). På gatuadresser + postnummer når Presidio C 94,9 % dolda med Helsingborgs postnummer-regex men 88,8 % typad F1 mot Maskeras 95,8 % F1. På SIC2-bloggarnas personnamn (n=170) leder Presidio C med 76,9 % F1 mot Maskeras 74,3 %. Kombinerad D når 99,6 % dolda platser mot Maskeras 99,4 % men har 4,9 % falsklarm på SIC2.",
     "sucTitle": "SUC 3.0 separat (in-domain för Presidios modeller)",
     "sucBody": "12 923 meningar ur KBLab/sucx3_ner testdel i normal skiftläge och i gemener (F1 med andel dolda i parentes). Både spaCy sv_core_news_lg och KB/bert-base-swedish-cased-ner är finjusterade på SUC 3.0; Maskera har aldrig tränats på SUC.",
     "sucCaption": "Resultat på SUC 3.0 testdel (normal och gemener) för Maskera v28 och Presidio A-D",

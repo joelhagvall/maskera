@@ -21,15 +21,15 @@
     "modelCardSha256": "6400af2d4ec693520fbb86ff14d1dc6cb51de8d557e8e93d39474ba68937eda4"
   },
   "whitepaper": {
-    "version": "1.29",
+    "version": "1.30",
     "source": "docs/whitepaper/whitepaper.tex",
-    "sourceSha256": "7609268d13129cb23f07c0564849f689a00ee40bdcf38ba426edaeeac6730b4d",
+    "sourceSha256": "2867b2f874ffce13dd878aa0626816478db55fe7846708105ae273b06da1b23d",
     "pdf": "apps/demo/public/whitepaper.pdf",
-    "pdfSha256": "b5d4823350957c86068713d9c882c8c4169abde3a8ce28c7b428bd36bca30e98"
+    "pdfSha256": "a5ab295db814ec55c2174a900c498e9b60d001f3dd604adacb64b0596ac37bad"
   },
   "evaluation": {
     "command": "pnpm eval:release",
-    "suiteSha256": "f6b8011af7f4d3ad33ccb6de7406aa55624e09be934150ee1f1af66a03065e75",
+    "suiteSha256": "85498f51b4e0cc68aac260a874f1172a44e797711edb96bb4cdf5529e44f10c8",
     "files": [
       "apps/demo/scripts/evaluate-candidate-gates.mjs",
       "apps/demo/scripts/fetch-model.mjs",
@@ -170,7 +170,7 @@
     "manualStep": "Redact both exported text chunks with LogosGuard 2.4.4 in Chrome, Free plan, Balanced accuracy, and save the two returned files under tmp before scoring.",
     "resultFile": "docs/benchmark-logosguard-2.4.4.json",
     "resultSha256": "d84764caad7afad0a0135919d7afff2983188a6235470c5a36a7559da28fbcff",
-    "suiteSha256": "44db86f74beaf1368c93edc4e35e2626f3fef885c51046d7b5d9260d500a31be",
+    "suiteSha256": "c65f95f998b2fe454c60fa9cc4422a5e0aa613f58e428f2d12a93a6f9dbb4742",
     "files": [
       "apps/demo/scripts/fetch-model.mjs",
       "apps/demo/src/model-meta.json",
@@ -254,7 +254,7 @@
   "independentComparison": {
     "status": "current-v28-independent",
     "measuredAt": "2026-12-09",
-    "scope": "Independent Swedish end-product comparison: text neither Maskera nor its developer wrote and none of it in Maskera's training. SUC 3.0 is excluded from the headline summary and reported separately because both spaCy sv_core_news_lg and KB/bert-base-swedish-cased-ner are fine-tuned on SUC 3.0. Headline pools ai4privacy-sv, multiconer-sv, and sic2-sv (11,057 texts); Presidio 2.2.366 runs in four configurations (A-D) including KB-BERT per helsingborg-stad/presidio-config.",
+    "scope": "Independent Swedish end-product comparison: text neither Maskera nor its developer wrote and none of it in Maskera's training. SUC 3.0 is excluded from the headline summary and reported separately because both spaCy sv_core_news_lg and KB/bert-base-swedish-cased-ner are fine-tuned on SUC 3.0. Headline pools ai4privacy-sv, multiconer-sv, and sic2-sv (11,057 texts); Presidio 2.2.366 runs in four configurations (A-D) including KB-BERT per helsingborg-stad/presidio-config. Maskera was measured again on 2026-12-23 (Node v26.15.1) with the current packages.",
     "commands": {
       "build": "pnpm eval:independent:build",
       "maskera": "pnpm eval:independent:maskera",
@@ -263,8 +263,8 @@
       "score": "pnpm eval:independent:score"
     },
     "resultFile": "docs/benchmark-independent-v28.json",
-    "resultSha256": "01ab58c18346d3e2be5732b43c0f086b31d7a6f67570a04097c8f5a0d8213710",
-    "suiteSha256": "0322d351e213a2c9f7627a583305906ef8a5509927334e619463eeed43c7427a",
+    "resultSha256": "8311e09642008d80a06c807ba84118b8811a1558e37b1aaf5796a7b8f4e42ce7",
+    "suiteSha256": "dd39272db8bb95f5fccf6436eeaa1d3c4dbc485c217bf80f330038cdd04b8f7b",
     "files": [
       "bench/independent/build_corpora.py",
       "bench/independent/render-markdown.mjs",

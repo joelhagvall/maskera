@@ -203,6 +203,57 @@ export function escapeXml(value: string): string {
   return value.replace(ESCAPE_XML_RE, (ch) => XML_ESCAPES[ch] ?? "")
 }
 
+export interface XmlOpenTag {
+  /** First capture group of the finder's regex. */
+  name: string
+  start: number
+  /** Index of the closing `>`. */
+  gt: number
+}
+
+/**
+ * Finds open tags without `/` in their attributes. `openRe` is global and matches
+ * from `<` through the tag name. The attribute lookahead only moves forward, so
+ * unclosed tags cost O(N) in total where `<name[^>/]*>` costs O(N^2).
+ */
+export function openTagFinder(xml: string, openRe: RegExp): (from: number) => XmlOpenTag | null {
+  let stop = -1
+  return (from) => {
+    openRe.lastIndex = from
+    for (let m = openRe.exec(xml); m; m = openRe.exec(xml)) {
+      const nameEnd = m.index + m[0].length
+      if (stop < nameEnd) {
+        stop = nameEnd
+        while (stop < xml.length && xml[stop] !== ">" && xml[stop] !== "/") stop++
+      }
+      if (xml[stop] === ">") return { name: m[1] ?? "", start: m.index, gt: stop }
+    }
+    return null
+  }
+}
+
+/**
+ * Finds `</name>` at or after `from`, or -1. `from` must not decrease for a name.
+ * A hit is reused until `from` passes it, and the first miss indexes the last close
+ * tag of every name, so repeated questions never search the document again.
+ */
+export function closeTagFinder(xml: string): (name: string, from: number) => number {
+  const hits = new Map<string, number>()
+  let lastClose: Map<string, number> | null = null
+  return (name, from) => {
+    let at = hits.get(name) ?? -1
+    if (at >= from) return at
+    if (lastClose && (lastClose.get(name) ?? -1) < from) return -1
+    at = xml.indexOf(`</${name}>`, from)
+    if (at >= 0) hits.set(name, at)
+    else if (!lastClose) {
+      lastClose = new Map()
+      for (const m of xml.matchAll(/<\/([^<>]*)>/g)) lastClose.set(m[1] as string, m.index)
+    }
+    return at
+  }
+}
+
 export interface XmlTextNodeSpan {
   tagStart: number
   contentStart: number
@@ -285,6 +336,7 @@ export function extractXmlTextContainers(
   const stack: Array<{ nodes: XmlTextNodeSpan[]; rem: XmlRemovableTagSpan[]; text: string }> = []
   const len = xml.length
   let pos = 0
+  const findCloseTag = closeTagFinder(xml)
 
   while (pos < len) {
     const lt = xml.indexOf("<", pos)
@@ -366,9 +418,8 @@ export function extractXmlTextContainers(
         pos = gt + 1
         continue
       }
-      const closeTag = `</${rawName}>`
       const contentStart = gt + 1
-      const closeIdx = xml.indexOf(closeTag, contentStart)
+      const closeIdx = findCloseTag(rawName, contentStart)
       if (closeIdx < 0) {
         pos = contentStart
         continue
@@ -386,7 +437,7 @@ export function extractXmlTextContainers(
         combinedStart: cs,
         combinedEnd: top.text.length,
       })
-      pos = closeIdx + closeTag.length
+      pos = closeIdx + rawName.length + 3
       continue
     }
 
@@ -539,6 +590,13 @@ function cachedXmlRegex(source: string, flags: string): RegExp {
   return re
 }
 
+/**
+ * End of the last complete tag. `<tag[^>]*>` can only match up to here, so tag
+ * regexes run on this prefix: an unclosed tail would otherwise rescan to the end
+ * of the document from every `<`.
+ */
+const lastTagEnd = (xml: string): number => xml.lastIndexOf(">") + 1
+
 export function scrubXmlMetadata(
   xml: string,
   tagNames: readonly string[],
@@ -597,7 +655,8 @@ export function scrubXmlElementAttrs(
     `(\\b(?:${attrNames.map(escapeRegexLiteral).join("|")})=)(?:"([^"]*)"|'([^']*)')`,
     "g",
   )
-  const next = xml.replace(tagRe, (tag) =>
+  const tagsEnd = lastTagEnd(xml)
+  const next = xml.slice(0, tagsEnd).replace(tagRe, (tag) =>
     tag.replace(attrRe, (_m, open: string, dq: string | undefined, sq: string | undefined) => {
       const quote = dq !== undefined ? '"' : "'"
       if (collectValues) {
@@ -607,7 +666,7 @@ export function scrubXmlElementAttrs(
       return `${open}${quote}${quote}`
     }),
   )
-  return { xml: next, stripped }
+  return { xml: next + xml.slice(tagsEnd), stripped }
 }
 
 type RedactionLike = { start: number; end: number; value: string; replacement: string }
@@ -710,6 +769,7 @@ export async function redactXmlAttributes(
     input: string
   }> = []
 
+  const tags = xml.slice(0, lastTagEnd(xml))
   for (const spec of specs) {
     if (!xml.includes(spec.attr) || !xml.includes(spec.tag)) continue
     const usePrefix = Boolean(spec.allowPrefix) && xml.includes(`:${spec.tag}`)
@@ -717,7 +777,7 @@ export async function redactXmlAttributes(
     const tagPat = `${usePrefix ? "(?:[A-Za-z_][\\w.-]*:)?" : ""}${escapeRegexLiteral(spec.tag)}`
     const tagRe = cachedXmlRegex(`<(${tagPat})\\b[^>]*>`, "g")
     const attrRe = cachedXmlRegex(`\\b${escapeRegexLiteral(spec.attr)}=(?:"([^"]*)"|'([^']*)')`, "")
-    let m: RegExpExecArray | null = tagRe.exec(xml)
+    let m: RegExpExecArray | null = tagRe.exec(tags)
     while (m !== null) {
       const fullTag = m[0]
       const am = attrRe.exec(fullTag)
@@ -737,7 +797,7 @@ export async function redactXmlAttributes(
           })
         }
       }
-      m = tagRe.exec(xml)
+      m = tagRe.exec(tags)
     }
   }
 
@@ -776,36 +836,51 @@ export async function redactXmlAttributes(
 
 const EXACT_TAG_FILTER_RE = /^\^([A-Za-z_][\w:.-]*)\$$/
 
+const ANY_LEAF_OPEN_RE = /<([A-Za-z_][\w:.-]*)(?=[\s>])/g
+
+/**
+ * Yields the content span of every `<name ...>text</name>` element without child
+ * markup or `/` in its open tag.
+ */
+function* scanXmlLeaves(
+  xml: string,
+  exactTag?: string,
+): Generator<{ name: string; start: number; end: number }> {
+  const nextOpenTag = openTagFinder(
+    xml,
+    exactTag
+      ? cachedXmlRegex(`<(${escapeRegexLiteral(exactTag)})(?=[\\s>])`, "g")
+      : ANY_LEAF_OPEN_RE,
+  )
+  let nextLt = -1
+  for (let tag = nextOpenTag(0); tag; ) {
+    const { name, start, gt } = tag
+    if (nextLt <= gt) {
+      nextLt = xml.indexOf("<", gt + 1)
+      if (nextLt < 0) return
+    }
+    const isLeaf = nextLt > gt + 1 && xml.startsWith(`</${name}>`, nextLt)
+    if (isLeaf) yield { name, start: gt + 1, end: nextLt }
+    tag = nextOpenTag(isLeaf ? nextLt + name.length + 3 : start + 1)
+  }
+}
+
 export async function redactXmlLeafElements(
   xml: string,
   redactFn: RedactLike,
   tagFilterRe?: RegExp,
 ): Promise<{ xml: string; originalValues: string[] }> {
-  let leafRe: RegExp
-  let filterNeeded = Boolean(tagFilterRe)
-  const exactMatch =
-    tagFilterRe && !tagFilterRe.ignoreCase ? EXACT_TAG_FILTER_RE.exec(tagFilterRe.source) : null
-  if (exactMatch?.[1]) {
-    const tag = exactMatch[1]
-    if (!xml.includes(`<${tag}`)) return { xml, originalValues: [] }
-    const esc = escapeRegexLiteral(tag)
-    leafRe = new RegExp(`<(${esc})(?:\\s[^>/]*)?>([^<]+)<\\/${esc}>`, "g")
-    filterNeeded = false
-  } else {
-    leafRe = /<([A-Za-z_][\w:.-]*)(?:\s[^>/]*)?>([^<]+)<\/\1>/g
-  }
+  const exactTag =
+    tagFilterRe && !tagFilterRe.ignoreCase
+      ? EXACT_TAG_FILTER_RE.exec(tagFilterRe.source)?.[1]
+      : undefined
+  if (exactTag && !xml.includes(`<${exactTag}`)) return { xml, originalValues: [] }
   const cands: Array<{ openEnd: number; len: number; text: string }> = []
-  let m: RegExpExecArray | null = leafRe.exec(xml)
-  while (m !== null) {
-    const raw = m[2] ?? ""
-    if ((!filterNeeded || tagFilterRe?.test(m[1] ?? "")) && raw.trim()) {
-      cands.push({
-        openEnd: m.index + m[0].indexOf(">") + 1,
-        len: raw.length,
-        text: unescapeXml(raw),
-      })
+  for (const { name, start, end } of scanXmlLeaves(xml, exactTag)) {
+    const raw = xml.slice(start, end)
+    if ((exactTag || !tagFilterRe || tagFilterRe.test(name)) && raw.trim()) {
+      cands.push({ openEnd: start, len: raw.length, text: unescapeXml(raw) })
     }
-    m = leafRe.exec(xml)
   }
   if (cands.length === 0) return { xml, originalValues: [] }
   const results = await redactBatchedStrings(

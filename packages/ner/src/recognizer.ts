@@ -63,7 +63,7 @@ export interface NerOptions {
   nativeLocalProgress?: boolean
   /** Verify SHA-256 digests of cached pinned model files on Node. Default: `true`. */
   verifyModelIntegrity?: boolean
-  /** Max entries in zero-PII chunk span cache. Default: `256`. `0` disables caching. */
+  /** Max entries in zero-PII chunk span cache. Default: `16384`. `0` disables caching. */
   maxCacheEntries?: number
   /** ONNX Runtime session options forwarded to Transformers.js. */
   sessionOptions?: Record<string, unknown>
@@ -81,6 +81,7 @@ const DTYPE_ONNX_FILE: Readonly<Record<string, string>> = {
   q8: "onnx/model_quantized.onnx",
   fp32: "onnx/model.onnx",
 }
+const MAX_CACHED_SPANS = 262_144
 const MAX_TOKENS = 480
 const MIN_PARA_CHARS = 32
 const MAX_BATCH_SIZE = 12
@@ -184,7 +185,7 @@ export function createNerRecognizerWithDefaults(
     allowLocalModels,
     nativeLocalProgress = false,
     verifyModelIntegrity = true,
-    maxCacheEntries = 256,
+    maxCacheEntries = 16_384,
     sessionOptions,
   } = options
   const cacheLimit = Math.max(0, Math.floor(maxCacheEntries))
@@ -380,12 +381,20 @@ export function createNerRecognizerWithDefaults(
     }
     return v
   }
+  // The entry limit must exceed the paragraphs of a long document: LRU over a smaller
+  // cache hits nothing when the same document is read in order again after an edit.
+  // Whole documents are cached too, so the span limit is what bounds memory.
+  let cachedSpans = 0
   const lruSet = (key: string, spans: readonly CachedSpan[]) => {
-    if (spanCache.size >= cacheLimit) {
-      const oldest = spanCache.keys().next().value
-      if (oldest !== undefined) spanCache.delete(oldest)
-    }
+    cachedSpans += spans.length - (spanCache.get(key)?.length ?? 0)
+    spanCache.delete(key)
     spanCache.set(key, spans)
+    for (const [oldest, old] of spanCache) {
+      if (spanCache.size <= cacheLimit && (cachedSpans <= MAX_CACHED_SPANS || spanCache.size === 1))
+        break
+      spanCache.delete(oldest)
+      cachedSpans -= old.length
+    }
   }
   const emitCached = (
     spans: readonly CachedSpan[],

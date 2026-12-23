@@ -27,7 +27,7 @@ Measured on CPU (Apple M4 Pro) across three leak-free public Swedish corpora exc
 
 | Tool | Size | CPU ms/text | Names | Lowercase names | Places | Addresses & postcodes | Hit on entity-free SIC2 sentence (lower is better) |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Maskera v28 q4 | 68 MB | 14.6 ms | 98.2% | 97.9% | 99.4% | 95.2% | 2.2% |
+| Maskera v28 q4 | 68 MB | 12.4 ms | 98.2% | 97.9% | 99.4% | 95.2% | 2.2% |
 | Microsoft Presidio 2.2.366 C (`KB/bert-base-swedish-cased-ner`, Helsingborg config) | 515 MB | 18.3 ms | 76.3% | 29.7% | 99.3% | 94.9% | 2.5% |
 | Microsoft Presidio 2.2.366 D (KB-BERT + spaCy lg + SE rules) | 771 MB | 19.3 ms | 89.6% | 74.1% | 99.6% | 95.1% | 4.9% |
 | Microsoft Presidio 2.2.366 A/B (`sv_core_news_lg`) | 256 MB | 3.3-3.6 ms | 67.1% | 68.8% | 97.6% | 47.0% | 3.1% |

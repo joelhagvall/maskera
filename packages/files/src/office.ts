@@ -4,12 +4,14 @@ import type { ExtractedFile, ExtractedSection, TextRedactor, TextRestorer } from
 import {
   applyRawPatches,
   applyXmlContainerReplacements,
+  closeTagFinder,
   collectXmlContainerPatches,
   countByLabel,
   decodeOfficeXml,
   encodeUtf8,
   escapeXml,
   extractXmlTextContainers,
+  openTagFinder,
   type RawPatch,
   redactBatchedStrings,
   redactXmlAttributes,
@@ -21,6 +23,7 @@ import {
   unescapeXml,
   unzipSafely,
   type XmlAttributeRedactSpec,
+  type XmlOpenTag,
   type XmlTextContainer,
 } from "./xml"
 
@@ -155,14 +158,14 @@ function isXlsxRedactPart(name: string): boolean {
   )
 }
 
-function hasOpenTagPrefix(hay: string, openPrefix: string): boolean {
+function indexOfOpenTag(hay: string, openPrefix: string): number {
   let pos = hay.indexOf(openPrefix)
   while (pos !== -1) {
     const ch = hay.charCodeAt(pos + openPrefix.length)
-    if (ch === 62 || ch === 47 || ch <= 32) return true
+    if (ch === 62 || ch === 47 || ch <= 32) break
     pos = hay.indexOf(openPrefix, pos + openPrefix.length)
   }
-  return false
+  return pos
 }
 
 interface PartRecord {
@@ -269,6 +272,26 @@ function sanitizeExcelSheetName(raw: string, usedNames: Set<string>): string {
   return candidate
 }
 
+/** Raw `name` values of `<sheet>` tags. A tag region that fails once is never rescanned. */
+function xmlSheetNames(xml: string): string[] {
+  const names: string[] = []
+  const openRe = /<(?:[A-Za-z_][\w.-]*:)?sheet\b/g
+  const nameRe = /[^>]*\bname=(?:"([^"]*)"|'([^']*)')/y
+  for (let m = openRe.exec(xml); m; m = openRe.exec(xml)) {
+    nameRe.lastIndex = openRe.lastIndex
+    const hit = nameRe.exec(xml)
+    if (hit) {
+      names.push(hit[1] ?? hit[2] ?? "")
+      openRe.lastIndex = nameRe.lastIndex
+    } else {
+      const tagEnd = xml.indexOf(">", openRe.lastIndex)
+      if (tagEnd < 0) break
+      openRe.lastIndex = tagEnd
+    }
+  }
+  return names
+}
+
 async function redactXlsxWorkbook(
   archive: Record<string, Uint8Array>,
   redactFn: TextRedactor,
@@ -281,10 +304,8 @@ async function redactXlsxWorkbook(
   const originalValues: string[] = []
   const xml = decodeOfficeXml(archive[wbKey])
   // Seed non-redacted sheet names to avoid collisions when sanitizing redacted ones.
-  for (const m of xml.matchAll(
-    /<(?:[A-Za-z_][\w.-]*:)?sheet\b[^>]*\bname=(?:"([^"]*)"|'([^']*)')/g,
-  )) {
-    const n = unescapeXml(m[1] ?? m[2] ?? "")
+  for (const rawName of xmlSheetNames(xml)) {
+    const n = unescapeXml(rawName)
     if (n) usedNames.add(n.toLowerCase())
   }
 
@@ -345,12 +366,32 @@ function createChunkCollector() {
   }
 }
 
+const NUMERIC_VALUE_BODY_RE = /\s*(\d{10}|\d{12})\s*<\/((?:[A-Za-z_][\w.-]*:)?)v>/y
+
+/**
+ * Returns the start of the cell still open at `at` for a namespace prefix, or -1.
+ * Offsets must not decrease between calls, so all calls together read `xml` once.
+ */
+function openCellFinder(xml: string): (prefix: string, at: number) => number {
+  const cellTagRe = /<(?:((?:[A-Za-z_][\w.-]*:)?)c(?=[\0- >])|\/((?:[A-Za-z_][\w.-]*:)?)c>)/g
+  const open = new Map<string, number>()
+  let next = cellTagRe.exec(xml)
+  return (prefix, at) => {
+    for (; next && next.index < at; next = cellTagRe.exec(xml)) {
+      if (next[1] === undefined) open.delete(next[2] as string)
+      else open.set(next[1], next.index)
+    }
+    return open.get(prefix) ?? -1
+  }
+}
+
+const isTagNameEnd = (c: number): boolean => c <= 32 || c === 62
+
 async function redactXlsxNumericPiiCells(
   xml: string,
   redactFn: TextRedactor,
 ): Promise<{ xml: string; redactions: Redaction[] }> {
   if (!TEN_DIGITS_RE.test(xml)) return { xml, redactions: [] }
-  const vNumRe = /<((?:[A-Za-z_][\w.-]*:)?)v(?:\s[^>/]*)?>\s*(\d{10}|\d{12})\s*<\/\1v>/g
   const cands: Array<{
     s: number
     e: number
@@ -362,51 +403,69 @@ async function redactXlsxNumericPiiCells(
     vl: number
     d: string
   }> = []
+  let findOpenCell: ReturnType<typeof openCellFinder> | undefined
+  const findCloseTag = closeTagFinder(xml)
+  const formulas = new Map<string, number>()
+  const nextValueTag = openTagFinder(xml, /<((?:[A-Za-z_][\w.-]*:)?)v(?=[\s>])/g)
   let lastCellEnd = -1
-  let vm: RegExpExecArray | null = vNumRe.exec(xml)
-  while (vm !== null) {
-    const p = vm[1] ?? ""
-    const digits = vm[2] ?? ""
-    const vStart = vm.index
-    const vEnd = vStart + vm[0].length
-    const openCellPrefix = `<${p}c`
-    const closeCellTok = `</${p}c>`
-    const prevClose = xml.lastIndexOf(closeCellTok, vStart)
-    let cStart = xml.lastIndexOf(openCellPrefix, vStart)
-    while (cStart > prevClose) {
-      const nextCh = xml.charCodeAt(cStart + openCellPrefix.length)
-      if (nextCh === 62 || nextCh <= 32) break
-      cStart = xml.lastIndexOf(openCellPrefix, cStart - 1)
+  let rejectedCell = -1
+  let bodyGt = -1
+  let body: RegExpExecArray | null = null
+  for (let tag = nextValueTag(0); tag; ) {
+    const { name: p, start: vStart, gt } = tag
+    if (bodyGt !== gt) {
+      bodyGt = gt
+      NUMERIC_VALUE_BODY_RE.lastIndex = gt + 1
+      body = NUMERIC_VALUE_BODY_RE.exec(xml)
     }
-    if (cStart > prevClose && cStart >= lastCellEnd) {
-      const cOpenEnd = xml.indexOf(">", cStart + openCellPrefix.length)
-      if (cOpenEnd !== -1 && cOpenEnd < vStart && xml.charCodeAt(cOpenEnd - 1) !== 47) {
-        const cClose = xml.indexOf(closeCellTok, vEnd)
-        if (cClose !== -1) {
-          const a = xml.slice(cStart + openCellPrefix.length, cOpenEnd)
-          const tm = CELL_T_ATTR_RE.exec(a)
-          const ct = (tm?.[1] ?? tm?.[2] ?? "").toLowerCase()
-          if (ct === "" || ct === "n") {
-            const inn = xml.slice(cOpenEnd + 1, cClose)
-            if (!hasOpenTagPrefix(inn, `<${p}f`)) {
-              lastCellEnd = cClose + closeCellTok.length
-              cands.push({
-                s: cStart,
-                e: lastCellEnd,
-                p,
-                a,
-                ht: Boolean(tm),
-                inn,
-                vi: vStart - (cOpenEnd + 1),
-                vl: vm[0].length,
-                d: digits,
-              })
-            }
-          }
-        }
-      }
+    if (body?.[2] !== p) {
+      tag = nextValueTag(vStart + 1)
+      continue
     }
-    vm = vNumRe.exec(xml)
+    const vEnd = gt + 1 + body[0].length
+    tag = nextValueTag(vEnd)
+
+    // Usually the value directly follows its cell's open tag; walk the cell tags only for the rest.
+    let cStart = xml.lastIndexOf("<", vStart - 1)
+    let nameEnd = cStart + p.length + 2
+    if (!(xml.startsWith(`<${p}c`, cStart) && isTagNameEnd(xml.charCodeAt(nameEnd)))) {
+      findOpenCell ??= openCellFinder(xml)
+      cStart = findOpenCell(p, vStart)
+      if (cStart === -1) continue
+      nameEnd = cStart + p.length + 2
+    }
+    if (cStart < lastCellEnd || cStart === rejectedCell) continue
+    const cOpenEnd = xml.indexOf(">", nameEnd)
+    if (cOpenEnd >= vStart) continue
+    // From here the verdict is the same for every value in the cell, so read it once.
+    rejectedCell = cStart
+    if (xml.charCodeAt(cOpenEnd - 1) === 47) continue
+    const cClose = findCloseTag(`${p}c`, vEnd)
+    if (cClose === -1) continue
+    const a = xml.slice(nameEnd, cOpenEnd)
+    const tm = CELL_T_ATTR_RE.exec(a)
+    const ct = (tm?.[1] ?? tm?.[2] ?? "").toLowerCase()
+    if (ct !== "" && ct !== "n") continue
+    // Unclosed cells share a close tag, so a formula found once also rejects the next ones.
+    if ((formulas.get(p) ?? -1) > cOpenEnd) continue
+    const inn = xml.slice(cOpenEnd + 1, cClose)
+    const formulaAt = indexOfOpenTag(inn, `<${p}f`)
+    if (formulaAt !== -1) {
+      formulas.set(p, cOpenEnd + 1 + formulaAt)
+      continue
+    }
+    lastCellEnd = cClose + p.length + 4
+    cands.push({
+      s: cStart,
+      e: lastCellEnd,
+      p,
+      a,
+      ht: Boolean(tm),
+      inn,
+      vi: vStart - (cOpenEnd + 1),
+      vl: vEnd - vStart,
+      d: body[1] ?? "",
+    })
   }
   if (cands.length === 0) return { xml, redactions: [] }
   const results = await redactBatchedStrings(
@@ -730,84 +789,82 @@ export async function restoreDocx(
   return { bytes: officeArchive.repack(modified), restoredCount }
 }
 
+const STR_CELL_TYPE_RE = /\bt=(["'])str\1/
+
+/** Content span of the first complete `<v>` inside one cell. */
+function cachedValueSpan(cell: string, pfx: string): { start: number; end: number } | null {
+  const openPrefix = `<${pfx}v`
+  for (let at = cell.indexOf(openPrefix); at !== -1; ) {
+    const nameEnd = at + openPrefix.length
+    const next = cell.charCodeAt(nameEnd)
+    let resume = nameEnd
+    if (next === 62 || next <= 32) {
+      const gt = cell.indexOf(">", nameEnd)
+      if (gt === -1) return null
+      if (cell.charCodeAt(gt - 1) !== 47) {
+        const end = cell.indexOf(`</${pfx}v>`, gt + 1)
+        return end === -1 ? null : { start: gt + 1, end }
+      }
+      resume = gt
+    }
+    at = cell.indexOf(openPrefix, resume)
+  }
+  return null
+}
+
 function extractXlsxCachedFormulaStrings(
   xml: string,
 ): Array<{ contentStart: number; contentEnd: number; text: string }> {
   const out: Array<{ contentStart: number; contentEnd: number; text: string }> = []
-  if (xml.includes('"str"') || xml.includes("'str'")) {
-    const cellOpenRe = /<((?:[A-Za-z_][\w.-]*:)?)c\b[^>/]*\bt=(["'])str\2[^>/]*>/g
-    const unclosedPfx = new Set<string>()
-    let m: RegExpExecArray | null = cellOpenRe.exec(xml)
-    while (m !== null) {
-      const pfx = m[1] ?? ""
-      if (!unclosedPfx.has(pfx)) {
-        const openEnd = m.index + m[0].length
-        const closeCellTok = `</${pfx}c>`
-        const closeCellIdx = xml.indexOf(closeCellTok, openEnd)
-        if (closeCellIdx === -1) {
-          unclosedPfx.add(pfx)
-        } else {
-          const vOpenPrefix = `<${pfx}v`
-          let vPos = xml.indexOf(vOpenPrefix, openEnd)
-          while (vPos !== -1 && vPos < closeCellIdx) {
-            const nextCh = xml.charCodeAt(vPos + vOpenPrefix.length)
-            if (nextCh === 62 || nextCh <= 32) {
-              const vOpenEnd = xml.indexOf(">", vPos + vOpenPrefix.length)
-              if (
-                vOpenEnd !== -1 &&
-                vOpenEnd < closeCellIdx &&
-                xml.charCodeAt(vOpenEnd - 1) !== 47
-              ) {
-                const vClose = xml.indexOf(`</${pfx}v>`, vOpenEnd + 1)
-                if (vClose !== -1 && vClose < closeCellIdx) {
-                  out.push({
-                    contentStart: vOpenEnd + 1,
-                    contentEnd: vClose,
-                    text: unescapeXml(xml.slice(vOpenEnd + 1, vClose)),
-                  })
-                  break
-                }
-              }
-            }
-            vPos = xml.indexOf(vOpenPrefix, vPos + vOpenPrefix.length)
-          }
-          cellOpenRe.lastIndex = closeCellIdx + closeCellTok.length
-        }
-      }
-      m = cellOpenRe.exec(xml)
+  const findCloseTag = closeTagFinder(xml)
+  const nextCell = openTagFinder(xml, /<((?:[A-Za-z_][\w.-]*:)?)c\b/g)
+  let cell: XmlOpenTag | null = null
+  let pos = 0
+  let scannedTo = 0
+  for (const { index: literalAt } of xml.matchAll(/"str"|'str'/g)) {
+    if (literalAt < pos) continue
+    // An open tag holding the literal starts after the last `>` or `/` before it.
+    let i = literalAt - 1
+    while (i >= scannedTo && xml[i] !== ">" && xml[i] !== "/") i--
+    if (i >= scannedTo) pos = Math.max(pos, i + 1)
+    scannedTo = literalAt
+    if (!cell || cell.start < pos) cell = nextCell(pos)
+    if (!cell) break
+    const { name: pfx, start, gt }: XmlOpenTag = cell
+    if (start > literalAt) continue
+    pos = gt + 1
+    if (!STR_CELL_TYPE_RE.test(xml.slice(start + pfx.length + 2, gt))) continue
+    const closeCellIdx = findCloseTag(`${pfx}c`, pos)
+    if (closeCellIdx === -1) continue
+    const value = cachedValueSpan(xml.slice(pos, closeCellIdx), pfx)
+    if (value) {
+      const contentStart = pos + value.start
+      const contentEnd = pos + value.end
+      out.push({
+        contentStart,
+        contentEnd,
+        text: unescapeXml(xml.slice(contentStart, contentEnd)),
+      })
     }
+    pos = closeCellIdx + pfx.length + 4
   }
-  if (
-    xml.includes("<f") ||
-    xml.includes(":f") ||
-    xml.includes("Header") ||
-    xml.includes("Footer")
-  ) {
-    const extraOpenRe =
-      /<((?:[A-Za-z_][\w.-]*:)?(?:f|oddHeader|oddFooter|evenHeader|evenFooter|firstHeader|firstFooter))(?:\s[^>/]*)?>/g
-    const unclosedTags = new Set<string>()
-    let fm: RegExpExecArray | null = extraOpenRe.exec(xml)
-    while (fm !== null) {
-      const tag = fm[1] ?? ""
-      if (!unclosedTags.has(tag)) {
-        const openEnd = fm.index + fm[0].length
-        const closeTok = `</${tag}>`
-        const closeIdx = xml.indexOf(closeTok, openEnd)
-        if (closeIdx === -1) {
-          unclosedTags.add(tag)
-        } else {
-          const rawContent = xml.slice(openEnd, closeIdx)
-          if (rawContent.trim().length > 0) {
-            out.push({
-              contentStart: openEnd,
-              contentEnd: closeIdx,
-              text: unescapeXml(rawContent),
-            })
-          }
-          extraOpenRe.lastIndex = closeIdx + closeTok.length
-        }
+  if (["<f", ":f", "Header", "Footer"].some((part) => xml.includes(part))) {
+    const nextTag = openTagFinder(
+      xml,
+      /<((?:[A-Za-z_][\w.-]*:)?(?:f|(?:odd|even|first)(?:Header|Footer)))(?=[\s>])/g,
+    )
+    for (let tag = nextTag(0); tag; ) {
+      const contentStart = tag.gt + 1
+      const contentEnd = findCloseTag(tag.name, contentStart)
+      if (contentEnd === -1) {
+        tag = nextTag(contentStart)
+        continue
       }
-      fm = extraOpenRe.exec(xml)
+      const rawContent = xml.slice(contentStart, contentEnd)
+      if (rawContent.trim().length > 0) {
+        out.push({ contentStart, contentEnd, text: unescapeXml(rawContent) })
+      }
+      tag = nextTag(contentEnd + tag.name.length + 3)
     }
   }
   if (out.length > 1) out.sort((a, b) => a.contentStart - b.contentStart)

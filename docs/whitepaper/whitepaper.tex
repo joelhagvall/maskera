@@ -26,7 +26,7 @@
 \author{Joel H\"agvall\\[0.2em]
 \normalsize\href{https://maskera.dev}{\texttt{maskera.dev}} \quad
 \normalsize\href{https://github.com/joelhagvall/maskera}{\texttt{github.com/joelhagvall/maskera}}}
-\date{December 9, 2026 \quad\textperiodcentered\quad Whitepaper v1.29}
+\date{December 23, 2026 \quad\textperiodcentered\quad Whitepaper v1.30}
 
 \begin{document}
 \maketitle
@@ -310,7 +310,8 @@ external sentences were removed from the checkout.
 
 \subsection{Independent Swedish benchmark (v28, measured 2026-12-09)}
 
-On \textbf{2026-12-09}, four local systems were evaluated on CPU with one shared
+On \textbf{2026-12-09}, four local systems were evaluated on CPU (Maskera again
+on 2026-12-23, with the current packages) with one shared
 scorer (\pkg{bench/}\allowbreak\pkg{independent/}\allowbreak\pkg{score.mjs}) across four independent Swedish
 corpora absent from Maskera v28's task training: the SUC~3.0 test split from the
 National Library of Sweden (12,923 sentences, normal casing and lowercased),
@@ -343,15 +344,15 @@ OpenAI Privacy Filter q4 & 55.1\% & 13.2\% & 40.6\% & 63.3\% & 3.6\% \\
 \end{table}
 
 Where each system wins is reported openly: Presidio with spaCy is roughly
-4$\times$ faster on CPU (3.3--3.6\,ms vs.\ 14.6\,ms/text) and beats Maskera
+4$\times$ faster on CPU (3.3--3.6\,ms vs.\ 12.4\,ms/text) and beats Maskera
 on cased SUC~3.0 (in-domain) including lower clean false positives (2.5\% vs.\
 4.7\% on SUC~3.0); Presidio C with KB-BERT slightly edges Maskera on informal
 SIC2 person names (76.9\% vs.\ 74.3\% F1) and matches address + postcode hidden
-share (94.9\% vs.\ 95.2\%, though trailing 88.8\% vs.\ 95.9\% on typed F1);
+share (94.9\% vs.\ 95.2\%, though trailing 88.8\% vs.\ 95.8\% on typed F1);
 and Presidio D edges Maskera on places hidden share (99.6\% vs.\ 99.4\%).
 Maskera v28 leads decisively on lowercase Swedish names (97.9\% vs.\ 29.7\% for
 Presidio C and 74.1\% for Presidio D), pooled leak-free names (98.2\% vs.\
-76.3\% and 89.6\%), address + postcode typed F1 (95.9\% vs.\ 88.8\% and
+76.3\% and 89.6\%), address + postcode typed F1 (95.8\% vs.\ 88.8\% and
 90.7\%), and SIC2 entity-free precision (2.2\% vs.\ 2.5--4.9\%) with a
 7.6$\times$ smaller model than Presidio C (68\,MB vs.\ 515\,MB). Structured
 Swedish identifiers (personnummer, organisationsnummer, bankgiro, IBAN) have no
@@ -800,8 +801,8 @@ visible failure modes.
 
 \vfill
 \noindent\rule{\textwidth}{0.4pt}\par\smallskip
-{\footnotesize\raggedright maskera \textperiodcentered{} whitepaper v1.29
-\textperiodcentered{} December 9, 2026 \textperiodcentered{} Joel H\"agvall
+{\footnotesize\raggedright maskera \textperiodcentered{} whitepaper v1.30
+\textperiodcentered{} December 23, 2026 \textperiodcentered{} Joel H\"agvall
 \textperiodcentered{} maskera.dev. Current numbers live in
 \pkg{docs/BENCHMARKS.md}; where this document disagrees, that file wins.
 Not legal advice.\par}

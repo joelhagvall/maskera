@@ -12,43 +12,43 @@
       "latency": {
         "sampleTexts": 400,
         "sampleSeed": "seed42",
-        "meanMs": 14.57,
-        "medianMs": 10.33,
-        "p95Ms": 43.3,
-        "textsPerSec": 68.6
+        "meanMs": 12.41,
+        "medianMs": 8.78,
+        "p95Ms": 37.41,
+        "textsPerSec": 80.6
       },
       "hardware": {
         "cpu": "Apple M4 Pro",
         "cpuCores": 12,
         "ramGb": 24,
-        "os": "darwin 27.2.0 (arm64)",
+        "os": "darwin 27.3.0 (arm64)",
         "device": "cpu",
-        "node": "v24.22.1"
+        "node": "v26.15.1"
       },
       "corpusTimings": {
-        "ai4privacy-sv": {
-          "texts": 8248,
-          "wallSec": 276.35,
-          "workers": 1
-        },
-        "multiconer-sv": {
-          "texts": 2000,
-          "wallSec": 23.57,
-          "workers": 1
-        },
-        "sic2-sv": {
-          "texts": 809,
-          "wallSec": 8.84,
-          "workers": 1
-        },
         "suc3-test-cased": {
           "texts": 12923,
-          "wallSec": 152.66,
+          "wallSec": 102.61,
           "workers": 1
         },
         "suc3-test-lower": {
           "texts": 12923,
-          "wallSec": 137.13,
+          "wallSec": 106.47,
+          "workers": 1
+        },
+        "multiconer-sv": {
+          "texts": 2000,
+          "wallSec": 17.34,
+          "workers": 1
+        },
+        "ai4privacy-sv": {
+          "texts": 8248,
+          "wallSec": 225.47,
+          "workers": 1
+        },
+        "sic2-sv": {
+          "texts": 809,
+          "wallSec": 6.66,
           "workers": 1
         }
       }
@@ -396,12 +396,12 @@
         "masked": 10077,
         "total": 10263,
         "maskedPct": 98.2,
-        "tp": 9830,
-        "fp": 1338,
-        "fn": 433,
-        "precisionPct": 88,
+        "tp": 9829,
+        "fp": 1360,
+        "fn": 434,
+        "precisionPct": 87.8,
         "recallPct": 95.8,
-        "f1Pct": 91.7
+        "f1Pct": 91.6
       },
       "namesLowercase": {
         "masked": 2470,
@@ -415,26 +415,26 @@
         "f1Pct": 90.5
       },
       "places": {
-        "masked": 4396,
+        "masked": 4394,
         "total": 4422,
         "maskedPct": 99.4,
-        "tp": 4260,
-        "fp": 463,
-        "fn": 162,
+        "tp": 4255,
+        "fp": 460,
+        "fn": 167,
         "precisionPct": 90.2,
-        "recallPct": 96.3,
-        "f1Pct": 93.2
+        "recallPct": 96.2,
+        "f1Pct": 93.1
       },
       "addresses": {
         "masked": 5217,
         "total": 5482,
         "maskedPct": 95.2,
-        "tp": 5158,
-        "fp": 113,
-        "fn": 324,
-        "precisionPct": 97.9,
-        "recallPct": 94.1,
-        "f1Pct": 95.9
+        "tp": 5154,
+        "fp": 126,
+        "fn": 328,
+        "precisionPct": 97.6,
+        "recallPct": 94,
+        "f1Pct": 95.8
       },
       "overMasking": {
         "sentences": 639,
@@ -446,12 +446,12 @@
           "masked": 10077,
           "total": 10263,
           "maskedPct": 98.2,
-          "tp": 9830,
-          "fp": 1338,
-          "fn": 433,
-          "precisionPct": 88,
+          "tp": 9829,
+          "fp": 1360,
+          "fn": 434,
+          "precisionPct": 87.8,
           "recallPct": 95.8,
-          "f1Pct": 91.7
+          "f1Pct": 91.6
         },
         "personLowercase": {
           "masked": 2470,
@@ -465,37 +465,37 @@
           "f1Pct": 90.5
         },
         "location": {
-          "masked": 4396,
+          "masked": 4394,
           "total": 4422,
           "maskedPct": 99.4,
-          "tp": 4260,
-          "fp": 463,
-          "fn": 162,
+          "tp": 4255,
+          "fp": 460,
+          "fn": 167,
           "precisionPct": 90.2,
-          "recallPct": 96.3,
-          "f1Pct": 93.2
+          "recallPct": 96.2,
+          "f1Pct": 93.1
         },
         "addressAndPostcode": {
           "masked": 5217,
           "total": 5482,
           "maskedPct": 95.2,
-          "tp": 5158,
-          "fp": 113,
-          "fn": 324,
-          "precisionPct": 97.9,
-          "recallPct": 94.1,
-          "f1Pct": 95.9
+          "tp": 5154,
+          "fp": 126,
+          "fn": 328,
+          "precisionPct": 97.6,
+          "recallPct": 94,
+          "f1Pct": 95.8
         },
         "address": {
           "masked": 2801,
           "total": 3057,
           "maskedPct": 91.6,
-          "tp": 2742,
-          "fp": 95,
-          "fn": 315,
-          "precisionPct": 96.7,
-          "recallPct": 89.7,
-          "f1Pct": 93
+          "tp": 2738,
+          "fp": 108,
+          "fn": 319,
+          "precisionPct": 96.2,
+          "recallPct": 89.6,
+          "f1Pct": 92.8
         },
         "postcode": {
           "masked": 2416,
@@ -1765,15 +1765,15 @@
   "matched": {
     "maskera": {
       "names": {
-        "masked": 2252,
+        "masked": 2251,
         "total": 2346,
         "maskedPct": 96,
-        "tp": 2144,
-        "fp": 286,
-        "fn": 202,
+        "tp": 2143,
+        "fp": 288,
+        "fn": 203,
         "precisionPct": 88.2,
-        "recallPct": 91.4,
-        "f1Pct": 89.8
+        "recallPct": 91.3,
+        "f1Pct": 89.7
       },
       "namesLowercase": {
         "masked": 1224,
@@ -1787,26 +1787,26 @@
         "f1Pct": 90.1
       },
       "places": {
-        "masked": 566,
+        "masked": 564,
         "total": 583,
-        "maskedPct": 97.1,
-        "tp": 541,
-        "fp": 47,
-        "fn": 42,
-        "precisionPct": 92,
-        "recallPct": 92.8,
-        "f1Pct": 92.4
+        "maskedPct": 96.7,
+        "tp": 538,
+        "fp": 45,
+        "fn": 45,
+        "precisionPct": 92.3,
+        "recallPct": 92.3,
+        "f1Pct": 92.3
       },
       "addresses": {
         "masked": 676,
         "total": 715,
         "maskedPct": 94.5,
         "tp": 661,
-        "fp": 19,
+        "fp": 20,
         "fn": 54,
-        "precisionPct": 97.2,
+        "precisionPct": 97.1,
         "recallPct": 92.4,
-        "f1Pct": 94.8
+        "f1Pct": 94.7
       },
       "overMasking": {
         "sentences": 639,
@@ -1815,15 +1815,15 @@
       },
       "byEntity": {
         "person": {
-          "masked": 2252,
+          "masked": 2251,
           "total": 2346,
           "maskedPct": 96,
-          "tp": 2144,
-          "fp": 286,
-          "fn": 202,
+          "tp": 2143,
+          "fp": 288,
+          "fn": 203,
           "precisionPct": 88.2,
-          "recallPct": 91.4,
-          "f1Pct": 89.8
+          "recallPct": 91.3,
+          "f1Pct": 89.7
         },
         "personLowercase": {
           "masked": 1224,
@@ -1837,37 +1837,37 @@
           "f1Pct": 90.1
         },
         "location": {
-          "masked": 566,
+          "masked": 564,
           "total": 583,
-          "maskedPct": 97.1,
-          "tp": 541,
-          "fp": 47,
-          "fn": 42,
-          "precisionPct": 92,
-          "recallPct": 92.8,
-          "f1Pct": 92.4
+          "maskedPct": 96.7,
+          "tp": 538,
+          "fp": 45,
+          "fn": 45,
+          "precisionPct": 92.3,
+          "recallPct": 92.3,
+          "f1Pct": 92.3
         },
         "addressAndPostcode": {
           "masked": 676,
           "total": 715,
           "maskedPct": 94.5,
           "tp": 661,
-          "fp": 19,
+          "fp": 20,
           "fn": 54,
-          "precisionPct": 97.2,
+          "precisionPct": 97.1,
           "recallPct": 92.4,
-          "f1Pct": 94.8
+          "f1Pct": 94.7
         },
         "address": {
           "masked": 376,
           "total": 410,
           "maskedPct": 91.7,
           "tp": 361,
-          "fp": 17,
+          "fp": 18,
           "fn": 49,
-          "precisionPct": 95.5,
+          "precisionPct": 95.3,
           "recallPct": 88,
-          "f1Pct": 91.6
+          "f1Pct": 91.5
         },
         "postcode": {
           "masked": 300,

@@ -74,21 +74,21 @@ describe("long-text chunking", () => {
   it("reuses cached lines on single-newline tail edits without splitting wrapped names or abbreviations", async () => {
     const rec = createNerRecognizer()
     const lines = Array.from(
-      { length: 12 },
+      { length: 30 },
       (_, i) => `Rad ${i}: Kontakta Anna i Uppsala angående ärendet idag.`,
     )
     const doc = lines.join("\n")
-    const edited = [...lines.slice(0, 11), "Rad 11: Kontakta Erik i Malmö idag."].join("\n")
+    const edited = [...lines.slice(0, 29), "Rad 29: Kontakta Erik i Malmö idag."].join("\n")
 
     calls = []
     const first = await rec.detect(doc)
-    expect(first.length).toBe(12)
-    expect(calls.length).toBe(12)
+    expect(first.length).toBe(30)
+    expect(calls.length).toBe(30)
 
     calls = []
     const second = await rec.detect(edited)
-    expect(second.length).toBe(12)
-    // Only the edited tail line runs through the model; the 11 unchanged lines hit spanCache.
+    expect(second.length).toBe(30)
+    // Only the edited tail line runs through the model; the 29 unchanged lines hit spanCache.
     expect(calls.length).toBe(1)
     expect(calls[0]).toContain("Erik")
 
@@ -98,6 +98,50 @@ describe("long-text chunking", () => {
     const wrappedOut = await rec.detect(wrapped)
     expect(calls.length).toBe(1)
     expect(wrappedOut.map((d) => d.value)).toContain("Nils Åberg")
+  })
+
+  it("keeps the lines of an ordinary paragraph together so the model sees their context", async () => {
+    // A chat log: "Anetta:" on its own line reads as a name only next to the other lines.
+    const chat = Array.from(
+      { length: 16 },
+      (_, i) => `Anna: Hej allihopa, det här är inlägg ${i} om mötet.`,
+    )
+    const doc = chat.join("\n")
+    expect(doc.length).toBeGreaterThan(400)
+    expect(doc.length).toBeLessThan(1_200)
+    calls = []
+    expect(await createNerRecognizer().detect(doc)).toHaveLength(16)
+    expect(calls).toEqual([doc])
+  })
+
+  it("runs the model only on the edited paragraph of a very long document", async () => {
+    const rec = createNerRecognizer()
+    const paragraphs = Array.from(
+      { length: 2_000 },
+      (_, i) => `Avsnitt ${i}: Anna gick igenom avtalet med kunden i Uppsala.`,
+    )
+    calls = []
+    expect(await rec.detect(paragraphs.join("\n\n"))).toHaveLength(2_000)
+    expect(calls.length).toBe(2_000)
+
+    paragraphs[1_000] = "Avsnitt 1000: Erik gick igenom avtalet med kunden i Malmö."
+    calls = []
+    expect(await rec.detect(paragraphs.join("\n\n"))).toHaveLength(2_000)
+    expect(calls).toEqual([paragraphs[1_000]])
+  })
+
+  it("evicts old documents by span count, not only by number of entries", async () => {
+    const rec = createNerRecognizer()
+    const doc = (n: number) =>
+      Array.from({ length: 200 }, (_, i) => `Lista ${n}.${i}: ${"Anna ".repeat(100)}`).join("\n\n")
+    const DOCS = 12 // 20 000 names each, cached once per paragraph and once per document
+    for (let n = 0; n < DOCS; n++) expect(await rec.detect(doc(n))).toHaveLength(20_000)
+
+    calls = []
+    await rec.detect(doc(DOCS - 1))
+    expect(calls).toEqual([])
+    await rec.detect(doc(0))
+    expect(calls.length).toBe(200)
   })
 })
 // The no-tokenizer fallback (single pass, previous behaviour) is covered by

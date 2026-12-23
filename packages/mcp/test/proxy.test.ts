@@ -1721,6 +1721,30 @@ describe("guard (harness-agnostic pre-prompt / pre-tool / pipe check)", () => {
     expect(trueToolInput).toBeGreaterThan(0)
     expect(falseToolInput).toBeGreaterThan(0)
 
+    // Hyphen runs must reach CLI_COMMAND_INPUT_RE unprefixed: an overlapping
+    // `[..-]+(?:-[..-]+)+` doubles per 2 chars. The ladder stops at the first slow step.
+    for (const unit of ["a-", "--"]) {
+      for (const chars of [44, 48, 52, 56, 2_000]) {
+        const started = performance.now()
+        expect(isEnglishTechnicalToolInput(unit.repeat(chars / 2))).toBe(false)
+        const elapsed = performance.now() - started
+        expect(elapsed, `${chars} chars of ${JSON.stringify(unit)}`).toBeLessThan(50)
+      }
+    }
+    // Same verdicts as before: a hyphen inside the first word marks a CLI command.
+    for (const [input, verdict] of [
+      ["gmail-ctl x", true],
+      ["-a-b x", true],
+      ["a-- x", true],
+      ["--- x", true],
+      ["a- x", false],
+      ["-a x", false],
+      ["-- x", false],
+      ["A-b x", false],
+    ] as const) {
+      expect(isEnglishTechnicalToolInput(input), input).toBe(verdict)
+    }
+
     // Linear-time adversarial input check (no ReDoS under repeated backticks/hyphens)
     const t0 = Date.now()
     const adversarial = `${"`".repeat(1500)}${"a-".repeat(1500)}While auto mode is active.`

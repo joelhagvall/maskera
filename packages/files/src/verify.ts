@@ -793,6 +793,7 @@ function createLeakScanner(
     let prevWsRaw = true
     let prevWsText = true
     let tagEnd = -1
+    let tagsLeft = true
 
     const feedUnit = (u: number, inTag: boolean): boolean => {
       const ws = u === 32 || (u >= 9 && u <= 13) || (u >= 160 && isWsU(u))
@@ -836,14 +837,14 @@ function createLeakScanner(
     while (i < len) {
       let inTag = i <= tagEnd
       const c = xml.charCodeAt(i)
-      if (!inTag && c === 60) {
+      if (tagsLeft && !inTag && c === 60) {
         // Match `<[^>]+>` tag regions for the stripped text stream while still
         // feeding every character to `stateRaw`.
         const gt = xml.indexOf(">", i + 1)
         if (gt > i + 1) {
           tagEnd = gt
           inTag = true
-        }
+        } else if (gt < 0) tagsLeft = false
       }
       if (c === 38) {
         const dec = decodeXmlEntityAt(xml, i)

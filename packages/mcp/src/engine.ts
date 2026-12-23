@@ -20,6 +20,7 @@ import {
   redactWithNer,
   runDetectors,
 } from "maskera"
+import { SpanLru } from "./lru"
 
 export type MaskMode = "auto" | "rules"
 export type NerPhase = "idle" | "loading" | "ready" | "failed"
@@ -50,7 +51,8 @@ export interface EngineOptions {
   onModelStatus?: (event: ModelLoadEvent) => void
   /**
    * Max entries in the in-memory span cache (stores only SHA-256 digest keys
-   * and `{ start, end, label }` offsets, never raw PII text). Default: `512`.
+   * and `{ start, end, label }` offsets, never raw PII text), about 0.3 KB each. Default: `65536`, so a full context window
+   * of history fits; a smaller cache re-runs the model on all of it every turn.
    * Set to `0` to disable caching.
    */
   maxCacheEntries?: number
@@ -105,7 +107,8 @@ export interface MaskeraEngine {
 }
 
 const WORD_CHAR = /[\p{L}\p{N}_]/u
-const DEFAULT_MAX_CACHE_ENTRIES = 512
+const DEFAULT_MAX_CACHE_ENTRIES = 65_536
+const MAX_CACHED_SPANS = 262_144
 const MAX_CUSTOM_DETECTOR_CACHE = 64
 const COMPOUND_PACK_MAX_CHARS = 1200
 const EMPTY_SPANS: readonly DetectedSpan[] = Object.freeze([])
@@ -205,7 +208,7 @@ const MCP_AGENT_MODEL_DENYLIST: ReadonlySet<string> = new Set([
 ])
 const TABULAR_COLUMN_GAP_RE = /\t| {3,}/
 const URL_MARKDOWN_DELIM_RE = /[`']/
-const URL_TRAILING_PUNCT_RE = /[`'.,;:!?)]+$/
+const URL_TRAILING_PUNCT = "`'.,;:!?)"
 
 /**
  * Agent/MCP precision filter applied to NER model detections only.
@@ -232,8 +235,12 @@ function wrapUrlDetectorForMarkdown(base: Detector): Detector {
         let value = hit.value
         const cut = value.search(URL_MARKDOWN_DELIM_RE)
         if (cut >= 0) value = value.slice(0, cut)
-        value = value.replace(URL_TRAILING_PUNCT_RE, "")
-        if (value.length < 4) continue
+        // Scan back from the end: an unanchored `[...]+$` regex is O(n^2) on punctuation runs.
+        let valueEnd = value.length
+        while (valueEnd > 0 && URL_TRAILING_PUNCT.includes(value[valueEnd - 1] as string))
+          valueEnd--
+        if (valueEnd < 4) continue
+        value = value.slice(0, valueEnd)
         out.push({ start: hit.start, end: hit.start + value.length, value })
       }
       return out
@@ -682,7 +689,7 @@ export function createMaskeraEngine(options: EngineOptions = {}): MaskeraEngine 
   // Zero-PII LRU cache: keys are SHA-256 hashes, values are only numeric
   // span offsets and labels. Replays static system prompts, tool schemas, and
   // prior conversation turns in <0.1ms instead of re-running ONNX every turn.
-  const spanCache = new Map<string, SpanCacheEntry>()
+  const spanCache = new SpanLru<SpanCacheEntry>(maxCacheEntries, MAX_CACHED_SPANS)
   const customDetectorCache = new Map<string, Detector | null>()
   const customTermsRefCache = new WeakMap<
     readonly string[],
@@ -794,11 +801,7 @@ export function createMaskeraEngine(options: EngineOptions = {}): MaskeraEngine 
     spans: readonly DetectedSpan[],
     modeUsed: "hybrid" | "rules",
   ): void {
-    if (spanCache.size >= maxCacheEntries) {
-      const oldest = spanCache.keys().next().value
-      if (oldest !== undefined) spanCache.delete(oldest)
-    }
-    spanCache.set(cacheKey, { spans, modeUsed })
+    spanCache.set(cacheKey, { spans, modeUsed }, spans.length)
   }
 
   function buildResultFromSpans(text: string, spans: readonly DetectedSpan[]): RedactResult {
@@ -836,9 +839,6 @@ export function createMaskeraEngine(options: EngineOptions = {}): MaskeraEngine 
     if (cacheKey) {
       const cached = spanCache.get(cacheKey)
       if (cached) {
-        // Refresh LRU order.
-        spanCache.delete(cacheKey)
-        spanCache.set(cacheKey, cached)
         cacheHits += 1
         return {
           spans: cached.spans,

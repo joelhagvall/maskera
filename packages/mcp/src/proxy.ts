@@ -34,6 +34,7 @@ import {
   type RestoreOutcome,
   renderInspectorHtml,
 } from "./inspector"
+import { SpanLru } from "./lru"
 import { C413ReceiptLedger } from "./receipts"
 import { createMaskeraMcpServer, type MaskeraMcpPolicy } from "./server"
 import { CompiledRestorerTrie, type CompiledTrieNode, SessionVault } from "./vault"
@@ -1192,7 +1193,7 @@ const YAML_KEY_LINE_RE =
 const TECHNICAL_SYNTAX_RE =
   /(?:`[^`\n]+`|(?:^|\s)--[a-z0-9][a-z0-9_-]*|(?:^|[\s(`"'])(?:~\/|\/(?:Users|home|opt|usr|etc|var|tmp|Applications|Library)\/)|\]\([^)\n]+\))/
 const CLI_COMMAND_INPUT_RE =
-  /^(?:env\s|sudo\s|[a-z0-9_.-]+(?:-[a-z0-9_.-]+)+\s|(?:git|pnpm|npm|npx|bun|node|python3?|uv|curl|ssh|rg|grep|find|ls|cat|head|tail|sed|awk|mkdir|rm|cp|mv|chmod|open|lsof|pgrep|ps|claude|codex|maskera-mcp|gmail-ctl|safari-ctl)\s)/
+  /^(?:env\s|sudo\s|[a-z0-9_.-][a-z0-9_.]*-[a-z0-9_.-]+\s|(?:git|pnpm|npm|npx|bun|node|python3?|uv|curl|ssh|rg|grep|find|ls|cat|head|tail|sed|awk|mkdir|rm|cp|mv|chmod|open|lsof|pgrep|ps|claude|codex|maskera-mcp|gmail-ctl|safari-ctl)\s)/
 const BROWSER_PROBE_PATHS = new Set([
   "/favicon.ico",
   "/apple-touch-icon.png",
@@ -1617,14 +1618,13 @@ export function isLikelyEnglishSystemPrompt(text: string): boolean {
 }
 
 // Zero-PII bounded LRU cache mapping SHA-256(systemPrompt) -> unit offsets & kinds
-// so static 10-80 KB coding-agent system prompts skip re-splitting and language
-// classification on every turn while never retaining raw text.
+// so system prompts and the tool results in resent history skip re-splitting and
+// language classification on every turn while never retaining raw text.
 type SystemClassifySpan = { start: number; end: number; kind: 0 | 1 | 2 } // 0=sep, 1=rules, 2=ner
 type SystemClassifyEntry =
   | { allRules: true }
   | { allRules: false; spans: readonly SystemClassifySpan[] }
-const SYSTEM_CLASSIFY_CACHE = new Map<string, SystemClassifyEntry>()
-const SYSTEM_CLASSIFY_CACHE_MAX = 128
+const SYSTEM_CLASSIFY_CACHE = new SpanLru<SystemClassifyEntry>(16_384, 262_144)
 
 function classifyStructuredText(
   text: string,
@@ -1636,11 +1636,7 @@ function classifyStructuredText(
   if (useCache) {
     cacheKey = `${cachePrefix}:${text.length}:${createHash("sha256").update(text).digest("hex")}`
     const cached = SYSTEM_CLASSIFY_CACHE.get(cacheKey)
-    if (cached !== undefined) {
-      SYSTEM_CLASSIFY_CACHE.delete(cacheKey)
-      SYSTEM_CLASSIFY_CACHE.set(cacheKey, cached)
-      return cached
-    }
+    if (cached !== undefined) return cached
   }
 
   const spans: SystemClassifySpan[] = []
@@ -1695,11 +1691,7 @@ function classifyStructuredText(
 
   const entry: SystemClassifyEntry = hasNer ? { allRules: false, spans } : { allRules: true }
   if (useCache) {
-    if (SYSTEM_CLASSIFY_CACHE.size >= SYSTEM_CLASSIFY_CACHE_MAX) {
-      const oldest = SYSTEM_CLASSIFY_CACHE.keys().next().value
-      if (oldest !== undefined) SYSTEM_CLASSIFY_CACHE.delete(oldest)
-    }
-    SYSTEM_CLASSIFY_CACHE.set(cacheKey, entry)
+    SYSTEM_CLASSIFY_CACHE.set(cacheKey, entry, hasNer ? spans.length : 0)
   }
   return entry
 }

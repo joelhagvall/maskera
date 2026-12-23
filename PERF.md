@@ -78,6 +78,77 @@ Isolated V8 CPU profiling (`node:inspector` inside the proxy child process) plus
 - **Hypothesis:** Avoiding redundant `getOrCreate` LRU map deletes/ISO dates and caching `/_maskera/status` would drop `status`, `guard_json`, and `mcp_tools` p99 by 15% to 40%.
 - **Measured:** `status` p50 improved -18.7% (`0.123 -> 0.100 ms`), but `status` p99 moved only -3.0% (`0.166 -> 0.161 ms`, already at the loopback TCP floor and below the 5% + noise bar) while allocating extra `Buffer.from` wrappers on `/_maskera/guard` and `/mcp` regressed `messages_sse` (+34.3%), `responses_sse` (+39.9%), and `mcp_tools` (+39.5%) p99. Reverted cleanly.
 
+## Worst-Case Inputs (2026-12-22)
+
+This round attacked every regex literal and text helper with repeated hostile input. Measured on Apple M4 Pro, Node v26.15.1, one run before and best of 7 after. Office rows use the shipped path: real detectors with verification on.
+
+| Input | Cause | Before | After | Speedup |
+|---|---|---:|---:|---:|
+| 60-character hyphenated `tool_use` argument, hybrid mode | exponential `CLI_COMMAND_INPUT_RE` blocked the whole proxy | 54,491 ms | 0.006 ms | >1,000,000x |
+| 25 KB XLSX sheet with unclosed `<c t="str"` | cubic cell regex | 5,344 ms | 0.31 ms | 17,239x |
+| `född` + 50,000 blanks, all detectors on | `\s*[:#-]?\s*` in the detector | 4,394 ms | 1.4 ms | 3,139x |
+| `journalnr` + 50,000 blanks, all detectors on | same | 1,579 ms | 1.2 ms | 1,316x |
+| `fastighet` + 50,000 blanks, all detectors on | same | 1,180 ms | 0.8 ms | 1,475x |
+| 64 KB URL of punctuation | unanchored `[...]+$` trim | 1,439 ms | 0.17 ms | 8,438x |
+| 400 KB XLSX workbook with unclosed `<sheet` | tag regexes rescanned to end of file | 18,258 ms | 3.09 ms | 5,909x |
+| 400 KB DOCX with unclosed `<w:t>` | close tag searched again from every opener | 21,036 ms | 7.36 ms | 2,858x |
+| 400 KB malformed PDF XMP, extraction | comment, text and attribute regexes rescanned | 11,568 ms | 6.3 ms | 1,827x |
+| 400 KB XLSX sheet with unclosed `<f` | formula regex rescanned to end of file | 4,633 ms | 3.41 ms | 1,359x |
+| 400 KB DOCX with unclosed bookmark names | verifier searched for `>` from every opener | 1,509 ms | 1.97 ms | 766x |
+
+One fix also helps long sessions with ordinary text. In a session that already holds 5,000 entities (the cap), 20,000 mentions of two known values take 1.7 ms in the vault instead of 100 ms, and 20,000 new values take 8.6 ms instead of 40 ms. The old LRU refresh (`Map.delete` + `Map.set`) left every deleted entry in the key's hash chain.
+
+Output is unchanged: old and new versions agreed on every case in exhaustive and seeded comparisons, including 500,000 generated DOCX/XLSX files and 36,000 vault calls. A probe of 4,920 combinations of Office part, operation and broken markup found no superlinear case.
+
+The detector change was checked against the published benchmarks: `pnpm eval:release` reproduces every v28 metric, the product-comparison output is byte-identical before and after, and all 36,903 independent texts give the same rule matches. The model ran on the 1,965 independent texts that contain a changed keyword, also byte-identical.
+
+Guards: `packages/core/test/adversarial.test.ts`, `packages/files/test/linear-time.test.ts`, `packages/mcp/test/vault-lru.test.ts`, `packages/mcp/test/proxy.test.ts`, `packages/mcp/test/properties.test.ts`, and `scripts/qa/regex-safety.test.mjs`, which fails on any regex literal in shipped source that hangs on 60 characters.
+
+Latency for single short messages and files did not change measurably. A 5,000-row XLSX takes 39.3 ms to redact and verify (39.9 ms before) and 6.2 ms to extract (6.1 ms before).
+
+## Long Agent Sessions (2026-12-23)
+
+An agent resends its whole history every turn. The engine caches spans per text, but held only 512 entries in LRU order. Once a request had more texts than that, each entry was evicted just before it was needed again, so the hit rate fell to zero and the model ran on the whole history every turn. A session shaped like Claude Code traffic (system prompt, 40 tools, multi-paragraph tool results) passed the limit at about 60 turns and 0.12 MB.
+
+Median latency per new turn through the real proxy with the real q8 model, loopback upstream, four turns per row:
+
+| Turns already in history | Before | After | Speedup |
+|---:|---:|---:|---:|
+| 100 | 528 ms | 23 ms | 23x |
+| 400 | 4,581 ms | 31 ms | 148x |
+
+Texts sent to the model per new turn, Claude Code shaped traffic:
+
+| Turns already in history | Body | Before | After |
+|---:|---:|---:|---:|
+| 20 | 0.07 MB | 11 | 11 |
+| 60 | 0.12 MB | 479 to 555 | 7 to 15 |
+| 300 | 0.42 MB | 3,412 to 3,486 | 11 to 15 |
+| 1,500 | 1.91 MB | 16,463 to 16,512 | 6 to 15 |
+
+The first request of a resumed session still runs the model on everything once.
+
+- The span cache holds 65,536 entries and at most 262,144 spans. An entry with two spans measures about 285 bytes, so a full cache of such entries is about 19 MB. It still stores only SHA-256 keys and offsets.
+- The language classification cache had the same flaw at 128 texts. It now holds 16,384 with the same span bound.
+- Both caches and the vault share one linked LRU (`packages/mcp/src/lru.ts`).
+- The vault no longer formats a timestamp for every text in the history.
+
+The recognizer in `packages/ner` had the same flaw at 256 entries, which hit library, demo and extension users who edit a long document. Time to detect again after editing one paragraph (real q8 model, median of 3):
+
+| Document | Before | After | Speedup |
+|---:|---:|---:|---:|
+| 100 paragraphs, 16 KB | 5.5 ms | 5.4 ms | 1x |
+| 400 paragraphs, 65 KB | 483 ms | 5.9 ms | 82x |
+| 1,000 paragraphs, 163 KB | 2,417 ms | 7.1 ms | 340x |
+
+It now holds 16,384 entries and at most 262,144 spans. The span limit matters because the recognizer also caches each whole document, so every edit adds one entry as large as the document. `pnpm eval:release` reproduces every v28 metric with the new limits.
+
+One earlier optimization cost quality. Since 2026-12-20 paragraphs were split at line breaks from 400 characters, which gave the model less context and left 12 more names, places and addresses unmasked across the 11,057 independent texts. The split now starts at 1,200 characters and those 12 are masked again. Editing inside a paragraph of 400 to 1,200 characters takes about 50 ms instead of 8 ms. Total time for the 460 affected texts is 26.9 s instead of 26.4 s.
+
+Requests sent upstream were byte-identical before and after in every comparison: 1 to 1,500 turns, rules mode, clinical profile with custom terms, and a cache purge mid-session.
+
+Guards: `packages/mcp/test/session-history.test.ts` counts model calls per resent turn and fails with the old limit. `packages/mcp/test/lru.test.ts` compares the LRU with a reference model. `packages/ner/test/longtext.test.ts` covers the edited document and the span limit.
+
 ## Structural Changes Waiting for Approval
 
 None of the following were applied because they change network/process architecture, privacy posture, or error/retry semantics:

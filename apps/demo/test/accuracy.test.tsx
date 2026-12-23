@@ -69,11 +69,19 @@ describe("Accuracy", () => {
   it("states only comparisons the result supports", () => {
     const pct = (system: (typeof SYSTEMS)[number], cell: (typeof COVERAGE_CELLS)[number]) =>
       summary[system]?.[cell]?.maskedPct ?? -1
-    // Maskera hides the most names (including lowercase) and street addresses + postcodes.
-    for (const cell of ["names", "namesLowercase", "addresses"] as const) {
+    // Maskera hides the most names (including lowercase).
+    for (const cell of ["names", "namesLowercase"] as const) {
       for (const system of SYSTEMS.filter((s) => s !== "maskera")) {
         expect(pct("maskera", cell), `${cell} vs ${system}`).toBeGreaterThan(pct(system, cell))
       }
+    }
+    // On street addresses + postcodes the FAQ says "level with the best Presidio setup".
+    const addressGap = pct("maskera", "addresses") - pct("presidio-d-combined", "addresses")
+    expect(Math.abs(addressGap)).toBeLessThan(0.5)
+    for (const system of SYSTEMS.filter((s) => s !== "maskera" && s !== "presidio-d-combined")) {
+      expect(pct("maskera", "addresses"), `addresses vs ${system}`).toBeGreaterThan(
+        pct(system, "addresses"),
+      )
     }
     // Presidio D (combined) slightly edges Maskera on places hidden share (99.6% vs 99.4%).
     expect(pct("presidio-d-combined", "places")).toBeGreaterThanOrEqual(pct("maskera", "places"))

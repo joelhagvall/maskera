@@ -273,4 +273,16 @@ describe("@maskera/mcp property & fuzz invariants (12,000+ cases)", () => {
       expect(typeof isLikelyEnglishSystemPrompt(sample)).toBe("boolean")
     }
   })
+
+  it("trims URL punctuation in linear time without changing the masked span", async () => {
+    const engine = createMaskeraEngine({ defaultMode: "rules" })
+    const masked = await engine.redact("Se https://example.com/a?b=1`), tack.", { mode: "rules" })
+    expect(Object.values(masked.result.map)).toEqual(["https://example.com/a?b=1"])
+
+    const long = `http://a${".,;:!?".repeat(10_000)}b`
+    const started = performance.now()
+    const result = await engine.redact(long, { mode: "rules" })
+    expect(performance.now() - started).toBeLessThan(300)
+    expect(Object.values(result.result.map)).toEqual([long])
+  })
 })

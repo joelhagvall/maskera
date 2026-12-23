@@ -18,7 +18,7 @@ locks the selected resolved dependency closure that executes the evaluation.
 Type-only peers and unrelated build, lint, browser-audit and test-tool updates
 are outside that closure and cannot masquerade as changed accuracy evidence.
 The frozen suite checksum is
-`f6b8011af7f4d3ad33ccb6de7406aa55624e09be934150ee1f1af66a03065e75` and the
+`85498f51b4e0cc68aac260a874f1172a44e797711edb96bb4cdf5529e44f10c8` and the
 frozen evaluation-environment checksum is
 `e4be5f95e4df40c7352a23f9b9bbedf89b81a4dfeb8e2f5a46152536b1066f51`.
 
@@ -50,7 +50,8 @@ Measured 2026-12-09 on CPU (Apple M4 Pro, 24 GB RAM, macOS), on Swedish text
 that neither Maskera nor its developer wrote, and that is not in Maskera's
 training (v28 trains only on `training/generate_data.mjs` output). Every
 system ran on the exact same splits, seed (`seed=42`) and label normalization
-(`bench/independent/score.mjs`).
+(`bench/independent/score.mjs`). Maskera was measured again on 2026-12-23 with
+the current packages.
 
 **Data-leakage policy:** both spaCy `sv_core_news_lg` (3.8.0) and
 `KB/bert-base-swedish-cased-ner` (fine-tuned by KBLab on SUC 3.0) were
@@ -65,7 +66,7 @@ Recall and F1 are reported per entity below.
 
 | System | Model size | CPU latency (mean / p50) | Names | Lowercase names | Places | Street addresses + postcodes | Entity-free SIC2 sentences with a hit |
 |---|---|---|---|---|---|---|---|
-| **Maskera v28 (q4)** | 67.8 MB | 14.6 ms (10.3 ms p50) | 98.2% (10,077/10,263) | 97.9% (2,470/2,522) | 99.4% (4,396/4,422) | 95.2% (5,217/5,482) | 2.2% (14/639) |
+| **Maskera v28 (q4)** | 67.8 MB | 12.4 ms (8.8 ms p50) | 98.2% (10,077/10,263) | 97.9% (2,470/2,522) | 99.4% (4,394/4,422) | 95.2% (5,217/5,482) | 2.2% (14/639) |
 | Presidio C: KB-BERT NER (helsingborg-stad config) | 514.7 MB | 18.3 ms (15.3 ms p50) | 76.3% (7,826/10,263) | 29.7% (750/2,522) | 99.3% (4,390/4,422) | 94.9% (5,200/5,482) | 2.5% (16/639) |
 | Presidio D: KB-BERT + spaCy lg + SE rules | 770.6 MB | 19.3 ms (16.2 ms p50) | 89.6% (9,193/10,263) | 74.1% (1,870/2,522) | 99.6% (4,405/4,422) | 95.1% (5,213/5,482) | 4.9% (31/639) |
 | Presidio B: spaCy lg + built-in SE IDs | 255.9 MB | 3.3 ms (2.5 ms p50) | 67.1% (6,887/10,263) | 68.8% (1,734/2,522) | 97.6% (4,317/4,422) | 47.0% (2,579/5,482) | 3.1% (20/639) |
@@ -81,7 +82,7 @@ JSON in [`docs/benchmark-presidio-v28.json`](benchmark-presidio-v28.json)).
 
 | Entity type (n) | System | Precision | Recall | F1 | Hidden (any label) |
 |---|---|---:|---:|---:|---:|
-| Person name (PER, non-SUC) (10,263) | **Maskera v28 (q4)** | 88.0% | 95.8% | 91.7% | 98.2% |
+| Person name (PER, non-SUC) (10,263) | **Maskera v28 (q4)** | 87.8% | 95.8% | 91.6% | 98.2% |
 | Person name (PER, non-SUC) (10,263) | Presidio A: spaCy sv_core_news_lg (baseline) | 82.7% | 63.8% | 72.0% | 67.1% |
 | Person name (PER, non-SUC) (10,263) | Presidio B: spaCy lg + built-in SE IDs | 82.7% | 63.8% | 72.0% | 67.1% |
 | Person name (PER, non-SUC) (10,263) | Presidio C: KB-BERT NER (helsingborg-stad config) | 86.3% | 75.3% | 80.4% | 76.3% |
@@ -91,17 +92,17 @@ JSON in [`docs/benchmark-presidio-v28.json`](benchmark-presidio-v28.json)).
 | Lowercase person name (MultiCoNER) (2,522) | Presidio B: spaCy lg + built-in SE IDs | 92.1% | 65.0% | 76.2% | 68.8% |
 | Lowercase person name (MultiCoNER) (2,522) | Presidio C: KB-BERT NER (helsingborg-stad config) | 90.4% | 29.3% | 44.2% | 29.7% |
 | Lowercase person name (MultiCoNER) (2,522) | Presidio D: KB-BERT + spaCy lg + SE rules | 90.1% | 70.4% | 79.0% | 74.1% |
-| Location (LOC, non-SUC) (4,422) | **Maskera v28 (q4)** | 90.2% | 96.3% | 93.2% | 99.4% |
+| Location (LOC, non-SUC) (4,422) | **Maskera v28 (q4)** | 90.2% | 96.2% | 93.1% | 99.4% |
 | Location (LOC, non-SUC) (4,422) | Presidio A: spaCy sv_core_news_lg (baseline) | 58.2% | 95.8% | 72.4% | 97.6% |
 | Location (LOC, non-SUC) (4,422) | Presidio B: spaCy lg + built-in SE IDs | 58.2% | 95.8% | 72.4% | 97.6% |
 | Location (LOC, non-SUC) (4,422) | Presidio C: KB-BERT NER (helsingborg-stad config) | 57.6% | 98.5% | 72.7% | 99.3% |
 | Location (LOC, non-SUC) (4,422) | Presidio D: KB-BERT + spaCy lg + SE rules | 54.9% | 98.5% | 70.5% | 99.6% |
-| Street address + postcode (ai4privacy) (5,482) | **Maskera v28 (q4)** | 97.9% | 94.1% | 95.9% | 95.2% |
+| Street address + postcode (ai4privacy) (5,482) | **Maskera v28 (q4)** | 97.6% | 94.0% | 95.8% | 95.2% |
 | Street address + postcode (ai4privacy) (5,482) | Presidio A: spaCy sv_core_news_lg (baseline) | 100.0% | 41.8% | 59.0% | 47.0% |
 | Street address + postcode (ai4privacy) (5,482) | Presidio B: spaCy lg + built-in SE IDs | 100.0% | 41.8% | 59.0% | 47.0% |
 | Street address + postcode (ai4privacy) (5,482) | Presidio C: KB-BERT NER (helsingborg-stad config) | 90.8% | 86.9% | 88.8% | 94.9% |
 | Street address + postcode (ai4privacy) (5,482) | Presidio D: KB-BERT + spaCy lg + SE rules | 93.5% | 88.0% | 90.7% | 95.1% |
-| Street address only (ADDRESS) (3,057) | **Maskera v28 (q4)** | 96.7% | 89.7% | 93.0% | 91.6% |
+| Street address only (ADDRESS) (3,057) | **Maskera v28 (q4)** | 96.2% | 89.6% | 92.8% | 91.6% |
 | Street address only (ADDRESS) (3,057) | Presidio A: spaCy sv_core_news_lg (baseline) | 100.0% | 75.0% | 85.7% | 81.0% |
 | Street address only (ADDRESS) (3,057) | Presidio B: spaCy lg + built-in SE IDs | 100.0% | 75.0% | 85.7% | 81.0% |
 | Street address only (ADDRESS) (3,057) | Presidio C: KB-BERT NER (helsingborg-stad config) | 100.0% | 89.9% | 94.7% | 91.1% |
@@ -160,7 +161,7 @@ labels.
 
 | System | ADDRESS hidden / F1 | CARD* hidden / F1 | EMAIL hidden / F1 | LOC hidden / F1 | PER hidden / F1 | PERSONNUMMER* hidden / F1 | PHONE* hidden / F1 | ZIPCODE hidden / F1 |
 |---|---|---|---|---|---|---|---|---|
-| Maskera v28 (q4) | 91.6% / 93.0% | 47.9% / 18.3% | 100.0% / 99.9% | 99.8% / 93.5% | 98.9% / 92.5% | 74.5% / 31.2% | 46.0% / 52.7% | 99.6% / 99.4% |
+| Maskera v28 (q4) | 91.6% / 92.8% | 47.9% / 18.3% | 100.0% / 99.9% | 99.7% / 93.5% | 98.9% / 92.3% | 74.5% / 31.2% | 46.0% / 52.7% | 99.6% / 99.4% |
 | Presidio C: KB-BERT NER (helsingborg-stad config) | 91.1% / 94.7% | 6.9% / 12.9% | 100.0% / 99.9% | 99.7% / 72.9% | 91.8% / 88.3% | 75.0% / 46.3% | 43.3% / 16.7% | 99.6% / 81.9% |
 | Presidio D: KB-BERT + spaCy lg + SE rules | 91.5% / 94.7% | 15.1% / 12.9% | 100.0% / 99.9% | 99.9% / 70.7% | 95.0% / 86.0% | 47.2% / 11.8% | 70.2% / 48.9% | 99.6% / 85.9% |
 | Presidio B: spaCy lg + built-in SE IDs | 81.0% / 85.7% | 8.8% / 0.0% | 100.0% / 99.9% | 98.0% / 72.6% | 66.6% / 70.7% | 68.9% / 11.8% | 54.9% / 47.4% | 4.3% / 0.0% |
@@ -256,7 +257,7 @@ Notes:
 
 ## Extended independent comparison: GLiNER-PII and Microsoft Azure AI Language (2026-12-10)
 
-Measured 2026-12-10 with the unmodified scorer from [`bench/independent/score.mjs`](../bench/independent/score.mjs) (`node bench/independent/score-extended.mjs`), machine JSON in [`docs/benchmark-extended-v28.json`](benchmark-extended-v28.json).
+Measured 2026-12-10 (Maskera again 2026-12-23) with the unmodified scorer from [`bench/independent/score.mjs`](../bench/independent/score.mjs) (`node bench/independent/score-extended.mjs`), machine JSON in [`docs/benchmark-extended-v28.json`](benchmark-extended-v28.json).
 
 ### Full leak-free headline (11,057 non-SUC Swedish texts): GLiNER-PII vs Maskera v28
 
@@ -264,7 +265,7 @@ Both GLiNER-PII checkpoints ran locally with `threshold=0.5` across all 11,057 t
 
 | System | Model size | CPU latency (mean / p50) | Names (hidden / F1) | Lowercase names (hidden / F1) | Places (hidden / F1) | Street addresses + postcodes (hidden / F1) | Entity-free SIC2 sentences with a hit |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| **Maskera v28 (q4)** | 67.8 MB | 14.6 ms (10.3 ms p50) | 98.2% (91.7 F1) | 97.9% (90.5 F1) | 99.4% (93.2 F1) | 95.2% (95.9 F1) | 2.2% (14/639) |
+| **Maskera v28 (q4)** | 67.8 MB | 12.4 ms (8.8 ms p50) | 98.2% (91.6 F1) | 97.9% (90.5 F1) | 99.4% (93.1 F1) | 95.2% (95.8 F1) | 2.2% (14/639) |
 | **NVIDIA GLiNER-PII** (`nvidia/gliner-PII`) | 1,793.1 MB | 109.4 ms (93.6 ms p50) | 85.2% (83.2 F1) | 87.0% (80.4 F1) | 96.8% (89.0 F1) | 93.2% (89.2 F1) | 35.5% (227/639) |
 | **GLiNER-Multi-PII** (`urchade/gliner_multi_pii-v1`) | 1,155.9 MB | 34.8 ms (29.3 ms p50) | 96.3% (87.4 F1) | 94.8% (87.2 F1) | 75.3% (74.2 F1) | 46.7% (59.1 F1) | 65.9% (421/639) |
 
@@ -274,11 +275,11 @@ Measured on 2,809 matched texts from the same leak-free corpora (all 809 `sic2-s
 
 | System | Runs | Latency (mean) | Names (hidden / F1) | Lowercase names (hidden / F1) | Places (hidden / F1) | Street addresses + postcodes (hidden / F1) | Entity-free SIC2 sentences with a hit |
 |---|---|---:|---:|---:|---:|---:|---:|
-| **Maskera v28 (q4)** | Local (67.8 MB) | 14.6 ms (CPU) | 96.0% (89.8 F1) | 97.6% (90.1 F1) | 97.1% (92.4 F1) | 94.5% (94.8 F1) | 2.2% (14/639) |
+| **Maskera v28 (q4)** | Local (67.8 MB) | 12.4 ms (CPU) | 96.0% (89.7 F1) | 97.6% (90.1 F1) | 96.7% (92.3 F1) | 94.5% (94.7 F1) | 2.2% (14/639) |
 | **Azure AI Language (PII + NER)** | Cloud API (2 calls) | 49.6 ms (API) | 95.7% (92.2 F1) | 96.7% (92.3 F1) | 97.4% (80.3 F1) | 80.3% (83.4 F1) | 9.4% (60/639) |
 | **Azure AI Language (PII)** | Cloud API (1 call) | 29.7 ms (API) | 95.3% (92.3 F1) | 96.7% (92.3 F1) | 29.5% (39.8 F1) | 79.2% (82.7 F1) | 2.0% (13/639) |
 
-Azure leads typed person-name F1 (+2.2 to +2.5 pp on this slice), while Maskera v28 hides more names, lowercase names and +14.2 pp more street addresses and postcodes (98.4% vs 64.6% postcode recall) locally with 4.3x fewer SIC2 false positives than Azure PII+NER and no cloud data transfer.
+Azure leads typed person-name F1 (+2.5 to +2.6 pp on this slice), while Maskera v28 hides more names, lowercase names and +14.2 pp more street addresses and postcodes (98.4% vs 64.6% postcode recall) locally with 4.3x fewer SIC2 false positives than Azure PII+NER and no cloud data transfer.
 
 ## Published privacy-clean v28 release
 
@@ -400,7 +401,7 @@ exported chunks manually in the pinned LogosGuard surface, then run
 per-document outcomes, masked-text hashes and capture hashes are in
 [`benchmark-logosguard-2.4.4.json`](benchmark-logosguard-2.4.4.json).
 Product-comparison result checksum: `d84764caad7afad0a0135919d7afff2983188a6235470c5a36a7559da28fbcff`.
-Product-comparison suite checksum: `44db86f74beaf1368c93edc4e35e2626f3fef885c51046d7b5d9260d500a31be`.
+Product-comparison suite checksum: `c65f95f998b2fe454c60fa9cc4422a5e0aa613f58e428f2d12a93a6f9dbb4742`.
 Selected runtime-environment checksum:
 `e4be5f95e4df40c7352a23f9b9bbedf89b81a4dfeb8e2f5a46152536b1066f51`;
 corpus checksum:

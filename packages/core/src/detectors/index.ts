@@ -310,19 +310,7 @@ function scanEmail(s: string, emit: Emit): void {
   }
 }
 
-export const email: InternalDetector = {
-  label: "EPOST",
-  detect(s: string): RawMatch[] {
-    const o: RawMatch[] = []
-    scanEmail(s, (start, end, value) => o.push({ start, end, value }))
-    return o
-  },
-  [INTERNAL]: {
-    trusted: true,
-    detectInto: (t, o) =>
-      scanEmail(t, (start, end, value) => o.push({ start, end, value, label: "EPOST" })),
-  },
-}
+export const email = wrap("EPOST", (s, _h, emit) => scanEmail(s, emit))
 
 export const phone = rx(
   "TELEFON",
@@ -372,7 +360,7 @@ export const kontonummer = rx(
 
 export const journalnummer = rx(
   "JOURNALNUMMER",
-  /(?<![\p{L}\p{N}])(?:journalnummer|journalnr|journal-id|journalid)\s*[:#-]?\s*((?:[\p{L}\p{N}]{2,12}[-/]){1,3}[\p{L}\p{N}]{2,12}|\d{5,20})\b/giu,
+  /(?<![\p{L}\p{N}])(?:journalnummer|journalnr|journal-id|journalid)\s*(?:[:#-]\s*)?((?:[\p{L}\p{N}]{2,12}[-/]){1,3}[\p{L}\p{N}]{2,12}|\d{5,20})\b/giu,
   undefined,
   /journal/i,
 )
@@ -383,7 +371,7 @@ const BD =
 export const fodelsedatum = rx(
   "FODELSEDATUM",
   new RegExp(
-    `(?<![\\p{L}\\p{N}])(?:(?:födelsedatum|föddes|född)(?:\\s+(?:är|den))?\\s*[:#-]?\\s*(${BD}|\\d{6}(?![-+\\s]?\\d{4}))|(?<=^|[\\s(,])f\\.\\s*(${BD}))(?=$|[^\\p{L}\\p{N}])`,
+    `(?<![\\p{L}\\p{N}])(?:(?:födelsedatum|föddes|född)(?:\\s+(?:är|den))?\\s*(?:[:#-]\\s*)?(${BD}|\\d{6}(?![-+\\s]?\\d{4}))|(?<=^|[\\s(,])f\\.\\s*(${BD}))(?=$|[^\\p{L}\\p{N}])`,
     "giu",
   ),
   isBirthDate,
@@ -393,7 +381,7 @@ export const fodelsedatum = rx(
 
 export const fastighetsbeteckning = rx(
   "FASTIGHETSBETECKNING",
-  /(?<![\p{L}\p{N}])(?:fastighetsbeteckning|fastigheten|fastighet)(?:\s+är)?\s*[:#-]?\s*([A-ZÅÄÖ][A-Za-zÅÄÖåäö-]+(?:\s+[A-ZÅÄÖ][A-Za-zÅÄÖåäö-]+){0,3}\s+\d{1,4}:\d{1,5})(?=$|[^\p{L}\p{N}:])/giu,
+  /(?<![\p{L}\p{N}])(?:fastighetsbeteckning|fastigheten|fastighet)(?:\s+är)?\s*(?:[:#-]\s*)?([A-ZÅÄÖ][A-Za-zÅÄÖåäö-]+(?:\s+[A-ZÅÄÖ][A-Za-zÅÄÖåäö-]+){0,3}\s+\d{1,4}:\d{1,5})(?=$|[^\p{L}\p{N}:])/giu,
   (v) => {
     if (!isUp(v.charCodeAt(0))) return false
     for (let i = 1; i < v.length; i++) {

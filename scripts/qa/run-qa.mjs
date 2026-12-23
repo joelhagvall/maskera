@@ -233,6 +233,7 @@ function buildGates(mode, includeLive, noLive = false) {
       "vitest",
       "run",
       "test/image-ocr.stress.test.ts",
+      "test/image-ocr-layouts.stress.test.ts",
       "test/image-ocr.fuzz.test.ts",
     ])
     add("maskera.mutations-core-files", "mutation", process.execPath, [

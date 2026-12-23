@@ -491,7 +491,7 @@ function collectPdfMetadataStrings(meta: {
     if (!hasXmp && typeof md.getRaw === "function") {
       const rawXml = md.getRaw()
       if (typeof rawXml === "string" && rawXml.trim()) {
-        const stripped = rawXml.replace(/<!--[\s\S]*?-->|<\?[\s\S]*?\?>/g, " ")
+        const stripped = stripXmlCommentsAndPis(rawXml)
         const frags: string[] = []
         const seen = new Set<string>()
         const push = (v: string) => {
@@ -501,7 +501,12 @@ function collectPdfMetadataStrings(meta: {
             frags.push(clean)
           }
         }
-        for (const m of stripped.matchAll(/>([^<]+)</g)) push(m[1] ?? "")
+        for (let gt = stripped.indexOf(">"); gt >= 0; ) {
+          const lt = stripped.indexOf("<", gt + 1)
+          if (lt < 0) break
+          push(stripped.slice(gt + 1, lt))
+          gt = stripped.indexOf(">", lt + 1)
+        }
         const skip = new Set([
           "xmlns",
           "rdf:about",
@@ -510,7 +515,7 @@ function collectPdfMetadataStrings(meta: {
           "x:xmptk",
           "xml:lang",
         ])
-        for (const m of stripped.matchAll(/\b([A-Za-z_][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) {
+        for (const m of stripped.matchAll(XMP_ATTRIBUTE_RE)) {
           const name = (m[1] ?? "").toLowerCase()
           if (!name.startsWith("xmlns:") && !skip.has(name)) push(m[2] ?? m[3] ?? "")
         }
@@ -519,6 +524,39 @@ function collectPdfMetadataStrings(meta: {
     }
   }
   return out
+}
+
+/**
+ * XML attributes. The lookbehind starts each name token once and the prefix skips
+ * characters that cannot start a name, so long hyphenated runs stay O(N).
+ */
+const XMP_ATTRIBUTE_RE =
+  /(?<![\w:.-])(?:[:.-]|\d\w*(?!\w))*([A-Za-z_][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g
+
+/** Replaces comments and processing instructions with a space; unclosed ones stay as text. */
+function stripXmlCommentsAndPis(xml: string): string {
+  const parts: string[] = []
+  let cursor = 0
+  let commentsLeft = true
+  let pisLeft = true
+  for (let lt = xml.indexOf("<"); lt >= 0; ) {
+    let end = -1
+    if (commentsLeft && xml.startsWith("<!--", lt)) {
+      end = xml.indexOf("-->", lt + 4)
+      if (end < 0) commentsLeft = false
+      else end += 3
+    } else if (pisLeft && xml.startsWith("<?", lt)) {
+      end = xml.indexOf("?>", lt + 2)
+      if (end < 0) pisLeft = false
+      else end += 2
+    }
+    if (end >= 0) {
+      parts.push(xml.slice(cursor, lt), " ")
+      cursor = end
+    }
+    lt = xml.indexOf("<", end >= 0 ? end : lt + 1)
+  }
+  return parts.length === 0 ? xml : parts.join("") + xml.slice(cursor)
 }
 
 const resolveDefaultCanvasProvider = (): Promise<PdfCanvasProvider> =>

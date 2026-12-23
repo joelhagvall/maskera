@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { type PiiLabel, type Redaction, type RedactResult, restore } from "maskera"
+import { LruMap } from "./lru"
 
 export interface SessionSummary {
   sessionId: string
@@ -203,11 +204,12 @@ interface SessionEntry {
   id: string
   owner: string
   createdAt: string
-  updatedAt: string
+  /** Epoch milliseconds. */
+  updatedAt: number
   /** Monotonic version incremented only when `map` keys mutate. */
   version: number
   /** Length-prefixed `${label.length}:${label}:${value}` -> placeholder */
-  tokenByKey: Map<string, string>
+  tokenByKey: LruMap<string>
   /** Placeholder -> original value (for restore) */
   map: Record<string, string>
   /** Fast-path invariants: true iff every key in `map` is `[...]` with no interior `]`. */
@@ -297,6 +299,8 @@ function labelFromKey(key: string): PiiLabel | null {
  */
 export class SessionVault {
   private readonly sessions = new Map<string, SessionEntry>()
+  /** Last key in `sessions`, so repeated use of one session skips the LRU refresh. */
+  private newestSessionKey: string | null = null
   private readonly maxSessions: number
   private readonly maxEntitiesPerSession: number
   private readonly evictListeners = new Set<(sessionId: string, owner: string) => void>()
@@ -328,10 +332,13 @@ export class SessionVault {
     const storageKey = ownerStorageKey(resolvedOwner, id)
     const existing = this.sessions.get(storageKey)
     if (existing) {
-      // Refresh LRU position.
-      this.sessions.delete(storageKey)
-      this.sessions.set(storageKey, existing)
-      existing.updatedAt = new Date().toISOString()
+      // Refresh LRU position. One proxy turn calls this once per text in the history.
+      if (storageKey !== this.newestSessionKey) {
+        this.sessions.delete(storageKey)
+        this.sessions.set(storageKey, existing)
+        this.newestSessionKey = storageKey
+      }
+      existing.updatedAt = Date.now()
       return existing
     }
     if (this.sessions.size >= this.maxSessions) {
@@ -341,14 +348,14 @@ export class SessionVault {
         this.notifyEvicted(oldest[1])
       }
     }
-    const now = new Date().toISOString()
+    const now = Date.now()
     const created: SessionEntry = {
       id,
       owner: resolvedOwner,
-      createdAt: now,
+      createdAt: new Date(now).toISOString(),
       updatedAt: now,
       version: 0,
-      tokenByKey: new Map(),
+      tokenByKey: new LruMap(),
       map: Object.create(null) as Record<string, string>,
       bracketDelimited: true,
       minTokenLen: Number.POSITIVE_INFINITY,
@@ -360,6 +367,7 @@ export class SessionVault {
       countsByLabel: {},
     }
     this.sessions.set(storageKey, created)
+    this.newestSessionKey = storageKey
     return created
   }
 
@@ -471,12 +479,8 @@ export class SessionVault {
     for (const r of spans) {
       const value = r.value ?? originalInput.slice(r.start, r.end)
       const key = valueKey(r.label, value)
-      let token = session.tokenByKey.get(key)
-      if (token) {
-        // Refresh per-session entity LRU order.
-        session.tokenByKey.delete(key)
-        session.tokenByKey.set(key, token)
-      } else {
+      let token = session.tokenByKey.use(key)
+      if (!token) {
         let next = session.counters.get(r.label) ?? 0
         for (;;) {
           next += 1
@@ -491,12 +495,10 @@ export class SessionVault {
           }
         }
         if (session.tokenByKey.size >= this.maxEntitiesPerSession) {
-          const oldestEntry = session.tokenByKey.entries().next().value
-          if (oldestEntry) {
-            const [oldestKey, oldestToken] = oldestEntry
-            session.tokenByKey.delete(oldestKey)
-            delete session.map[oldestToken]
-            const oldLabel = labelFromKey(oldestKey)
+          const evicted = session.tokenByKey.removeOldest()
+          if (evicted) {
+            delete session.map[evicted.value]
+            const oldLabel = labelFromKey(evicted.key)
             if (oldLabel && session.countsByLabel[oldLabel]) {
               session.countsByLabel[oldLabel] -= 1
               if (session.countsByLabel[oldLabel] <= 0) delete session.countsByLabel[oldLabel]
@@ -683,7 +685,7 @@ export class SessionVault {
         entityCount: s.tokenByKey.size,
         countsByLabel: { ...s.countsByLabel },
         createdAt: s.createdAt,
-        updatedAt: s.updatedAt,
+        updatedAt: new Date(s.updatedAt).toISOString(),
       })
     }
     return out

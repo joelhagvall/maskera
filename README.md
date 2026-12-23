@@ -55,7 +55,7 @@ Placeholders are stable within a call. For clinical text, pass `profile: "clinic
 
 ## Benchmarks
 
-Share of values hidden across three leak-free public Swedish corpora excluding SUC 3.0 (measured 2026-12-09), 11,057 texts: SIC2 Swedish blogs (Språkbanken Text), the MultiCoNER v2 Swedish test split (persons, lowercase) and the Swedish rows of ai4privacy openpii. SUC 3.0 (12,923 sentences) is reported separately because both spaCy `sv_core_news_lg` and `KB/bert-base-swedish-cased-ner` are trained on SUC 3.0. Raw results: [`docs/benchmark-independent-v28.json`](docs/benchmark-independent-v28.json) and [`docs/benchmark-presidio-v28.json`](docs/benchmark-presidio-v28.json).
+Share of values hidden across three leak-free public Swedish corpora excluding SUC 3.0 (measured 2026-12-09), 11,057 texts: SIC2 Swedish blogs (Språkbanken Text), the MultiCoNER v2 Swedish test split (persons, lowercase) and the Swedish rows of ai4privacy openpii. SUC 3.0 (12,923 sentences) is reported separately because both spaCy `sv_core_news_lg` and `KB/bert-base-swedish-cased-ner` are trained on SUC 3.0. Maskera was measured again on 2026-12-23 with the current packages. Raw results: [`docs/benchmark-independent-v28.json`](docs/benchmark-independent-v28.json) and [`docs/benchmark-presidio-v28.json`](docs/benchmark-presidio-v28.json).
 
 | System | Names | Lowercase names | Places | Addresses + postcodes | Entity-free SIC2 sentences with a hit (lower is better) |
 | --- | --- | --- | --- | --- | --- |

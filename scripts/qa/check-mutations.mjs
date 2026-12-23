@@ -234,12 +234,9 @@ export const MUTATIONS = [
     id: "CORE-MUT-04-disable-email-detector",
     target: "core",
     apply(src) {
-      const target = "var email = {"
+      const target = "function scanEmail(s, emit) {"
       if (!src.includes(target)) return null
-      return src.replace(
-        target,
-        'var email = { label: "EPOST", detect: () => [] }; var _unusedEmail = {',
-      )
+      return src.replace(target, `${target} return;`)
     },
   },
   {
