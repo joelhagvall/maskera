@@ -278,7 +278,7 @@
         "protocolVersion": "2025-11-25",
         "serverInfo": {
           "name": "maskera-mcp",
-          "version": "0.6.4"
+          "version": "<package-version>"
         }
       }
     }
@@ -313,7 +313,7 @@
         "protocolVersion": "2025-11-25",
         "serverInfo": {
           "name": "maskera-mcp",
-          "version": "0.6.4"
+          "version": "<package-version>"
         }
       }
     }

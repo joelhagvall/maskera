@@ -21,6 +21,7 @@ import { fileURLToPath } from "node:url"
 const HERE = dirname(fileURLToPath(import.meta.url))
 const PKG_ROOT = resolve(HERE, "..")
 export const CONTRACT_SNAPSHOT_PATH = resolve(PKG_ROOT, "test/fixtures/proxy-contract-lock.json")
+const PACKAGE_VERSION = JSON.parse(readFileSync(resolve(PKG_ROOT, "package.json"), "utf8")).version
 
 const KEY_HEADERS = [
   "allow",
@@ -260,6 +261,9 @@ function normalizeDynamicJson(value, port) {
         out[key] = "<iso-timestamp>"
       } else if (key === "sessionId" && typeof v === "string" && v.startsWith("mcp_")) {
         out[key] = "<mcp-session-id>"
+      } else if (key === "serverInfo" && v?.version === PACKAGE_VERSION) {
+        // A server reporting any other version keeps it raw and fails the lock.
+        out[key] = { ...normalizeDynamicJson(v, port), version: "<package-version>" }
       } else {
         out[key] = normalizeDynamicJson(v, port)
       }
