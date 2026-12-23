@@ -72,6 +72,13 @@ export function assertInteractiveReleaseTty(isTTY = Boolean(process.stdin.isTTY)
   }
 }
 
+/** npm answers an expired login with E404 on publish, so check it before the long gates. */
+export function assertNpmLogin(whoami) {
+  if (whoami.status !== 0 || !whoami.stdout?.trim()) {
+    throw new Error("npm is not logged in (npm whoami failed): run `npm login`, then release again")
+  }
+}
+
 /** Rewrites `"maskera": "^x.y.z"` dependency ranges to the released version. */
 export function bumpMaskeraRange(packageJsonText, version) {
   return packageJsonText.replace(/("maskera":\s*")\^?[0-9][^"]*(")/g, `$1^${version}$2`)
@@ -562,6 +569,7 @@ async function main() {
 
   if (!afterPublish) {
     assertInteractiveReleaseTty()
+    assertNpmLogin(spawnSync("npm", ["whoami"], { cwd: tmpdir(), encoding: "utf8" }))
     step("sync sibling working trees")
     syncSiblingWorkingTrees(released.maskera)
     step("build")

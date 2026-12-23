@@ -4,6 +4,7 @@ import test from "node:test"
 import { AUDIT_FILES } from "../../packages/mcp/audit/summary.mjs"
 import {
   assertInteractiveReleaseTty,
+  assertNpmLogin,
   bumpClaudeDesktopMcpPin,
   bumpCoreRange,
   bumpExtensionZipVersion,
@@ -280,4 +281,11 @@ test("siblingAction never publishes a sibling's unpushed commits", () => {
   assert.equal(siblingAction("0\t1"), "skip")
   assert.equal(siblingAction("8\t1"), "skip")
   assert.throws(() => siblingAction(""))
+})
+
+test("assertNpmLogin stops an expired npm login before the build and names the fix", () => {
+  assert.doesNotThrow(() => assertNpmLogin({ status: 0, stdout: "someone\n" }))
+  assert.throws(() => assertNpmLogin({ status: 1, stdout: "" }), /npm login/)
+  const source = readFileSync(new URL("./release.mjs", import.meta.url), "utf8")
+  assert.ok(source.indexOf("    assertNpmLogin(spawnSync") < source.indexOf('step("build")'))
 })
