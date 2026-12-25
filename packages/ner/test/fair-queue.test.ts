@@ -14,6 +14,9 @@ const transformers = vi.hoisted(() => ({
 }))
 vi.mock("@huggingface/transformers", () => transformers)
 
+// These tests count model runs, never time. One that is cut off keeps running and disturbs the next.
+vi.setConfig({ testTimeout: 60_000 })
+
 const MAX_BATCH_SIZE = 12
 const MAX_BATCH_TOKENS = 1024
 const NAME_ID = 9
