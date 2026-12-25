@@ -30,7 +30,7 @@ export {
   type HybridDetectionSource,
   type RedactionProfile,
 } from "./postprocess"
-export type { DetectOptions, NerOptions, NerProgressEvent, NerRecognizer } from "./recognizer"
+export type { NerOptions, NerProgressEvent, NerRecognizer } from "./recognizer"
 export { locateTokenStream, type RawToken, reconstruct } from "./reconstruct"
 
 /** Canonical Hugging Face id for maskera's Swedish PII model (68 MB q4 ONNX, MIT). */

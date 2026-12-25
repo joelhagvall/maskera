@@ -222,7 +222,9 @@ describe("useSwedishNer model activation", () => {
     act(() => vi.advanceTimersByTime(40))
     const worker = FakeWorker.instances[0]
     act(() => worker.emit({ type: "ready" }))
-    act(() => worker.emit({ type: "result", id: 1, ok: false }))
+    act(() =>
+      worker.emit({ type: "result", id: 1, ok: true, text: "Anna", map: {}, redactions: [] }),
+    )
     act(() => vi.advanceTimersByTime(WORKER_SILENCE_TIMEOUT_MS * 2))
     expect(result.current.status).toBe("ready")
     expect(worker.terminate).not.toHaveBeenCalled()
@@ -259,13 +261,15 @@ describe("useSwedishNer model activation", () => {
     rerender({ text: "Liv jobbar på Karolinska." })
     expect(result.current.pending).toBe(true)
 
-    // A failed inference settles too: the rules stand and nothing stays pending.
+    // A failed inference is shown as an error with a retry, never as a finished text.
     act(() => vi.advanceTimersByTime(250))
     const lastCall = worker.postMessage.mock.calls.at(-1)
     if (!lastCall) throw new Error("Expected postMessage to have been called")
     const lastId = (lastCall[0] as { id: number }).id
     act(() => worker.emit({ type: "result", id: lastId, ok: false }))
     expect(result.current.pending).toBe(false)
+    expect(result.current.status).toBe("error")
+    expect(worker.terminate).toHaveBeenCalledOnce()
     unmount()
   })
 

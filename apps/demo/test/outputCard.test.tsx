@@ -90,4 +90,22 @@ describe("OutputCard coverage link", () => {
     expect(busy()).toBeUndefined()
     expect(download()?.disabled).toBe(false)
   })
+
+  it("does not copy a text the model is still analyzing", () => {
+    const card = (analyzing: boolean) => (
+      <OutputCard
+        result={{ ...empty, text: "Anna ringde [TELEFON_1]" }}
+        analyzing={analyzing}
+        invalidPnrs={[]}
+        showMap={false}
+        onToggleMap={vi.fn()}
+        onCoverage={vi.fn()}
+      />
+    )
+    const { container, rerender } = render(card(true))
+    const copyButton = () => container.querySelector<HTMLButtonElement>("button.copy")
+    expect(copyButton()?.disabled).toBe(true)
+    rerender(card(false))
+    expect(copyButton()?.disabled).toBe(false)
+  })
 })

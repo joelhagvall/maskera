@@ -3,6 +3,7 @@ import { createNerRecognizer, redactWithNer } from "maskera"
 import { ruleDetectors } from "./detectors"
 import { createVerifiedFetch, loadVerifiedModelFiles } from "./model-integrity"
 import modelMeta from "./model-meta.json"
+import { createPartwiseAnalysis } from "./nerParts"
 import { createInferenceQueue, type WorkerJobPriority } from "./nerWorkerQueue"
 
 const TRANSFORMERS_CACHE_NAME = "transformers-cache"
@@ -33,7 +34,7 @@ export type NerWorkerRequest =
 // Everything heavy lives here: the Transformers.js import, the WASM runtime
 // and the model itself. The main thread only ever sees plain result objects.
 
-const recognizerPromise = (async () => {
+const modelPromise = (async () => {
   const baseFetch = globalThis.fetch.bind(globalThis)
   let lastPct = -1
   let lastProgressAt = 0
@@ -97,6 +98,8 @@ const recognizerPromise = (async () => {
     dtype: "q4",
     device: "auto",
     nativeLocalProgress: true,
+    // Every part of a long text must still be remembered when the last one is analyzed.
+    maxCacheEntries: 131_072,
   })
   try {
     await recognizer.ready
@@ -105,10 +108,10 @@ const recognizerPromise = (async () => {
     // its own session copy.
     verifiedFiles.clear()
   }
-  return recognizer
+  return { recognizer, analyzeParts: createPartwiseAnalysis(recognizer.detect) }
 })()
 
-recognizerPromise
+modelPromise
   .then(() => postMessage({ type: "ready" } satisfies NerWorkerMsg))
   .catch((err) => {
     // A failed model load is an expected, handled state: the UI shows an
@@ -135,22 +138,19 @@ function letMessagesIn(): Promise<void> {
 const inferenceQueue = createInferenceQueue({
   async run(job, signal) {
     try {
-      const { ready, detect } = await recognizerPromise
+      const { recognizer, analyzeParts } = await modelPromise
       let reportedAt = performance.now()
-      const onProgress = async (analyzed: number, total: number) => {
+      await analyzeParts(job.text, async (analyzedChars) => {
         const now = performance.now()
         if (now - reportedAt >= JOB_PROGRESS_INTERVAL_MS) {
           reportedAt = now
-          const percent = Math.floor((analyzed / total) * 100)
+          const percent = Math.floor((analyzedChars / job.text.length) * 100)
           postMessage({ type: "job-progress", id: job.id, percent } satisfies NerWorkerMsg)
         }
         await letMessagesIn()
         signal.throwIfAborted()
-      }
-      const result = await redactWithNer(job.text, {
-        recognizer: { ready, detect: (text) => detect(text, { onProgress }) },
-        detectors: ruleDetectors,
       })
+      const result = await redactWithNer(job.text, { recognizer, detectors: ruleDetectors })
       postMessage({
         type: "result",
         id: job.id,

@@ -213,7 +213,10 @@ export const OutputCard = memo(function OutputCard({
                 {downloadLabel}
               </button>
             ) : null}
-            {showActions ? <CopyButton text={displayText} className="clear copy" /> : null}
+            {showActions ? (
+              // Until the model is done, names it would mask can still be in the text.
+              <CopyButton text={displayText} className="clear copy" disabled={analyzing} />
+            ) : null}
           </span>
         ) : null
       }

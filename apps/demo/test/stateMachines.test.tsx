@@ -87,7 +87,6 @@ describe("NER worker explicit state machine", () => {
       expect(late.state).toBe(edited.state)
       expect(late.effects).toEqual([])
     }
-    expect(edited.state.failedText).toBeNull()
 
     // A stalled worker is terminated and the machine moves to error/idle so liveness holds.
     const stalled = transitionNerMachine(edited.state, { type: "WORKER_STALLED" })
@@ -123,7 +122,7 @@ describe("NER worker explicit state machine", () => {
       type: "WORKER_RESULT",
       msg: { type: "result", id: 1, ok: false },
     })
-    expect(late.state.failedText).toBeNull()
+    expect(late.state.phase).toEqual({ tag: "ready" })
     expect(
       transitionNerMachine(late.state, { type: "DEBOUNCE_FIRED", text: "Text A" }).effects,
     ).toEqual([{ type: "post_job", id: 2, text: "Text A" }])
@@ -140,6 +139,25 @@ describe("NER worker explicit state machine", () => {
     state = transitionNerMachine(state, { type: "TEXT_CHANGED", text: "Egen" }).state
     state = transitionNerMachine(state, { type: "DEBOUNCE_FIRED", text: "Egen" }).state
     expect(state.prewarmQueue).toEqual(["Exempel 1", "Exempel 2"])
+  })
+
+  it("waits for an example picked while it is prewarmed, and shows an error if it fails", () => {
+    let state = createInitialNerState(true)
+    state = transitionNerMachine(state, {
+      type: "WORKER_READY",
+      prewarm: ["Exempel 1"],
+      currentText: "",
+    }).state
+    state = transitionNerMachine(state, { type: "PREWARM_TICK" }).state
+    const picked = transitionNerMachine(state, { type: "TEXT_CHANGED", text: "Exempel 1" })
+    expect(picked.effects).toEqual([])
+    expect(deriveIsAnalyzing(picked.state)).toBe(true)
+
+    const failed = transitionNerMachine(picked.state, {
+      type: "WORKER_RESULT",
+      msg: { type: "result", id: 1, ok: false },
+    })
+    expect(failed.state.phase).toEqual({ tag: "error" })
   })
 })
 

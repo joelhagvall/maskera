@@ -36,7 +36,6 @@ export interface NerMachineState {
   readonly phase: ModelPhase
   readonly scheduler: SchedulerState
   readonly answers: ReadonlyMap<string, RedactResult>
-  readonly failedText: string | null
   readonly prewarmQueue: readonly string[]
   readonly nextJobId: number
 }
@@ -118,7 +117,6 @@ export function createInitialNerState(active: boolean): NerMachineState {
     phase: active ? { tag: "downloading", progress: 0 } : { tag: "idle" },
     scheduler: { tag: "idle" },
     answers: new Map(),
-    failedText: null,
     prewarmQueue: [],
     nextJobId: 0,
   }
@@ -238,10 +236,15 @@ function scheduleUserText(
       return { state: { ...state, scheduler: { tag: "debouncing", text } }, effects }
     case "running":
       if (state.scheduler.job.text === text) {
-        if (state.scheduler.queuedUser === null) return { state, effects }
-        effects.push({ type: "cancel_debounce" })
+        const { job, queuedUser } = state.scheduler
+        if (job.kind === "user" && queuedUser === null) return { state, effects }
+        if (queuedUser !== null) effects.push({ type: "cancel_debounce" })
+        // An example picked while it is prewarmed is now what the user waits for.
         return {
-          state: { ...state, scheduler: { ...state.scheduler, queuedUser: null } },
+          state: {
+            ...state,
+            scheduler: { ...state.scheduler, job: { ...job, kind: "user" }, queuedUser: null },
+          },
           effects,
         }
       }
@@ -256,6 +259,23 @@ function scheduleUserText(
         },
         effects,
       }
+  }
+}
+
+/** Ends in a visible error with a retry: the text on screen has no answer from the model. */
+function stopWorker(
+  state: NerMachineState,
+  effects: NerMachineEffect[],
+): { state: NerMachineState; effects: NerMachineEffect[] } {
+  effects.push({ type: "cancel_debounce" }, { type: "terminate_worker" })
+  return {
+    state: {
+      ...state,
+      phase: { tag: "error" },
+      scheduler: { tag: "idle" },
+      prewarmQueue: [],
+    },
+    effects,
   }
 }
 
@@ -279,7 +299,6 @@ export function transitionNerMachine(
           ...state,
           phase: { tag: "downloading", progress: 0 },
           scheduler: { tag: "idle" },
-          failedText: null,
           prewarmQueue: [],
         },
         effects,
@@ -356,20 +375,9 @@ export function transitionNerMachine(
       return { state: { ...state, scheduler: { ...scheduler, job } }, effects }
     }
 
-    case "WORKER_STALLED": {
+    case "WORKER_STALLED":
       if (state.phase.tag !== "ready") return { state, effects }
-      effects.push({ type: "cancel_debounce" })
-      effects.push({ type: "terminate_worker" })
-      return {
-        state: {
-          ...state,
-          phase: { tag: "error" },
-          scheduler: { tag: "idle" },
-          prewarmQueue: [],
-        },
-        effects,
-      }
-    }
+      return stopWorker(state, effects)
 
     case "TEXT_CHANGED":
       return scheduleUserText(state, event.text, effects)
@@ -430,6 +438,9 @@ export function transitionNerMachine(
       }
 
       const { job, queuedUser } = state.scheduler
+      if (!event.msg.ok && job.kind === "user" && queuedUser === null) {
+        return stopWorker(state, effects)
+      }
       let answers = state.answers
       if (event.msg.ok) {
         const map = event.msg.map
@@ -441,32 +452,21 @@ export function transitionNerMachine(
         })
       }
 
-      const failedText =
-        job.kind === "user" && queuedUser === null
-          ? event.msg.ok
-            ? null
-            : job.text
-          : state.failedText
-
       if (queuedUser !== null) {
         if (answers.has(queuedUser.text)) {
-          return requestPrewarm(
-            { ...state, answers, failedText, scheduler: { tag: "idle" } },
-            effects,
-          )
+          return requestPrewarm({ ...state, answers, scheduler: { tag: "idle" } }, effects)
         }
         return {
           state: {
             ...state,
             answers,
-            failedText,
             scheduler: { tag: "debouncing", text: queuedUser.text },
           },
           effects,
         }
       }
 
-      return requestPrewarm({ ...state, answers, failedText, scheduler: { tag: "idle" } }, effects)
+      return requestPrewarm({ ...state, answers, scheduler: { tag: "idle" } }, effects)
     }
   }
 }
@@ -623,7 +623,6 @@ export function useSwedishNer(
         const isSilentPrewarmTransition =
           (event.type === "PREWARM_TICK" || event.type === "WORKER_RESULT") &&
           prev.phase === next.phase &&
-          prev.failedText === next.failedText &&
           deriveIsAnalyzing(prev) === deriveIsAnalyzing(next) &&
           prev.answers.get(curText) === next.answers.get(curText)
         if (!isSilentPrewarmTransition) {
@@ -819,8 +818,7 @@ export function useSwedishNer(
   // keeps highlight offsets in sync while the worker is still analyzing,
   // instead of showing a stale result for the previous text.
   const result = cachedAnswer ?? ruleResult ?? redact(text, { detectors: demoDetectors })
-  const pending =
-    machine.phase.tag === "ready" && text !== "" && !cachedAnswer && machine.failedText !== text
+  const pending = machine.phase.tag === "ready" && text !== "" && !cachedAnswer
 
   return {
     result,
