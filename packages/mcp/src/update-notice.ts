@@ -19,9 +19,10 @@ export function updateNotice(
     : "",
 ): string | undefined {
   if (!moduleUrl.includes("/_npx/") || !PROMPT_EVENT.test(payload)) return undefined
+  if (env.npm_config_offline === "true") return undefined
   if (env.npm_config_prefer_offline !== "true") {
-    const client = payload.includes("beforeSubmitPrompt") ? "cursor" : "claude-code"
-    return `This Maskera hook waits for the npm registry on every prompt and lets prompts through when npm is down. Run in this project: npx -y @maskera/mcp install ${client} --with-hook`
+    // An edit and not `install`, which would also write the MCP entry again without its flags.
+    return "This Maskera hook waits for the npm registry on every prompt and lets prompts through when npm is down. Start its command with: npx -y --prefer-offline --no-audit"
   }
   // With --prefer-offline the hook never learns about new versions.
   const ageDays = Math.floor((now - Date.parse(committedAt)) / 86_400_000)

@@ -261,6 +261,10 @@ describe("installed prompt hook", () => {
       "npx -y @maskera/mcp@0.6.5 guard",
       "npx -y --prefer-offline --no-audit @maskera/mcp@0.6.5 guard",
     ],
+    [
+      "MODE=1 npx -y @maskera/mcp guard && npx -y @maskera/mcp guard-log",
+      "MODE=1 npx -y --prefer-offline --no-audit @maskera/mcp guard && npx -y @maskera/mcp guard-log",
+    ],
   ])("handles a hook typed by hand: %s", async (before, after) => {
     const dir = await makeTempDir()
     await mkdir(join(dir, ".cursor"))
@@ -300,8 +304,11 @@ describe("installed prompt hook", () => {
     expect(notice(claude, cached, 31)).toContain("npx -y @maskera/mcp doctor")
     expect(notice(cursor, cached, 31)).toContain("npx -y @maskera/mcp doctor")
     // The earlier hook command, which asks the registry on every prompt.
-    expect(notice(claude, {}, 0)).toContain("install claude-code --with-hook")
-    expect(notice(cursor, {}, 0)).toContain("install cursor --with-hook")
+    expect(notice(claude, {}, 0)).toContain("npx -y --prefer-offline --no-audit")
+    expect(notice(cursor, {}, 0)).toContain("npx -y --prefer-offline --no-audit")
+    // Running install would write the MCP entry again and drop flags such as --read-only.
+    expect(notice(cursor, {}, 0)).not.toContain("install")
+    expect(notice(claude, { npm_config_offline: "true" }, 0)).toBeUndefined()
     // Pipes, other ways to run the package, and a build that does not know its date.
     expect(notice("Hej", {}, 99)).toBeUndefined()
     expect(notice(claude, {}, 99, { url: pathToFileURL(cliDistPath).href })).toBeUndefined()
@@ -331,11 +338,13 @@ describe("installed prompt hook", () => {
       const told = await start(clean, {})
       expect(told).toMatchObject({ code: 0, stderr: "" })
       expect(JSON.parse(told.stdout)).toEqual({
-        systemMessage: expect.stringContaining("install claude-code --with-hook"),
+        systemMessage: expect.stringContaining("npx -y --prefer-offline --no-audit"),
       })
       const blocked = await start("Ring 070-174 06 58", {})
       expect(blocked).toMatchObject({ code: 2, stdout: "" })
-      expect(blocked.stderr).toMatch(/Blocked: detected 1 PII.*\n.*install claude-code --with-hook/)
+      expect(blocked.stderr).toMatch(
+        /Blocked: detected 1 PII.*\n.*npx -y --prefer-offline --no-audit/,
+      )
       expect((await start(clean, {}, "--redact")).stdout).not.toContain("systemMessage")
     },
     20_000,

@@ -6,10 +6,10 @@ const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), 
   version: string
 }
 
-/** Commit date, so that the same commit always builds the same files. Empty outside git. */
+/** When the code or version last changed, so that other commits build the same files. Empty outside git. */
 function committedAt(): string {
   try {
-    return execFileSync("git", ["log", "-1", "--format=%cI"], {
+    return execFileSync("git", ["log", "-1", "--format=%cI", "--", "src", "package.json"], {
       cwd: new URL(".", import.meta.url),
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],

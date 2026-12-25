@@ -170,8 +170,8 @@ const CACHED_NPX = "npx -y --prefer-offline --no-audit"
 const CACHED_GUARD = `${CACHED_NPX} @maskera/mcp guard`
 /** The same command from an earlier install or typed by hand, with or without a pinned version. */
 const ANY_NPX_GUARD =
-  /\bnpx(?: (?:-y|--yes|--prefer-offline|--no-audit))* (@maskera\/mcp(?:@[\w.^~-]+)? guard)\b/g
-const ANY_GUARD = /@maskera\/mcp(?:@[\w.^~-]+)? guard\b/
+  /\bnpx(?: (?:-y|--yes|--prefer-offline|--no-audit))* (@maskera\/mcp(?:@[\w.^~-]+)? guard)(?![\w-])/g
+const ANY_GUARD = /@maskera\/mcp(?:@[\w.^~-]+)? guard(?![\w-])/
 
 function buildGuardCommand(options: InstallOptions): string {
   const parts = [CACHED_GUARD]
