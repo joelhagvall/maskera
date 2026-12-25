@@ -6,6 +6,7 @@ import {
   clinicalPrecisionFilter,
   createNerRecognizer,
   type Detection,
+  type DetectOptions,
   type Detector,
   type HybridDetectionFilter,
   hybridDefaultDetectors,
@@ -58,7 +59,7 @@ export interface EngineOptions {
   maxCacheEntries?: number
 }
 
-export interface RedactInputOptions {
+export interface RedactInputOptions extends DetectOptions {
   mode?: MaskMode
   profile?: RedactionProfile
   customTerms?: readonly string[]
@@ -341,6 +342,7 @@ async function detectHyphenatedCompoundPrefixes(
   ner: NerRecognizer,
   profile: RedactionProfile | undefined,
   existing: readonly Detection[],
+  options: DetectOptions,
 ): Promise<Detection[]> {
   if (!text.includes("-")) return []
   const candidates: Array<{ prefixStart: number; prefixEnd: number; hyphenIndex: number }> = []
@@ -461,8 +463,8 @@ async function detectHyphenatedCompoundPrefixes(
 
   const batchDetections =
     batches.length === 1
-      ? [await ner.detect((batches[0] as (typeof batches)[number]).packedText)]
-      : await Promise.all(batches.map((batch) => ner.detect(batch.packedText)))
+      ? [await ner.detect((batches[0] as (typeof batches)[number]).packedText, options)]
+      : await Promise.all(batches.map((batch) => ner.detect(batch.packedText, options)))
 
   for (let bi = 0; bi < batches.length; bi++) {
     const batch = batches[bi] as (typeof batches)[number]
@@ -903,6 +905,7 @@ export function createMaskeraEngine(options: EngineOptions = {}): MaskeraEngine 
       const nerInput = isIdentity ? text : homoglyph.text
       const baseRes = await redactWithNer(nerInput, {
         recognizer: ner,
+        caller: req.caller,
         detectors,
         profile: req.profile,
         detectionFilter: mcpModelNoiseFilter,
@@ -922,6 +925,7 @@ export function createMaskeraEngine(options: EngineOptions = {}): MaskeraEngine 
           ner,
           req.profile,
           baseDetections,
+          { caller: req.caller },
         )
       }
 

@@ -69,11 +69,19 @@ export interface NerOptions {
   sessionOptions?: Record<string, unknown>
 }
 
+export interface DetectOptions {
+  /**
+   * Object that identifies who asks, such as one per incoming request. Calls that share it
+   * are batched together, and take turns with other callers. Only its identity is used.
+   */
+  caller?: object
+}
+
 export interface NerRecognizer {
   /** Lazy load promise: resolves once ready, rejects on load error. */
   readonly ready: Promise<void>
   /** Run the model and return maskera-compatible detections. */
-  detect(text: string): Promise<Detection[]>
+  detect(text: string, options?: DetectOptions): Promise<Detection[]>
 }
 
 const DTYPE_ONNX_FILE: Readonly<Record<string, string>> = {
@@ -516,61 +524,134 @@ export function createNerRecognizerWithDefaults(
     }
   }
 
-  type QItem = { leaf: LeafTask; out: Detection[]; ok: () => void; err: (e: unknown) => void }
+  type QItem = {
+    leaf: LeafTask
+    caller: object | undefined
+    out: Detection[]
+    ok: () => void
+    err: (e: unknown) => void
+  }
+  type Group = { leaf: LeafTask; w: QItem[] }
+  /** Texts that run as one wave. They are cut into batches when the lane gets its first run. */
+  type Lane = {
+    items: QItem[]
+    left: number
+    short: boolean
+    gs: Group[] | null
+    i: number
+  }
   const qP: QItem[] = []
   let qOn = false
+  const leafLen = (leaf: LeafTask) => leaf.ids?.length ?? 0
+
+  const serveCached = (it: QItem): boolean => {
+    const hit = it.leaf.key ? lruGet(it.leaf.key) : undefined
+    if (!hit) return false
+    for (const off of it.leaf.offsets) emitCached(hit, it.leaf.chunk, off, it.out)
+    it.ok()
+    return true
+  }
+
+  // A caller with a lane waits for it to finish before its next texts are let in, so its
+  // batches do not depend on who else is asking: q8 output varies slightly with the texts
+  // that share a batch. Callers with less than one batch share a lane until it starts.
+  // Calls without a caller that arrive together count as one caller.
+  const admit = (lanes: Lane[]) => {
+    const busy = new Set<object | undefined>()
+    for (const lane of lanes) for (const it of lane.items) busy.add(it.caller)
+    const waiting: QItem[] = []
+    const fresh = new Map<object | undefined, Lane>()
+    for (const it of qP.splice(0)) {
+      if (it.caller && busy.has(it.caller)) {
+        waiting.push(it)
+        continue
+      }
+      if (serveCached(it)) continue
+      let lane = fresh.get(it.caller)
+      if (!lane) {
+        lane = { items: [], left: 0, short: false, gs: null, i: 0 }
+        fresh.set(it.caller, lane)
+      }
+      lane.items.push(it)
+      lane.left += leafLen(it.leaf)
+    }
+    let shared = lanes.find((l) => l.short && !l.gs)
+    for (const lane of fresh.values()) {
+      lane.short = lane.items.length <= MAX_BATCH_SIZE && lane.left <= MAX_BATCH_TOKENS
+      if (lane.short && shared) {
+        shared.items.push(...lane.items)
+        shared.left += lane.left
+        continue
+      }
+      if (lane.short) shared = lane
+      lanes.push(lane)
+    }
+    for (const it of waiting) qP.push(it)
+  }
+
+  const cutLane = (lane: Lane): Group[] => {
+    const gs: Group[] = []
+    const byK = new Map<string, Group>()
+    for (const it of lane.items) {
+      const k = it.leaf.key
+      const g = k ? byK.get(k) : undefined
+      if (g) {
+        g.w.push(it)
+        continue
+      }
+      const ng = { leaf: it.leaf, w: [it] }
+      if (k) byK.set(k, ng)
+      gs.push(ng)
+    }
+    return gs.sort((a, b) => leafLen(a.leaf) - leafLen(b.leaf))
+  }
+
+  const takeBatch = (lane: Lane, gs: Group[]): Group[] => {
+    const sub: Group[] = []
+    let ml = 0
+    for (; lane.i < gs.length && sub.length < MAX_BATCH_SIZE; lane.i++) {
+      const g = gs[lane.i] as Group
+      const n = leafLen(g.leaf)
+      if (sub.length && (n > ml || n * (sub.length + 1) > MAX_BATCH_TOKENS)) break
+      lane.left -= n * g.w.length
+      // Another lane may have run the same text since this one was let in.
+      if (g.w.every(serveCached)) continue
+      if (!sub.length) ml = Math.ceil(n * 1.25)
+      sub.push(g)
+    }
+    return sub
+  }
 
   const drainDirect = async (r: DirectRunner) => {
+    // Oldest first. Runs alternate between the oldest lane, so that every lane finishes,
+    // and the lane with least left, so that a short text does not wait for a long job.
+    const lanes: Lane[] = []
+    let oldestTurn = false
     try {
-      while (qP.length) {
-        const gs: Array<{ leaf: LeafTask; w: QItem[] }> = []
-        const byK = new Map<string, { leaf: LeafTask; w: QItem[] }>()
-        for (const it of qP.splice(0)) {
-          const k = it.leaf.key
-          if (k) {
-            const hit = lruGet(k)
-            if (hit) {
-              for (const off of it.leaf.offsets) emitCached(hit, it.leaf.chunk, off, it.out)
-              it.ok()
-              continue
+      while (qP.length || lanes.length) {
+        if (qP.length) admit(lanes)
+        let lane = lanes[0]
+        if (!lane) continue
+        if (!oldestTurn) for (const l of lanes) if (l.left < lane.left) lane = l
+        oldestTurn = lane !== lanes[0]
+        lane.gs ??= cutLane(lane)
+        const sub = takeBatch(lane, lane.gs)
+        if (lane.i >= lane.gs.length) lanes.splice(lanes.indexOf(lane), 1)
+        if (!sub.length) continue
+        try {
+          const outs = await runDirectBatch(
+            r,
+            sub.map((g) => g.leaf),
+          )
+          for (let b = 0; b < sub.length; b++) {
+            const dets = outs[b] as Detection[]
+            for (const w of (sub[b] as Group).w) {
+              emitDets(dets, w.leaf.offsets, w.out)
+              w.ok()
             }
-            const g = byK.get(k)
-            if (g) {
-              g.w.push(it)
-              continue
-            }
-            const ng = { leaf: it.leaf, w: [it] }
-            byK.set(k, ng)
-            gs.push(ng)
-          } else gs.push({ leaf: it.leaf, w: [it] })
-        }
-        if (gs.length > 1) gs.sort((a, b) => (a.leaf.ids?.length ?? 0) - (b.leaf.ids?.length ?? 0))
-        for (let i = 0; i < gs.length; ) {
-          const f = gs[i++] as { leaf: LeafTask; w: QItem[] },
-            sub = [f],
-            ml = Math.ceil((f.leaf.ids?.length ?? 0) * 1.25)
-          while (i < gs.length && sub.length < MAX_BATCH_SIZE) {
-            const c = gs[i] as { leaf: LeafTask; w: QItem[] },
-              n = c.leaf.ids?.length ?? 0
-            if (n > ml || n * (sub.length + 1) > MAX_BATCH_TOKENS) break
-            sub.push(c)
-            i++
           }
-          try {
-            const outs = await runDirectBatch(
-              r,
-              sub.map((g) => g.leaf),
-            )
-            for (let b = 0; b < sub.length; b++) {
-              const dets = outs[b] as Detection[]
-              for (const w of (sub[b] as { w: QItem[] }).w) {
-                emitDets(dets, w.leaf.offsets, w.out)
-                w.ok()
-              }
-            }
-          } catch (e) {
-            for (const g of sub) for (const w of g.w) w.err(e)
-          }
+        } catch (e) {
+          for (const g of sub) for (const w of g.w) w.err(e)
         }
       }
     } finally {
@@ -587,6 +668,7 @@ export function createNerRecognizerWithDefaults(
     tok: PipeTokenizer | undefined,
     leaves: LeafTask[],
     out: Detection[],
+    caller: object | undefined,
   ) => {
     if (!leaves.length) return
     const r = direct
@@ -613,7 +695,7 @@ export function createNerRecognizerWithDefaults(
           reject(e)
         }
       }
-      for (const leaf of leaves) qP.push({ leaf, out, ok, err })
+      for (const leaf of leaves) qP.push({ leaf, caller, out, ok, err })
       if (!qOn) {
         qOn = true
         queueMicrotask(() => void drainDirect(r))
@@ -666,6 +748,7 @@ export function createNerRecognizerWithDefaults(
     out: Detection[],
     leaves: LeafTask[],
     byKey: Map<string, LeafTask>,
+    caller: object | undefined,
   ) => {
     let cur = 0,
       cpt = 0
@@ -680,8 +763,8 @@ export function createNerRecognizerWithDefaults(
         }
         if (tIds.length <= MAX_TOKENS * 2) {
           const { leftEnd, rightStart } = splitPoint(tail)
-          await runChunk(pipe, tail.slice(0, leftEnd), offset + cur, out)
-          await runChunk(pipe, tail.slice(rightStart), offset + cur + rightStart, out)
+          await runChunk(pipe, tail.slice(0, leftEnd), offset + cur, out, caller)
+          await runChunk(pipe, tail.slice(rightStart), offset + cur + rightStart, out, caller)
           return
         }
       }
@@ -718,6 +801,7 @@ export function createNerRecognizerWithDefaults(
     chunk: string,
     offset: number,
     out: Detection[],
+    caller: object | undefined,
   ) => {
     if (chunk.length < 2 || !LETTER.test(chunk)) return
     const tok = (pipe as unknown as { tokenizer?: PipeTokenizer }).tokenizer
@@ -725,7 +809,7 @@ export function createNerRecognizerWithDefaults(
     const byKey = new Map<string, LeafTask>()
     if (!tok?.encode) {
       queueLeaf(chunk, undefined, offset, out, leaves, byKey)
-      await inferLeaves(pipe, tok, leaves, out)
+      await inferLeaves(pipe, tok, leaves, out, caller)
       return
     }
     const encTok = tok as PipeTokenizer & { encode: (s: string) => ArrayLike<number> }
@@ -762,16 +846,16 @@ export function createNerRecognizerWithDefaults(
           continue
         }
       }
-      await runOverLimitBlock(pipe, encTok, slice, off, out, leaves, byKey)
+      await runOverLimitBlock(pipe, encTok, slice, off, out, leaves, byKey, caller)
     }
-    await inferLeaves(pipe, encTok, leaves, out)
+    await inferLeaves(pipe, encTok, leaves, out, caller)
   }
 
   return {
     get ready(): Promise<void> {
       return load().then(() => undefined)
     },
-    async detect(text: string): Promise<Detection[]> {
+    async detect(text: string, options: DetectOptions = {}): Promise<Detection[]> {
       const pipe = await load()
       if (text.length < 2 || !LETTER.test(text)) return []
       const docKey = cacheLimit > 0 ? `d:${hashText(text)}` : null
@@ -782,7 +866,7 @@ export function createNerRecognizerWithDefaults(
         return out
       }
       const collected: Detection[] = []
-      await runChunk(pipe, text, 0, collected)
+      await runChunk(pipe, text, 0, collected, options.caller)
       collected.sort((a, b) => a.start - b.start || b.end - a.end)
       const merged: Detection[] = []
       for (const d of collected) {

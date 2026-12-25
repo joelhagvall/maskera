@@ -102,12 +102,14 @@ export async function runGuard(
           }
           collectLeaves(parsed)
           if (leafSet.size >= 2) {
+            const caller = {}
             await Promise.all(
               [...leafSet].map((leaf) =>
                 fastDetect(leaf, {
                   mode: options.mode,
                   profile: options.profile,
                   customTerms: options.customTerms,
+                  caller,
                 }).catch(() => {}),
               ),
             )

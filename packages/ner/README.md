@@ -78,6 +78,7 @@ In Node, native ONNX runs in single-digit ms per sentence when warm. Call `recog
 | `detectors` | `hybridDefaultDetectors` | Override the deterministic rule set |
 | `placeholder` | `[LABEL_N]` | Customize placeholder format |
 | `detectionFilter` | none | Custom filter composed with `profile` |
+| `caller` | none | Object that identifies the request on a server. Requests take turns in the model, and one request keeps its own batches |
 
 ### `createNerRecognizer(options)`
 

@@ -4935,6 +4935,9 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
         const messagePreviews: string[] = []
         const fallbackPreviews: string[] = []
         const fastDetect = getFastDetectSpans(engine)
+        // Every text in this request belongs to one caller, so its model batches are the same
+        // whether or not other requests run at the same time.
+        const caller = {}
         const prewarmCache = new Map<string, Awaited<ReturnType<NonNullable<typeof fastDetect>>>>()
         const redactChunk = async (
           chunk: string,
@@ -4954,6 +4957,7 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
               mode: forceRules ? "rules" : undefined,
               profile: options.profile,
               customTerms: options.customTerms,
+              caller,
             }))
             recordEngineMode(chunkMode, fallbackReason)
             applied = vault.applySpans(chunk, spans, sessionId, proxyVaultOwner)
@@ -4966,6 +4970,7 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
               mode: forceRules ? "rules" : undefined,
               profile: options.profile,
               customTerms: options.customTerms,
+              caller,
             })
             recordEngineMode(chunkMode, fallbackReason)
             applied = vault.apply(chunk, result, sessionId, proxyVaultOwner)
@@ -5099,6 +5104,7 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
                   const res = await fastDetect(chunk, {
                     profile: options.profile,
                     customTerms: options.customTerms,
+                    caller,
                   })
                   prewarmCache.set(chunk, res)
                 } catch {
@@ -5119,6 +5125,7 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
                       const res = await fastDetect(chunk, {
                         profile: options.profile,
                         customTerms: options.customTerms,
+                        caller,
                       })
                       prewarmCache.set(chunk, res)
                     } catch {

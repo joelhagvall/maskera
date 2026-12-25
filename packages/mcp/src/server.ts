@@ -7,6 +7,7 @@ import {
   getFastDetectSpans,
   type MaskeraEngine,
   type MaskMode,
+  type RedactInputOptions,
 } from "./engine"
 import { createFileGuard, type FileGuard } from "./files"
 import {
@@ -948,7 +949,7 @@ export function createMaskeraMcpServer(options: MaskeraMcpOptions = {}): Maskera
 
   async function prewarmPathProbes(
     relPaths: readonly string[],
-    opts: { mode?: MaskMode; profile?: RedactionProfile; customTerms?: readonly string[] },
+    opts: RedactInputOptions,
   ): Promise<void> {
     if (!fastDetect) return
     const effectiveMode = opts.mode ?? engine.status().defaultMode
@@ -962,12 +963,14 @@ export function createMaskeraMcpServer(options: MaskeraMcpOptions = {}): Maskera
       }
     }
     if (probes.size < 2) return
+    const caller = {}
     await Promise.all(
       [...probes].map((framed) =>
         fastDetect(framed, {
           mode: "auto",
           profile: opts.profile,
           customTerms: opts.customTerms,
+          caller: opts.caller ?? caller,
         }).catch(() => {}),
       ),
     )
@@ -1701,16 +1704,17 @@ export function createMaskeraMcpServer(options: MaskeraMcpOptions = {}): Maskera
             if (m.lineText.trim() && m.lineText.length <= 16_384) uniqueLines.add(m.lineText)
           }
           const warmups: Promise<unknown>[] = []
+          const caller = {}
           if (uniqueLines.size >= 2) {
             for (const line of uniqueLines) {
-              warmups.push(fastDetect(line, { mode, profile, customTerms }).catch(() => {}))
+              warmups.push(fastDetect(line, { mode, profile, customTerms, caller }).catch(() => {}))
             }
           }
           if (search.matches.length >= 2) {
             warmups.push(
               prewarmPathProbes(
                 search.matches.map((m) => m.path),
-                { mode, profile, customTerms },
+                { mode, profile, customTerms, caller },
               ),
             )
           }
