@@ -867,7 +867,7 @@ interface InspectPdfOptions {
   canvasProvider?: PdfCanvasProvider
   ocrScannedPdfPages?: boolean
   ocrScale?: number
-  skipScannedDetection?: boolean
+  leaveScannedPagesUnreported?: boolean
   retainRenderedCanvas?: boolean
   fillWhiteForOcr?: boolean
   signal?: AbortSignal
@@ -959,7 +959,7 @@ async function readPdfPages(doc: LoadedPdf, pdfjs: PdfjsModule, options?: Inspec
   for (const value of Object.values(metadata)) budget.consume(1, value.length)
   const canOcrScanned = Boolean(options?.ocrProvider) && options?.ocrScannedPdfPages !== false
   const ocrScale = options?.ocrScale ?? 2.0
-  const skipScannedDetection = options?.skipScannedDetection === true && !canOcrScanned
+  const skipScannedDetection = options?.leaveScannedPagesUnreported === true && !canOcrScanned
   const preferPgm = supportsPgmOcr(options?.ocrProvider)
 
   const ops = pdfjs.OPS
@@ -1152,7 +1152,7 @@ export async function extractPdf(
     ocrProvider?: OcrProvider
     canvasProvider?: PdfCanvasProvider
     ocrScannedPdfPages?: boolean
-    skipScannedDetection?: boolean
+    leaveScannedPagesUnreported?: boolean
     signal?: AbortSignal
   },
 ): Promise<ExtractedFile> {

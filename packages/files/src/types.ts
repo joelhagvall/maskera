@@ -161,6 +161,21 @@ export interface ExtractFileOptions {
   signal?: AbortSignal
 }
 
+/**
+ * Text lookup only. PDF pages that are images hold text nobody has read, and with this
+ * option nothing says so. Reading, guarding and redacting must call without it.
+ */
+export interface UnreportedScanOptions
+  extends Pick<
+    ExtractFileOptions,
+    "fileName" | "mimeType" | "maxBytes" | "pdfWorkerSrc" | "signal"
+  > {
+  leaveScannedPagesUnreported: true
+}
+
+/** Has no `scannedPages`, `sections` or `warnings`, so it cannot pass for a complete read. */
+export type UnreportedScanText = Pick<ExtractedFile, "format" | "mimeType" | "text">
+
 export interface RedactFileOptions extends ExtractFileOptions {
   /** Styling and render scale for burned PDF redactions. */
   pdfStyle?: PdfRedactionStyle
