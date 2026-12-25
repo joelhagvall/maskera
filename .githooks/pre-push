@@ -1,6 +1,9 @@
 #!/bin/sh
 set -eu
 cd "$(git rev-parse --show-toplevel)"
+# git points GIT_DIR at this repo when the push comes from a linked worktree. A test that
+# runs `git init` in its own folder would then turn the shared repo into a bare one.
+unset $(git rev-parse --local-env-vars)
 
 node scripts/check-fresh-main.mjs
 node scripts/harness/repo-invariants.mjs
