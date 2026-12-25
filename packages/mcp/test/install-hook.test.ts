@@ -294,7 +294,9 @@ describe("installed prompt hook", () => {
       { url = npx, built = new Date(now - days * day).toISOString() } = {},
     ) => updateNotice(payload, env, now, url, built)
 
-    expect(notice(claude, cached, 30)).toBeUndefined()
+    // Three days in every thirty, since there may be no newer version to install.
+    const told = Array.from({ length: 95 }, (_, d) => d).filter((d) => notice(claude, cached, d))
+    expect(told).toEqual([30, 31, 32, 60, 61, 62, 90, 91, 92])
     expect(notice(claude, cached, 31)).toContain("npx -y @maskera/mcp doctor")
     expect(notice(cursor, cached, 31)).toContain("npx -y @maskera/mcp doctor")
     // The earlier hook command, which asks the registry on every prompt.
