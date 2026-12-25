@@ -117,6 +117,8 @@ Tools:
 - `maskera_list_sessions` / `maskera_clear_session` / `maskera_status`: Inspect session counts, clear memory, or check model and policy status.
 - `maskera_resume`: Exposed in `--approval-mode browser` to resume a paused raw-PII export once approved in `http://127.0.0.1:8787/_maskera`.
 
+Your client starts one stdio server per open session. When the model files are already on disk, the server keeps them out of memory until the first call that needs the model. That call takes about a quarter of a second longer on Apple Silicon, and the model then stays loaded until the server stops. If the files are missing, the server downloads and loads the model at start. `maskera_status` reports this in `engine.nerPhase`: `idle` (not loaded yet), `loading`, `ready` or `failed` (reason in `nerError`). The status check does not load the model or test its files. `proxy` and `wrap` still load the model at start.
+
 Built-in MCP `prompts` and `resources`:
 - Prompts: `maskera-workflow` (with optional `profile` and `custom_terms`) and `maskera-redact-file`.
 - Resources: `maskera://skills/maskera/SKILL.md` (agent operating guide) and `maskera://status`.
