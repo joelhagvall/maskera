@@ -1,7 +1,19 @@
 import { execFileSync, spawn } from "node:child_process"
 import { createHash } from "node:crypto"
 import { existsSync } from "node:fs"
-import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises"
+import {
+  cp,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  stat,
+  symlink,
+  utimes,
+  writeFile,
+} from "node:fs/promises"
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
@@ -102,15 +114,19 @@ function run(
   args: readonly string[],
   input: string,
   options: { cwd: string; env: NodeJS.ProcessEnv },
-): Promise<{ code: number | null; stderr: string }> {
+): Promise<{ code: number | null; stdout: string; stderr: string }> {
   return new Promise((done, fail) => {
-    const child = spawn(command, args, { ...options, stdio: ["pipe", "ignore", "pipe"] })
+    const child = spawn(command, args, { ...options, stdio: ["pipe", "pipe", "pipe"] })
+    let stdout = ""
+    child.stdout.on("data", (chunk: Buffer) => {
+      stdout += chunk.toString("utf8")
+    })
     let stderr = ""
     child.stderr.on("data", (chunk: Buffer) => {
       stderr += chunk.toString("utf8")
     })
     child.on("error", fail)
-    child.on("close", (code) => done({ code, stderr }))
+    child.on("close", (code) => done({ code, stdout, stderr }))
     child.stdin.end(input)
   })
 }
@@ -231,4 +247,71 @@ describe("installed prompt hook", () => {
       })
     }
   })
+
+  it("uses no character that sh, cmd.exe or PowerShell treats as syntax", async () => {
+    const dir = await makeTempDir()
+    await runInstall({ client: "claude-code", cwd: dir, project: true, withHook: true })
+    expect(await hookCommand(dir)).toMatch(/^[a-z]+(?: [a-z@/-]+)+$/)
+  })
+
+  it.runIf(existsSync(cliDistPath))(
+    "tells a hook-only user to update after 14 days without changing the verdict",
+    async () => {
+      const dir = await makeTempDir()
+      const folder = join(dir, "_npx", "0123456789abcdef")
+      const modules = join(folder, "node_modules")
+      const stamp = join(folder, ".maskera-update-check")
+      await mkdir(join(modules, "@maskera", "mcp"), { recursive: true })
+      await cp(resolve(cliDistPath, ".."), join(modules, "@maskera", "mcp", "dist"), {
+        recursive: true,
+      })
+      await writeFile(join(modules, "@maskera", "mcp", "package.json"), '{"type":"module"}')
+      await symlink(resolve(import.meta.dirname, "../../ner"), join(modules, "maskera"), "junction")
+      const start = (prompt: string, preferOffline: boolean) =>
+        run(
+          process.execPath,
+          [join(modules, "@maskera", "mcp", "dist", "cli.js"), "guard", "--rules-only"],
+          JSON.stringify({ hook_event_name: "UserPromptSubmit", prompt }),
+          {
+            cwd: dir,
+            env: {
+              PATH: process.env.PATH,
+              HOME: dir,
+              ...(preferOffline ? { npm_config_prefer_offline: "true" } : {}),
+            },
+          },
+        )
+      const clean = "Kan du refaktorera funktionen?"
+      const personal = "Ring 070-174 06 58"
+      const daysAgo = (days: number) => new Date(Date.now() - days * 24 * 60 * 60 * 1000)
+      const quiet = { code: 0, stdout: "", stderr: "" }
+
+      // First hook run after npm installed the package, then a recent check.
+      expect(await start(clean, true)).toEqual(quiet)
+      await utimes(stamp, daysAgo(13), daysAgo(13))
+      expect(await start(clean, true)).toEqual(quiet)
+
+      await utimes(stamp, daysAgo(15), daysAgo(15))
+      const reminded = await start(clean, true)
+      expect(reminded).toMatchObject({ code: 0, stderr: "" })
+      expect(JSON.parse(reminded.stdout)).toEqual({
+        systemMessage: expect.stringContaining("npx -y @maskera/mcp doctor"),
+      })
+      const blocked = await start(personal, true)
+      expect(blocked).toMatchObject({ code: 2, stdout: "" })
+      expect(blocked.stderr).toMatch(/Blocked: detected 1 PII.*\n.*npx -y @maskera\/mcp doctor/)
+      // The hook itself never counts as an update check.
+      expect((await stat(stamp)).mtimeMs).toBeLessThan(daysAgo(14).getTime())
+
+      // A plain npx start has asked the registry, so the reminder goes away.
+      expect(await start(clean, false)).toEqual(quiet)
+      expect(await start(clean, true)).toEqual(quiet)
+
+      // A cache that cannot be written costs only the reminder.
+      await rm(stamp)
+      await mkdir(stamp)
+      expect(await start(personal, false)).toMatchObject({ code: 2 })
+    },
+    60_000,
+  )
 })

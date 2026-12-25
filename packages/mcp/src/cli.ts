@@ -7,6 +7,7 @@ import type { ApprovalMode } from "./approvals"
 import type { MaskeraEngine, MaskMode } from "./engine"
 import type { InstallClient, InstallResult, InstallTransport } from "./install"
 import type { ServiceAction } from "./service"
+import { updateNotice } from "./update-notice"
 
 declare const __MASKERA_MCP_VERSION__: string | undefined
 
@@ -503,6 +504,8 @@ async function main(): Promise<void> {
   console.debug = writeStderr
   console.warn = writeStderr
 
+  const updateReminder = await updateNotice()
+
   if (args.command === "service") {
     const { runService } = await import("./service")
     const action: ServiceAction = args.serviceAction ?? "status"
@@ -846,6 +849,14 @@ async function main(): Promise<void> {
           `[maskera-guard] Blocked: detected ${result.totalRedactions} PII item(s) (${summary}). Redact with maskera before sending.\n`,
         )
         blockedExit = true
+      }
+      if (updateReminder) {
+        // Claude Code shows `systemMessage` to the user. Its plain stdout would reach the model.
+        if (!blockedExit && /"hook_event_name"\s*:\s*"UserPromptSubmit"/.test(raw)) {
+          process.stdout.write(`${JSON.stringify({ systemMessage: updateReminder })}\n`)
+        } else {
+          process.stderr.write(`[maskera-guard] ${updateReminder}\n`)
+        }
       }
     } finally {
       if (usedOcr) {
