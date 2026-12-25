@@ -1,7 +1,10 @@
 import type { NerRecognizer } from "maskera"
 
-/** Aim for a part to take this long, so progress shows and an edit gets through soon. */
-const PART_MS = 2_000
+/**
+ * Aim for a part to take this long. Shorter parts let an edit through sooner but fill the
+ * model's batches worse: 2 s made a text about 10 % slower on one thread.
+ */
+const PART_MS = 4_000
 /** Shorter texts are analyzed in one go. */
 const SHORT_TEXT_CHARS = 3_000
 /** The first part measures the device, so it is small enough for the slowest ones. */
