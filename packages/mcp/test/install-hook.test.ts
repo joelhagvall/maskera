@@ -9,9 +9,7 @@ import {
   readFile,
   realpath,
   rm,
-  stat,
   symlink,
-  utimes,
   writeFile,
 } from "node:fs/promises"
 import { createServer } from "node:http"
@@ -21,6 +19,7 @@ import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { afterEach, describe, expect, it } from "vitest"
 import { runInstall } from "../src/install"
+import { updateNotice } from "../src/update-notice"
 
 const cliDistPath = resolve(import.meta.dirname, "../dist/cli.js")
 const cleanups: Array<() => Promise<unknown>> = []
@@ -248,70 +247,95 @@ describe("installed prompt hook", () => {
     }
   })
 
+  it.each([
+    ["npx @maskera/mcp guard", "npx -y --prefer-offline --no-audit @maskera/mcp guard"],
+    [
+      "npx --yes @maskera/mcp guard --rules-only",
+      "npx -y --prefer-offline --no-audit @maskera/mcp guard --rules-only",
+    ],
+    [
+      "npx -y --prefer-offline @maskera/mcp guard",
+      "npx -y --prefer-offline --no-audit @maskera/mcp guard",
+    ],
+    [
+      "npx -y @maskera/mcp@0.6.5 guard",
+      "npx -y --prefer-offline --no-audit @maskera/mcp@0.6.5 guard",
+    ],
+  ])("handles a hook typed by hand: %s", async (before, after) => {
+    const dir = await makeTempDir()
+    await mkdir(join(dir, ".cursor"))
+    const path = join(dir, ".cursor", "hooks.json")
+    await writeFile(path, JSON.stringify({ hooks: { beforeSubmitPrompt: [{ command: before }] } }))
+    await runInstall({ client: "cursor", cwd: dir, withHook: true })
+    const { hooks } = JSON.parse(await readFile(path, "utf8")) as {
+      hooks: { beforeSubmitPrompt: Array<{ command: string }> }
+    }
+    expect(hooks.beforeSubmitPrompt[0]?.command).toBe(after)
+    expect(hooks.beforeSubmitPrompt).toHaveLength(1)
+  })
+
   it("uses no character that sh, cmd.exe or PowerShell treats as syntax", async () => {
     const dir = await makeTempDir()
     await runInstall({ client: "claude-code", cwd: dir, project: true, withHook: true })
     expect(await hookCommand(dir)).toMatch(/^[a-z]+(?: [a-z@/-]+)+$/)
   })
 
+  it("tells hook users what npm will not: an old version, or a hook that waits for npm", () => {
+    const day = 24 * 60 * 60 * 1000
+    const now = Date.parse("2026-12-25T12:00:00Z")
+    const claude = JSON.stringify({ hook_event_name: "UserPromptSubmit", prompt: "Hej" })
+    const cursor = JSON.stringify({ hook_event_name: "beforeSubmitPrompt", prompt: "Hej" })
+    const cached = { npm_config_prefer_offline: "true" }
+    const npx = "file:///x/.npm/_npx/0123456789abcdef/node_modules/@maskera/mcp/dist/cli.js"
+    const notice = (
+      payload: string,
+      env: Record<string, string>,
+      days: number,
+      { url = npx, built = new Date(now - days * day).toISOString() } = {},
+    ) => updateNotice(payload, env, now, url, built)
+
+    expect(notice(claude, cached, 30)).toBeUndefined()
+    expect(notice(claude, cached, 31)).toContain("npx -y @maskera/mcp doctor")
+    expect(notice(cursor, cached, 31)).toContain("npx -y @maskera/mcp doctor")
+    // The earlier hook command, which asks the registry on every prompt.
+    expect(notice(claude, {}, 0)).toContain("install claude-code --with-hook")
+    expect(notice(cursor, {}, 0)).toContain("install cursor --with-hook")
+    // Pipes, other ways to run the package, and a build that does not know its date.
+    expect(notice("Hej", {}, 99)).toBeUndefined()
+    expect(notice(claude, {}, 99, { url: pathToFileURL(cliDistPath).href })).toBeUndefined()
+    expect(notice(claude, cached, 0, { built: "" })).toBeUndefined()
+  })
+
   it.runIf(existsSync(cliDistPath))(
-    "tells a hook-only user to update after 14 days without changing the verdict",
+    "shows the notice without changing the verdict or what the model sees",
     async () => {
       const dir = await makeTempDir()
-      const folder = join(dir, "_npx", "0123456789abcdef")
-      const modules = join(folder, "node_modules")
-      const stamp = join(folder, ".maskera-update-check")
+      const modules = join(dir, "_npx", "0123456789abcdef", "node_modules")
       await mkdir(join(modules, "@maskera", "mcp"), { recursive: true })
       await cp(resolve(cliDistPath, ".."), join(modules, "@maskera", "mcp", "dist"), {
         recursive: true,
       })
       await writeFile(join(modules, "@maskera", "mcp", "package.json"), '{"type":"module"}')
       await symlink(resolve(import.meta.dirname, "../../ner"), join(modules, "maskera"), "junction")
-      const start = (prompt: string, preferOffline: boolean) =>
+      const start = (prompt: string, env: Record<string, string>, ...flags: string[]) =>
         run(
           process.execPath,
-          [join(modules, "@maskera", "mcp", "dist", "cli.js"), "guard", "--rules-only"],
+          [join(modules, "@maskera", "mcp", "dist", "cli.js"), "guard", "--rules-only", ...flags],
           JSON.stringify({ hook_event_name: "UserPromptSubmit", prompt }),
-          {
-            cwd: dir,
-            env: {
-              PATH: process.env.PATH,
-              HOME: dir,
-              ...(preferOffline ? { npm_config_prefer_offline: "true" } : {}),
-            },
-          },
+          { cwd: dir, env: { PATH: process.env.PATH, HOME: dir, ...env } },
         )
       const clean = "Kan du refaktorera funktionen?"
-      const personal = "Ring 070-174 06 58"
-      const daysAgo = (days: number) => new Date(Date.now() - days * 24 * 60 * 60 * 1000)
-      const quiet = { code: 0, stdout: "", stderr: "" }
 
-      // First hook run after npm installed the package, then a recent check.
-      expect(await start(clean, true)).toEqual(quiet)
-      await utimes(stamp, daysAgo(13), daysAgo(13))
-      expect(await start(clean, true)).toEqual(quiet)
-
-      await utimes(stamp, daysAgo(15), daysAgo(15))
-      const reminded = await start(clean, true)
-      expect(reminded).toMatchObject({ code: 0, stderr: "" })
-      expect(JSON.parse(reminded.stdout)).toEqual({
-        systemMessage: expect.stringContaining("npx -y @maskera/mcp doctor"),
+      const told = await start(clean, {})
+      expect(told).toMatchObject({ code: 0, stderr: "" })
+      expect(JSON.parse(told.stdout)).toEqual({
+        systemMessage: expect.stringContaining("install claude-code --with-hook"),
       })
-      const blocked = await start(personal, true)
+      const blocked = await start("Ring 070-174 06 58", {})
       expect(blocked).toMatchObject({ code: 2, stdout: "" })
-      expect(blocked.stderr).toMatch(/Blocked: detected 1 PII.*\n.*npx -y @maskera\/mcp doctor/)
-      // The hook itself never counts as an update check.
-      expect((await stat(stamp)).mtimeMs).toBeLessThan(daysAgo(14).getTime())
-
-      // A plain npx start has asked the registry, so the reminder goes away.
-      expect(await start(clean, false)).toEqual(quiet)
-      expect(await start(clean, true)).toEqual(quiet)
-
-      // A cache that cannot be written costs only the reminder.
-      await rm(stamp)
-      await mkdir(stamp)
-      expect(await start(personal, false)).toMatchObject({ code: 2 })
+      expect(blocked.stderr).toMatch(/Blocked: detected 1 PII.*\n.*install claude-code --with-hook/)
+      expect((await start(clean, {}, "--redact")).stdout).not.toContain("systemMessage")
     },
-    60_000,
+    20_000,
   )
 })

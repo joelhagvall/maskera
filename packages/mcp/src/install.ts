@@ -161,14 +161,17 @@ function buildStdioArgs(options: InstallOptions): string[] {
   return args
 }
 
-/** Hook command from earlier installs. npx asks the registry about it on every prompt. */
-const REGISTRY_GUARD = "npx -y @maskera/mcp guard"
 /**
  * Runs the cached package without waiting for the registry. npm audits the tree again when
  * a file inside it changes (the model download does that), hence `--no-audit`. Plain
  * `npx -y @maskera/mcp` (MCP server, proxy, doctor, install) updates the same cache entry.
  */
-const CACHED_GUARD = "npx -y --prefer-offline --no-audit @maskera/mcp guard"
+const CACHED_NPX = "npx -y --prefer-offline --no-audit"
+const CACHED_GUARD = `${CACHED_NPX} @maskera/mcp guard`
+/** The same command from an earlier install or typed by hand, with or without a pinned version. */
+const ANY_NPX_GUARD =
+  /\bnpx(?: (?:-y|--yes|--prefer-offline|--no-audit))* (@maskera\/mcp(?:@[\w.^~-]+)? guard)\b/g
+const ANY_GUARD = /@maskera\/mcp(?:@[\w.^~-]+)? guard\b/
 
 function buildGuardCommand(options: InstallOptions): string {
   const parts = [CACHED_GUARD]
@@ -282,9 +285,9 @@ function mergeGuardHook(existing: unknown, entry: Record<string, unknown>): unkn
   const merged = list.map((item) => {
     if (typeof item !== "object" || item === null) return item
     const json = JSON.stringify(item)
-    if (!json.includes("@maskera/mcp guard")) return item
+    if (!ANY_GUARD.test(json)) return item
     configured = true
-    return JSON.parse(json.replaceAll(REGISTRY_GUARD, CACHED_GUARD)) as unknown
+    return JSON.parse(json.replace(ANY_NPX_GUARD, `${CACHED_NPX} $1`)) as unknown
   })
   return configured ? merged : [...merged, entry]
 }

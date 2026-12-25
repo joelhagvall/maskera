@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process"
 import { readFileSync } from "node:fs"
 import { defineConfig } from "tsup"
 
@@ -5,7 +6,21 @@ const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), 
   version: string
 }
 
+/** Commit date, so that the same commit always builds the same files. Empty outside git. */
+function committedAt(): string {
+  try {
+    return execFileSync("git", ["log", "-1", "--format=%cI"], {
+      cwd: new URL(".", import.meta.url),
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim()
+  } catch {
+    return ""
+  }
+}
+
 const DEFINE = {
+  __MASKERA_MCP_COMMITTED_AT__: JSON.stringify(committedAt()),
   __MASKERA_MCP_VERSION__: JSON.stringify(pkg.version),
 }
 

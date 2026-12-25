@@ -137,7 +137,7 @@ npx -y @maskera/mcp redact journal.txt -o journal.draft.txt
 npx -y @maskera/mcp guard --file journal.pdf
 ```
 
-`install --with-hook` writes `npx -y --prefer-offline --no-audit @maskera/mcp guard`. It runs the version npm already has, so prompts are checked even when the npm registry is slow or down. A plain `npx -y @maskera/mcp` start (the stdio server, `proxy`, `wrap`, `doctor`) downloads new versions and the hook then uses them. If you only use the hook, it tells you after 14 days to run `npx -y @maskera/mcp doctor`, which updates it. Run `install <client> --with-hook` again to move an older hook to this command. Its flags are kept.
+`install --with-hook` writes `npx -y --prefer-offline --no-audit @maskera/mcp guard`. It runs the version npm already has, so prompts are checked even when the npm registry is slow or down. A plain `npx -y @maskera/mcp` start (the stdio server, `proxy`, `wrap`, `doctor`) downloads new versions and the hook then uses them. If you only use the hook, it tells you when its version is more than 30 days old. `npx -y @maskera/mcp doctor` then updates it (npm 9.6.7 or later). Run `install <client> --with-hook` again in each project to move an older hook to this command. Its flags are kept.
 
 ## 4. Agent skill (`SKILL.md`)
 

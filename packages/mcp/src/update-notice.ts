@@ -1,29 +1,29 @@
-import { stat, writeFile } from "node:fs/promises"
+declare const __MASKERA_MCP_COMMITTED_AT__: string | undefined
 
-const MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000
-const NOTICE = "Maskera has not checked for updates in 14 days. Run: npx -y @maskera/mcp doctor"
+const MAX_AGE_DAYS = 30
+const PROMPT_EVENT = /"hook_event_name"\s*:\s*"(?:UserPromptSubmit|beforeSubmitPrompt)"/
 
 /**
- * The prompt hook runs with `--prefer-offline`, so it never learns about new versions.
- * Every other npx start has just asked the registry and records that in npm's npx folder.
- * Returns a notice when the last one is too old. Local only: no network and no processes.
+ * What a prompt hook should tell its user about updates, or undefined. Looks only at how
+ * npx was started and how old this build is: no network, files or processes.
  */
-export async function updateNotice(): Promise<string | undefined> {
-  const npxFolder = /^.*\/_npx\/[^/]+\//.exec(import.meta.url)?.[0]
-  if (!npxFolder) return undefined
-  const stamp = new URL(".maskera-update-check", npxFolder)
-  // No stamp means npm just installed the package, which also asked the registry.
-  const checkedAt =
-    process.env.npm_config_prefer_offline === "true"
-      ? await stat(stamp).then(
-          (s) => s.mtimeMs,
-          () => undefined,
-        )
-      : undefined
-  if (checkedAt === undefined) {
-    // An unwritable npm cache only costs the notice, never the verdict.
-    await writeFile(stamp, "").catch(() => {})
-    return undefined
+export function updateNotice(
+  payload: string,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+  now = Date.now(),
+  moduleUrl = import.meta.url,
+  committedAt = typeof __MASKERA_MCP_COMMITTED_AT__ === "string"
+    ? __MASKERA_MCP_COMMITTED_AT__
+    : "",
+): string | undefined {
+  if (!moduleUrl.includes("/_npx/") || !PROMPT_EVENT.test(payload)) return undefined
+  if (env.npm_config_prefer_offline !== "true") {
+    const client = payload.includes("beforeSubmitPrompt") ? "cursor" : "claude-code"
+    return `This Maskera hook waits for the npm registry on every prompt and lets prompts through when npm is down. Run in this project: npx -y @maskera/mcp install ${client} --with-hook`
   }
-  return Date.now() - checkedAt > MAX_AGE_MS ? NOTICE : undefined
+  // With --prefer-offline the hook never learns about new versions.
+  const ageDays = (now - Date.parse(committedAt)) / 86_400_000
+  return ageDays > MAX_AGE_DAYS
+    ? `This Maskera version is more than ${MAX_AGE_DAYS} days old. Check for a newer one: npx -y @maskera/mcp doctor`
+    : undefined
 }

@@ -504,8 +504,6 @@ async function main(): Promise<void> {
   console.debug = writeStderr
   console.warn = writeStderr
 
-  const updateReminder = await updateNotice()
-
   if (args.command === "service") {
     const { runService } = await import("./service")
     const action: ServiceAction = args.serviceAction ?? "status"
@@ -850,12 +848,13 @@ async function main(): Promise<void> {
         )
         blockedExit = true
       }
-      if (updateReminder) {
+      const notice = args.file ? undefined : updateNotice(raw)
+      if (notice) {
         // Claude Code shows `systemMessage` to the user. Its plain stdout would reach the model.
         if (!blockedExit && /"hook_event_name"\s*:\s*"UserPromptSubmit"/.test(raw)) {
-          process.stdout.write(`${JSON.stringify({ systemMessage: updateReminder })}\n`)
+          process.stdout.write(`${JSON.stringify({ systemMessage: notice })}\n`)
         } else {
-          process.stderr.write(`[maskera-guard] ${updateReminder}\n`)
+          process.stderr.write(`[maskera-guard] ${notice}\n`)
         }
       }
     } finally {
