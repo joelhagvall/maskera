@@ -137,6 +137,8 @@ npx -y @maskera/mcp redact journal.txt -o journal.draft.txt
 npx -y @maskera/mcp guard --file journal.pdf
 ```
 
+`install --with-hook` writes `npx -y --prefer-offline --no-audit @maskera/mcp guard`. It runs the version npm already has, so prompts are checked even when the npm registry is slow or down. A plain `npx -y @maskera/mcp` start (the stdio server, `proxy`, `wrap`, `doctor`) downloads new versions and the hook then uses them. If you only use the hook, run `npx -y @maskera/mcp doctor` to update. Run `install <client> --with-hook` again to move an older hook to this command. Its flags are kept.
+
 ## 4. Agent skill (`SKILL.md`)
 
 Install the skill directly in Claude Code, Codex, Cursor, or OpenCode:

@@ -161,8 +161,17 @@ function buildStdioArgs(options: InstallOptions): string[] {
   return args
 }
 
+/** Hook command from earlier installs. npx asks the registry about it on every prompt. */
+const REGISTRY_GUARD = "npx -y @maskera/mcp guard"
+/**
+ * Runs the cached package without waiting for the registry. npm audits the tree again when
+ * a file inside it changes (the model download does that), hence `--no-audit`. Plain
+ * `npx -y @maskera/mcp` (MCP server, proxy, doctor, install) updates the same cache entry.
+ */
+const CACHED_GUARD = "npx -y --prefer-offline --no-audit @maskera/mcp guard"
+
 function buildGuardCommand(options: InstallOptions): string {
-  const parts = ["npx", "-y", "@maskera/mcp", "guard"]
+  const parts = [CACHED_GUARD]
   if (options.rulesOnly) parts.push("--rules-only")
   if (options.profile) parts.push("--profile", options.profile)
   for (const term of options.customTerms ?? []) {
@@ -266,6 +275,20 @@ async function mergeJsonConfig(
   return { snippet, written: !dryRun }
 }
 
+/** Adds the guard hook once. An existing one keeps its flags and gets the cached command. */
+function mergeGuardHook(existing: unknown, entry: Record<string, unknown>): unknown[] {
+  const list: unknown[] = Array.isArray(existing) ? existing : []
+  let configured = false
+  const merged = list.map((item) => {
+    if (typeof item !== "object" || item === null) return item
+    const json = JSON.stringify(item)
+    if (!json.includes("@maskera/mcp guard")) return item
+    configured = true
+    return JSON.parse(json.replaceAll(REGISTRY_GUARD, CACHED_GUARD)) as unknown
+  })
+  return configured ? merged : [...merged, entry]
+}
+
 async function installGuardHook(
   client: InstallClient,
   cwd: string,
@@ -279,26 +302,9 @@ async function installGuardHook(
       rootObj.hooks && typeof rootObj.hooks === "object" && !Array.isArray(rootObj.hooks)
         ? ({ ...(rootObj.hooks as Record<string, unknown>) } as Record<string, unknown>)
         : {}
-    const existingList = Array.isArray(hooksObj.UserPromptSubmit)
-      ? [...(hooksObj.UserPromptSubmit as unknown[])]
-      : []
-    const alreadyConfigured = existingList.some(
-      (entry) =>
-        typeof entry === "object" &&
-        entry !== null &&
-        JSON.stringify(entry).includes("@maskera/mcp guard"),
-    )
-    if (!alreadyConfigured) {
-      existingList.push({
-        hooks: [
-          {
-            type: "command",
-            command: guardCommand,
-          },
-        ],
-      })
-    }
-    hooksObj.UserPromptSubmit = existingList
+    hooksObj.UserPromptSubmit = mergeGuardHook(hooksObj.UserPromptSubmit, {
+      hooks: [{ type: "command", command: guardCommand }],
+    })
     rootObj.hooks = hooksObj
     if (!dryRun) {
       await mkdir(dirname(hookPath), { recursive: true })
@@ -314,19 +320,9 @@ async function installGuardHook(
       rootObj.hooks && typeof rootObj.hooks === "object" && !Array.isArray(rootObj.hooks)
         ? ({ ...(rootObj.hooks as Record<string, unknown>) } as Record<string, unknown>)
         : {}
-    const existingList = Array.isArray(hooksObj.beforeSubmitPrompt)
-      ? [...(hooksObj.beforeSubmitPrompt as unknown[])]
-      : []
-    const alreadyConfigured = existingList.some(
-      (entry) =>
-        typeof entry === "object" &&
-        entry !== null &&
-        JSON.stringify(entry).includes("@maskera/mcp guard"),
-    )
-    if (!alreadyConfigured) {
-      existingList.push({ command: guardCommand })
-    }
-    hooksObj.beforeSubmitPrompt = existingList
+    hooksObj.beforeSubmitPrompt = mergeGuardHook(hooksObj.beforeSubmitPrompt, {
+      command: guardCommand,
+    })
     rootObj.version = typeof rootObj.version === "number" ? rootObj.version : 1
     rootObj.hooks = hooksObj
     if (!dryRun) {
