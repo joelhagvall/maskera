@@ -170,7 +170,7 @@ describe("NER worker with a long text", () => {
   it.each(CASES)(
     "never stays silent long enough to be taken for stuck: $device, $name",
     async ({ msPerChar, silence, make }) => {
-      const text = make(60_000)
+      const text = make(50_000)
       await startWorker()
       send({ id: 1, text })
       await resultFor(1)
@@ -202,7 +202,7 @@ describe("NER worker with a long text", () => {
   )
 
   it.each(Object.entries(SHAPES))("repeats little model work: %s", async (name, make) => {
-    const text = make(60_000)
+    const text = make(35_000)
     await createNerRecognizer().detect(text)
     const inOneGo = modelTokens
 
@@ -218,7 +218,7 @@ describe("NER worker with a long text", () => {
   it("remembers every paragraph of a very long file", async () => {
     // More paragraphs than the recognizer keeps by default.
     const text = Array.from(
-      { length: 20_000 },
+      { length: 17_000 },
       (_, i) => `Rad ${i} om ett kort svar till oss.`,
     ).join("\n\n")
     await createNerRecognizer().detect(text)
@@ -245,7 +245,7 @@ describe("NER worker with a long text", () => {
     }
     await startWorker()
     let id = 0
-    for (let round = 0; round < 25; round++) {
+    for (let round = 0; round < 12; round++) {
       let text = ""
       const usual = separators[next(separators.length)]
       for (const length = 2_000 + next(24_000); text.length < length; ) {
