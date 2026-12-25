@@ -55,15 +55,17 @@ function countingRecognizer() {
   return { seen, recognizer }
 }
 
+const offlineEnv = (cacheDir: string) => ({
+  PATH: process.env.PATH,
+  HOME: cacheDir,
+  MASKERA_CACHE_DIR: cacheDir,
+  MASKERA_ALLOW_REMOTE_MODELS: "0",
+})
+
 function openStdioServer(cacheDir: string) {
   const child = spawn(process.execPath, [distCli], {
     stdio: ["pipe", "pipe", "ignore"],
-    env: {
-      PATH: process.env.PATH,
-      HOME: cacheDir,
-      MASKERA_CACHE_DIR: cacheDir,
-      MASKERA_ALLOW_REMOTE_MODELS: "0",
-    },
+    env: offlineEnv(cacheDir),
   })
   const waiting = new Map<number, (message: Record<string, unknown>) => void>()
   createInterface({ input: child.stdout }).on("line", (line) => {
@@ -176,7 +178,7 @@ describe("stdio server keeps a cached model out of memory until a call needs it"
     expect(defaultModelCacheDir()).toBe(resolve(String(env.cacheDir)))
   })
 
-  it("plain warmup still loads a cached model for the proxy and wrap", async () => {
+  it("plain warmup loads a cached model at once", async () => {
     const { seen, recognizer } = countingRecognizer()
     const nerOptions = { cacheDir: await modelCache(MODEL_FILES) }
     createMaskeraEngine({ recognizer, nerOptions }).warmup()
@@ -198,6 +200,32 @@ describe("stdio server keeps a cached model out of memory until a call needs it"
       }
     } finally {
       await server.close()
+    }
+  }, 20_000)
+
+  it("built proxy loads a cached model at start, before any request", async () => {
+    const child = spawn(process.execPath, [distCli, "proxy", "--port", "0"], {
+      stdio: ["ignore", "ignore", "pipe"],
+      env: offlineEnv(await modelCache(MODEL_FILES)),
+    })
+    try {
+      const url = await new Promise<string>((found, failed) => {
+        let log = ""
+        child.stderr.on("data", (chunk) => {
+          log += String(chunk)
+          const listening = /listening on (http:\/\/\S+)/.exec(log)?.[1]
+          if (listening) found(listening)
+        })
+        child.on("exit", () => failed(new Error(`proxy stopped: ${log}`)))
+      })
+      const status = (await (await fetch(`${url}/_maskera/status`)).json()) as {
+        engine: { nerPhase: string }
+      }
+      expect(["loading", "failed"]).toContain(status.engine.nerPhase)
+    } finally {
+      const closed = new Promise((done) => child.on("close", done))
+      child.kill("SIGTERM")
+      await closed
     }
   }, 20_000)
 

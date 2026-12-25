@@ -92,8 +92,8 @@ export interface MaskeraEngine {
    * `status().nerError` and never cause unhandled promise rejections.
    *
    * With `unlessCached`, model files that are already on disk stay unloaded until
-   * the first call that needs them. Missing files still load now, so a download
-   * never waits for that call.
+   * the first call that needs them. Files missing at this point still load now, so that
+   * the first call does not wait for the download. Files deleted later are downloaded then.
    */
   warmup(options?: { unlessCached?: boolean }): void
   /** Clears the in-memory span cache. */

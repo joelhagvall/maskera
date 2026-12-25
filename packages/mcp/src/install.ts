@@ -368,7 +368,7 @@ export async function runInstall(options: InstallOptions): Promise<InstallResult
   const verifyStep =
     transport === "http"
       ? `Start "npx -y @maskera/mcp proxy" first, open http://127.0.0.1:8787/_maskera, and ask your agent to call maskera_status.`
-      : `Restart ${options.client} (or open a new session) and ask the agent to call maskera_status.`
+      : `Restart ${options.client} (or open a new session) and ask the agent to call maskera_status, then maskera_redact on a made-up name to test the model.`
 
   const hookFields = hookResult
     ? { hookPath: hookResult.hookPath, hookWritten: hookResult.hookWritten }
