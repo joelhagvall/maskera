@@ -103,6 +103,47 @@ const wave = (texts: readonly string[]): string[][] => {
   return out
 }
 
+/** Seeded number generator: `rnd(n)` is an integer from 0 up to n. */
+const seeded = (seed: number) => {
+  let s = Math.imul(seed, 0x9e3779b1)
+  return (n: number) => {
+    s = (Math.imul(s, 69069) + 1) >>> 0
+    return Math.floor((s / 2 ** 32) * n)
+  }
+}
+
+/**
+ * The queue before callers existed: run everything that waits as one wave, then take what
+ * arrived meanwhile. `arrivals[k]` are the calls, as lists of paragraphs, made during run k.
+ */
+const firstComeFirstServed = (arrivals: readonly string[][][]) => {
+  const out: string[][] = []
+  const known = new Set<string>()
+  const seen = { late: 0, repeated: 0 }
+  let queue: string[] = []
+  const arrive = (run: number) => {
+    for (const text of (arrivals[run] ?? []).flat()) {
+      if (known.has(text)) seen.repeated++
+      else queue.push(text)
+    }
+  }
+  arrive(0)
+  while (queue.length) {
+    const fresh = new Set(queue.filter((text) => !known.has(text)))
+    seen.repeated += queue.length - fresh.size
+    queue = []
+    const batches = wave([...fresh])
+    batches.forEach((batch, i) => {
+      out.push(batch)
+      const before = queue.length
+      arrive(out.length)
+      if (i < batches.length - 1) seen.late += queue.length - before
+      for (const text of batch) known.add(text)
+    })
+  }
+  return { out, seen }
+}
+
 const heavyParagraphs = (n = 120) =>
   Array.from({ length: n }, (_, i) => words(90 + ((i * 37) % 60)))
 
@@ -143,10 +184,53 @@ describe("batches of a caller that is alone", () => {
   })
 })
 
+describe("calls without a caller", () => {
+  it("run in the same batches and order as before callers existed", async () => {
+    const total = { runs: 0, late: 0, repeated: 0, waves: 0 }
+    for (let seed = 1; seed <= 150; seed++) {
+      runs = []
+      const rnd = seeded(seed)
+      const pool: string[] = []
+      const call = () =>
+        Array.from({ length: rnd(3) ? 1 + rnd(3) : 1 + rnd(30) }, () => {
+          const old = pool[rnd(pool.length)]
+          if (old && !rnd(5)) return old
+          const text = words(12 + rnd(rnd(2) ? 30 : 200))
+          pool.push(text)
+          return text
+        })
+      const arrivals = Array.from({ length: 1 + rnd(12) }, (_, i) =>
+        Array.from({ length: i ? rnd(4) : 1 + rnd(20) }, call),
+      )
+      const recognizer = await load()
+      const jobs: Promise<unknown>[] = []
+      const issue = (run: number) => {
+        for (const paragraphs of arrivals[run] ?? [])
+          jobs.push(recognizer.detect(paragraphs.join("\n\n")))
+      }
+      onRun = issue
+      issue(0)
+      for (let i = 0; i < jobs.length; i++) await jobs[i]
+      const expected = firstComeFirstServed(arrivals)
+      expect(runs, `seed ${seed}`).toEqual(expected.out)
+      total.runs += runs.length
+      total.late += expected.seen.late
+      total.repeated += expected.seen.repeated
+      if (runs.length > 1) total.waves++
+    }
+    // The patterns that could tell the two queues apart did occur.
+    expect(total.runs).toBeGreaterThan(1000)
+    expect(total.late).toBeGreaterThan(1000)
+    expect(total.repeated).toBeGreaterThan(300)
+    expect(total.waves).toBeGreaterThan(100)
+  })
+})
+
 describe("overlapping callers", () => {
   it.each([
-    ["without a caller", undefined, undefined],
-    ["with callers", {}, {}],
+    ["the long job has no caller", undefined, {}],
+    ["the short text has no caller", {}, undefined],
+    ["both have one", {}, {}],
   ])("answers a short text two runs after it arrives behind a long job, %s", async (_, a, b) => {
     const recognizer = await load()
     const short = `${words(10)} w${NAME_ID}`
@@ -225,10 +309,11 @@ describe("overlapping callers", () => {
     const recognizer = await load()
     const heavy = heavyParagraphs(30)
     const late = [`${words(300)} w${BROKEN_ID}`, words(9)]
+    const callers = [{}, {}]
     let small: Promise<PromiseSettledResult<unknown>[]> | undefined
     onRun = (run) => {
       if (run === 1)
-        small = Promise.allSettled(late.map((t) => recognizer.detect(t, { caller: {} })))
+        small = Promise.allSettled(late.map((t, i) => recognizer.detect(t, { caller: callers[i] })))
     }
     const big = await Promise.allSettled(heavy.map((p) => recognizer.detect(p)))
     const [broken, fine] = (await small) ?? []
@@ -236,50 +321,79 @@ describe("overlapping callers", () => {
     expect(broken?.status).toBe("rejected")
     expect(fine?.status).toBe("fulfilled")
     await expect(recognizer.detect(words(9))).resolves.toEqual([])
+    // The failed text was not cached, and its caller is let in again.
+    const before = runs.length
+    await expect(recognizer.detect(late[0] as string, { caller: callers[0] })).rejects.toThrow(
+      "model run failed",
+    )
+    expect(runs.length).toBe(before + 1)
   })
 
-  it.each([1, 2, 3, 4, 5, 6, 7, 8])(
-    "answers every caller right in random schedule %i",
-    async (seed) => {
-      let s = seed
-      const rnd = (n: number) => {
-        s = (Math.imul(s, 69069) + 1) >>> 0
-        return Math.floor((s / 2 ** 32) * n)
-      }
+  it("answers every call once, right and without starving a long job, in random schedules", async () => {
+    const total = { calls: 0, contested: 0, repeated: 0, longJobs: 0 }
+    for (let seed = 1; seed <= 60; seed++) {
+      runs = []
+      const rnd = seeded(seed)
       const recognizer = await load()
-      const callers = [undefined, {}, {}, {}]
+      const callers = [undefined, {}, {}]
+      const pool: string[] = []
+      const paragraph = () => {
+        const old = pool[rnd(pool.length)]
+        if (old && !rnd(6)) {
+          total.repeated++
+          return old
+        }
+        const text = words(12 + rnd(150)) + (rnd(3) ? "" : ` w${NAME_ID}`)
+        pool.push(text)
+        return text
+      }
       const jobs: Promise<void>[] = []
-      let left = 60
+      let answers = 0
       const issue = () => {
-        left--
-        const paragraphs = Array.from({ length: rnd(4) ? 1 : 1 + rnd(30) }, () => {
-          const text = words(12 + rnd(150))
-          return rnd(3) ? text : `${text} w${NAME_ID}`
-        })
-        const text = paragraphs.join("\n\n")
+        const text = Array.from({ length: rnd(4) ? 1 + rnd(3) : 1 + rnd(40) }, paragraph).join(
+          "\n\n",
+        )
+        const at = [...text.matchAll(new RegExp(`w${NAME_ID}(?!\\d)`, "g"))].map((m) => m.index)
+        const caller = rnd(3) ? {} : callers[rnd(callers.length)]
         jobs.push(
-          recognizer
-            .detect(text, { caller: callers[rnd(callers.length + 1)] ?? {} })
-            .then((found) => {
-              const at = [...text.matchAll(new RegExp(`w${NAME_ID}(?!\\d)`, "g"))].map(
-                (m) => m.index,
-              )
-              expect(found.map((d) => d.start)).toEqual(at)
-            }),
+          recognizer.detect(text, { caller }).then((found) => {
+            answers++
+            expect(found.map((d) => d.start)).toEqual(at)
+          }),
         )
       }
+      // This job starts first, so it is the oldest until it is done.
+      const long = Array.from({ length: 40 + rnd(80) }, () => words(60 + rnd(150)))
+      const own = new Set(long)
+      let longDone = 0
+      jobs.push(
+        recognizer.detect(long.join("\n\n"), { caller: {} }).then(() => {
+          answers++
+          longDone = runs.length
+        }),
+      )
+      let left = 40
       onRun = () => {
-        for (let n = rnd(4); n > 0 && left > 0; n--) issue()
+        for (let n = rnd(4); n > 0 && left > 0; n--, left--) issue()
       }
-      while (left > 0) {
-        issue()
-        await jobs.at(-1)
-      }
-      await Promise.all(jobs)
-      expect(jobs).toHaveLength(60)
+      for (let i = 0; i < jobs.length; i++) await jobs[i]
+
+      expect(answers).toBe(jobs.length)
       const seen = runs.flat()
-      expect(new Set(seen).size).toBe(seen.length)
+      expect(new Set(seen).size, "a text ran twice").toBe(seen.length)
+      expect(new Set(seen)).toEqual(new Set([...long, ...pool]))
       for (const run of runs) expect(wave(run)).toHaveLength(1)
-    },
-  )
+      expect(runs.filter((run) => own.has(run[0] as string))).toEqual(wave(long))
+      const others = runs.slice(0, longDone).map((run) => !own.has(run[0] as string))
+      others.forEach((other, i) => {
+        expect(other && others[i + 1], `seed ${seed}: long job skipped twice`).not.toBe(true)
+        if (other) total.contested++
+      })
+      total.calls += jobs.length
+      total.longJobs++
+    }
+    expect(total.calls).toBeGreaterThan(1000)
+    expect(total.contested).toBeGreaterThan(300)
+    expect(total.repeated).toBeGreaterThan(200)
+  })
 })

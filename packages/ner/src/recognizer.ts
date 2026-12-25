@@ -71,8 +71,8 @@ export interface NerOptions {
 
 export interface DetectOptions {
   /**
-   * Object that identifies who asks, such as one per incoming request. Calls that share it
-   * are batched together, and take turns with other callers. Only its identity is used.
+   * Object that identifies who asks, such as one per incoming request. Callers take turns.
+   * All calls without it count as one caller. Only its identity is used.
    */
   caller?: object
 }
@@ -555,14 +555,13 @@ export function createNerRecognizerWithDefaults(
   // A caller with a lane waits for it to finish before its next texts are let in, so its
   // batches do not depend on who else is asking: q8 output varies slightly with the texts
   // that share a batch. Callers with less than one batch share a lane until it starts.
-  // Calls without a caller that arrive together count as one caller.
   const admit = (lanes: Lane[]) => {
     const busy = new Set<object | undefined>()
     for (const lane of lanes) for (const it of lane.items) busy.add(it.caller)
     const waiting: QItem[] = []
     const fresh = new Map<object | undefined, Lane>()
     for (const it of qP.splice(0)) {
-      if (it.caller && busy.has(it.caller)) {
+      if (busy.has(it.caller)) {
         waiting.push(it)
         continue
       }

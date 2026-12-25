@@ -79,6 +79,7 @@ export async function runGuard(
   } = {},
 ): Promise<GuardResult> {
   const fastDetect = getFastDetectSpans(engine)
+  const caller = {}
   const trimmed = rawInput.trim()
   if (options.preserveJsonStructure && trimmed.startsWith("{") && trimmed.endsWith("}")) {
     try {
@@ -102,7 +103,6 @@ export async function runGuard(
           }
           collectLeaves(parsed)
           if (leafSet.size >= 2) {
-            const caller = {}
             await Promise.all(
               [...leafSet].map((leaf) =>
                 fastDetect(leaf, {
@@ -124,6 +124,7 @@ export async function runGuard(
               mode: options.mode,
               profile: options.profile,
               customTerms: options.customTerms,
+              caller,
             })
             modeUsed = out.modeUsed
             totalRedactions += out.result.redactions.length
@@ -195,6 +196,7 @@ export async function runGuard(
       mode: options.mode,
       profile: options.profile,
       customTerms: options.customTerms,
+      caller,
     })
     const counts: Record<string, number> = {}
     for (const s of spans) {
@@ -213,6 +215,7 @@ export async function runGuard(
     mode: options.mode,
     profile: options.profile,
     customTerms: options.customTerms,
+    caller,
   })
 
   const counts: Record<string, number> = {}
