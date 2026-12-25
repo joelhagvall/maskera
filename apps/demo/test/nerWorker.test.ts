@@ -215,6 +215,23 @@ describe("NER worker with a long text", () => {
     expect(modelTokens / inOneGo).toBeLessThan(atMost)
   })
 
+  it("remembers every paragraph of a very long file", async () => {
+    // More paragraphs than the recognizer keeps by default.
+    const text = Array.from(
+      { length: 20_000 },
+      (_, i) => `Rad ${i} om ett kort svar till oss.`,
+    ).join("\n\n")
+    await createNerRecognizer().detect(text)
+    const inOneGo = modelTokens
+
+    modelTokens = 0
+    msPerToken = (0.3 * text.length) / inOneGo
+    await startWorker()
+    send({ id: 1, text })
+    expect((await resultFor(1)).ok).toBe(true)
+    expect(modelTokens / inOneGo).toBeLessThan(1.01)
+  })
+
   it("answers exactly as one pass over the whole text, also after dropped runs and edits", async () => {
     let seed = 20261225
     const next = (n: number) => {
