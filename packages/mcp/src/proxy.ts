@@ -4935,8 +4935,8 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
         const messagePreviews: string[] = []
         const fallbackPreviews: string[] = []
         const fastDetect = getFastDetectSpans(engine)
-        // Every text in this request belongs to one caller, so its model batches are the same
-        // whether or not other requests run at the same time.
+        // Every text in this request belongs to one caller, so a long request keeps the model
+        // batches it gets when it is alone.
         const caller = {}
         const prewarmCache = new Map<string, Awaited<ReturnType<NonNullable<typeof fastDetect>>>>()
         const redactChunk = async (

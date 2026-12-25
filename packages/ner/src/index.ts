@@ -81,7 +81,10 @@ export async function redactWithNer(
     (profileFilter?.(detection, input, source) ?? true) &&
     (options.detectionFilter?.(detection, input, source) ?? true)
 
-  const modelPromise = options.recognizer.detect(input, { caller: options.caller })
+  // Only when set: a custom recognizer may have a second parameter of its own.
+  const modelPromise = options.caller
+    ? options.recognizer.detect(input, { caller: options.caller })
+    : options.recognizer.detect(input)
   modelPromise.catch(() => {})
 
   const ruleDetections = runDetectors(input, options.detectors ?? hybridDefaultDetectors).filter(

@@ -71,8 +71,9 @@ export interface NerOptions {
 
 export interface DetectOptions {
   /**
-   * Object that identifies who asks, such as one per incoming request. Callers take turns.
-   * All calls without it count as one caller. Only its identity is used.
+   * Object that identifies who asks, such as one per incoming request. A caller with less
+   * than one batch of text does not wait for the long jobs of others. All calls without it
+   * count as one caller. Only its identity is used.
    */
   caller?: object
 }
@@ -535,7 +536,7 @@ export function createNerRecognizerWithDefaults(
   /** Texts that run as one wave. They are cut into batches when the lane gets its first run. */
   type Lane = {
     items: QItem[]
-    left: number
+    tokens: number
     short: boolean
     gs: Group[] | null
     i: number
@@ -568,18 +569,17 @@ export function createNerRecognizerWithDefaults(
       if (serveCached(it)) continue
       let lane = fresh.get(it.caller)
       if (!lane) {
-        lane = { items: [], left: 0, short: false, gs: null, i: 0 }
+        lane = { items: [], tokens: 0, short: false, gs: null, i: 0 }
         fresh.set(it.caller, lane)
       }
       lane.items.push(it)
-      lane.left += leafLen(it.leaf)
+      lane.tokens += leafLen(it.leaf)
     }
     let shared = lanes.find((l) => l.short && !l.gs)
     for (const lane of fresh.values()) {
-      lane.short = lane.items.length <= MAX_BATCH_SIZE && lane.left <= MAX_BATCH_TOKENS
+      lane.short = lane.items.length <= MAX_BATCH_SIZE && lane.tokens <= MAX_BATCH_TOKENS
       if (lane.short && shared) {
         shared.items.push(...lane.items)
-        shared.left += lane.left
         continue
       }
       if (lane.short) shared = lane
@@ -612,7 +612,6 @@ export function createNerRecognizerWithDefaults(
       const g = gs[lane.i] as Group
       const n = leafLen(g.leaf)
       if (sub.length && (n > ml || n * (sub.length + 1) > MAX_BATCH_TOKENS)) break
-      lane.left -= n * g.w.length
       // Another lane may have run the same text since this one was let in.
       if (g.w.every(serveCached)) continue
       if (!sub.length) ml = Math.ceil(n * 1.25)
@@ -622,16 +621,17 @@ export function createNerRecognizerWithDefaults(
   }
 
   const drainDirect = async (r: DirectRunner) => {
-    // Oldest first. Runs alternate between the oldest lane, so that every lane finishes,
-    // and the lane with least left, so that a short text does not wait for a long job.
+    // Oldest first, but every second run may go to a short lane, so that a short text does not
+    // wait for a long job. Long jobs never take turns with each other: that would delay the
+    // older one and finish the newer one no sooner.
     const lanes: Lane[] = []
     let oldestTurn = false
     try {
       while (qP.length || lanes.length) {
         if (qP.length) admit(lanes)
-        let lane = lanes[0]
+        const skip: Lane | undefined = oldestTurn ? undefined : lanes.find((l) => l.short)
+        const lane: Lane | undefined = skip ?? lanes[0]
         if (!lane) continue
-        if (!oldestTurn) for (const l of lanes) if (l.left < lane.left) lane = l
         oldestTurn = lane !== lanes[0]
         lane.gs ??= cutLane(lane)
         const sub = takeBatch(lane, lane.gs)

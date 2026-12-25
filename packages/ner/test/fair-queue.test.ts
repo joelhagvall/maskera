@@ -272,6 +272,25 @@ describe("overlapping callers", () => {
     expect(Math.max(...waits)).toBeLessThanOrEqual(3)
   })
 
+  it("runs long jobs one after the other, each in the batches it gets alone", async () => {
+    const recognizer = await load()
+    const [older, newer] = [heavyParagraphs(), heavyParagraphs(60)]
+    const short = words(9)
+    let second: Promise<unknown> | undefined
+    onRun = (run) => {
+      if (run === 1)
+        second = Promise.all([
+          recognizer.detect(short, { caller: {} }),
+          recognizer.detect(newer.join("\n\n"), { caller: {} }),
+        ])
+    }
+    await recognizer.detect(older.join("\n\n"), { caller: {} })
+    await second
+    expect(runs.findIndex((run) => run.includes(short))).toBeLessThanOrEqual(2)
+    expect(runs.filter((run) => !run.includes(short))).toEqual([...wave(older), ...wave(newer)])
+    expect(runs).toContainEqual([short])
+  })
+
   it("shares runs between many short callers behind a long job", async () => {
     const recognizer = await load()
     const texts = Array.from({ length: 64 }, (_, i) => words(8 + (i % 2)))
