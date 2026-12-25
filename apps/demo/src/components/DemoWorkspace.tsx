@@ -446,6 +446,7 @@ function DemoSandbox({
         <OutputCard
           result={ner.result}
           analyzing={ner.analyzing}
+          analyzedPercent={ner.analyzedPercent}
           invalidPnrs={invalidPnrs}
           showMap={mapOpen}
           onToggleMap={handleToggleMap}

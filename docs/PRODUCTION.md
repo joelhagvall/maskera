@@ -105,6 +105,11 @@ Hub downloads forward native per-file and aggregate progress. A self-hosted
 model defaults to coarse 0/100 events because Transformers.js 4.2 can otherwise
 start an uncancelled full-file metadata GET beside the real ONNX download.
 
+For long texts, `recognizer.detect(text, { onProgress })` calls
+`onProgress(analyzed, total)` after each model batch, so a worker can show
+progress and let new messages in. Throw from it to stop the run: `detect()`
+rejects, and finished batches stay cached for the next call.
+
 ### Logging & analytics
 
 ```ts

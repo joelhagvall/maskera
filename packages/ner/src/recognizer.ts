@@ -69,11 +69,20 @@ export interface NerOptions {
   sessionOptions?: Record<string, unknown>
 }
 
+export interface DetectOptions {
+  /**
+   * Called after each model batch with the characters analyzed so far. The next batch
+   * waits for the returned promise. Throwing stops the run and rejects `detect()`;
+   * finished batches stay cached.
+   */
+  onProgress?: (analyzed: number, total: number) => void | Promise<void>
+}
+
 export interface NerRecognizer {
   /** Lazy load promise: resolves once ready, rejects on load error. */
   readonly ready: Promise<void>
   /** Run the model and return maskera-compatible detections. */
-  detect(text: string): Promise<Detection[]>
+  detect(text: string, options?: DetectOptions): Promise<Detection[]>
 }
 
 const DTYPE_ONNX_FILE: Readonly<Record<string, string>> = {
@@ -119,6 +128,14 @@ type LeafTask = {
   ids: ArrayLike<number> | undefined
   offsets: number[]
   key: string | null
+}
+/** One `detect()` call. */
+type DetectRun = {
+  readonly out: Detection[]
+  readonly total: number
+  readonly onProgress: DetectOptions["onProgress"]
+  analyzed: number
+  stopped: boolean
 }
 
 function buildDirectRunner(
@@ -427,12 +444,28 @@ export function createNerRecognizerWithDefaults(
     return dets
   }
 
-  const emitDets = (dets: readonly Detection[], offsets: readonly number[], out: Detection[]) => {
-    for (const off of offsets) {
+  const finishLeaf = (dets: readonly Detection[], leaf: LeafTask, run: DetectRun) => {
+    for (const off of leaf.offsets) {
       for (const d of dets) {
-        out.push({ start: d.start + off, end: d.end + off, value: d.value, label: d.label })
+        run.out.push({ start: d.start + off, end: d.end + off, value: d.value, label: d.label })
       }
     }
+    run.analyzed += leaf.chunk.length * leaf.offsets.length
+  }
+
+  const reuseCached = (
+    spans: readonly CachedSpan[],
+    chunk: string,
+    offset: number,
+    run: DetectRun,
+  ) => {
+    emitCached(spans, chunk, offset, run.out)
+    run.analyzed += chunk.length
+  }
+
+  const reportProgress = async (run: DetectRun) => {
+    // Chunks of a long paragraph overlap, so their sum can pass the text length.
+    await run.onProgress?.(Math.min(run.analyzed, run.total), run.total)
   }
 
   const runDirectBatch = async (
@@ -516,21 +549,21 @@ export function createNerRecognizerWithDefaults(
     }
   }
 
-  type QItem = { leaf: LeafTask; out: Detection[]; ok: () => void; err: (e: unknown) => void }
+  type QItem = { leaf: LeafTask; run: DetectRun; ok: () => void; err: (e: unknown) => void }
   const qP: QItem[] = []
   let qOn = false
 
   const drainDirect = async (r: DirectRunner) => {
     try {
       while (qP.length) {
-        const gs: Array<{ leaf: LeafTask; w: QItem[] }> = []
+        let gs: Array<{ leaf: LeafTask; w: QItem[] }> = []
         const byK = new Map<string, { leaf: LeafTask; w: QItem[] }>()
         for (const it of qP.splice(0)) {
           const k = it.leaf.key
           if (k) {
             const hit = lruGet(k)
             if (hit) {
-              for (const off of it.leaf.offsets) emitCached(hit, it.leaf.chunk, off, it.out)
+              for (const off of it.leaf.offsets) reuseCached(hit, it.leaf.chunk, off, it.run)
               it.ok()
               continue
             }
@@ -561,13 +594,25 @@ export function createNerRecognizerWithDefaults(
               r,
               sub.map((g) => g.leaf),
             )
+            const runs = new Set<DetectRun>()
             for (let b = 0; b < sub.length; b++) {
               const dets = outs[b] as Detection[]
               for (const w of (sub[b] as { w: QItem[] }).w) {
-                emitDets(dets, w.leaf.offsets, w.out)
-                w.ok()
+                finishLeaf(dets, w.leaf, w.run)
+                if (w.run.onProgress) runs.add(w.run)
               }
             }
+            for (const run of runs) {
+              try {
+                await reportProgress(run)
+              } catch (e) {
+                run.stopped = true
+                for (const g of sub) for (const w of g.w) if (w.run === run) w.err(e)
+                gs = gs.slice(i).filter((g) => g.w.some((w) => !w.run.stopped))
+                i = 0
+              }
+            }
+            for (const g of sub) for (const w of g.w) w.ok()
           } catch (e) {
             for (const g of sub) for (const w of g.w) w.err(e)
           }
@@ -586,18 +631,16 @@ export function createNerRecognizerWithDefaults(
     pipe: import("@huggingface/transformers").TokenClassificationPipeline,
     tok: PipeTokenizer | undefined,
     leaves: LeafTask[],
-    out: Detection[],
+    run: DetectRun,
   ) => {
     if (!leaves.length) return
     const r = direct
     if (!r || !leaves.every((l) => l.ids && l.ids.length > 0 && l.ids.length <= MAX_TOKENS)) {
       const dec = tok?.decode ? tok.decode.bind(tok) : undefined
       for (const l of leaves) {
-        emitDets(
-          finalizeLeaf(l, await pipe(l.chunk, { aggregation_strategy: "none" }), dec),
-          l.offsets,
-          out,
-        )
+        const raw = await pipe(l.chunk, { aggregation_strategy: "none" })
+        finishLeaf(finalizeLeaf(l, raw, dec), l, run)
+        if (run.onProgress) await reportProgress(run)
       }
       return
     }
@@ -613,7 +656,7 @@ export function createNerRecognizerWithDefaults(
           reject(e)
         }
       }
-      for (const leaf of leaves) qP.push({ leaf, out, ok, err })
+      for (const leaf of leaves) qP.push({ leaf, run, ok, err })
       if (!qOn) {
         qOn = true
         queueMicrotask(() => void drainDirect(r))
@@ -625,13 +668,13 @@ export function createNerRecognizerWithDefaults(
     k: string | null,
     chunk: string,
     off: number,
-    out: Detection[],
+    run: DetectRun,
     byKey: Map<string, LeafTask>,
   ) => {
     if (!k) return false
     const hit = lruGet(k)
     if (hit) {
-      emitCached(hit, chunk, off, out)
+      reuseCached(hit, chunk, off, run)
       return true
     }
     const dup = byKey.get(k)
@@ -646,13 +689,13 @@ export function createNerRecognizerWithDefaults(
     chunk: string,
     ids: ArrayLike<number> | undefined,
     offset: number,
-    out: Detection[],
+    run: DetectRun,
     leaves: LeafTask[],
     byKey: Map<string, LeafTask>,
   ) => {
     if (chunk.length < 2 || !LETTER.test(chunk)) return
     const key = cacheLimit > 0 ? hashText(chunk) : null
-    if (cacheHit(key, chunk, offset, out, byKey)) return
+    if (cacheHit(key, chunk, offset, run, byKey)) return
     const leaf: LeafTask = { chunk, ids, offsets: [offset], key }
     leaves.push(leaf)
     if (key) byKey.set(key, leaf)
@@ -663,7 +706,7 @@ export function createNerRecognizerWithDefaults(
     tok: PipeTokenizer & { encode: (s: string) => ArrayLike<number> },
     block: string,
     offset: number,
-    out: Detection[],
+    run: DetectRun,
     leaves: LeafTask[],
     byKey: Map<string, LeafTask>,
   ) => {
@@ -675,13 +718,13 @@ export function createNerRecognizerWithDefaults(
         const tail = block.slice(cur),
           tIds = tok.encode(tail)
         if (tIds.length <= MAX_TOKENS) {
-          queueLeaf(tail, tIds, offset + cur, out, leaves, byKey)
+          queueLeaf(tail, tIds, offset + cur, run, leaves, byKey)
           return
         }
         if (tIds.length <= MAX_TOKENS * 2) {
           const { leftEnd, rightStart } = splitPoint(tail)
-          await runChunk(pipe, tail.slice(0, leftEnd), offset + cur, out)
-          await runChunk(pipe, tail.slice(rightStart), offset + cur + rightStart, out)
+          await runChunk(pipe, tail.slice(0, leftEnd), offset + cur, run)
+          await runChunk(pipe, tail.slice(rightStart), offset + cur + rightStart, run)
           return
         }
       }
@@ -704,7 +747,7 @@ export function createNerRecognizerWithDefaults(
         ids = tok.encode(sl)
       }
       cpt = cpt * 0.5 + ((end - cur) / Math.max(1, ids.length - 2)) * 0.5
-      queueLeaf(sl, ids, offset + cur, out, leaves, byKey)
+      queueLeaf(sl, ids, offset + cur, run, leaves, byKey)
       if (end >= block.length) return
       const nxt = endsAtSentenceBoundary(block, end)
         ? skipSpaces(block, end)
@@ -717,15 +760,15 @@ export function createNerRecognizerWithDefaults(
     pipe: import("@huggingface/transformers").TokenClassificationPipeline,
     chunk: string,
     offset: number,
-    out: Detection[],
+    run: DetectRun,
   ) => {
     if (chunk.length < 2 || !LETTER.test(chunk)) return
     const tok = (pipe as unknown as { tokenizer?: PipeTokenizer }).tokenizer
     const leaves: LeafTask[] = []
     const byKey = new Map<string, LeafTask>()
     if (!tok?.encode) {
-      queueLeaf(chunk, undefined, offset, out, leaves, byKey)
-      await inferLeaves(pipe, tok, leaves, out)
+      queueLeaf(chunk, undefined, offset, run, leaves, byKey)
+      await inferLeaves(pipe, tok, leaves, run)
       return
     }
     const encTok = tok as PipeTokenizer & { encode: (s: string) => ArrayLike<number> }
@@ -753,7 +796,7 @@ export function createNerRecognizerWithDefaults(
       const off = offset + s.start
       if (slice.length <= MAX_TOKENS * 5) {
         const key = cacheLimit > 0 ? hashText(slice) : null
-        if (cacheHit(key, slice, off, out, byKey)) continue
+        if (cacheHit(key, slice, off, run, byKey)) continue
         const ids = encTok.encode(slice)
         if (ids.length <= MAX_TOKENS) {
           const leaf: LeafTask = { chunk: slice, ids, offsets: [off], key }
@@ -762,16 +805,16 @@ export function createNerRecognizerWithDefaults(
           continue
         }
       }
-      await runOverLimitBlock(pipe, encTok, slice, off, out, leaves, byKey)
+      await runOverLimitBlock(pipe, encTok, slice, off, run, leaves, byKey)
     }
-    await inferLeaves(pipe, encTok, leaves, out)
+    await inferLeaves(pipe, encTok, leaves, run)
   }
 
   return {
     get ready(): Promise<void> {
       return load().then(() => undefined)
     },
-    async detect(text: string): Promise<Detection[]> {
+    async detect(text: string, options: DetectOptions = {}): Promise<Detection[]> {
       const pipe = await load()
       if (text.length < 2 || !LETTER.test(text)) return []
       const docKey = cacheLimit > 0 ? `d:${hashText(text)}` : null
@@ -782,7 +825,14 @@ export function createNerRecognizerWithDefaults(
         return out
       }
       const collected: Detection[] = []
-      await runChunk(pipe, text, 0, collected)
+      const run: DetectRun = {
+        out: collected,
+        total: text.length,
+        onProgress: options.onProgress,
+        analyzed: 0,
+        stopped: false,
+      }
+      await runChunk(pipe, text, 0, run)
       collected.sort((a, b) => a.start - b.start || b.end - a.end)
       const merged: Detection[] = []
       for (const d of collected) {

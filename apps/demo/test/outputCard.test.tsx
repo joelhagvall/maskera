@@ -62,4 +62,32 @@ describe("OutputCard coverage link", () => {
     expect(receiptEl?.textContent).toContain(copy.outputCard.receiptKeyValue)
     expect(receiptEl?.textContent).not.toContain("Anna Lindholm")
   })
+
+  it("shows how much of a long text is analyzed and keeps the download blocked until it is done", () => {
+    const card = (analyzing: boolean, analyzedPercent: number | null) => (
+      <OutputCard
+        result={empty}
+        analyzing={analyzing}
+        analyzedPercent={analyzedPercent}
+        invalidPnrs={[]}
+        showMap={false}
+        onToggleMap={vi.fn()}
+        onCoverage={vi.fn()}
+        canDownloadFile
+        onDownloadFile={vi.fn()}
+      />
+    )
+    const { container, rerender } = render(card(true, null))
+    const busy = () => container.querySelector(".try-busy")?.textContent?.trim()
+    const download = () => container.querySelector<HTMLButtonElement>(".file-download-btn")
+    expect(busy()).toBe(`· ${copy.outputCard.analyzing}`)
+
+    rerender(card(true, 42))
+    expect(busy()).toBe(`· ${copy.outputCard.analyzing} 42%`)
+    expect(download()?.disabled).toBe(true)
+
+    rerender(card(false, null))
+    expect(busy()).toBeUndefined()
+    expect(download()?.disabled).toBe(false)
+  })
 })

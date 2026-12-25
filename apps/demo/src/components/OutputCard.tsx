@@ -86,6 +86,7 @@ function C413ReceiptPanel({
 export const OutputCard = memo(function OutputCard({
   result,
   analyzing,
+  analyzedPercent = null,
   invalidPnrs,
   showMap,
   onToggleMap,
@@ -105,6 +106,7 @@ export const OutputCard = memo(function OutputCard({
 }: {
   result: RedactResult
   analyzing: boolean
+  analyzedPercent?: number | null
   invalidPnrs: string[]
   /** Owned by App so the toggle survives scenario switches. */
   showMap: boolean
@@ -188,7 +190,13 @@ export const OutputCard = memo(function OutputCard({
         <>
           {copy.outputCard.title} · {count}{" "}
           {count === 1 ? copy.outputCard.singularCount : copy.outputCard.pluralCount}
-          {analyzing ? <span className="try-busy"> · {copy.outputCard.analyzing}</span> : null}{" "}
+          {analyzing ? (
+            <span className="try-busy">
+              {" "}
+              · {copy.outputCard.analyzing}
+              {analyzedPercent !== null ? <span className="pct"> {analyzedPercent}%</span> : null}
+            </span>
+          ) : null}{" "}
           {modeToggle}
         </>
       }
@@ -245,7 +253,7 @@ export const OutputCard = memo(function OutputCard({
         </p>
       ) : null}
 
-      {/* 19900101-2385 är ett av Skatteverkets reserverade testpersonnummer
+      {/* Exempelnumret i texten nedan är ett av Skatteverkets reserverade testpersonnummer
           (öppna data, spärrat från att någonsin tilldelas en verklig person),
           så demon uppmanar aldrig någon att skriva in ett riktigt nummer. */}
       {invalidPnrs.length > 0 && (
