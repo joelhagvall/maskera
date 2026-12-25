@@ -189,7 +189,8 @@ export function extractFileText(
 ): Promise<ExtractedFile>
 export async function extractFileText(
   input: Uint8Array,
-  options: ExtractFileOptions & Partial<UnreportedScanOptions> = {},
+  options: Omit<ExtractFileOptions, "leaveScannedPagesUnreported"> &
+    Partial<UnreportedScanOptions> = {},
 ): Promise<ExtractedFile | UnreportedScanText> {
   options.signal?.throwIfAborted()
   const {

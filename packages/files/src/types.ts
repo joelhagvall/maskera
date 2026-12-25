@@ -159,6 +159,8 @@ export interface ExtractFileOptions {
   ocrScannedPdfPages?: boolean
   /** Optional abort signal to cancel PDF/image inspection before allocation or rendering. */
   signal?: AbortSignal
+  /** Only through `UnreportedScanOptions`, whose result has no scan fields. */
+  leaveScannedPagesUnreported?: never
 }
 
 /**
