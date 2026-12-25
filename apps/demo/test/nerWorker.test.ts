@@ -40,6 +40,9 @@ vi.mock("../src/model-integrity", () => ({
   loadVerifiedModelFiles: async () => new Map(),
 }))
 
+// The clock here is simulated. A test that is cut off keeps running and disturbs the next one.
+vi.setConfig({ testTimeout: 60_000 })
+
 type FakeInputs = { input_ids: { data: BigInt64Array; dims: number[] } }
 type Posted = { at: number; tokens: number; msg: NerWorkerMsg }
 

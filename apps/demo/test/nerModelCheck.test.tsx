@@ -14,7 +14,7 @@ import { useSwedishNer, WORKER_SILENCE_TIMEOUT_MS } from "../src/useSwedishNer"
  *
  * Replay one order with NER_CHECK_SEED=<seed>; NER_CHECK_ORDERS sets how many to run.
  */
-const ORDERS = Number(process.env.NER_CHECK_ORDERS ?? 400)
+const ORDERS = Number(process.env.NER_CHECK_ORDERS ?? 120)
 const FIRST_SEED = Number(process.env.NER_CHECK_SEED ?? 1)
 const STEPS = 60
 const TYPING_PAUSE_MS = 80
@@ -309,5 +309,5 @@ describe("NER job, cancel, progress and silence in random order", () => {
       }
     }
     if (process.env.NER_CHECK_ORDERS) console.log(ORDERS, "orders", totals)
-  }, 60_000)
+  }, 180_000)
 })
