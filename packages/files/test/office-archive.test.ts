@@ -123,6 +123,7 @@ describe("diagnostic Office archive contract", () => {
     expect(() => unzipSafely(withExtra([1, 0, 16, 0, 5, ...zeros(15)], "local"))).toThrow()
     expect(() => unzipSafely(withExtra([1, 0, 8, 0, ...zeros(8)], "local"))).toThrow()
     expect(() => unzipSafely(withExtra([1, 0, 0, 0], "local"))).toThrow()
+    expect(() => unzipSafely(withExtra([1, 0, 24, 0, ...zeros(24)], "local"))).toThrow()
     // Cut off: it says 16 bytes, but the record ends after 4.
     expect(() => unzipSafely(withExtra([1, 0, 16, 0, ...zeros(4)], "local"))).toThrow()
   })

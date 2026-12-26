@@ -179,12 +179,13 @@ function detectInput(
 /** Closing a PDF can leave pdf.js calls pending forever, so an abort must not wait for them. */
 function untilAborted<T>(signal: AbortSignal | undefined, start: () => Promise<T>): Promise<T> {
   signal?.throwIfAborted()
-  const work = start()
-  if (!signal) return work
   return new Promise<T>((resolve, reject) => {
-    const stop = () => reject(signal.reason)
-    signal.addEventListener("abort", stop, { once: true })
-    work.then(resolve, reject).finally(() => signal.removeEventListener("abort", stop))
+    const stop = () => reject(signal?.reason)
+    // Before the start, whose first part runs at once and may itself cause the abort.
+    signal?.addEventListener("abort", stop)
+    start()
+      .then(resolve, reject)
+      .finally(() => signal?.removeEventListener("abort", stop))
   })
 }
 
@@ -273,8 +274,7 @@ export async function redactFile(
   redactFn: TextRedactor,
   options: RedactFileOptions = {},
 ): Promise<RedactedFileResult> {
-  // A copy, so a caller that changes its options meanwhile cannot turn off redaction.
-  return untilAborted(options.signal, () => redactInput(input, redactFn, { ...options }))
+  return untilAborted(options.signal, () => redactInput(input, redactFn, options))
 }
 
 async function redactInput(
@@ -290,7 +290,13 @@ async function redactInput(
   } = detectInput(input, options, SUPPORTED_EXTRACT_MSG)
 
   const shouldVerify = options.verify !== false
-  const normalizedRedactFn = withUnicodeDashNormalization(redactFn)
+  const { signal, pdfWorkerSrc } = options
+  const dashRedactFn = withUnicodeDashNormalization(redactFn)
+  // An aborted run hands out no more text.
+  const normalizedRedactFn: TextRedactor = async (text) => {
+    signal?.throwIfAborted()
+    return dashRedactFn(text)
+  }
 
   if (detected.format === "text") {
     const extractedText = decodedText ?? decodeUtf8(bytes)
@@ -342,7 +348,7 @@ async function redactInput(
         out.bytes,
         detected.format,
         secrets,
-        detected.format === "pdf" ? { pdfWorkerSrc: options.pdfWorkerSrc } : undefined,
+        detected.format === "pdf" ? { pdfWorkerSrc } : undefined,
       )
     : skippedVerification()
 
@@ -397,14 +403,10 @@ export async function restoreFile(
     options,
     "is not a supported restorable file. Supported: UTF-8 text, DOCX, XLSX",
   )
-  if (detected.format === "pdf") {
+  const isPdf = detected.format === "pdf"
+  if (isPdf || detected.format === "image") {
     throw new Error(
-      "PDF redactions are irreversibly burned into page pixels and cannot be restored in place.",
-    )
-  }
-  if (detected.format === "image") {
-    throw new Error(
-      "Image redactions are irreversibly burned into pixels and cannot be restored in place.",
+      `${isPdf ? "PDF" : "Image"} redactions are irreversibly burned into ${isPdf ? "page " : ""}pixels and cannot be restored in place.`,
     )
   }
 

@@ -1172,7 +1172,16 @@ export async function extractPdf(
 export async function redactPdf(
   bytes: Uint8Array,
   redactFn: TextRedactor,
-  options?: {
+  // Read here, by name and before any wait, so later changes by the caller have no effect.
+  {
+    pdfStyle,
+    canvasProvider,
+    pdfWorkerSrc,
+    burnAllPdfPages,
+    ocrProvider,
+    ocrScannedPdfPages,
+    signal,
+  }: {
     pdfStyle?: PdfRedactionStyle
     canvasProvider?: PdfCanvasProvider
     pdfWorkerSrc?: string
@@ -1180,7 +1189,7 @@ export async function redactPdf(
     ocrProvider?: OcrProvider
     ocrScannedPdfPages?: boolean
     signal?: AbortSignal
-  },
+  } = {},
 ): Promise<{
   bytes: Uint8Array
   extractedText: string
@@ -1197,19 +1206,19 @@ export async function redactPdf(
   totalPages: number
   ocrApplied?: boolean
 }> {
-  const style: PdfRedactionStyle = options?.pdfStyle ?? {}
+  const style: PdfRedactionStyle = pdfStyle ?? {}
   const scale = style.scale ?? 2.5
   const jpegQuality = style.jpegQuality ?? 0.92
   const preferJpeg = style.imageFormat !== "png"
   const inspected = await inspectPdfDocument(bytes, {
-    pdfWorkerSrc: options?.pdfWorkerSrc,
-    ocrProvider: options?.ocrProvider,
-    canvasProvider: options?.canvasProvider,
-    ocrScannedPdfPages: options?.ocrScannedPdfPages,
+    pdfWorkerSrc,
+    ocrProvider,
+    canvasProvider,
+    ocrScannedPdfPages,
     ocrScale: scale,
     retainRenderedCanvas: true,
     fillWhiteForOcr: preferJpeg,
-    signal: options?.signal,
+    signal,
   })
   try {
     const offs: Array<{
@@ -1256,7 +1265,7 @@ export async function redactPdf(
 
     const combinedText = chunks.join("")
     const result = await redactFn(combinedText)
-    options?.signal?.throwIfAborted()
+    signal?.throwIfAborted()
     const { PDFDocument, PDFName } = await loadPdfLib()
     const outDoc = await PDFDocument.create()
 
@@ -1321,7 +1330,7 @@ export async function redactPdf(
           }
         }
       }
-      const burn = options?.burnAllPdfPages === true || reds.length > 0 || ab.length > 0 || hasAPii
+      const burn = burnAllPdfPages === true || reds.length > 0 || ab.length > 0 || hasAPii
       if (!burn) hasUnburned = true
       plans.push({ idx: i, p, reds, ab, burn })
     }
@@ -1368,8 +1377,7 @@ export async function redactPdf(
       return { ...plan, page, ocr, rvp, cached, rw, rh }
     })
 
-    const cp =
-      burned.length > 0 ? (options?.canvasProvider ?? (await resolveDefaultCanvasProvider())) : null
+    const cp = burned.length > 0 ? (canvasProvider ?? (await resolveDefaultCanvasProvider())) : null
     const jpg = cp !== null && preferJpeg && typeof cp.toJpegBytes === "function"
 
     const burnPage = async ({

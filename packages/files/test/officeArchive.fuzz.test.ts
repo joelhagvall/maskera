@@ -56,6 +56,41 @@ describe("Office diagnostic package properties", () => {
     }
   })
 
+  it("takes a ZIP64 field in the local record only as 16 zero bytes, and reads the same content", () => {
+    const random = generator(0x51c06e4d)
+    let accepted = 0
+    for (let i = 0; i < 1024; i++) {
+      const path = "word/document.xml"
+      const raw = Uint8Array.from({ length: random(512) + 1 }, () => random(256))
+      const zip = zipSync({ [path]: raw }, { level: i % 2 ? 0 : 6 })
+      const length = [16, 16, 0, 8, 24, 28, random(40)][random(7)] as number
+      const field = new Uint8Array(4 + length)
+      field[0] = 1
+      field[2] = length
+      if (length > 0 && random(3) === 0) field[4 + random(length)] = random(255) + 1
+      const reserved = length === 16 && field.subarray(4).every((byte) => byte === 0)
+      const at = 30 + path.length
+      const out = new Uint8Array(zip.length + field.length)
+      out.set(zip.subarray(0, at))
+      out.set(field, at)
+      out.set(zip.subarray(at), at + field.length)
+      const view = new DataView(out.buffer)
+      view.setUint16(28, field.length, true)
+      view.setUint32(out.length - 6, view.getUint32(out.length - 6, true) + field.length, true)
+      if (!reserved) {
+        expect(() => inspectArchive(out)).toThrow()
+        continue
+      }
+      accepted++
+      expect(Buffer.compare(inspectArchive(out).read()[path] ?? new Uint8Array(), raw)).toBe(0)
+      // Sizes that would make another reader use the field are still refused.
+      const wide = out.slice()
+      new DataView(wide.buffer).setUint32(18 + 4 * random(2), 0xffffffff, true)
+      expect(() => inspectArchive(wide)).toThrow()
+    }
+    expect(accepted).toBeGreaterThan(100)
+  })
+
   it("refuses part-name collisions, independent of order or the selected filter", () => {
     const random = generator(0x66198acb)
     const raw = strToU8("<root/>")
