@@ -170,30 +170,70 @@ describe("aborting work on a PDF", () => {
     }
   })
 
-  it("leaves no unhandled rejection when the file is being opened", {
-    timeout: 60_000,
-  }, async () => {
+  it("leaves no unhandled rejection wherever the abort lands", { timeout: 60_000 }, async () => {
     const unhandled: unknown[] = []
     const note = (reason: unknown) => unhandled.push(reason)
     process.on("unhandledRejection", note)
+    const outcomes = new Set<string>()
+    const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
     try {
       const small = await PDFDocument.create()
-      small.addPage([200, 200]).drawText("Beslut")
+      for (let i = 0; i < 2; i++) small.addPage([200, 200]).drawText("Beslut")
       const input = new Uint8Array(await small.save())
       await extractFileText(input)
-      for (let ticks = 0; ticks < 48; ticks++) {
+      const abortAfter = async (delay: () => Promise<void>) => {
         const controller = new AbortController()
         const read = outcome(extractFileText(input, { signal: controller.signal }))
-        for (let i = 0; i < ticks; i++) await null
+        await delay()
         controller.abort(new Error("stopped"))
-        expect(["stopped", "done"]).toContain(await read)
-        await new Promise((resolve) => setTimeout(resolve, 5))
+        outcomes.add(await read)
+        await wait(3)
       }
-      await new Promise((resolve) => setTimeout(resolve, 100))
+      // Without a timer between them, since a timer passes the whole window at once.
+      for (let ticks = 0; ticks < 300; ticks++) {
+        await abortAfter(async () => {
+          for (let i = 0; i < ticks; i++) await null
+        })
+      }
+      // The late ones come after the end, so the aborts cover the whole read.
+      for (const ms of [1, 2, 4, 8, 200]) await abortAfter(async () => void (await wait(ms)))
+      await wait(100)
     } finally {
       process.off("unhandledRejection", note)
     }
     expect(unhandled).toEqual([])
+    expect([...outcomes].sort()).toEqual(["done", "stopped"])
+  })
+
+  it("burns with the style it was given, inherited or changed during the run", async () => {
+    const pdfStyle = { fillColor: "#ff0000", showLabels: false, imageFormat: "png", scale: 1 }
+    const doc = await PDFDocument.create()
+    doc.addPage([200, 200]).drawText("Beslut", { x: 20, y: 100, size: 24 })
+    const { createCanvas } = await import("@napi-rs/canvas")
+    let red = 0
+    await redactFile(
+      new Uint8Array(await doc.save()),
+      async (text) => {
+        pdfStyle.fillColor = "transparent"
+        return everyPage(text)
+      },
+      {
+        verify: false,
+        pdfStyle: Object.create(pdfStyle),
+        canvasProvider: {
+          createCanvas: (width, height) => createCanvas(width, height),
+          toPngBytes: async (drawn) => {
+            const canvas = drawn as ReturnType<typeof createCanvas>
+            const { data } = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height)
+            for (let i = 0; i < data.length; i += 4) {
+              if (data[i] === 255 && data[i + 1] === 0 && data[i + 2] === 0) red++
+            }
+            return canvas.toBuffer("image/png")
+          },
+        },
+      },
+    )
+    expect(red).toBeGreaterThan(500)
   })
 
   it("reads no scanned page after an abort while the page was prepared", async () => {
@@ -353,6 +393,7 @@ describe("aborting and changing options for the other formats", () => {
     Object.assign(words[0]?.bbox ?? {}, { x0: 150, x1: 160 })
     words.length = 0
     precomputedOcr.imageWidth = 2000
+    precomputedOcr.imageHeight = 1000
     imageStyle.fillColor = "transparent"
     const result = await work
     expect(result.redactionBoxes).toHaveLength(1)
@@ -360,6 +401,22 @@ describe("aborting and changing options for the other formats", () => {
     const context = createCanvas(200, 100).getContext("2d")
     context.drawImage(await loadImage(Buffer.from(result.bytes)), 0, 0)
     expect([...context.getImageData(35, 20, 1, 1).data]).toEqual([255, 0, 0, 255])
+  })
+
+  it("runs OCR when the recognized words are switched off, and skips holes in them", async () => {
+    const holes = Object.assign(new Array(2), { 1: word })
+    for (const given of [false, 0, "", null, { words: holes, imageWidth: 200, imageHeight: 100 }]) {
+      const result = await redactFile(
+        files.image as Uint8Array,
+        async (text) => ({ text, redactions: [], map: {} }),
+        {
+          verify: false,
+          precomputedOcr: given as RedactFileOptions["precomputedOcr"],
+          ocrProvider: { recognize: async () => ({ text: "Anna", words: [word] }) },
+        },
+      )
+      expect(result.extractedText).toBe("Anna")
+    }
   })
 
   it("takes manual boxes from any list and skips the empty ones", async () => {

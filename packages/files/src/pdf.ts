@@ -894,14 +894,10 @@ async function inspectPdfDocument(bytes: Uint8Array, options?: InspectPdfOptions
     return task.promise
   }
   async function close() {
-    signal?.removeEventListener("abort", cancel)
-    // pdf.js leaves an unhandled rejection when it is stopped while it opens the file.
-    await Promise.all(tasks.map((task) => task.promise.catch(() => {}).then(() => task.destroy())))
+    await Promise.all(tasks.map((task) => task.destroy()))
   }
-  function cancel() {
-    void close().catch(() => {})
-  }
-  signal?.addEventListener("abort", cancel, { once: true })
+  // An abort never closes the file by itself: pdf.js then leaves rejections that nobody handles,
+  // which ends a Node process. The checks between the steps end the work, and that closes it.
   try {
     const doc = await open(true)
     if (!Number.isSafeInteger(doc.numPages) || doc.numPages < 1 || doc.numPages > 250) {
@@ -1393,6 +1389,7 @@ export async function redactPdf(
       rw,
       rh,
     }: (typeof burnWorkList)[number]) => {
+      signal?.throwIfAborted()
       const uvp = page.getViewport({ scale: 1 })
       const canvas = cached ?? cp!.createCanvas(rw, rh)
       const ctx = context2d(canvas, "PDF redaction") as Canvas2DContextLike

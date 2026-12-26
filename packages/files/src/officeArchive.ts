@@ -76,7 +76,8 @@ export function inspectArchive(bytes: Uint8Array): OfficeArchive {
       if (footer === -1) footer = at
     }
   }
-  requireZip(footer >= 20 && u32(footer + 4) === 0 && u32(footer - 20) !== 0x07064b50)
+  requireZip(footer >= 0 && u32(footer + 4) === 0)
+  requireZip(footer < 20 || u32(footer - 20) !== 0x07064b50)
   const count = u16(footer + 10)
   requireZip(u16(footer + 8) === count)
   if (count > MAX_ENTRIES)

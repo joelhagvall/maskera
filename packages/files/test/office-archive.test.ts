@@ -166,6 +166,10 @@ describe("diagnostic Office archive contract", () => {
     expect(() => unzipSafely(withEntryComment(records))).toThrow()
   })
 
+  it("calls an empty archive unsupported", async () => {
+    await expect(extractFileText(zipSync({}))).rejects.toThrow("unsupported binary file")
+  })
+
   it("reads an Office file that holds another Office file, stored as it is", async () => {
     const outer = zipSync({ [main]: payload, "word/embeddings/a.docx": one(6) }, { level: 0 })
     expect((await extractFileText(outer)).text).toContain("Åtgärd")

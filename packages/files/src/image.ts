@@ -1202,7 +1202,7 @@ export async function redactImage(
     canvasProvider: givenCanvas,
     imageStyle,
     manualRedactions,
-    precomputedOcr: pre,
+    precomputedOcr,
   }: {
     ocrProvider?: OcrProvider
     canvasProvider?: ImageCanvasProvider
@@ -1232,6 +1232,7 @@ export async function redactImage(
   imageHeight: number
   redactionBoxes: ImageRedactionBoxInfo[]
 }> {
+  const pre = precomputedOcr || undefined
   if (!pre && !ocrProvider) {
     throw missingOcr("redaction")
   }
@@ -1261,12 +1262,12 @@ export async function redactImage(
 
     const sx = fromWidth > 0 ? w / fromWidth : 1
     const sy = fromHeight > 0 ? h / fromHeight : 1
-    for (const { bbox } of words ?? []) {
+    words?.forEach(({ bbox }) => {
       bbox.x0 *= sx
       bbox.x1 *= sx
       bbox.y0 *= sy
       bbox.y1 *= sy
-    }
+    })
     const scaledWords =
       words ??
       (await recognizeDecodedImage(decoded, canvasProvider, ocrProvider as OcrProvider, outCanvas))
