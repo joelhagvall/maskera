@@ -1010,27 +1010,33 @@ async function recognizeDecodedImage(
   return scaleOcrWords(rawOcr.words, prepared.scale, decoded.width, decoded.height)
 }
 
+const missingOcr = (task: string) =>
+  new Error(
+    `Image ${task} requires a local ocrProvider (pass \`createTesseractOcrProvider()\` or a custom OcrProvider).`,
+  )
+
 export async function extractImage(
   bytes: Uint8Array,
   mimeType: string,
-  options: {
+  {
+    ocrProvider,
+    canvasProvider: givenCanvas,
+  }: {
     ocrProvider?: OcrProvider
     canvasProvider?: ImageCanvasProvider
   } = {},
 ): Promise<ExtractedFile> {
-  if (!options.ocrProvider) {
-    throw new Error(
-      "Image OCR requires a local ocrProvider (pass `createTesseractOcrProvider()` or a custom OcrProvider).",
-    )
+  if (!ocrProvider) {
+    throw missingOcr("OCR")
   }
 
   const { canvasProvider, metadata, decoded } = await openValidatedImage(
     bytes,
     mimeType,
-    options.canvasProvider,
+    givenCanvas,
   )
   try {
-    const scaledWords = await recognizeDecodedImage(decoded, canvasProvider, options.ocrProvider)
+    const scaledWords = await recognizeDecodedImage(decoded, canvasProvider, ocrProvider)
     const { text: rawText } = buildOcrTextAndWords(scaledWords)
     const { normalized: text } = buildOcrNormalizedText(rawText)
     const warnings: string[] = []
@@ -1175,7 +1181,14 @@ export async function redactImage(
   bytes: Uint8Array,
   mimeType: string,
   redactFn: TextRedactor,
-  options: {
+  // Read here, by name and before any wait, so later changes by the caller have no effect.
+  {
+    ocrProvider,
+    canvasProvider: givenCanvas,
+    imageStyle,
+    manualRedactions,
+    precomputedOcr: pre,
+  }: {
     ocrProvider?: OcrProvider
     canvasProvider?: ImageCanvasProvider
     imageStyle?: ImageRedactionStyle
@@ -1204,17 +1217,17 @@ export async function redactImage(
   imageHeight: number
   redactionBoxes: ImageRedactionBoxInfo[]
 }> {
-  const hasPrecomputed = Boolean(options.precomputedOcr)
-  if (!hasPrecomputed && !options.ocrProvider) {
-    throw new Error(
-      "Image redaction requires a local ocrProvider (pass `createTesseractOcrProvider()` or a custom OcrProvider).",
-    )
+  if (!pre && !ocrProvider) {
+    throw missingOcr("redaction")
   }
 
+  const manual = manualRedactions?.map(
+    (b) => b && { x: b.x, y: b.y, width: b.width, height: b.height, label: b.label },
+  )
   const { canvasProvider, metadata, decoded } = await openValidatedImage(
     bytes,
     mimeType,
-    options.canvasProvider,
+    givenCanvas,
   )
   try {
     const w = decoded.width
@@ -1224,7 +1237,6 @@ export async function redactImage(
     if (!outCtx) throw new Error("Could not acquire 2D canvas context for image redaction.")
     decoded.drawTo(outCtx, 0, 0, w, h)
 
-    const pre = options.precomputedOcr
     const scaledWords = pre
       ? pre.words.map((wd) => {
           const sx = pre.imageWidth > 0 ? w / pre.imageWidth : 1
@@ -1239,24 +1251,19 @@ export async function redactImage(
             },
           }
         })
-      : await recognizeDecodedImage(
-          decoded,
-          canvasProvider,
-          options.ocrProvider as OcrProvider,
-          outCanvas,
-        )
+      : await recognizeDecodedImage(decoded, canvasProvider, ocrProvider as OcrProvider, outCanvas)
 
     const { text: extractedText, tracked } = buildOcrTextAndWords(scaledWords)
     const redacted = extractedText
       ? await withOcrEmailNormalization(redactFn)(extractedText)
       : { text: "", redactions: [], map: {}, restore: (v: string) => v }
 
-    const manualBoxes = normalizeManualBoxesToPixels(options.manualRedactions, w, h)
+    const manualBoxes = normalizeManualBoxesToPixels(manual, w, h)
     const allBoxes = [
       ...computePixelRedactionBoxes(tracked, redacted.redactions, w, h),
       ...manualBoxes,
     ]
-    drawPixelRedactionBoxes(outCtx, allBoxes, options.imageStyle)
+    drawPixelRedactionBoxes(outCtx, allBoxes, imageStyle)
 
     const outBytes = stripPngMetadataChunks(await canvasProvider.toPngBytes(outCanvas))
     const redactionBoxes: ImageRedactionBoxInfo[] = allBoxes.map((b) => ({

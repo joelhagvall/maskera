@@ -80,6 +80,54 @@ describe("diagnostic Office archive contract", () => {
     }
   })
 
+  it("reads a file with room reserved for ZIP64 sizes, and rejects any other ZIP64 field", async () => {
+    // As written by some Office exporters: only in the local record, 16 zero bytes.
+    const withExtra = (extra: number[], where: "local" | "central") => {
+      const zip = one(6)
+      const central = directory(zip)
+      const at = where === "local" ? 30 + main.length : central + 46 + main.length
+      const out = new Uint8Array(zip.length + extra.length)
+      out.set(zip.subarray(0, at))
+      out.set(extra, at)
+      out.set(zip.subarray(at), at + extra.length)
+      const v = view(out)
+      if (where === "local") {
+        v.setUint16(28, extra.length, true)
+        v.setUint32(out.length - 6, central + extra.length, true)
+      } else {
+        v.setUint16(central + 30, extra.length, true)
+        v.setUint32(out.length - 10, v.getUint32(out.length - 10, true) + extra.length, true)
+      }
+      return out
+    }
+    const zeros = (count: number) => new Array<number>(count).fill(0)
+    const reserved = [1, 0, 16, 0, ...zeros(16)]
+    const input = withExtra(reserved, "local")
+    expect((await extractFileText(input)).text).toContain("Åtgärd")
+    const restored = await restoreFile(input, async (value) => value)
+    expect((await extractFileText(restored.bytes)).text).toContain("Åtgärd")
+
+    expect(() => unzipSafely(withExtra([...reserved, ...reserved], "local"))).not.toThrow()
+    const described = streaming(true)
+    const withDescriptor = new Uint8Array(described.length + 20)
+    const at = 30 + main.length
+    withDescriptor.set(described.subarray(0, at))
+    withDescriptor.set(reserved, at)
+    withDescriptor.set(described.subarray(at), at + 20)
+    view(withDescriptor).setUint16(28, 20, true)
+    view(withDescriptor).setUint32(withDescriptor.length - 6, directory(described) + 20, true)
+    expect(() => unzipSafely(withDescriptor)).toThrow()
+
+    expect(() => unzipSafely(withExtra([9, 0, 1, 0, 0], "central"))).not.toThrow()
+    expect(() => unzipSafely(withExtra(reserved, "central"))).toThrow()
+    expect(() => unzipSafely(withExtra([1, 0, 16, 0, 5, ...zeros(15)], "local"))).toThrow()
+    expect(() => unzipSafely(withExtra([1, 0, 8, 0, ...zeros(8)], "local"))).toThrow()
+    expect(() => unzipSafely(withExtra([1, 0, 0, 0], "local"))).toThrow()
+    expect(() => unzipSafely(withExtra([1, 0, 24, 0, ...zeros(24)], "local"))).toThrow()
+    // Cut off: it says 16 bytes, but the record ends after 4.
+    expect(() => unzipSafely(withExtra([1, 0, 16, 0, ...zeros(4)], "local"))).toThrow()
+  })
+
   it("rejects aliases and mixed roots even when the offending entry would be filtered", async () => {
     for (const key of [
       "Word/Document.xml",

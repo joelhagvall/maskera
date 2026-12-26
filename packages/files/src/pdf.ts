@@ -901,7 +901,6 @@ async function inspectPdfDocument(bytes: Uint8Array, options?: InspectPdfOptions
   signal?.addEventListener("abort", cancel, { once: true })
   try {
     const doc = await open(true)
-    signal?.throwIfAborted()
     if (!Number.isSafeInteger(doc.numPages) || doc.numPages < 1 || doc.numPages > 250) {
       throw new Error("PDF page limit exceeded.")
     }
@@ -949,9 +948,7 @@ async function readPdfPages(
       Array.from({ length: end - start + 1 }, async (_, offset) => {
         const pageNumber = start + offset
         const page = await doc.getPage(pageNumber)
-        signal?.throwIfAborted()
         const [tc, rawAnnots] = await Promise.all([page.getTextContent(), page.getAnnotations()])
-        signal?.throwIfAborted()
         budget.consume(tc.items.length + rawAnnots.length)
         for (const item of tc.items) if ("str" in item) budget.consume(0, item.str.length)
         const { text, items } = buildPageTextAndMap(
@@ -967,7 +964,6 @@ async function readPdfPages(
         let drawnOps: number | undefined
         if (!skipScannedDetection && (tLen < 120 || canOcrScanned)) {
           const opList = await page.getOperatorList()
-          signal?.throwIfAborted()
           drawnOps = opList.fnArray.length
           budget.consume(0, 0, drawnOps)
           if (tLen < 10) {
@@ -1035,7 +1031,6 @@ async function readPdfPages(
         canvas: pc as unknown as HTMLCanvasElement,
         intent: "print",
       }).promise
-      signal?.throwIfAborted()
       const prepared = await prepareCanvasForOcr(
         (ctx, w, h) => (ctx as Canvas2DContextLike).drawImage?.(pc, 0, 0, w, h),
         cw,
@@ -1043,9 +1038,9 @@ async function readPdfPages(
         cp,
         { allowUpscale: ocrScale < 1.8, preferPgm, sourceCanvas: pc },
       )
+      signal?.throwIfAborted()
       const idx = e.idx
       const job = (async () => {
-        signal?.throwIfAborted()
         const entry = pages[idx]
         if (!entry) return
         const raw = await ocrProv.recognize(prepared.pngBytes, {
@@ -1177,7 +1172,16 @@ export async function extractPdf(
 export async function redactPdf(
   bytes: Uint8Array,
   redactFn: TextRedactor,
-  options?: {
+  // Read here, by name and before any wait, so later changes by the caller have no effect.
+  {
+    pdfStyle,
+    canvasProvider,
+    pdfWorkerSrc,
+    burnAllPdfPages,
+    ocrProvider,
+    ocrScannedPdfPages,
+    signal,
+  }: {
     pdfStyle?: PdfRedactionStyle
     canvasProvider?: PdfCanvasProvider
     pdfWorkerSrc?: string
@@ -1185,7 +1189,7 @@ export async function redactPdf(
     ocrProvider?: OcrProvider
     ocrScannedPdfPages?: boolean
     signal?: AbortSignal
-  },
+  } = {},
 ): Promise<{
   bytes: Uint8Array
   extractedText: string
@@ -1202,19 +1206,19 @@ export async function redactPdf(
   totalPages: number
   ocrApplied?: boolean
 }> {
-  const style: PdfRedactionStyle = options?.pdfStyle ?? {}
+  const style: PdfRedactionStyle = pdfStyle ?? {}
   const scale = style.scale ?? 2.5
   const jpegQuality = style.jpegQuality ?? 0.92
   const preferJpeg = style.imageFormat !== "png"
   const inspected = await inspectPdfDocument(bytes, {
-    pdfWorkerSrc: options?.pdfWorkerSrc,
-    ocrProvider: options?.ocrProvider,
-    canvasProvider: options?.canvasProvider,
-    ocrScannedPdfPages: options?.ocrScannedPdfPages,
+    pdfWorkerSrc,
+    ocrProvider,
+    canvasProvider,
+    ocrScannedPdfPages,
     ocrScale: scale,
     retainRenderedCanvas: true,
     fillWhiteForOcr: preferJpeg,
-    signal: options?.signal,
+    signal,
   })
   try {
     const offs: Array<{
@@ -1261,6 +1265,7 @@ export async function redactPdf(
 
     const combinedText = chunks.join("")
     const result = await redactFn(combinedText)
+    signal?.throwIfAborted()
     const { PDFDocument, PDFName } = await loadPdfLib()
     const outDoc = await PDFDocument.create()
 
@@ -1325,7 +1330,7 @@ export async function redactPdf(
           }
         }
       }
-      const burn = options?.burnAllPdfPages === true || reds.length > 0 || ab.length > 0 || hasAPii
+      const burn = burnAllPdfPages === true || reds.length > 0 || ab.length > 0 || hasAPii
       if (!burn) hasUnburned = true
       plans.push({ idx: i, p, reds, ab, burn })
     }
@@ -1372,8 +1377,7 @@ export async function redactPdf(
       return { ...plan, page, ocr, rvp, cached, rw, rh }
     })
 
-    const cp =
-      burned.length > 0 ? (options?.canvasProvider ?? (await resolveDefaultCanvasProvider())) : null
+    const cp = burned.length > 0 ? (canvasProvider ?? (await resolveDefaultCanvasProvider())) : null
     const jpg = cp !== null && preferJpeg && typeof cp.toJpegBytes === "function"
 
     const burnPage = async ({
@@ -1470,7 +1474,10 @@ export async function redactPdf(
       while (inFlightBurns.size < BURN_CONCURRENCY && nextBurnToSchedule < burnWorkList.length) {
         const work = burnWorkList[nextBurnToSchedule]!
         nextBurnToSchedule++
-        inFlightBurns.set(work.idx, burnPage(work))
+        const burn = burnPage(work)
+        // The loop below awaits one page at a time. The others may fail before their turn.
+        burn.catch(() => {})
+        inFlightBurns.set(work.idx, burn)
       }
     }
     fillBurnWindow()
@@ -1501,20 +1508,16 @@ export async function redactPdf(
     outDoc.setCreator("Maskera")
     outDoc.setProducer("Maskera")
 
-    const outBytes = await outDoc.save({ useObjectStreams: true })
-    const metadataCleared = Object.keys(inspected.metadata)
-    const metadataValues = Object.values(inspected.metadata)
-
     return {
-      bytes: outBytes,
+      bytes: await outDoc.save({ useObjectStreams: true }),
       extractedText: combinedText,
       redactedText: result.text,
       totalRedactions: result.redactions.length,
       counts: countByLabel(result.redactions),
       redactions: result.redactions,
       map: result.map,
-      metadataCleared,
-      metadataValues,
+      metadataCleared: Object.keys(inspected.metadata),
+      metadataValues: Object.values(inspected.metadata),
       warnings: inspected.warnings,
       scannedPages: inspected.scannedPages,
       redactedPages,

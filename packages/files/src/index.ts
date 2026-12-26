@@ -176,6 +176,19 @@ function detectInput(
   return { ...res, bytes, detected: res.detected as DetectedFile & { format: FileFormat } }
 }
 
+/** Closing a PDF can leave pdf.js calls pending forever, so an abort must not wait for them. */
+function untilAborted<T>(signal: AbortSignal | undefined, start: () => Promise<T>): Promise<T> {
+  signal?.throwIfAborted()
+  return new Promise<T>((resolve, reject) => {
+    const stop = () => reject(signal?.reason)
+    // Before the start, whose first part runs at once and may itself cause the abort.
+    signal?.addEventListener("abort", stop)
+    start()
+      .then(resolve, reject)
+      .finally(() => signal?.removeEventListener("abort", stop))
+  })
+}
+
 const SUPPORTED_EXTRACT_MSG =
   "appears to be an unsupported binary file. Supported formats: UTF-8 text, PDF, DOCX, XLSX, PNG/JPEG/WebP/GIF/BMP images"
 
@@ -192,7 +205,13 @@ export async function extractFileText(
   options: Omit<ExtractFileOptions, "leaveScannedPagesUnreported"> &
     Partial<UnreportedScanOptions> = {},
 ): Promise<ExtractedFile | UnreportedScanText> {
-  options.signal?.throwIfAborted()
+  return untilAborted(options.signal, () => extractInput(input, options))
+}
+
+async function extractInput(
+  input: Uint8Array,
+  options: Omit<ExtractFileOptions, "leaveScannedPagesUnreported"> & Partial<UnreportedScanOptions>,
+): Promise<ExtractedFile | UnreportedScanText> {
   const {
     bytes,
     detected,
@@ -222,10 +241,7 @@ export async function extractFileText(
   }
 
   if (detected.format === "image") {
-    return extractImage(bytes, detected.mimeType, {
-      ocrProvider: options.ocrProvider,
-      canvasProvider: options.canvasProvider,
-    })
+    return extractImage(bytes, detected.mimeType, options)
   }
 
   const extracted = await extractPdf(bytes, options)
@@ -258,7 +274,14 @@ export async function redactFile(
   redactFn: TextRedactor,
   options: RedactFileOptions = {},
 ): Promise<RedactedFileResult> {
-  options.signal?.throwIfAborted()
+  return untilAborted(options.signal, () => redactInput(input, redactFn, options))
+}
+
+async function redactInput(
+  input: Uint8Array,
+  redactFn: TextRedactor,
+  options: RedactFileOptions,
+): Promise<RedactedFileResult> {
   const {
     bytes,
     detected,
@@ -267,7 +290,13 @@ export async function redactFile(
   } = detectInput(input, options, SUPPORTED_EXTRACT_MSG)
 
   const shouldVerify = options.verify !== false
-  const normalizedRedactFn = withUnicodeDashNormalization(redactFn)
+  const { signal, pdfWorkerSrc } = options
+  const dashRedactFn = withUnicodeDashNormalization(redactFn)
+  // An aborted run hands out no more text.
+  const normalizedRedactFn: TextRedactor = async (text) => {
+    signal?.throwIfAborted()
+    return dashRedactFn(text)
+  }
 
   if (detected.format === "text") {
     const extractedText = decodedText ?? decodeUtf8(bytes)
@@ -307,33 +336,19 @@ export async function redactFile(
 
   const out =
     detected.format === "image"
-      ? await redactImage(bytes, detected.mimeType, normalizedRedactFn, {
-          ocrProvider: options.ocrProvider,
-          canvasProvider: options.canvasProvider,
-          imageStyle: options.imageStyle,
-          manualRedactions: options.manualRedactions,
-          precomputedOcr: options.precomputedOcr,
-        })
+      ? await redactImage(bytes, detected.mimeType, normalizedRedactFn, options)
       : detected.format === "docx"
         ? await redactDocx(office ?? bytes, normalizedRedactFn)
         : detected.format === "xlsx"
           ? await redactXlsx(office ?? bytes, normalizedRedactFn)
-          : await redactPdf(bytes, normalizedRedactFn, {
-              signal: options.signal,
-              pdfStyle: options.pdfStyle,
-              canvasProvider: options.canvasProvider,
-              pdfWorkerSrc: options.pdfWorkerSrc,
-              burnAllPdfPages: options.burnAllPdfPages,
-              ocrProvider: options.ocrProvider,
-              ocrScannedPdfPages: options.ocrScannedPdfPages,
-            })
+          : await redactPdf(bytes, normalizedRedactFn, options)
   const secrets = [...out.redactions.map((r) => r.value), ...out.metadataValues]
   const v = shouldVerify
     ? await verifyRedactedFile(
         out.bytes,
         detected.format,
         secrets,
-        detected.format === "pdf" ? { pdfWorkerSrc: options.pdfWorkerSrc } : undefined,
+        detected.format === "pdf" ? { pdfWorkerSrc } : undefined,
       )
     : skippedVerification()
 
@@ -388,14 +403,10 @@ export async function restoreFile(
     options,
     "is not a supported restorable file. Supported: UTF-8 text, DOCX, XLSX",
   )
-  if (detected.format === "pdf") {
+  const isPdf = detected.format === "pdf"
+  if (isPdf || detected.format === "image") {
     throw new Error(
-      "PDF redactions are irreversibly burned into page pixels and cannot be restored in place.",
-    )
-  }
-  if (detected.format === "image") {
-    throw new Error(
-      "Image redactions are irreversibly burned into pixels and cannot be restored in place.",
+      `${isPdf ? "PDF" : "Image"} redactions are irreversibly burned into ${isPdf ? "page " : ""}pixels and cannot be restored in place.`,
     )
   }
 

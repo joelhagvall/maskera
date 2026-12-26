@@ -55,6 +55,9 @@ export type OfficeArchive = {
 /** Single-disk ZIP32. Read the central index once, reconcile every local
  * record and prove non-overlapping, complete coverage before inflation.
  * ZIP64, encryption and alternate Unicode path records are outside profile.
+ * Some writers reserve room for ZIP64 sizes in the local record and leave it zero.
+ * It has no meaning while the 32-bit sizes are set, so exactly that form is allowed.
+ * Not together with a descriptor, whose sizes some readers then expect to be 64-bit.
  * PKWARE APPNOTE sections 4.3.7-4.3.16, 4.4.4, 4.6.9. */
 export function inspectArchive(bytes: Uint8Array): OfficeArchive {
   const size = bytes.byteLength
@@ -79,12 +82,16 @@ export function inspectArchive(bytes: Uint8Array): OfficeArchive {
   const directory = u32(footer + 16)
   requireZip(directory + u32(footer + 12) === footer)
 
-  function extras(start: number, end: number) {
+  const reservedZip64 = (at: number) =>
+    u16(at + 2) === 16 && bytes.subarray(at + 4, at + 20).every((b) => b === 0)
+
+  function extras(start: number, end: number, reservable = false) {
     let at = start
     while (at < end) {
       requireZip(at + 4 <= end)
       const id = u16(at)
-      requireZip(id !== 0x0001 && id !== 0x7075 && id !== 0x9901)
+      requireZip(id !== 0x7075 && id !== 0x9901)
+      requireZip(id !== 0x0001 || (reservable && reservedZip64(at)))
       at += 4 + u16(at + 2)
     }
     requireZip(at === end)
@@ -129,8 +136,8 @@ export function inspectArchive(bytes: Uint8Array): OfficeArchive {
     const end = start + compressed
     requireZip(end <= directory)
     for (let k = 0; k < length; k++) requireZip(bytes[nameStart + k] === bytes[localName + k])
-    extras(localName + length, start)
     const descriptor = (flags & 8) !== 0
+    extras(localName + length, start, !descriptor)
     const sizesMatch = (p: number) =>
       u32(p) === crc && u32(p + 4) === compressed && u32(p + 8) === expanded
     requireZip(
