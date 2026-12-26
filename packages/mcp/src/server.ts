@@ -7,6 +7,7 @@ import {
   getFastDetectSpans,
   type MaskeraEngine,
   type MaskMode,
+  type RedactInputOptions,
 } from "./engine"
 import { createFileGuard, type FileGuard } from "./files"
 import {
@@ -964,7 +965,7 @@ export function createMaskeraMcpServer(options: MaskeraMcpOptions = {}): Maskera
 
   async function prewarmPathProbes(
     relPaths: readonly string[],
-    opts: { mode?: MaskMode; profile?: RedactionProfile; customTerms?: readonly string[] },
+    opts: RedactInputOptions,
   ): Promise<void> {
     if (!fastDetect) return
     const effectiveMode = opts.mode ?? engine.status().defaultMode
@@ -978,12 +979,14 @@ export function createMaskeraMcpServer(options: MaskeraMcpOptions = {}): Maskera
       }
     }
     if (probes.size < 2) return
+    const caller = {}
     await Promise.all(
       [...probes].map((framed) =>
         fastDetect(framed, {
           mode: "auto",
           profile: opts.profile,
           customTerms: opts.customTerms,
+          caller: opts.caller ?? caller,
         }).catch(() => {}),
       ),
     )
@@ -1723,14 +1726,15 @@ export function createMaskeraMcpServer(options: MaskeraMcpOptions = {}): Maskera
             if (m.lineText.trim() && m.lineText.length <= 16_384) uniqueLines.add(m.lineText)
           }
           const warmups: Promise<unknown>[] = []
+          const caller = {}
           if (uniqueLines.size >= 2) {
             for (const line of uniqueLines) {
-              warmups.push(fastDetect(line, { mode, profile, customTerms }).catch(() => {}))
+              warmups.push(fastDetect(line, { mode, profile, customTerms, caller }).catch(() => {}))
             }
           }
           const paths = [...search.matches, ...listedUnsearched].map((entry) => entry.path)
           if (paths.length >= 2) {
-            warmups.push(prewarmPathProbes(paths, { mode, profile, customTerms }))
+            warmups.push(prewarmPathProbes(paths, { mode, profile, customTerms, caller }))
           }
           if (warmups.length > 0) await Promise.all(warmups)
         }

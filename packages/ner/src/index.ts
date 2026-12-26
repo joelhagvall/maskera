@@ -19,7 +19,12 @@ import {
   type RedactionProfile,
   resolveNameCoreference,
 } from "./postprocess"
-import { createNerRecognizerWithDefaults, type NerOptions, type NerRecognizer } from "./recognizer"
+import {
+  createNerRecognizerWithDefaults,
+  type DetectOptions,
+  type NerOptions,
+  type NerRecognizer,
+} from "./recognizer"
 
 export * from "@maskera/core"
 export { isWholeWord, splitPoint } from "./chunking"
@@ -30,7 +35,7 @@ export {
   type HybridDetectionSource,
   type RedactionProfile,
 } from "./postprocess"
-export type { NerOptions, NerProgressEvent, NerRecognizer } from "./recognizer"
+export type { DetectOptions, NerOptions, NerProgressEvent, NerRecognizer } from "./recognizer"
 export { locateTokenStream, type RawToken, reconstruct } from "./reconstruct"
 
 /** Canonical Hugging Face id for maskera's Swedish PII model (68 MB q4 ONNX, MIT). */
@@ -54,7 +59,7 @@ export const hybridDefaultDetectors = [
   lagenhetsnummer,
 ]
 
-export interface RedactWithNerOptions extends Pick<RedactOptions, "placeholder"> {
+export interface RedactWithNerOptions extends Pick<RedactOptions, "placeholder">, DetectOptions {
   recognizer: NerRecognizer
   profile?: RedactionProfile
   detectors?: RedactOptions["detectors"]
@@ -76,7 +81,10 @@ export async function redactWithNer(
     (profileFilter?.(detection, input, source) ?? true) &&
     (options.detectionFilter?.(detection, input, source) ?? true)
 
-  const modelPromise = options.recognizer.detect(input)
+  // Only when set: a custom recognizer may have a second parameter of its own.
+  const modelPromise = options.caller
+    ? options.recognizer.detect(input, { caller: options.caller })
+    : options.recognizer.detect(input)
   modelPromise.catch(() => {})
 
   const ruleDetections = runDetectors(input, options.detectors ?? hybridDefaultDetectors).filter(

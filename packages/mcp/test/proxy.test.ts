@@ -595,6 +595,56 @@ describe("startMaskeraProxy (harness-agnostic LLM proxy)", () => {
     expect(reasonOut).toContain("proxy@example.com")
   })
 
+  it("runs every text of one request as one model caller, and other requests as others", async () => {
+    const seen: Array<{ text: string; caller: object | undefined }> = []
+    const upstream = await startMockUpstream(() => ({
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ content: [] }),
+    }))
+    const proxy = await startMaskeraProxy({
+      port: 0,
+      upstream: upstream.url,
+      engine: createMaskeraEngine({
+        defaultMode: "auto",
+        recognizer: {
+          ready: Promise.resolve(),
+          async detect(text, options) {
+            seen.push({ text, caller: options?.caller })
+            return []
+          },
+        },
+      }),
+    })
+    cleanups.push(() => proxy.close())
+
+    const send = (city: string) =>
+      fetch(`${proxy.url}/v1/messages`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          model: "claude-test",
+          system: `Du är en hjälpsam assistent för handläggare som arbetar i ${city}.`,
+          messages: [
+            { role: "user", content: `Skriv till handläggaren om Lindqvist-ärendet i ${city}.` },
+            { role: "assistant", content: `Brevet till kontoret i ${city} är klart.` },
+            { role: "user", content: `Tack, skicka det till kontoret i ${city} nu.` },
+          ],
+        }),
+      })
+    const cities = ["Falun", "Kalmar"]
+    for (const res of await Promise.all(cities.map(send))) expect(res.status).toBe(200)
+
+    const callers = cities.map((city) => {
+      const own = seen.filter((s) => s.text.includes(city))
+      // Three messages, the system text and the hyphen probe.
+      expect(own.length).toBeGreaterThanOrEqual(5)
+      expect(own[0]?.caller).toBeTypeOf("object")
+      expect(new Set(own.map((s) => s.caller)).size).toBe(1)
+      return own[0]?.caller
+    })
+    expect(callers[0]).not.toBe(callers[1])
+  })
+
   it("decompresses Brotli request bodies, rejects unsupported encodings with 415, and redacts Codex namespace tools with rules only", async () => {
     let nerCalls = 0
     const upstream = await startMockUpstream(() => ({
