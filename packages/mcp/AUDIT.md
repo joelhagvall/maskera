@@ -8,8 +8,8 @@
 
 ## Latest audit run
 
-- **Run:** 2026-12-23 (`full` lane, `--release` gate: every gate must PASS), commit `bbaa39a5cb38`
-- **Package:** `@maskera/mcp@0.6.5`
+- **Run:** 2026-12-26 (`full` lane, `--release` gate: every gate must PASS), commit `743a9755d04f`
+- **Package:** `@maskera/mcp@0.6.6`
 - **Model:** `joelhagvall/maskera-sv-ner` (v28, pinned revision `1cadac20252626c5b1f786b84c2f5cdb624de5ba`)
 - **Test machine:** Apple M4 Pro (12 cores), 24 GiB RAM, `darwin/arm64`, Node `v26.15.1`
 - **Checks:** PASS 36, FAIL 0, BLOCKED 0, NOT TESTED 4
@@ -26,7 +26,7 @@
 | `offline-operation` | privacy-egress | **PASS** | Offline egress attempts blocked: 0 unexpected outbound connections |
 | `real-client-e2e` | integration | **PASS** | Real-client harnesses: 1 passed, 0 failed, 4 not tested; real CLI agents: PASS (claude, codex, opencode) |
 | `production-pipeline-quality` | probabilistic-ner-baseline | **PASS** | structuredRecall=100.0%, overallRecall=100.0%, roundtrip=100.0%, nonPiiRetention=95.0% |
-| `performance-and-soak` | reliability | **PASS** | coldStart=28.07ms, streaming10k=1.07ms, proxyP95=5.32ms, soakHeapDelta=1.38MB, onnxSoakHeapDelta=0MB |
+| `performance-and-soak` | reliability | **PASS** | coldStart=29.16ms, streaming10k=1.63ms, proxyP95=1.88ms, soakHeapDelta=8.24MB, onnxSoakHeapDelta=0MB |
 
 **Checks not tested in this run:**
 
@@ -35,13 +35,13 @@
 - `clients/local-llm-ollama` (NOT_TESTED): Ollama binary found, but no local models are installed
 - `clients/cloud-llm-live-opt-in` (NOT_TESTED): Opt-in only (zero paid API calls by default); run with `pnpm audit:clients -- --live --max-usd 0.25` to execute against live subscriptions
 
-**Real clients over the installed tarball:** 2.1.356 (Claude Code), codex-cli 0.179.0, opencode v2.6.7: claude/rules:pass(2009ms,redactions=8), claude/auto:pass(1065ms,redactions=17), codex/rules:pass(691ms,redactions=3), codex/auto:pass(759ms,redactions=22), opencode/rules:pass(866ms,redactions=4), opencode/auto:pass(1359ms,redactions=16)
+**Real clients over the installed tarball:** 2.1.357 (Claude Code), codex-cli 0.180.0, opencode v2.6.7: claude/rules:pass(2431ms,redactions=8), claude/auto:pass(1172ms,redactions=17), codex/rules:pass(727ms,redactions=3), codex/auto:pass(836ms,redactions=37), opencode/rules:pass(818ms,redactions=4), opencode/auto:pass(1140ms,redactions=16)
 
 ### Production-pipeline quality (12 unseen documents, `auto` mode)
 
 Measured through the live MCP server and HTTP proxy. The standalone column is the v28 release contract (`docs/benchmark-release.json`, reported in `docs/BENCHMARKS.md`) on its own, larger corpora, so the two columns are not the same test set.
 
-| Metric | Pipeline (`@maskera/mcp@0.6.5`) | Standalone v28 |
+| Metric | Pipeline (`@maskera/mcp@0.6.6`) | Standalone v28 |
 | --- | ---: | ---: |
 | Structured PII recall | 100.0% | 99.1% (structured regression) |
 | Overall entity recall | 100.0% | 100.0% (curated) |
@@ -73,21 +73,21 @@ Measured through the live MCP server and HTTP proxy. The standalone column is th
 
 One run on the machine above; latencies move with machine load, so compare against the gate ceilings in RELEASE_GATES.md, not run to run.
 
-- **CLI cold start (`--version`):** 28.07 ms
-- **Local ONNX model load:** 72 ms
-- **ONNX inference (cache disabled):** p50 15.07 ms, p95 20.22 ms, p99 20.22 ms
-- **HTTP proxy round trip:** p50 1.36 ms, p95 5.32 ms, p99 5.32 ms (median proxy overhead 0 ms)
-- **StreamingRestorer:** 10,000 chunks in 1.07 ms
-- **Concurrent burst:** 2620.82 req/s
-- **Soak:** 500 operations, heap delta 1.38 MB, `SessionVault` bounded: yes
+- **CLI cold start (`--version`):** 29.16 ms
+- **Local ONNX model load:** 68 ms
+- **ONNX inference (cache disabled):** p50 15.8 ms, p95 18.93 ms, p99 18.93 ms
+- **HTTP proxy round trip:** p50 1.25 ms, p95 1.88 ms, p99 1.88 ms (median proxy overhead 0 ms)
+- **StreamingRestorer:** 10,000 chunks in 1.63 ms
+- **Concurrent burst:** 2292.58 req/s
+- **Soak:** 500 operations, heap delta 8.24 MB, `SessionVault` bounded: yes
 
 ### Packed tarballs
 
 | Package | Bytes | SHA-256 |
 | --- | ---: | --- |
-| `@maskera/core` | 69655 | `2f0a6991447e7d0c6cffdf6a9987fa2a144717d549553d7154041bffd7fa6db1` |
-| `maskera` | 132476 | `2f91780a36b04694d710e34345a79d2d191ee3c92b1d6dc8b72c308962ff6fe4` |
-| `@maskera/mcp` | 996985 | `a66957700f1d9d6d8100aa75185279b80e5aec58f807583e37f9024a87ce61ee` |
+| `@maskera/core` | 69559 | `ba3e927bedaa7b044b050cebf1a68220bc6e41f4c38307438aabdcc53bd0bfd5` |
+| `maskera` | 137088 | `b40af5ed2c71fe2197d15fd863c8f1270a9ebf82e62fb56b156de334f9da1da7` |
+| `@maskera/mcp` | 1006508 | `1a84d56bba189565b6750f2bb07450b6ffae98a4e864d4849b3a248b56f6647c` |
 
 <!-- audit-results:end -->
 
@@ -125,7 +125,7 @@ Before adding fixes, the unmodified `@maskera/mcp@0.4.1` build was attacked empi
   3. Non-plain-object JSON bodies (JSON arrays) falling through unredacted.
   4. Uncovered LLM endpoints (`/v1/completions`, `/v1/embeddings`, `/v1/messages/batches`, `/v1/responses/input_tokens`, `/v1/responses/compact`, `/v1/moderations`).
   5. Uncovered body fields: OpenAI Responses `custom_tool_call` `item.input` (used by Codex `apply_patch`), `metadata.user_id`, `user`, `messages[].name`, `reasoning_content`, `refusal`, `function_call.arguments`, Base64-encoded `text/*` and `application/json` document blocks (`block.source` and `input_file` `file_data`), and numeric PII (`199001012385`) inside JSON tool arguments.
-- **Baseline evidence:** Empirical probe confirmed all 7 bypass vectors leaked raw `19900101-2385` / `provnamn.maskera@example.com` upstream (`exp3_*` and `exp4_*` all `true`).
+- **Baseline evidence:** Empirical probe confirmed all 7 bypass vectors leaked a raw personnummer / `provnamn.maskera@example.com` upstream (`exp3_*` and `exp4_*` all `true`).
 - **Root cause:** Raw string matching in `shouldRedactPath()`, permissive `if (... && mayBeJson)` guard in `handleRequest()`, and incomplete schema traversal in `redactLlmRequestBody()`.
 - **Fix applied:** `packages/mcp/src/proxy.ts` now canonicalizes paths (`decodeURIComponent` + `posix.normalize`, rejecting malformed `%` or NUL with `400`), covers all listed LLM endpoints and body fields (including Base64 UTF-8 text documents and 10+ digit safe integers), and **fails closed** with `415 Unsupported Media Type` on non-JSON content types and `400 Bad Request` on non-object JSON bodies.
 - **Regression test:** `packages/mcp/test/proxy.test.ts`, `audit/suites/privacy.mjs`, `audit/suites/security.mjs` (`proxy-fail-closed`), mutation `MUT-01-disable-proxy-redaction` (killed).

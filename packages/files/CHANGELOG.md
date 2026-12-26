@@ -1,5 +1,11 @@
 # @maskera/files
 
+## 0.1.7
+
+### Patch Changes
+
+- Flag scanned PDF pages whose images are too large to decode, such as A4 at 600 dpi. They used to look empty, so nobody was told that their text was unread. `maskera_search_files` now lists PDFs that may hold scanned pages it could not search, in `possibly_unsearched_pdfs`.
+
 ## 0.1.6
 
 ### Patch Changes

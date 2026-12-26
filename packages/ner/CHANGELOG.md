@@ -1,5 +1,11 @@
 # maskera
 
+## 0.17.5
+
+### Patch Changes
+
+- Short texts no longer wait behind a long one in the model queue. In one test, a short request behind a long document went from 8.8 s to 0.1 s, while long requests kept their speed. Pass the same `caller` object to calls that belong together to keep their order.
+
 ## 0.17.4
 
 ### Patch Changes
@@ -115,7 +121,7 @@
 
 ### Patch Changes
 
-- Close the whitespace-before-separator evasion in the structured identifier detectors. Personnummer, samordningsnummer, organisationsnummer, bankgiro, plusgiro and phone numbers are now masked when typed with whitespace around the dash ("811218 -9876", "070 - 174 06 58"): the digit run previously split at a space before the separator, so the identifier passed through unmasked or (for phone numbers) only partially masked.
+- Close the whitespace-before-separator evasion in the structured identifier detectors. Personnummer, samordningsnummer, organisationsnummer, bankgiro, plusgiro and phone numbers are now masked when typed with whitespace around the dash ("YYMMDD - NNNN", "070 - 174 06 58"): the digit run previously split at a space before the separator, so the identifier passed through unmasked or (for phone numbers) only partially masked.
 - Updated dependencies
   - @maskera/core@0.8.2
 

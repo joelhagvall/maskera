@@ -1,5 +1,14 @@
 # @maskera/mcp
 
+## 0.6.6
+
+### Patch Changes
+
+- Flag scanned PDF pages whose images are too large to decode, such as A4 at 600 dpi. They used to look empty, so nobody was told that their text was unread. `maskera_search_files` now lists PDFs that may hold scanned pages it could not search, in `possibly_unsearched_pdfs`.
+- The installed prompt hook no longer waits for the npm registry. With the registry down, a prompt check went from 70 s to 0.2 s. Hooks installed earlier print the npx flags to add. Searching folders of scanned PDFs no longer decodes page images (32 files: 1.8 s to 16 ms). An idle MCP session no longer keeps the name model in memory (357 MB to 20 MB). The first call that needs the model waits for it to load, about 0.25 s.
+- Updated dependencies
+  - maskera@0.17.5
+
 ## 0.6.5
 
 ### Patch Changes

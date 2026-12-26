@@ -1,5 +1,15 @@
 # @maskera/demo
 
+## 0.0.52
+
+### Patch Changes
+
+- Long texts finish in the demo without WebGPU, instead of stopping with an error after 30 s. Finished parts are kept when the text changes.
+- Updated dependencies
+- Updated dependencies
+  - @maskera/files@0.1.7
+  - maskera@0.17.5
+
 ## 0.0.51
 
 ### Patch Changes

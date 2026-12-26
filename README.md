@@ -22,10 +22,10 @@ import { createNerRecognizer, redactWithNer } from "maskera"
 
 const recognizer = createNerRecognizer() // 68 MB Swedish model, runs locally
 const { text, restore } = await redactWithNer(
-  "hej jag heter provnamn maskera, personnummer 19900101-2385, och bor i provbyn",
+  "hej jag heter provnamn maskera, telefon 070-174 06 58, och bor i provbyn",
   { recognizer },
 )
-// text -> "hej jag heter [NAMN_1], personnummer [PERSONNUMMER_1], och bor i [PLATS_1]"
+// text -> "hej jag heter [NAMN_1], telefon [TELEFON_1], och bor i [PLATS_1]"
 ```
 
 Rules only, zero dependencies: `npm install @maskera/core`. **[Live demo: maskera.dev](https://maskera.dev)**
