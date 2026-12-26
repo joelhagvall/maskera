@@ -1238,8 +1238,8 @@ export async function redactImage(
   }
 
   const style = copyStyle(imageStyle)
-  const manual = Array.from(
-    manualRedactions || [],
+  // Anything else that is not a list throws, since a box that is ignored covers nothing.
+  const manual = [...(manualRedactions || [])].map(
     (b) => b && { x: b.x, y: b.y, width: b.width, height: b.height, label: b.label },
   )
   const words = pre?.words.map((word) => {

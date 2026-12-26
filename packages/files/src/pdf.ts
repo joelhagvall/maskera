@@ -872,6 +872,22 @@ class PdfBudget {
   }
 }
 
+/** Ends a wait at once on an abort, also when what it waits for never answers. */
+export function untilAborted<T>(
+  signal: AbortSignal | undefined,
+  start: () => Promise<T>,
+): Promise<T> {
+  signal?.throwIfAborted()
+  return new Promise<T>((resolve, reject) => {
+    const stop = () => reject(signal?.reason)
+    // Before the start, whose first part runs at once and may itself cause the abort.
+    signal?.addEventListener("abort", stop)
+    start()
+      .then(resolve, reject)
+      .finally(() => signal?.removeEventListener("abort", stop))
+  })
+}
+
 async function inspectPdfDocument(bytes: Uint8Array, options?: InspectPdfOptions) {
   const signal = options?.signal
   signal?.throwIfAborted()
@@ -898,6 +914,7 @@ async function inspectPdfDocument(bytes: Uint8Array, options?: InspectPdfOptions
   }
   // An abort never closes the file by itself: pdf.js then leaves rejections that nobody handles,
   // which ends a Node process. The checks between the steps end the work, and that closes it.
+  // Waits for the caller's own functions end on the abort, since those may never answer.
   try {
     const doc = await open(true)
     if (!Number.isSafeInteger(doc.numPages) || doc.numPages < 1 || doc.numPages > 250) {
@@ -1011,7 +1028,7 @@ async function readPdfPages(
     for (const e of work) {
       if (hasErr) break
       while (inFlight.size >= 4) {
-        await Promise.race(inFlight)
+        await untilAborted(signal, () => Promise.race(inFlight))
         if (hasErr) break
       }
       if (hasErr) break
@@ -1091,7 +1108,7 @@ async function readPdfPages(
       inFlight.add(tracked)
       allJobs.push(tracked)
     }
-    await Promise.all(allJobs)
+    await untilAborted(signal, () => Promise.all(allJobs))
     if (hasErr) throw firstErr
   }
 
@@ -1262,8 +1279,7 @@ export async function redactPdf(
     }
 
     const combinedText = chunks.join("")
-    const result = await redactFn(combinedText)
-    signal?.throwIfAborted()
+    const result = await untilAborted(signal, async () => redactFn(combinedText))
     const { PDFDocument, PDFName } = await loadPdfLib()
     const outDoc = await PDFDocument.create()
 
