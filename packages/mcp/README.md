@@ -108,7 +108,7 @@ Or configure stdio manually:
 
 Tools:
 - `maskera_list_files`: List files inside allowed workspace roots without reading contents.
-- `maskera_search_files`: Search UTF-8, PDF, DOCX, and XLSX files locally and redact every matched line before returning (supports searching by an existing placeholder like `[NAMN_1]`). Text inside images is not searched. PDFs with pages that have little or no text are listed in `possibly_unsearched_pdfs`, since those pages may be scans.
+- `maskera_search_files`: Search UTF-8, PDF, DOCX, and XLSX files locally and redact every matched line before returning (supports searching by an existing placeholder like `[NAMN_1]`). Text inside images is not searched. PDFs with pages that have little or no text are listed in `possibly_unsearched_pdfs`, since those pages may be scans. Files over 25 MB (2 MB for plain text), password-protected or damaged files and text that is not UTF-8 are listed in `unsearched_files` with the reason.
 - `maskera_read_file`: Read a local UTF-8, PDF, DOCX, XLSX, or image (local OCR) file already redacted, storing the restore map locally under `session_id`.
 - `maskera_redact_file` saves only a new local .txt draft after a nonempty check of known values. It returns `verified: false`. Do not share drafts. A scan can miss fragments and previously undetected values.
 - `maskera_write_file`: Restore placeholders from `session_id` and write directly to disk without exposing raw PII back to the LLM. Without `session_id` it uses the latest session that knows every placeholder in the text, and refuses when several sessions would restore it differently.
