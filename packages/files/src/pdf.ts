@@ -3,6 +3,8 @@ import {
   buildOcrNormalizedText,
   buildOcrTextAndWords,
   computePixelRedactionBoxes,
+  context2d,
+  copyStyle,
   drawPixelRedactionBoxes,
   MAX_IMAGE_DIMENSION,
   prepareCanvasForOcr,
@@ -870,6 +872,22 @@ class PdfBudget {
   }
 }
 
+/** Ends a wait at once on an abort, also when what it waits for never answers. */
+export function untilAborted<T>(
+  signal: AbortSignal | undefined,
+  start: () => Promise<T>,
+): Promise<T> {
+  signal?.throwIfAborted()
+  return new Promise<T>((resolve, reject) => {
+    const stop = () => reject(signal?.reason)
+    // Before the start, whose first part runs at once and may itself cause the abort.
+    signal?.addEventListener("abort", stop)
+    start()
+      .then(resolve, reject)
+      .finally(() => signal?.removeEventListener("abort", stop))
+  })
+}
+
 async function inspectPdfDocument(bytes: Uint8Array, options?: InspectPdfOptions) {
   const signal = options?.signal
   signal?.throwIfAborted()
@@ -892,13 +910,11 @@ async function inspectPdfDocument(bytes: Uint8Array, options?: InspectPdfOptions
     return task.promise
   }
   async function close() {
-    signal?.removeEventListener("abort", cancel)
     await Promise.all(tasks.map((task) => task.destroy()))
   }
-  function cancel() {
-    void close().catch(() => {})
-  }
-  signal?.addEventListener("abort", cancel, { once: true })
+  // An abort never closes the file by itself: pdf.js then leaves rejections that nobody handles,
+  // which ends a Node process. The checks between the steps end the work, and that closes it.
+  // Waits for the caller's own functions end on the abort, since those may never answer.
   try {
     const doc = await open(true)
     if (!Number.isSafeInteger(doc.numPages) || doc.numPages < 1 || doc.numPages > 250) {
@@ -1012,15 +1028,14 @@ async function readPdfPages(
     for (const e of work) {
       if (hasErr) break
       while (inFlight.size >= 4) {
-        await Promise.race(inFlight)
+        await untilAborted(signal, () => Promise.race(inFlight))
         if (hasErr) break
       }
       if (hasErr) break
       signal?.throwIfAborted()
       const { vp, width: cw, height: ch } = e
       const pc = cp.createCanvas(cw, ch)
-      const pctx = pc.getContext("2d") as Canvas2DContextLike | null
-      if (!pctx) throw new Error("Could not acquire 2D canvas context for scanned PDF OCR.")
+      const pctx = context2d(pc, "scanned PDF OCR") as Canvas2DContextLike
       if (options.fillWhiteForOcr) {
         pctx.fillStyle = "#ffffff"
         pctx.fillRect(0, 0, cw, ch)
@@ -1093,7 +1108,7 @@ async function readPdfPages(
       inFlight.add(tracked)
       allJobs.push(tracked)
     }
-    await Promise.all(allJobs)
+    await untilAborted(signal, () => Promise.all(allJobs))
     if (hasErr) throw firstErr
   }
 
@@ -1206,10 +1221,10 @@ export async function redactPdf(
   totalPages: number
   ocrApplied?: boolean
 }> {
-  const style: PdfRedactionStyle = pdfStyle ?? {}
-  const scale = style.scale ?? 2.5
-  const jpegQuality = style.jpegQuality ?? 0.92
-  const preferJpeg = style.imageFormat !== "png"
+  const style = copyStyle(pdfStyle)
+  const scale = pdfStyle?.scale ?? 2.5
+  const jpegQuality = pdfStyle?.jpegQuality ?? 0.92
+  const preferJpeg = pdfStyle?.imageFormat !== "png"
   const inspected = await inspectPdfDocument(bytes, {
     pdfWorkerSrc,
     ocrProvider,
@@ -1264,8 +1279,7 @@ export async function redactPdf(
     }
 
     const combinedText = chunks.join("")
-    const result = await redactFn(combinedText)
-    signal?.throwIfAborted()
+    const result = await untilAborted(signal, async () => redactFn(combinedText))
     const { PDFDocument, PDFName } = await loadPdfLib()
     const outDoc = await PDFDocument.create()
 
@@ -1391,10 +1405,10 @@ export async function redactPdf(
       rw,
       rh,
     }: (typeof burnWorkList)[number]) => {
+      signal?.throwIfAborted()
       const uvp = page.getViewport({ scale: 1 })
       const canvas = cached ?? cp!.createCanvas(rw, rh)
-      const ctx = canvas.getContext("2d") as Canvas2DContextLike | null
-      if (!ctx) throw new Error("Could not acquire 2D canvas context for PDF redaction.")
+      const ctx = context2d(canvas, "PDF redaction") as Canvas2DContextLike
       if (!cached) {
         if (jpg) {
           ctx.fillStyle = "#ffffff"

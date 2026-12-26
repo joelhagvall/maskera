@@ -27,7 +27,7 @@ import {
   restoreXlsx,
 } from "./office"
 import type { OfficeArchive } from "./officeArchive"
-import { configurePdfWorker, extractPdf, redactPdf } from "./pdf"
+import { configurePdfWorker, extractPdf, redactPdf, untilAborted } from "./pdf"
 import type {
   DetectedFile,
   ExtractedFile,
@@ -174,19 +174,6 @@ function detectInput(
     throw new Error(`${label} ${binMsg} (${res.detected.mimeType}).`)
   }
   return { ...res, bytes, detected: res.detected as DetectedFile & { format: FileFormat } }
-}
-
-/** Closing a PDF can leave pdf.js calls pending forever, so an abort must not wait for them. */
-function untilAborted<T>(signal: AbortSignal | undefined, start: () => Promise<T>): Promise<T> {
-  signal?.throwIfAborted()
-  return new Promise<T>((resolve, reject) => {
-    const stop = () => reject(signal?.reason)
-    // Before the start, whose first part runs at once and may itself cause the abort.
-    signal?.addEventListener("abort", stop)
-    start()
-      .then(resolve, reject)
-      .finally(() => signal?.removeEventListener("abort", stop))
-  })
 }
 
 const SUPPORTED_EXTRACT_MSG =
