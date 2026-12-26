@@ -568,11 +568,9 @@ export function createFileGuard(roots: readonly string[] = [process.cwd()]): Fil
           const file = batch[bi] as (typeof files)[number]
           const read = reads[bi]
           if (!read) continue
-          if ("unsearched" in read) {
-            unsearched.push({ path: file.relPath, reason: read.unsearched })
-            continue
-          }
-          const { text, pagesWithLittleText } = read
+          const { text, pagesWithLittleText = 0 } = read
+          if (read.unsearched) unsearched.push({ path: file.relPath, reason: read.unsearched })
+          if (text === undefined) continue
           scannedFiles += 1
           if (pagesWithLittleText > 0) {
             possiblyUnsearched.push({ path: file.relPath, pages: pagesWithLittleText })

@@ -5,6 +5,8 @@ import { strToU8, zipSync } from "fflate"
 import { PDFDocument, PDFHexString, StandardFonts } from "pdf-lib"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { createMaskeraEngine } from "../src/engine"
+import { createFileGuard } from "../src/files"
+import { readSearchText } from "../src/searchText"
 import { createMaskeraMcpServer } from "../src/server"
 
 const TEST_EMAIL = "anna.testsson@example.com"
@@ -66,7 +68,8 @@ function padded(head: Uint8Array | string, size: number): Uint8Array {
   return bytes
 }
 
-const CFB = Uint8Array.of(0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0, 0, 0, 0)
+const OLE = Uint8Array.of(0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0, 0, 0, 0)
+const LOCKED_OFFICE = Buffer.concat([OLE, Buffer.from("EncryptedPackage", "utf16le")])
 
 describe("maskera_search_files coverage", () => {
   let root: string
@@ -108,6 +111,95 @@ describe("maskera_search_files coverage", () => {
     expect((await search()).matches).toHaveLength(1)
   })
 
+  it.each([
+    ["a CSV named .xlsx", "lista.xlsx", `namn;roll\n${NEEDLE}`],
+    ["text named .pdf", "brev.pdf", NEEDLE],
+    ["a note that starts like a lock file", "~$anteckning.txt", NEEDLE],
+    ["notes that start with a PDF header", "pdf.md", `%PDF-1.7 är en rubrik\n${NEEDLE}`],
+    ["a control character and a PDF header", "logg.txt", `\u0001 %PDF- ${NEEDLE}`],
+  ])("still searches %s", async (_, name, text) => {
+    writeFileSync(join(root, name), text)
+    expect((await search()).matches).toHaveLength(1)
+  })
+
+  it.each([370, 1010])(
+    "reads a PDF after %i bytes of text, without a .pdf name",
+    async (length) => {
+      const body = Buffer.concat([
+        Buffer.from("h".repeat(length)),
+        await pdf(NEEDLE),
+        Buffer.alloc(1),
+      ])
+      writeFileSync(join(root, "svar.http"), body)
+      expect((await search()).matches).toHaveLength(1)
+    },
+  )
+
+  it("reads a large DOCX under another name", async () => {
+    writeFileSync(join(root, "avtal.docx.bak"), docx(NEEDLE, 100_000))
+    expect((await search()).matches).toHaveLength(1)
+  })
+
+  it("searches every small UTF-8 file, whatever its name and first bytes", async () => {
+    const starts = [
+      "",
+      "%PDF-1.4\n",
+      "PK\u0003\u0004",
+      "PK word/",
+      "\ufeff",
+      "\u0001",
+      "\u001b[0m",
+      "{\\rtf1",
+    ]
+    const names = ["txt", "pdf", "docx", "xlsx", "bin", "png", "zip", "csv"]
+    for (const [i, start] of starts.entries()) {
+      for (const name of names) {
+        for (const size of [0, 1500, 70_000]) {
+          writeFileSync(
+            join(root, `${i}-${size}.${name}`),
+            `${start}${"å\n".repeat(size / 2)}${NEEDLE}`,
+          )
+        }
+      }
+    }
+    const paths = new Set<string>()
+    const found = await createFileGuard([root]).searchFiles(NEEDLE, { maxMatches: 200 })
+    for (const match of found.matches) paths.add(match.path)
+    const missed: string[] = []
+    for (const i of starts.keys()) {
+      for (const name of names) {
+        for (const size of [0, 1500, 70_000]) {
+          if (!paths.has(`${i}-${size}.${name}`)) missed.push(`${i}-${size}.${name}`)
+        }
+      }
+    }
+    expect(missed).toEqual([])
+  })
+
+  it("lets other work in between Office files that are read together", async () => {
+    const order: string[] = []
+    const filesPackage = {
+      detectFileFormat: () => ({ format: "docx" }),
+      extractFileText: async () => {
+        order.push("file")
+        setImmediate(() => order.push("other work"))
+        return { text: "" }
+      },
+    } as unknown as typeof import("@maskera/files")
+    writeFileSync(join(root, "avtal.docx"), docx(NEEDLE))
+    const read = () => readSearchText(join(root, "avtal.docx"), 1000, async () => filesPackage)
+    await Promise.all([read(), read(), read()])
+    expect(order.slice(0, 5)).toEqual(["file", "other work", "file", "other work", "file"])
+  })
+
+  it("lists documents before large logs", async () => {
+    for (let i = 0; i < 21; i++) writeFileSync(join(root, `a${i}.log`), "rad\n".repeat(600_000))
+    writeFileSync(join(root, "z.pdf"), await lockedPdf())
+    const listed = (await search()).unsearched_files
+    expect(listed).toHaveLength(20)
+    expect(listed).toContainEqual({ path: "z.pdf", reason: "password_protected" })
+  })
+
   it("searches source code that mentions a PDF header as text", async () => {
     writeFileSync(join(root, "detect.ts"), `const header = "%PDF-"\n// ${NEEDLE}\n`)
     expect((await search()).matches).toHaveLength(1)
@@ -118,8 +210,14 @@ describe("maskera_search_files coverage", () => {
     ["a DOCX over 25 MiB", "arkiv.docx", async () => docx(NEEDLE, 26 * MIB), "too_large"],
     ["text over 2 MiB", "logg.txt", async () => strToU8("rad\n".repeat(600_000)), "too_large"],
     ["a locked PDF", "akt.pdf", lockedPdf, "password_protected"],
-    ["a locked DOCX", "akt.docx", async () => padded(CFB, 4096), "password_protected"],
-    ["a locked XLSX over 64 KiB", "a.xlsx", async () => padded(CFB, 90_000), "password_protected"],
+    ["a locked DOCX", "akt.docx", async () => padded(LOCKED_OFFICE, 4096), "password_protected"],
+    [
+      "a locked XLSX over 64 KiB",
+      "a.xlsx",
+      async () => padded(LOCKED_OFFICE, 90_000),
+      "password_protected",
+    ],
+    ["an old DOC renamed to DOCX", "gammal.docx", async () => padded(OLE, 4096), "unreadable"],
     ["a damaged PDF", "trasig.pdf", async () => padded("%PDF-1.7\n", 4096), "unreadable"],
     ["a damaged PDF over 64 KiB", "t.pdf", async () => padded("%PDF-1.7\n", 90_000), "unreadable"],
     [
@@ -137,7 +235,9 @@ describe("maskera_search_files coverage", () => {
     expect(result.matches).toHaveLength(1)
     expect(result.scanned_files).toBe(1)
     expect(result.unsearched_files).toEqual([{ path: name, reason }])
-    expect(result.warnings).toEqual([expect.stringMatching(/^1 file\(s\) were not searched/)])
+    expect(result.warnings).toEqual([
+      expect.stringMatching(/^1 file\(s\) could not be fully searched/),
+    ])
   })
 
   it("does not list files that never hold searchable text", async () => {
@@ -145,6 +245,7 @@ describe("maskera_search_files coverage", () => {
     writeFileSync(join(root, "film.mp4"), padded(Uint8Array.of(0, 0, 0, 0x18), 26 * MIB))
     writeFileSync(join(root, "data.bin"), filler(90_000))
     writeFileSync(join(root, "~$avtal.docx"), new Uint8Array(162))
+    writeFileSync(join(root, "._avtal.docx"), padded(Uint8Array.of(0, 5, 0x16, 7), 4096))
     writeFileSync(join(root, "liten.bin"), filler(5000))
     writeFileSync(join(root, "paket.zip"), zipSync({ "a.txt": strToU8("hej") }))
     const result = await search()
@@ -159,7 +260,9 @@ describe("maskera_search_files coverage", () => {
     const result = await search()
     expect(result.unsearched_files).toHaveLength(20)
     expect(JSON.stringify(result)).not.toContain(TEST_EMAIL)
-    expect(result.warnings).toEqual([expect.stringMatching(/^25 file\(s\) were not searched/)])
+    expect(result.warnings).toEqual([
+      expect.stringMatching(/^25 file\(s\) could not be fully searched/),
+    ])
   })
 
   it("says the search was cut short when folders lie below the depth limit", async () => {

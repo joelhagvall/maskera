@@ -10,7 +10,7 @@ import {
   type RedactInputOptions,
 } from "./engine"
 import { createFileGuard, type FileGuard } from "./files"
-import { UNSEARCHED_REASONS, type UnsearchedReason } from "./searchText"
+import { isDocumentPath, UNSEARCHED_REASONS, type UnsearchedReason } from "./searchText"
 import {
   MASKERA_PROMPTS,
   MASKERA_SKILL_MARKDOWN,
@@ -423,7 +423,7 @@ const TOOLS: readonly ToolDefinition[] = [
   {
     name: "maskera_search_files",
     description:
-      "Search UTF-8 text, PDF, DOCX and XLSX files inside the allowed workspace roots and redact Swedish PII in every matched line BEFORE returning results. Accepts either a normal search term or a known placeholder from session_id (e.g. [NAMN_1]). Text inside images is not searched; possibly_unsearched_pdfs lists PDFs that may be scans, and unsearched_files lists files the search could not read.",
+      "Search UTF-8 text, PDF, DOCX and XLSX files inside the allowed workspace roots and redact Swedish PII in every matched line BEFORE returning results. Accepts either a normal search term or a known placeholder from session_id (e.g. [NAMN_1]). Text inside images is not searched; possibly_unsearched_pdfs lists PDFs that may be scans, and unsearched_files lists text, PDF, DOCX and XLSX files the search could not read. truncated is true when there are more matches, more files or folders more than six levels down.",
     annotations: {
       title: "Search local files with PII redaction",
       readOnlyHint: true,
@@ -512,7 +512,12 @@ const TOOLS: readonly ToolDefinition[] = [
             type: "object",
             properties: {
               path: { type: "string" },
-              reason: { type: "string", enum: [...UNSEARCHED_REASONS] },
+              reason: {
+                type: "string",
+                enum: [...UNSEARCHED_REASONS],
+                description:
+                  "unreadable: damaged, or uses something in the format that Maskera does not support.",
+              },
             },
             required: ["path", "reason"],
           },
@@ -1731,7 +1736,10 @@ export function createMaskeraMcpServer(options: MaskeraMcpOptions = {}): Maskera
           .sort((a, b) => b.pages - a.pages)
           .slice(0, MAX_UNSEARCHED_FILES)
         const unsearched = search.unsearched ?? []
-        const listedUnsearched = unsearched.slice(0, MAX_UNSEARCHED_FILES)
+        // Documents first, so large logs do not crowd them out.
+        const listedUnsearched = [...unsearched]
+          .sort((a, b) => Number(isDocumentPath(b.path)) - Number(isDocumentPath(a.path)))
+          .slice(0, MAX_UNSEARCHED_FILES)
 
         // Batch-prewarm unique matched lines and path probes via ONNX coalescing
         // before assigning deterministic vault tokens in match order.
@@ -1810,7 +1818,7 @@ export function createMaskeraMcpServer(options: MaskeraMcpOptions = {}): Maskera
         const warnings: string[] = []
         if (unsearched.length > 0) {
           warnings.push(
-            `${unsearched.length} file(s) were not searched because they are too large, password-protected, damaged or not UTF-8. The text you searched for may still be in them.`,
+            `${unsearched.length} file(s) could not be fully searched because they are too large, password-protected, not UTF-8, damaged or of a kind Maskera cannot read. The text you searched for may still be in them.`,
           )
         }
         if (scans.length > 0) {
