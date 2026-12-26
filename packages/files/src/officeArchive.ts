@@ -69,12 +69,14 @@ export function inspectArchive(bytes: Uint8Array): OfficeArchive {
   const seen = new Set<string>()
   let footer = -1
   for (let at = size - 22; at >= Math.max(0, size - 22 - 65535); at--) {
-    if (u32(at) === 0x06054b50 && at + 22 + u16(at + 20) === size) {
-      requireZip(footer === -1)
-      footer = at
+    if (u32(at) === 0x06054b50) {
+      // One end record only. Some readers use the last one even when its length is wrong,
+      // and a ZIP64 locator before it, so either could show them another document.
+      requireZip((footer === -1) === (at + 22 + u16(at + 20) === size))
+      if (footer === -1) footer = at
     }
   }
-  requireZip(footer >= 0 && u32(footer + 4) === 0)
+  requireZip(footer >= 20 && u32(footer + 4) === 0 && u32(footer - 20) !== 0x07064b50)
   const count = u16(footer + 10)
   requireZip(u16(footer + 8) === count)
   if (count > MAX_ENTRIES)

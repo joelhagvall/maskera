@@ -128,6 +128,49 @@ describe("diagnostic Office archive contract", () => {
     expect(() => unzipSafely(withExtra([1, 0, 16, 0, ...zeros(4)], "local"))).toThrow()
   })
 
+  it("refuses a second document that other readers find through a ZIP comment", async () => {
+    const hidden = one(6)
+    const zip = one(6)
+    const withComment = (comment: Uint8Array) => {
+      const out = new Uint8Array(zip.length + comment.length)
+      out.set(zip)
+      out.set(comment, zip.length)
+      view(out).setUint16(zip.length - 2, comment.length, true)
+      return out
+    }
+    expect((await extractFileText(withComment(strToU8("Sparad av Testsson")))).text).toContain(
+      "Åtgärd",
+    )
+    for (const wrong of [1, 7, 65535]) {
+      const comment = hidden.slice()
+      view(comment).setUint16(comment.length - 2, wrong, true)
+      expect(() => unzipSafely(withComment(comment))).toThrow()
+    }
+
+    // The last central entry gets a comment that ends with a ZIP64 end record and its locator.
+    const central = directory(zip)
+    const footer = zip.length - 22
+    const withEntryComment = (comment: Uint8Array) => {
+      const out = new Uint8Array(zip.length + comment.length)
+      out.set(zip.subarray(0, footer))
+      out.set(comment, footer)
+      out.set(zip.subarray(footer), footer + comment.length)
+      view(out).setUint16(central + 32, comment.length, true)
+      view(out).setUint32(out.length - 10, footer - central + comment.length, true)
+      return out
+    }
+    const records = new Uint8Array(76)
+    view(records).setUint32(0, 0x06064b50, true)
+    expect(() => unzipSafely(withEntryComment(records))).not.toThrow()
+    view(records).setUint32(56, 0x07064b50, true)
+    expect(() => unzipSafely(withEntryComment(records))).toThrow()
+  })
+
+  it("reads an Office file that holds another Office file, stored as it is", async () => {
+    const outer = zipSync({ [main]: payload, "word/embeddings/a.docx": one(6) }, { level: 0 })
+    expect((await extractFileText(outer)).text).toContain("Åtgärd")
+  })
+
   it("rejects aliases and mixed roots even when the offending entry would be filtered", async () => {
     for (const key of [
       "Word/Document.xml",
