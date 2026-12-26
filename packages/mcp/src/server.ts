@@ -577,7 +577,7 @@ const TOOLS: readonly ToolDefinition[] = [
   {
     name: "maskera_status",
     description:
-      "Report local Maskera MCP server status: model pin, readiness, active sessions, policy, and allowed file roots.",
+      "Report local Maskera MCP server status: model pin, readiness, active sessions, policy, and allowed file roots. An idle engine.nerPhase is normal: the model is not in memory yet and loads on the first call that needs it.",
     annotations: {
       title: "Maskera MCP server status",
       readOnlyHint: true,

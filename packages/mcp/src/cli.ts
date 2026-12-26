@@ -1012,8 +1012,9 @@ async function main(): Promise<void> {
     approvalMode: args.approvalMode,
     requestElicitation: (req) => transport.requestElicitation(req),
   })
-  // Warm up ONNX in the background while the MCP client completes initialize/tools/list.
-  engine.warmup()
+  // Every open client session runs its own server, also when it never calls a tool. A cached
+  // model therefore loads on the first call that needs it. A missing one downloads now.
+  engine.warmup({ unlessCached: true })
   try {
     await consumeStdio(process.stdin, transport, (msg) => server.handleMessage(msg))
   } finally {
