@@ -47,7 +47,7 @@ const TEXT_MIME_BY_EXT: Record<string, string> = {
   ".htm": "text/html",
 }
 
-const FORMAT_MIME: Record<Exclude<FileFormat, "text">, string> = {
+export const FORMAT_MIME: Record<Exclude<FileFormat, "text">, string> = {
   pdf: "application/pdf",
   docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
