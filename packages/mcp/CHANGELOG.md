@@ -1,5 +1,12 @@
 # @maskera/mcp
 
+## 0.6.8
+
+### Patch Changes
+
+- Read Word and Excel files whose records reserve room for ZIP64 sizes and leave it empty. Such intact files used to be refused.
+- Refuse Word and Excel files that hide a second document in a ZIP comment. Other programs could show that document, but Maskera never read it.
+
 ## 0.6.7
 
 ### Patch Changes
