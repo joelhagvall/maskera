@@ -10,6 +10,7 @@ import {
   type RedactInputOptions,
 } from "./engine"
 import { createFileGuard, type FileGuard } from "./files"
+import { isDocumentPath, UNSEARCHED_REASONS, type UnsearchedReason } from "./searchText"
 import {
   MASKERA_PROMPTS,
   MASKERA_SKILL_MARKDOWN,
@@ -80,7 +81,7 @@ export interface ToolCallTelemetry {
 }
 
 /** Each listed path is masked by the model, so a folder of scans must not list them all. */
-const MAX_UNSEARCHED_PDFS = 20
+const MAX_UNSEARCHED_FILES = 20
 
 const COUNTS_SCHEMA = {
   type: "object",
@@ -422,7 +423,7 @@ const TOOLS: readonly ToolDefinition[] = [
   {
     name: "maskera_search_files",
     description:
-      "Search UTF-8 text files inside the allowed workspace roots and redact Swedish PII in every matched line BEFORE returning results. Accepts either a normal search term or a known placeholder from session_id (e.g. [NAMN_1]). Text inside images is not searched; possibly_unsearched_pdfs lists PDFs that may be scans.",
+      "Search UTF-8 text, PDF, DOCX and XLSX files inside the allowed workspace roots and redact Swedish PII in every matched line BEFORE returning results. Accepts either a normal search term or a known placeholder from session_id (e.g. [NAMN_1]). Text inside images is not searched; possibly_unsearched_pdfs lists PDFs that may be scans, and unsearched_files lists text, PDF, DOCX and XLSX files the search could not read. Files that look binary are skipped. truncated is true when there are more matches, more files or folders more than six levels down.",
     annotations: {
       title: "Search local files with PII redaction",
       readOnlyHint: true,
@@ -494,7 +495,7 @@ const TOOLS: readonly ToolDefinition[] = [
         },
         possibly_unsearched_pdfs: {
           type: "array",
-          description: `Searched PDFs with pages that have little or no text. Lists the ${MAX_UNSEARCHED_PDFS} with the most such pages.`,
+          description: `Searched PDFs with pages that have little or no text. Lists the ${MAX_UNSEARCHED_FILES} with the most such pages.`,
           items: {
             type: "object",
             properties: {
@@ -502,6 +503,23 @@ const TOOLS: readonly ToolDefinition[] = [
               pages: { type: "integer", description: "Number of pages with little or no text." },
             },
             required: ["path", "pages"],
+          },
+        },
+        unsearched_files: {
+          type: "array",
+          description: `Files that may hold text but were not searched. Lists at most ${MAX_UNSEARCHED_FILES}.`,
+          items: {
+            type: "object",
+            properties: {
+              path: { type: "string" },
+              reason: {
+                type: "string",
+                enum: [...UNSEARCHED_REASONS],
+                description:
+                  "unreadable: damaged, or not supported, such as a PDF with more than 250 pages.",
+              },
+            },
+            required: ["path", "reason"],
           },
         },
         warnings: { type: "array", items: { type: "string" } },
@@ -1712,11 +1730,16 @@ export function createMaskeraMcpServer(options: MaskeraMcpOptions = {}): Maskera
         const profile = asProfile(args.profile) ?? defaultProfile
         const customTerms = mergeCustomTerms(asStringArray(args.custom_terms))
 
-        const unsearched = search.possiblyUnsearched ?? []
+        const scans = search.possiblyUnsearched ?? []
         // Most pages first, so PDFs that only end in an empty page do not crowd out a real scan.
-        const listedUnsearched = [...unsearched]
+        const listedScans = [...scans]
           .sort((a, b) => b.pages - a.pages)
-          .slice(0, MAX_UNSEARCHED_PDFS)
+          .slice(0, MAX_UNSEARCHED_FILES)
+        const unsearched = search.unsearched ?? []
+        // Documents first, so large logs do not crowd them out.
+        const listedUnsearched = [...unsearched]
+          .sort((a, b) => Number(isDocumentPath(b.path)) - Number(isDocumentPath(a.path)))
+          .slice(0, MAX_UNSEARCHED_FILES)
 
         // Batch-prewarm unique matched lines and path probes via ONNX coalescing
         // before assigning deterministic vault tokens in match order.
@@ -1732,7 +1755,9 @@ export function createMaskeraMcpServer(options: MaskeraMcpOptions = {}): Maskera
               warmups.push(fastDetect(line, { mode, profile, customTerms, caller }).catch(() => {}))
             }
           }
-          const paths = [...search.matches, ...listedUnsearched].map((entry) => entry.path)
+          const paths = [...search.matches, ...listedScans, ...listedUnsearched].map(
+            (entry) => entry.path,
+          )
           if (paths.length >= 2) {
             warmups.push(prewarmPathProbes(paths, { mode, profile, customTerms, caller }))
           }
@@ -1783,8 +1808,23 @@ export function createMaskeraMcpServer(options: MaskeraMcpOptions = {}): Maskera
         }
 
         const unsearchedPdfs: Array<{ path: string; pages: number }> = []
-        for (const pdf of listedUnsearched) {
+        for (const pdf of listedScans) {
           unsearchedPdfs.push({ path: await toSafePath(pdf.path), pages: pdf.pages })
+        }
+        const unsearchedFiles: Array<{ path: string; reason: UnsearchedReason }> = []
+        for (const file of listedUnsearched) {
+          unsearchedFiles.push({ path: await toSafePath(file.path), reason: file.reason })
+        }
+        const warnings: string[] = []
+        if (unsearched.length > 0) {
+          warnings.push(
+            `${unsearched.length} file(s) could not be fully searched because they are too large, password-protected, not UTF-8, damaged or of a kind Maskera cannot read. The text you searched for may still be in them.`,
+          )
+        }
+        if (scans.length > 0) {
+          warnings.push(
+            `${scans.length} PDF file(s) have pages with little or no text. Those pages may be scanned images, and text in images is not searched. Use maskera_read_file with ocr: true to read them.`,
+          )
         }
 
         // Compile the session secret enforcer ONCE after all lines are redacted
@@ -1827,14 +1867,9 @@ export function createMaskeraMcpServer(options: MaskeraMcpOptions = {}): Maskera
             total_redactions: totalRedactions,
             truncated: search.truncated,
             matches: redactedMatches,
-            ...(unsearched.length > 0
-              ? {
-                  possibly_unsearched_pdfs: unsearchedPdfs,
-                  warnings: [
-                    `${unsearched.length} PDF file(s) have pages with little or no text. Those pages may be scanned images, and text in images is not searched. Use maskera_read_file with ocr: true to read them.`,
-                  ],
-                }
-              : {}),
+            ...(unsearchedPdfs.length > 0 ? { possibly_unsearched_pdfs: unsearchedPdfs } : {}),
+            ...(unsearchedFiles.length > 0 ? { unsearched_files: unsearchedFiles } : {}),
+            ...(warnings.length > 0 ? { warnings } : {}),
           }),
         )
       }

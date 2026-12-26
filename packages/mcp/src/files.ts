@@ -1,13 +1,15 @@
-import { lstat, mkdir, open, readdir, readFile, readlink, realpath, stat } from "node:fs/promises"
+import { lstat, mkdir, readdir, readFile, readlink, realpath, stat } from "node:fs/promises"
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { type FileFormat, snapshotFileBytes } from "@maskera/files"
 import { writeLocalFile } from "./localFiles.js"
 import { getSharedOcrProviderAsync } from "./ocr.js"
+import {
+  MAX_DOCUMENT_BYTES,
+  MAX_FILE_BYTES,
+  readSearchText,
+  type UnsearchedReason,
+} from "./searchText.js"
 
-const MAX_FILE_BYTES = 2 * 1024 * 1024 // 2 MiB plain-text ceiling
-const MAX_DOCUMENT_BYTES = 25 * 1024 * 1024 // 25 MiB PDF / DOCX / XLSX ceiling
-const SEARCH_PEEK_THRESHOLD_BYTES = 65_536
-const SEARCH_PEEK_BYTES = 1024
 const WALK_STAT_CONCURRENCY = 16
 const MAX_SYMLINK_HOPS = 40
 const DEFAULT_LIST_MAX_ENTRIES = 200
@@ -89,6 +91,8 @@ export interface FileGuard {
     truncated: boolean
     /** Searched PDFs with pages that have little or no text, and may be images. */
     possiblyUnsearched?: Array<{ path: string; pages: number }>
+    /** Files that may hold text, but whose text the search could not read. */
+    unsearched?: Array<{ path: string; reason: UnsearchedReason }>
   }>
 }
 
@@ -234,10 +238,13 @@ export function createFileGuard(roots: readonly string[] = [process.cwd()]): Fil
   ): Promise<{
     files: Array<{ relPath: string; realPath: string; bytes: number }>
     truncated: boolean
+    /** Folders below maxDepth were left out. */
+    depthLimited: boolean
   }> {
     const files: Array<{ relPath: string; realPath: string; bytes: number }> = []
     const visitedDirs = new Set<string>([baseDir])
     let truncated = false
+    let depthLimited = false
 
     type ResolvedEntry =
       | { kind: "dir"; real: string }
@@ -304,10 +311,13 @@ export function createFileGuard(roots: readonly string[] = [process.cwd()]): Fil
           const item = batch[i]
           if (!item) continue
           if (item.kind === "dir") {
-            if (depth < maxDepth && !visitedDirs.has(item.real)) {
-              visitedDirs.add(item.real)
-              await visit(item.real, depth + 1)
+            if (visitedDirs.has(item.real)) continue
+            if (depth >= maxDepth) {
+              depthLimited ||= (await readdir(item.real).catch(() => [""])).length > 0
+              continue
             }
+            visitedDirs.add(item.real)
+            await visit(item.real, depth + 1)
             continue
           }
           if (files.length >= maxEntries) {
@@ -321,7 +331,7 @@ export function createFileGuard(roots: readonly string[] = [process.cwd()]): Fil
     }
 
     await visit(baseDir, 0)
-    return { files, truncated }
+    return { files, truncated, depthLimited }
   }
 
   async function resolveReadableFile(
@@ -540,102 +550,30 @@ export function createFileGuard(roots: readonly string[] = [process.cwd()]): Fil
         ? null
         : new RegExp(escapeRegExp(trimmedQuery), caseSensitive ? "g" : "gi")
 
-      const { files, truncated: walkTruncated } = await walkFiles(
-        baseDir,
-        rootsList,
-        maxFiles,
-        DEFAULT_LIST_MAX_DEPTH,
-      )
+      const walk = await walkFiles(baseDir, rootsList, maxFiles, DEFAULT_LIST_MAX_DEPTH)
+      const { files } = walk
 
       const matches: SearchMatch[] = []
       const possiblyUnsearched: Array<{ path: string; pages: number }> = []
+      const unsearched: Array<{ path: string; reason: UnsearchedReason }> = []
       let scannedFiles = 0
-      let truncated = walkTruncated
-
-      const readSearchableText = async (
-        file: (typeof files)[number],
-      ): Promise<{ text: string; unsearchedPages: number } | null> => {
-        if (file.bytes > MAX_DOCUMENT_BYTES) return null
-        if (file.bytes > SEARCH_PEEK_THRESHOLD_BYTES) {
-          let skipFile = false
-          let fh: Awaited<ReturnType<typeof open>> | null = null
-          try {
-            const peekBuf = Buffer.allocUnsafe(SEARCH_PEEK_BYTES)
-            fh = await open(file.realPath, "r")
-            const { bytesRead } = await fh.read(peekBuf, 0, SEARCH_PEEK_BYTES, 0)
-            const head = peekBuf.subarray(0, bytesRead)
-            const hasNul = head.includes(0)
-            if (!hasNul && file.bytes > MAX_FILE_BYTES) {
-              skipFile = true
-            } else if (hasNul) {
-              const { detectFileFormat } = await loadFilesPkg()
-              const detectedHead = detectFileFormat(
-                new Uint8Array(head.buffer, head.byteOffset, head.byteLength),
-                file.realPath,
-              )
-              if (
-                detectedHead.format !== "pdf" &&
-                detectedHead.format !== "docx" &&
-                detectedHead.format !== "xlsx"
-              ) {
-                skipFile = true
-              }
-            }
-          } catch {
-            skipFile = true
-          } finally {
-            await fh?.close().catch(() => {})
-          }
-          if (skipFile) return null
-        }
-
-        let buffer: Buffer
-        try {
-          buffer = await readFile(file.realPath)
-        } catch {
-          return null
-        }
-        if (!buffer.includes(0)) {
-          if (file.bytes > MAX_FILE_BYTES) return null
-          try {
-            return { text: UTF8_DECODER.decode(buffer), unsearchedPages: 0 }
-          } catch {
-            return null
-          }
-        }
-        const { detectFileFormat, extractFileText } = await loadFilesPkg()
-        const bytes = new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength)
-        const detected = detectFileFormat(bytes, file.realPath)
-        if (detected.format !== "pdf" && detected.format !== "docx" && detected.format !== "xlsx") {
-          return null
-        }
-        try {
-          let unsearchedPages = 0
-          const { text } = await extractFileText(bytes, {
-            fileName: file.realPath,
-            maxBytes: MAX_DOCUMENT_BYTES,
-            leaveScannedPagesUnreported: true,
-            onPagesWithLittleText: (pages) => {
-              unsearchedPages = pages.length
-            },
-          })
-          return { text, unsearchedPages }
-        } catch {
-          return null
-        }
-      }
+      let truncated = walk.truncated || walk.depthLimited
 
       for (let start = 0; start < files.length; start += SEARCH_READ_CONCURRENCY) {
         const batch = files.slice(start, start + SEARCH_READ_CONCURRENCY)
-        const reads = await Promise.all(batch.map((f) => readSearchableText(f)))
+        const reads = await Promise.all(
+          batch.map((f) => readSearchText(f.realPath, f.bytes, loadFilesPkg)),
+        )
         for (let bi = 0; bi < batch.length; bi++) {
           const file = batch[bi] as (typeof files)[number]
           const read = reads[bi]
           if (!read) continue
-          const { text, unsearchedPages } = read
+          const { text, pagesWithLittleText = 0 } = read
+          if (read.unsearched) unsearched.push({ path: file.relPath, reason: read.unsearched })
+          if (text === undefined) continue
           scannedFiles += 1
-          if (unsearchedPages > 0) {
-            possiblyUnsearched.push({ path: file.relPath, pages: unsearchedPages })
+          if (pagesWithLittleText > 0) {
+            possiblyUnsearched.push({ path: file.relPath, pages: pagesWithLittleText })
           }
           if (!queryRe) continue
 
@@ -671,7 +609,14 @@ export function createFileGuard(roots: readonly string[] = [process.cwd()]): Fil
             })
             if (matches.length >= maxMatches) {
               truncated = true
-              return { root: baseDir, scannedFiles, matches, truncated, possiblyUnsearched }
+              return {
+                root: baseDir,
+                scannedFiles,
+                matches,
+                truncated,
+                possiblyUnsearched,
+                unsearched,
+              }
             }
             if (nextNl < 0) break
             lineNum += 1
@@ -682,7 +627,7 @@ export function createFileGuard(roots: readonly string[] = [process.cwd()]): Fil
         }
       }
 
-      return { root: baseDir, scannedFiles, matches, truncated, possiblyUnsearched }
+      return { root: baseDir, scannedFiles, matches, truncated, possiblyUnsearched, unsearched }
     },
   }
 }
