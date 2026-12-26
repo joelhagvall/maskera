@@ -232,6 +232,7 @@ export async function extractFileText(
   if (!options.leaveScannedPagesUnreported) return extracted
   // Dropped so untyped callers cannot read an empty scan list as "nothing was scanned".
   const { format, mimeType, text } = extracted
+  options.onPagesWithLittleText?.(extracted.scannedPages)
   return { format, mimeType, text }
 }
 

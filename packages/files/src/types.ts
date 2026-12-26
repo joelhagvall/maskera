@@ -164,8 +164,8 @@ export interface ExtractFileOptions {
 }
 
 /**
- * Text lookup only. PDF pages that are images hold text nobody has read, and with this
- * option nothing says so. Reading, guarding and redacting must call without it.
+ * Text lookup only. Skips the check for scanned PDF pages, which decodes every page image.
+ * Reading, guarding and redacting must call without it.
  */
 export interface UnreportedScanOptions
   extends Pick<
@@ -173,6 +173,12 @@ export interface UnreportedScanOptions
     "fileName" | "mimeType" | "maxBytes" | "pdfWorkerSrc" | "signal"
   > {
   leaveScannedPagesUnreported: true
+  /**
+   * Gets the numbers of the PDF pages that may be images whose text nobody has read. Includes
+   * every page a full read without OCR reports in `scannedPages`, but also empty pages and pages with a few
+   * words, since telling them apart takes the skipped check.
+   */
+  onPagesWithLittleText?: (pageNumbers: number[]) => void
 }
 
 /** Has no `scannedPages`, `sections` or `warnings`, so it cannot pass for a complete read. */

@@ -82,7 +82,14 @@ export interface FileGuard {
   searchFiles(
     query: string,
     options?: { path?: string; caseSensitive?: boolean; maxMatches?: number; maxFiles?: number },
-  ): Promise<{ root: string; scannedFiles: number; matches: SearchMatch[]; truncated: boolean }>
+  ): Promise<{
+    root: string
+    scannedFiles: number
+    matches: SearchMatch[]
+    truncated: boolean
+    /** Searched PDFs with pages that have little or no text, and may be images. */
+    possiblyUnsearched?: Array<{ path: string; pages: number }>
+  }>
 }
 
 const DIR_NAME_COLLATOR = new Intl.Collator()
@@ -541,10 +548,13 @@ export function createFileGuard(roots: readonly string[] = [process.cwd()]): Fil
       )
 
       const matches: SearchMatch[] = []
+      const possiblyUnsearched: Array<{ path: string; pages: number }> = []
       let scannedFiles = 0
       let truncated = walkTruncated
 
-      const readSearchableText = async (file: (typeof files)[number]): Promise<string | null> => {
+      const readSearchableText = async (
+        file: (typeof files)[number],
+      ): Promise<{ text: string; unsearchedPages: number } | null> => {
         if (file.bytes > MAX_DOCUMENT_BYTES) return null
         if (file.bytes > SEARCH_PEEK_THRESHOLD_BYTES) {
           let skipFile = false
@@ -588,7 +598,7 @@ export function createFileGuard(roots: readonly string[] = [process.cwd()]): Fil
         if (!buffer.includes(0)) {
           if (file.bytes > MAX_FILE_BYTES) return null
           try {
-            return UTF8_DECODER.decode(buffer)
+            return { text: UTF8_DECODER.decode(buffer), unsearchedPages: 0 }
           } catch {
             return null
           }
@@ -600,12 +610,16 @@ export function createFileGuard(roots: readonly string[] = [process.cwd()]): Fil
           return null
         }
         try {
-          const extracted = await extractFileText(bytes, {
+          let unsearchedPages = 0
+          const { text } = await extractFileText(bytes, {
             fileName: file.realPath,
             maxBytes: MAX_DOCUMENT_BYTES,
             leaveScannedPagesUnreported: true,
+            onPagesWithLittleText: (pages) => {
+              unsearchedPages = pages.length
+            },
           })
-          return extracted.text
+          return { text, unsearchedPages }
         } catch {
           return null
         }
@@ -613,12 +627,16 @@ export function createFileGuard(roots: readonly string[] = [process.cwd()]): Fil
 
       for (let start = 0; start < files.length; start += SEARCH_READ_CONCURRENCY) {
         const batch = files.slice(start, start + SEARCH_READ_CONCURRENCY)
-        const texts = await Promise.all(batch.map((f) => readSearchableText(f)))
+        const reads = await Promise.all(batch.map((f) => readSearchableText(f)))
         for (let bi = 0; bi < batch.length; bi++) {
           const file = batch[bi] as (typeof files)[number]
-          const text = texts[bi]
-          if (text === null || text === undefined) continue
+          const read = reads[bi]
+          if (!read) continue
+          const { text, unsearchedPages } = read
           scannedFiles += 1
+          if (unsearchedPages > 0) {
+            possiblyUnsearched.push({ path: file.relPath, pages: unsearchedPages })
+          }
           if (!queryRe) continue
 
           let lineNum = 1
@@ -653,7 +671,7 @@ export function createFileGuard(roots: readonly string[] = [process.cwd()]): Fil
             })
             if (matches.length >= maxMatches) {
               truncated = true
-              return { root: baseDir, scannedFiles, matches, truncated }
+              return { root: baseDir, scannedFiles, matches, truncated, possiblyUnsearched }
             }
             if (nextNl < 0) break
             lineNum += 1
@@ -664,7 +682,7 @@ export function createFileGuard(roots: readonly string[] = [process.cwd()]): Fil
         }
       }
 
-      return { root: baseDir, scannedFiles, matches, truncated }
+      return { root: baseDir, scannedFiles, matches, truncated, possiblyUnsearched }
     },
   }
 }
