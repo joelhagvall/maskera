@@ -233,10 +233,7 @@ export async function extractFileText(
   }
 
   if (detected.format === "image") {
-    return extractImage(bytes, detected.mimeType, {
-      ocrProvider: options.ocrProvider,
-      canvasProvider: options.canvasProvider,
-    })
+    return extractImage(bytes, detected.mimeType, options)
   }
 
   const extracted = await untilAborted(options.signal, extractPdf(bytes, options))
@@ -318,29 +315,12 @@ export async function redactFile(
 
   const out =
     detected.format === "image"
-      ? await redactImage(bytes, detected.mimeType, normalizedRedactFn, {
-          ocrProvider: options.ocrProvider,
-          canvasProvider: options.canvasProvider,
-          imageStyle: options.imageStyle,
-          manualRedactions: options.manualRedactions,
-          precomputedOcr: options.precomputedOcr,
-        })
+      ? await redactImage(bytes, detected.mimeType, normalizedRedactFn, options)
       : detected.format === "docx"
         ? await redactDocx(office ?? bytes, normalizedRedactFn)
         : detected.format === "xlsx"
           ? await redactXlsx(office ?? bytes, normalizedRedactFn)
-          : await untilAborted(
-              options.signal,
-              redactPdf(bytes, normalizedRedactFn, {
-                signal: options.signal,
-                pdfStyle: options.pdfStyle,
-                canvasProvider: options.canvasProvider,
-                pdfWorkerSrc: options.pdfWorkerSrc,
-                burnAllPdfPages: options.burnAllPdfPages,
-                ocrProvider: options.ocrProvider,
-                ocrScannedPdfPages: options.ocrScannedPdfPages,
-              }),
-            )
+          : await untilAborted(options.signal, redactPdf(bytes, normalizedRedactFn, options))
   const secrets = [...out.redactions.map((r) => r.value), ...out.metadataValues]
   const v = shouldVerify
     ? await verifyRedactedFile(
