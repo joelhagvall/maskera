@@ -176,6 +176,17 @@ function detectInput(
   return { ...res, bytes, detected: res.detected as DetectedFile & { format: FileFormat } }
 }
 
+/** Closing a PDF can leave pdf.js calls pending forever, so an abort must not wait for them. */
+function untilAborted<T>(signal: AbortSignal | undefined, work: Promise<T>): Promise<T> {
+  if (!signal) return work
+  return new Promise<T>((resolve, reject) => {
+    const stop = () => reject(signal.reason)
+    signal.addEventListener("abort", stop, { once: true })
+    if (signal.aborted) stop()
+    work.then(resolve, reject).finally(() => signal.removeEventListener("abort", stop))
+  })
+}
+
 const SUPPORTED_EXTRACT_MSG =
   "appears to be an unsupported binary file. Supported formats: UTF-8 text, PDF, DOCX, XLSX, PNG/JPEG/WebP/GIF/BMP images"
 
@@ -228,7 +239,7 @@ export async function extractFileText(
     })
   }
 
-  const extracted = await extractPdf(bytes, options)
+  const extracted = await untilAborted(options.signal, extractPdf(bytes, options))
   if (!options.leaveScannedPagesUnreported) return extracted
   // Dropped so untyped callers cannot read an empty scan list as "nothing was scanned".
   const { format, mimeType, text } = extracted
@@ -318,15 +329,18 @@ export async function redactFile(
         ? await redactDocx(office ?? bytes, normalizedRedactFn)
         : detected.format === "xlsx"
           ? await redactXlsx(office ?? bytes, normalizedRedactFn)
-          : await redactPdf(bytes, normalizedRedactFn, {
-              signal: options.signal,
-              pdfStyle: options.pdfStyle,
-              canvasProvider: options.canvasProvider,
-              pdfWorkerSrc: options.pdfWorkerSrc,
-              burnAllPdfPages: options.burnAllPdfPages,
-              ocrProvider: options.ocrProvider,
-              ocrScannedPdfPages: options.ocrScannedPdfPages,
-            })
+          : await untilAborted(
+              options.signal,
+              redactPdf(bytes, normalizedRedactFn, {
+                signal: options.signal,
+                pdfStyle: options.pdfStyle,
+                canvasProvider: options.canvasProvider,
+                pdfWorkerSrc: options.pdfWorkerSrc,
+                burnAllPdfPages: options.burnAllPdfPages,
+                ocrProvider: options.ocrProvider,
+                ocrScannedPdfPages: options.ocrScannedPdfPages,
+              }),
+            )
   const secrets = [...out.redactions.map((r) => r.value), ...out.metadataValues]
   const v = shouldVerify
     ? await verifyRedactedFile(
