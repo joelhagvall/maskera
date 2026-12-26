@@ -493,7 +493,7 @@ const TOOLS: readonly ToolDefinition[] = [
         },
         possibly_unsearched_pdfs: {
           type: "array",
-          description: `Searched PDFs with pages that have little or no text (first ${MAX_UNSEARCHED_PDFS}).`,
+          description: `Searched PDFs with pages that have little or no text. Lists the ${MAX_UNSEARCHED_PDFS} with the most such pages.`,
           items: {
             type: "object",
             properties: {
@@ -1710,7 +1710,10 @@ export function createMaskeraMcpServer(options: MaskeraMcpOptions = {}): Maskera
         const customTerms = mergeCustomTerms(asStringArray(args.custom_terms))
 
         const unsearched = search.possiblyUnsearched ?? []
-        const listedUnsearched = unsearched.slice(0, MAX_UNSEARCHED_PDFS)
+        // Most pages first, so PDFs that only end in an empty page do not crowd out a real scan.
+        const listedUnsearched = [...unsearched]
+          .sort((a, b) => b.pages - a.pages)
+          .slice(0, MAX_UNSEARCHED_PDFS)
 
         // Batch-prewarm unique matched lines and path probes via ONNX coalescing
         // before assigning deterministic vault tokens in match order.

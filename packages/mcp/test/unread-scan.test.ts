@@ -74,6 +74,14 @@ describe("maskera_search_files on PDFs it cannot fully search", () => {
     }
   })
 
+  it("lists the PDF with the most unsearched pages first", async () => {
+    const endsEmpty = await pdfWith([{ text: PARAGRAPH.repeat(2) }, {}])
+    for (let i = 0; i < 22; i++) writeFileSync(join(root, `avtal-${i}.pdf`), endsEmpty)
+    writeFileSync(join(root, "skannad.pdf"), await pdfWith(Array(12).fill({ scan: true })))
+    const result = await search({ query: "saknas" })
+    expect(result.possibly_unsearched_pdfs).toContainEqual({ path: "skannad.pdf", pages: 12 })
+  })
+
   it("masks the paths and lists at most 20 files while counting all", async () => {
     const scan = await pdfWith([{ scan: true }])
     writeFileSync(join(root, `${TEST_EMAIL}.pdf`), scan)

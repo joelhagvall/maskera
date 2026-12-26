@@ -175,7 +175,7 @@ export interface UnreportedScanOptions
   leaveScannedPagesUnreported: true
   /**
    * Gets the numbers of the PDF pages that may be images whose text nobody has read. Includes
-   * every page a full read reports in `scannedPages`, but also empty pages and pages with a few
+   * every page a full read without OCR reports in `scannedPages`, but also empty pages and pages with a few
    * words, since telling them apart takes the skipped check.
    */
   onPagesWithLittleText?: (pageNumbers: number[]) => void

@@ -811,7 +811,8 @@ function inspectRasterCoverage(
     ) {
       const [a = 0, b = 0, c = 0, d = 0] = matrix
       const area = Math.min(pageArea, Math.abs(a * d - b * c))
-      maxSingleArea = Math.max(maxSingleArea, area)
+      // Not Math.max: a damaged matrix gives NaN, which must not hide the page's other images.
+      if (area > maxSingleArea) maxSingleArea = area
       if (area >= pageArea * 0.01) totalArea += area
     }
   })
@@ -1122,7 +1123,7 @@ async function readPdfPages(
   const warnings: string[] = []
   if (scannedPages.length > 0) {
     warnings.push(
-      `PDF page(s) ${scannedPages.join(", ")} appear to be scanned images without a text layer and cannot be inspected ${canOcrScanned ? "even with" : "without"} OCR.`,
+      `PDF page(s) ${scannedPages.join(", ")} ${canOcrScanned ? "have content that could not be read, even with" : "appear to be scanned images without a text layer and cannot be inspected without"} OCR.`,
     )
   }
 

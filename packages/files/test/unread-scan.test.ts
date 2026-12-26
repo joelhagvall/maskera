@@ -90,6 +90,28 @@ describe("page images too large to decode", () => {
     expect(redacted.warnings).toEqual(expect.arrayContaining(extracted.warnings))
   })
 
+  it("still sends a readable image to OCR when a damaged matrix follows it", async () => {
+    const pdf = await PDFDocument.create()
+    const page = pdf.addPage([A4.width, A4.height])
+    const font = await pdf.embedFont(StandardFonts.Helvetica)
+    const text = "Beslutet kan prövas igen. ".repeat(12)
+    page.drawText(text, { x: 40, y: 780, size: 8, font, maxWidth: 500 })
+    const image = pdf.context.stream(new Uint8Array(8), {
+      Type: "XObject",
+      Subtype: "Image",
+      Width: 8,
+      Height: 8,
+      ColorSpace: "DeviceGray",
+      BitsPerComponent: 1,
+    })
+    page.node.setXObject(PDFName.of("Scan"), pdf.context.register(image))
+    const content = "q 400 0 0 250.5 50 50 cm /Scan Do Q q /a 0 0 1 0 0 cm /Scan Do Q"
+    page.node.addContentStream(pdf.context.register(pdf.context.stream(content)))
+    const ocrProvider = silentOcr()
+    await extractFileText(new Uint8Array(await pdf.save()), { ocrProvider })
+    expect(ocrProvider.recognize).toHaveBeenCalledTimes(1)
+  })
+
   it("keeps the flag with OCR on, since the image never reaches OCR", async () => {
     const input = await scannedPdf({ stamp: "Inkom 2026-12-01" })
     const extracted = await extractFileText(input, { ocrProvider: silentOcr() })
