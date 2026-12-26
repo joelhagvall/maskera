@@ -324,6 +324,21 @@ describe("@maskera/files", () => {
     expect(vecExtracted.scannedPages).toEqual([1])
   })
 
+  it("returns text without any scan fields only when the caller leaves scans unreported", async () => {
+    const scannedPdf = await createScannedOnlyPdf()
+    const full = await extractFileText(scannedPdf, { fileName: "skannad.pdf" })
+    const search = await extractFileText(scannedPdf, {
+      fileName: "skannad.pdf",
+      leaveScannedPagesUnreported: true,
+    })
+    expect(search).toEqual({ format: full.format, mimeType: full.mimeType, text: full.text })
+
+    const redacted = await redactFile(scannedPdf, (text) => redact(text), {
+      fileName: "skannad.pdf",
+    })
+    expect(redacted.scannedPages).toEqual([1])
+  })
+
   it("verifyRedactedFile catches leaks when raw PII remains in a PDF", async () => {
     const unredactedPdf = await createSamplePdf()
     const check = await verifyRedactedFile(unredactedPdf, "pdf", [

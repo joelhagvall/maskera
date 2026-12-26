@@ -1,11 +1,13 @@
 import { createHash } from "node:crypto"
 import { existsSync } from "node:fs"
-import { join } from "node:path"
+import { createRequire } from "node:module"
+import { dirname, join } from "node:path"
 import {
   canonicalize,
   clinicalPrecisionFilter,
   createNerRecognizer,
   type Detection,
+  type DetectOptions,
   type Detector,
   type HybridDetectionFilter,
   hybridDefaultDetectors,
@@ -58,7 +60,7 @@ export interface EngineOptions {
   maxCacheEntries?: number
 }
 
-export interface RedactInputOptions {
+export interface RedactInputOptions extends DetectOptions {
   mode?: MaskMode
   profile?: RedactionProfile
   customTerms?: readonly string[]
@@ -89,8 +91,12 @@ export interface MaskeraEngine {
    * Starts loading the local ONNX NER model in the background when defaultMode
    * is `"auto"`. Safe to call on server startup: rejections are captured in
    * `status().nerError` and never cause unhandled promise rejections.
+   *
+   * With `unlessCached`, model files that are already on disk stay unloaded until
+   * the first call that needs them. Files missing at this point still load now, so that
+   * the first call does not wait for the download. Files deleted later are downloaded then.
    */
-  warmup(): void
+  warmup(options?: { unlessCached?: boolean }): void
   /** Clears the in-memory span cache. */
   clearCache(): void
   status(): {
@@ -341,6 +347,7 @@ async function detectHyphenatedCompoundPrefixes(
   ner: NerRecognizer,
   profile: RedactionProfile | undefined,
   existing: readonly Detection[],
+  options: DetectOptions,
 ): Promise<Detection[]> {
   if (!text.includes("-")) return []
   const candidates: Array<{ prefixStart: number; prefixEnd: number; hyphenIndex: number }> = []
@@ -461,8 +468,8 @@ async function detectHyphenatedCompoundPrefixes(
 
   const batchDetections =
     batches.length === 1
-      ? [await ner.detect((batches[0] as (typeof batches)[number]).packedText)]
-      : await Promise.all(batches.map((batch) => ner.detect(batch.packedText)))
+      ? [await ner.detect((batches[0] as (typeof batches)[number]).packedText, options)]
+      : await Promise.all(batches.map((batch) => ner.detect(batch.packedText, options)))
 
   for (let bi = 0; bi < batches.length; bi++) {
     const batch = batches[bi] as (typeof batches)[number]
@@ -657,6 +664,49 @@ function fastNonOverlappingSpans(
     prevEnd = d.end
   }
   return sorted.map((d) => ({ start: d.start, end: d.end, label: d.label }))
+}
+
+const ONNX_FILE_BY_DTYPE: Readonly<Record<string, string>> = {
+  q4: "model_q4.onnx",
+  q8: "model_quantized.onnx",
+  fp32: "model.onnx",
+}
+
+/** Cache directory Transformers.js uses when none is configured, or null when it cannot be told. */
+export function defaultModelCacheDir(): string | null {
+  try {
+    // Resolve through maskera: its copy of Transformers.js is the one that loads the model.
+    const maskera = createRequire(import.meta.url).resolve("maskera")
+    const transformers = createRequire(maskera).resolve("@huggingface/transformers")
+    return join(dirname(dirname(transformers)), ".cache")
+  } catch {
+    return null
+  }
+}
+
+/**
+ * True when every file the load needs is on disk. Transformers.js renames finished
+ * downloads into place, so an existing file is complete. Its hash is checked on load.
+ */
+function modelFilesOnDisk(
+  nerOptions: NerOptions | undefined,
+  model: string,
+  revision: string | undefined,
+  dtype: string,
+): boolean {
+  const onnxFile = ONNX_FILE_BY_DTYPE[dtype]
+  if (!onnxFile) return false
+  let modelDir: string
+  if (nerOptions?.localModelPath !== undefined) {
+    modelDir = join(nerOptions.localModelPath, model)
+  } else {
+    const cacheDir = nerOptions?.cacheDir ?? defaultModelCacheDir()
+    if (!cacheDir) return false
+    modelDir = join(cacheDir, model, revision === undefined || revision === "main" ? "" : revision)
+  }
+  return ["config.json", "tokenizer.json", "tokenizer_config.json", join("onnx", onnxFile)].every(
+    (file) => existsSync(join(modelDir, file)),
+  )
 }
 
 export function createMaskeraEngine(options: EngineOptions = {}): MaskeraEngine {
@@ -903,6 +953,7 @@ export function createMaskeraEngine(options: EngineOptions = {}): MaskeraEngine 
       const nerInput = isIdentity ? text : homoglyph.text
       const baseRes = await redactWithNer(nerInput, {
         recognizer: ner,
+        caller: req.caller,
         detectors,
         profile: req.profile,
         detectionFilter: mcpModelNoiseFilter,
@@ -922,6 +973,7 @@ export function createMaskeraEngine(options: EngineOptions = {}): MaskeraEngine 
           ner,
           req.profile,
           baseDetections,
+          { caller: req.caller },
         )
       }
 
@@ -1000,9 +1052,10 @@ export function createMaskeraEngine(options: EngineOptions = {}): MaskeraEngine 
   }
 
   const engineObj: MaskeraEngine = {
-    warmup() {
+    warmup({ unlessCached = false } = {}) {
       if (defaultMode !== "auto") return
       if (lifecycle.phase === "loading" || lifecycle.phase === "ready") return
+      if (unlessCached && modelFilesOnDisk(options.nerOptions, model, revision, dtype)) return
       ensureRecognizerLoading()
     },
 

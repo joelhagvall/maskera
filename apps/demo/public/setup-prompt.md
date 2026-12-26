@@ -11,7 +11,7 @@ Ask me (or inspect my current client) which setup fits best:
    - Background service (macOS launchd / Linux systemd --user): `npx -y @maskera/mcp service install --root . --no-raw-restore`.
    - Streamable HTTP MCP on the same process: `http://127.0.0.1:8787/mcp` (add `?no_raw_restore=1` to block raw PII export into chat, `?read_only=1` for read-only access, or `?approval_mode=browser` for browser approvals in `http://127.0.0.1:8787/_maskera`).
 2. **MCP stdio server (`npx -y @maskera/mcp --root . --no-raw-restore`)**: Best when the client cannot change its API base URL (for example Codex signed in with a ChatGPT account) and the agent reads/writes local Swedish files via Maskera tools.
-3. **Hook / shell guard (`npx -y @maskera/mcp guard`)**: Exits `2` on PII (printing label counts only) in hooks or redacts streams with `--redact`.
+3. **Hook / shell guard (`npx -y --prefer-offline --no-audit @maskera/mcp guard`)**: Exits `2` on PII (printing label counts only) in hooks or redacts streams with `--redact`.
 4. **Application SDK (`npm install maskera @huggingface/transformers`)**: For browser or Node.js code.
 
 ## Step 2: Configure and verify with made-up data

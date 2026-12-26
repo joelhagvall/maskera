@@ -7,6 +7,7 @@ import {
   getFastDetectSpans,
   type MaskeraEngine,
   type MaskMode,
+  type RedactInputOptions,
 } from "./engine"
 import { createFileGuard, type FileGuard } from "./files"
 import {
@@ -77,6 +78,9 @@ export interface ToolCallTelemetry {
   durationMs: number
   isError: boolean
 }
+
+/** Each listed path is masked by the model, so a folder of scans must not list them all. */
+const MAX_UNSEARCHED_PDFS = 20
 
 const COUNTS_SCHEMA = {
   type: "object",
@@ -418,7 +422,7 @@ const TOOLS: readonly ToolDefinition[] = [
   {
     name: "maskera_search_files",
     description:
-      "Search UTF-8 text files inside the allowed workspace roots and redact Swedish PII in every matched line BEFORE returning results. Accepts either a normal search term or a known placeholder from session_id (e.g. [NAMN_1]).",
+      "Search UTF-8 text files inside the allowed workspace roots and redact Swedish PII in every matched line BEFORE returning results. Accepts either a normal search term or a known placeholder from session_id (e.g. [NAMN_1]). Text inside images is not searched; possibly_unsearched_pdfs lists PDFs that may be scans.",
     annotations: {
       title: "Search local files with PII redaction",
       readOnlyHint: true,
@@ -488,6 +492,19 @@ const TOOLS: readonly ToolDefinition[] = [
             required: ["path", "line", "redacted_line"],
           },
         },
+        possibly_unsearched_pdfs: {
+          type: "array",
+          description: `Searched PDFs with pages that have little or no text. Lists the ${MAX_UNSEARCHED_PDFS} with the most such pages.`,
+          items: {
+            type: "object",
+            properties: {
+              path: { type: "string" },
+              pages: { type: "integer", description: "Number of pages with little or no text." },
+            },
+            required: ["path", "pages"],
+          },
+        },
+        warnings: { type: "array", items: { type: "string" } },
       },
       required: [
         "root",
@@ -561,7 +578,7 @@ const TOOLS: readonly ToolDefinition[] = [
   {
     name: "maskera_status",
     description:
-      "Report local Maskera MCP server status: model pin, readiness, active sessions, policy, and allowed file roots.",
+      "Report local Maskera MCP server status: model pin, readiness, active sessions, policy, and allowed file roots. An idle engine.nerPhase is normal: the model is not in memory yet and loads on the first call that needs it.",
     annotations: {
       title: "Maskera MCP server status",
       readOnlyHint: true,
@@ -948,7 +965,7 @@ export function createMaskeraMcpServer(options: MaskeraMcpOptions = {}): Maskera
 
   async function prewarmPathProbes(
     relPaths: readonly string[],
-    opts: { mode?: MaskMode; profile?: RedactionProfile; customTerms?: readonly string[] },
+    opts: RedactInputOptions,
   ): Promise<void> {
     if (!fastDetect) return
     const effectiveMode = opts.mode ?? engine.status().defaultMode
@@ -962,12 +979,14 @@ export function createMaskeraMcpServer(options: MaskeraMcpOptions = {}): Maskera
       }
     }
     if (probes.size < 2) return
+    const caller = {}
     await Promise.all(
       [...probes].map((framed) =>
         fastDetect(framed, {
           mode: "auto",
           profile: opts.profile,
           customTerms: opts.customTerms,
+          caller: opts.caller ?? caller,
         }).catch(() => {}),
       ),
     )
@@ -1693,6 +1712,12 @@ export function createMaskeraMcpServer(options: MaskeraMcpOptions = {}): Maskera
         const profile = asProfile(args.profile) ?? defaultProfile
         const customTerms = mergeCustomTerms(asStringArray(args.custom_terms))
 
+        const unsearched = search.possiblyUnsearched ?? []
+        // Most pages first, so PDFs that only end in an empty page do not crowd out a real scan.
+        const listedUnsearched = [...unsearched]
+          .sort((a, b) => b.pages - a.pages)
+          .slice(0, MAX_UNSEARCHED_PDFS)
+
         // Batch-prewarm unique matched lines and path probes via ONNX coalescing
         // before assigning deterministic vault tokens in match order.
         if (fastDetect && mode !== "rules" && engine.status().defaultMode !== "rules") {
@@ -1701,18 +1726,15 @@ export function createMaskeraMcpServer(options: MaskeraMcpOptions = {}): Maskera
             if (m.lineText.trim() && m.lineText.length <= 16_384) uniqueLines.add(m.lineText)
           }
           const warmups: Promise<unknown>[] = []
+          const caller = {}
           if (uniqueLines.size >= 2) {
             for (const line of uniqueLines) {
-              warmups.push(fastDetect(line, { mode, profile, customTerms }).catch(() => {}))
+              warmups.push(fastDetect(line, { mode, profile, customTerms, caller }).catch(() => {}))
             }
           }
-          if (search.matches.length >= 2) {
-            warmups.push(
-              prewarmPathProbes(
-                search.matches.map((m) => m.path),
-                { mode, profile, customTerms },
-              ),
-            )
+          const paths = [...search.matches, ...listedUnsearched].map((entry) => entry.path)
+          if (paths.length >= 2) {
+            warmups.push(prewarmPathProbes(paths, { mode, profile, customTerms, caller }))
           }
           if (warmups.length > 0) await Promise.all(warmups)
         }
@@ -1723,6 +1745,22 @@ export function createMaskeraMcpServer(options: MaskeraMcpOptions = {}): Maskera
         const pendingMatches: Array<{ path: string; line: number; redactedLine: string }> = []
         const safePathByRaw = new Map<string, string>()
         const dirSegmentCache = new Map<string, { segment: string; changed: boolean }>()
+        const toSafePath = async (rawPath: string): Promise<string> => {
+          const known = safePathByRaw.get(rawPath)
+          if (known !== undefined) return known
+          const safe = await redactRelativePath(rawPath, {
+            owner,
+            sessionId: activeSessionId,
+            mode,
+            profile,
+            customTerms,
+            rootBase: search.root,
+            dirSegmentCache,
+          })
+          activeSessionId = safe.sessionId ?? activeSessionId
+          safePathByRaw.set(rawPath, safe.path)
+          return safe.path
+        }
 
         for (const match of search.matches) {
           const { applied } = await redactIntoVault(match.lineText, {
@@ -1737,26 +1775,16 @@ export function createMaskeraMcpServer(options: MaskeraMcpOptions = {}): Maskera
           for (const [label, count] of Object.entries(applied.counts)) {
             totalCounts[label] = (totalCounts[label] ?? 0) + count
           }
-          let safePath = safePathByRaw.get(match.path)
-          if (safePath === undefined) {
-            const safeMatchPath = await redactRelativePath(match.path, {
-              owner,
-              sessionId: activeSessionId,
-              mode,
-              profile,
-              customTerms,
-              rootBase: search.root,
-              dirSegmentCache,
-            })
-            activeSessionId = safeMatchPath.sessionId ?? activeSessionId
-            safePath = safeMatchPath.path
-            safePathByRaw.set(match.path, safePath)
-          }
           pendingMatches.push({
-            path: safePath,
+            path: await toSafePath(match.path),
             line: match.line,
             redactedLine: applied.redacted,
           })
+        }
+
+        const unsearchedPdfs: Array<{ path: string; pages: number }> = []
+        for (const pdf of listedUnsearched) {
+          unsearchedPdfs.push({ path: await toSafePath(pdf.path), pages: pdf.pages })
         }
 
         // Compile the session secret enforcer ONCE after all lines are redacted
@@ -1799,6 +1827,14 @@ export function createMaskeraMcpServer(options: MaskeraMcpOptions = {}): Maskera
             total_redactions: totalRedactions,
             truncated: search.truncated,
             matches: redactedMatches,
+            ...(unsearched.length > 0
+              ? {
+                  possibly_unsearched_pdfs: unsearchedPdfs,
+                  warnings: [
+                    `${unsearched.length} PDF file(s) have pages with little or no text. Those pages may be scanned images, and text in images is not searched. Use maskera_read_file with ocr: true to read them.`,
+                  ],
+                }
+              : {}),
           }),
         )
       }

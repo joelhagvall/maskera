@@ -91,7 +91,7 @@ Choose **proxy** for text typed straight into chat and tool results (in clients 
    - Core tools: `maskera_list_files`, `maskera_search_files`, `maskera_read_file`, `maskera_redact_file`, `maskera_write_file`, `maskera_redact`, `maskera_restore`, `maskera_list_sessions`, `maskera_clear_session`, `maskera_status`, `maskera_resume`. Prompts: `maskera-workflow`, `maskera-redact-file`. Resources: `maskera://skills/maskera/SKILL.md`, `maskera://status`.
 
 3. **Hook / shell guard & file redaction:**
-   - Check prompts or hook JSON with `npx -y @maskera/mcp guard`. A detection returns exit 2. File checks always return exit 2. Use `--redact` for stdin or add `--out <new.txt>` for a private text file draft.
+   - Check prompts or hook JSON with `npx -y @maskera/mcp guard`. In a hook, use `npx -y --prefer-offline --no-audit @maskera/mcp guard` so npm never waits for its registry, and update with `npx -y @maskera/mcp doctor`. A detection returns exit 2. File checks always return exit 2. Use `--redact` for stdin or add `--out <new.txt>` for a private text file draft.
    - Save an unverified local text draft with `npx -y @maskera/mcp redact input.txt -o draft.txt`. Do not share drafts. Binary file export is disabled.
 
 4. **Agent skill:**

@@ -1101,7 +1101,9 @@ describe("MaskeraMcpServer JSON-RPC protocol and tools", () => {
       hooks: { beforeSubmitPrompt: Array<{ command: string }> }
     }
     expect(cursorHooks.version).toBe(1)
-    expect(cursorHooks.hooks.beforeSubmitPrompt[0]?.command).toContain("@maskera/mcp guard")
+    expect(cursorHooks.hooks.beforeSubmitPrompt[0]?.command).toBe(
+      "npx -y --prefer-offline --no-audit @maskera/mcp guard",
+    )
 
     // Service dry-run on macOS and Linux
     const macDry = await runService({

@@ -79,6 +79,7 @@ export async function runGuard(
   } = {},
 ): Promise<GuardResult> {
   const fastDetect = getFastDetectSpans(engine)
+  const caller = {}
   const trimmed = rawInput.trim()
   if (options.preserveJsonStructure && trimmed.startsWith("{") && trimmed.endsWith("}")) {
     try {
@@ -108,6 +109,7 @@ export async function runGuard(
                   mode: options.mode,
                   profile: options.profile,
                   customTerms: options.customTerms,
+                  caller,
                 }).catch(() => {}),
               ),
             )
@@ -122,6 +124,7 @@ export async function runGuard(
               mode: options.mode,
               profile: options.profile,
               customTerms: options.customTerms,
+              caller,
             })
             modeUsed = out.modeUsed
             totalRedactions += out.result.redactions.length
@@ -193,6 +196,7 @@ export async function runGuard(
       mode: options.mode,
       profile: options.profile,
       customTerms: options.customTerms,
+      caller,
     })
     const counts: Record<string, number> = {}
     for (const s of spans) {
@@ -211,6 +215,7 @@ export async function runGuard(
     mode: options.mode,
     profile: options.profile,
     customTerms: options.customTerms,
+    caller,
   })
 
   const counts: Record<string, number> = {}
