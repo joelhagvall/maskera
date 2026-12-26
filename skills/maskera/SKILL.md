@@ -63,8 +63,9 @@ Pick by where the text comes from: **proxy for text typed straight into the chat
 
 3. **Hooks and Unix pipes (guard):**
    ```bash
-   # Block prompts or JSON hook payloads containing PII (exits 2, prints counts only):
-   npx -y @maskera/mcp guard
+   # Block prompts or JSON hook payloads containing PII (exits 2, prints counts only).
+   # Runs the cached version without waiting for npm. Update it with: npx -y @maskera/mcp doctor
+   npx -y --prefer-offline --no-audit @maskera/mcp guard
    # Redact text locally in a pipeline:
    cat input.txt | npx -y @maskera/mcp guard --redact
    ```
