@@ -1734,7 +1734,7 @@ export function createMaskeraMcpServer(options: MaskeraMcpOptions = {}): Maskera
           }
           const paths = [...search.matches, ...listedUnsearched].map((entry) => entry.path)
           if (paths.length >= 2) {
-            warmups.push(prewarmPathProbes(paths, { mode, profile, customTerms }))
+            warmups.push(prewarmPathProbes(paths, { mode, profile, customTerms, caller }))
           }
           if (warmups.length > 0) await Promise.all(warmups)
         }
