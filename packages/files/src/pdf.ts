@@ -3,6 +3,8 @@ import {
   buildOcrNormalizedText,
   buildOcrTextAndWords,
   computePixelRedactionBoxes,
+  context2d,
+  copyStyle,
   drawPixelRedactionBoxes,
   MAX_IMAGE_DIMENSION,
   prepareCanvasForOcr,
@@ -893,7 +895,8 @@ async function inspectPdfDocument(bytes: Uint8Array, options?: InspectPdfOptions
   }
   async function close() {
     signal?.removeEventListener("abort", cancel)
-    await Promise.all(tasks.map((task) => task.destroy()))
+    // pdf.js leaves an unhandled rejection when it is stopped while it opens the file.
+    await Promise.all(tasks.map((task) => task.promise.catch(() => {}).then(() => task.destroy())))
   }
   function cancel() {
     void close().catch(() => {})
@@ -1019,8 +1022,7 @@ async function readPdfPages(
       signal?.throwIfAborted()
       const { vp, width: cw, height: ch } = e
       const pc = cp.createCanvas(cw, ch)
-      const pctx = pc.getContext("2d") as Canvas2DContextLike | null
-      if (!pctx) throw new Error("Could not acquire 2D canvas context for scanned PDF OCR.")
+      const pctx = context2d(pc, "scanned PDF OCR") as Canvas2DContextLike
       if (options.fillWhiteForOcr) {
         pctx.fillStyle = "#ffffff"
         pctx.fillRect(0, 0, cw, ch)
@@ -1206,10 +1208,10 @@ export async function redactPdf(
   totalPages: number
   ocrApplied?: boolean
 }> {
-  const style: PdfRedactionStyle = pdfStyle ?? {}
-  const scale = style.scale ?? 2.5
-  const jpegQuality = style.jpegQuality ?? 0.92
-  const preferJpeg = style.imageFormat !== "png"
+  const style = copyStyle(pdfStyle)
+  const scale = pdfStyle?.scale ?? 2.5
+  const jpegQuality = pdfStyle?.jpegQuality ?? 0.92
+  const preferJpeg = pdfStyle?.imageFormat !== "png"
   const inspected = await inspectPdfDocument(bytes, {
     pdfWorkerSrc,
     ocrProvider,
@@ -1393,8 +1395,7 @@ export async function redactPdf(
     }: (typeof burnWorkList)[number]) => {
       const uvp = page.getViewport({ scale: 1 })
       const canvas = cached ?? cp!.createCanvas(rw, rh)
-      const ctx = canvas.getContext("2d") as Canvas2DContextLike | null
-      if (!ctx) throw new Error("Could not acquire 2D canvas context for PDF redaction.")
+      const ctx = context2d(canvas, "PDF redaction") as Canvas2DContextLike
       if (!cached) {
         if (jpg) {
           ctx.fillStyle = "#ffffff"

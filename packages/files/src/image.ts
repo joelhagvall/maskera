@@ -510,10 +510,7 @@ export async function prepareCanvasForOcr(
   const canvas = reuseSource
     ? (options?.sourceCanvas as Canvas2DLike)
     : canvasProvider.createCanvas(ocrWidth, ocrHeight)
-  const ctx = canvas.getContext("2d") as Canvas2DContextLike | null
-  if (!ctx) {
-    throw new Error("Could not acquire 2D canvas context for OCR preprocessing.")
-  }
+  const ctx = context2d(canvas, "OCR preprocessing")
 
   if (!reuseSource) {
     ctx.imageSmoothingEnabled = true
@@ -1010,6 +1007,24 @@ async function recognizeDecodedImage(
   return scaleOcrWords(rawOcr.words, prepared.scale, decoded.width, decoded.height)
 }
 
+export function context2d(
+  canvas: { getContext: (type: "2d") => unknown },
+  task: string,
+): Canvas2DContextLike {
+  const context = canvas.getContext("2d") as Canvas2DContextLike | null
+  if (!context) throw new Error(`Could not acquire 2D canvas context for ${task}.`)
+  return context
+}
+
+const NO_TEXT = "No readable text was detected by local OCR in this image."
+
+/** By name, so a style the caller inherits or computes counts too. */
+export const copyStyle = (style?: ImageRedactionStyle): ImageRedactionStyle => ({
+  fillColor: style?.fillColor,
+  textColor: style?.textColor,
+  showLabels: style?.showLabels,
+})
+
 const missingOcr = (task: string) =>
   new Error(
     `Image ${task} requires a local ocrProvider (pass \`createTesseractOcrProvider()\` or a custom OcrProvider).`,
@@ -1041,7 +1056,7 @@ export async function extractImage(
     const { normalized: text } = buildOcrNormalizedText(rawText)
     const warnings: string[] = []
     if (!text.trim()) {
-      warnings.push("No readable text was detected by local OCR in this image.")
+      warnings.push(NO_TEXT)
     }
 
     return {
@@ -1221,9 +1236,17 @@ export async function redactImage(
     throw missingOcr("redaction")
   }
 
-  const manual = manualRedactions?.map(
+  const style = copyStyle(imageStyle)
+  const manual = Array.from(
+    manualRedactions || [],
     (b) => b && { x: b.x, y: b.y, width: b.width, height: b.height, label: b.label },
   )
+  const words = pre?.words.map((word) => {
+    const { x0, y0, x1, y1 } = word.bbox
+    return { ...word, bbox: { x0, y0, x1, y1 } }
+  })
+  const fromWidth = pre?.imageWidth as number
+  const fromHeight = pre?.imageHeight as number
   const { canvasProvider, metadata, decoded } = await openValidatedImage(
     bytes,
     mimeType,
@@ -1233,25 +1256,20 @@ export async function redactImage(
     const w = decoded.width
     const h = decoded.height
     const outCanvas = canvasProvider.createCanvas(w, h)
-    const outCtx = outCanvas.getContext("2d") as Canvas2DContextLike | null
-    if (!outCtx) throw new Error("Could not acquire 2D canvas context for image redaction.")
+    const outCtx = context2d(outCanvas, "image redaction")
     decoded.drawTo(outCtx, 0, 0, w, h)
 
-    const scaledWords = pre
-      ? pre.words.map((wd) => {
-          const sx = pre.imageWidth > 0 ? w / pre.imageWidth : 1
-          const sy = pre.imageHeight > 0 ? h / pre.imageHeight : 1
-          return {
-            ...wd,
-            bbox: {
-              x0: wd.bbox.x0 * sx,
-              y0: wd.bbox.y0 * sy,
-              x1: wd.bbox.x1 * sx,
-              y1: wd.bbox.y1 * sy,
-            },
-          }
-        })
-      : await recognizeDecodedImage(decoded, canvasProvider, ocrProvider as OcrProvider, outCanvas)
+    const sx = fromWidth > 0 ? w / fromWidth : 1
+    const sy = fromHeight > 0 ? h / fromHeight : 1
+    for (const { bbox } of words ?? []) {
+      bbox.x0 *= sx
+      bbox.x1 *= sx
+      bbox.y0 *= sy
+      bbox.y1 *= sy
+    }
+    const scaledWords =
+      words ??
+      (await recognizeDecodedImage(decoded, canvasProvider, ocrProvider as OcrProvider, outCanvas))
 
     const { text: extractedText, tracked } = buildOcrTextAndWords(scaledWords)
     const redacted = extractedText
@@ -1263,7 +1281,7 @@ export async function redactImage(
       ...computePixelRedactionBoxes(tracked, redacted.redactions, w, h),
       ...manualBoxes,
     ]
-    drawPixelRedactionBoxes(outCtx, allBoxes, imageStyle)
+    drawPixelRedactionBoxes(outCtx, allBoxes, style)
 
     const outBytes = stripPngMetadataChunks(await canvasProvider.toPngBytes(outCanvas))
     const redactionBoxes: ImageRedactionBoxInfo[] = allBoxes.map((b) => ({
@@ -1290,10 +1308,7 @@ export async function redactImage(
       map: redacted.map,
       metadataCleared: Object.keys(metadata),
       metadataValues: Object.values(metadata).filter((v) => v.length >= 3 && v !== "[compressed]"),
-      warnings:
-        !extractedText.trim() && manualBoxes.length === 0
-          ? ["No readable text was detected by local OCR in this image."]
-          : [],
+      warnings: !extractedText.trim() && manualBoxes.length === 0 ? [NO_TEXT] : [],
       scannedPages: [],
       ocrApplied: true,
       imageWidth: w,

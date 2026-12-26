@@ -1,7 +1,13 @@
 import { strToU8, zipSync } from "fflate"
 import { PDFDocument, StandardFonts } from "pdf-lib"
 import { beforeAll, describe, expect, it } from "vitest"
-import { extractFileText, type RedactFileOptions, redactFile, type TextRedactor } from "../src"
+import {
+  extractFileText,
+  type RedactFileOptions,
+  redactFile,
+  restoreFile,
+  type TextRedactor,
+} from "../src"
 
 /** What the call ended with, or "hangs" when nothing came within two seconds. */
 async function outcome(work: Promise<unknown>): Promise<string> {
@@ -163,6 +169,65 @@ describe("aborting work on a PDF", () => {
       expect(result.redactedPages).toHaveLength(40)
     }
   })
+
+  it("leaves no unhandled rejection when the file is being opened", {
+    timeout: 60_000,
+  }, async () => {
+    const unhandled: unknown[] = []
+    const note = (reason: unknown) => unhandled.push(reason)
+    process.on("unhandledRejection", note)
+    try {
+      const small = await PDFDocument.create()
+      small.addPage([200, 200]).drawText("Beslut")
+      const input = new Uint8Array(await small.save())
+      await extractFileText(input)
+      for (let ticks = 0; ticks < 48; ticks++) {
+        const controller = new AbortController()
+        const read = outcome(extractFileText(input, { signal: controller.signal }))
+        for (let i = 0; i < ticks; i++) await null
+        controller.abort(new Error("stopped"))
+        expect(["stopped", "done"]).toContain(await read)
+        await new Promise((resolve) => setTimeout(resolve, 5))
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    } finally {
+      process.off("unhandledRejection", note)
+    }
+    expect(unhandled).toEqual([])
+  })
+
+  it("reads no scanned page after an abort while the page was prepared", async () => {
+    const scan = await PDFDocument.create()
+    scan.addPage([200, 200]).drawRectangle({ x: 10, y: 10, width: 50, height: 50 })
+    const { createCanvas } = await import("@napi-rs/canvas")
+    const controller = new AbortController()
+    let prepared = 0
+    let recognized = 0
+    const work = redactFile(
+      new Uint8Array(await scan.save()),
+      async (text) => ({ text, redactions: [], map: {} }),
+      {
+        signal: controller.signal,
+        canvasProvider: {
+          createCanvas: (width, height) => createCanvas(width, height),
+          toPngBytes: async (canvas) => {
+            prepared++
+            controller.abort(new Error("stopped"))
+            return (canvas as { toBuffer(type: string): Buffer }).toBuffer("image/png")
+          },
+        },
+        ocrProvider: {
+          recognize: async () => {
+            recognized++
+            return { text: "", words: [] }
+          },
+        },
+      },
+    )
+    expect(await outcome(work)).toBe("stopped")
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect([prepared, recognized]).toEqual([1, 0])
+  })
 })
 
 describe("aborting and changing options for the other formats", () => {
@@ -204,6 +269,24 @@ describe("aborting and changing options for the other formats", () => {
         expect([format, await outcome(work)]).toEqual([format, "stopped"])
       }
     }
+  })
+
+  it("starts nothing when the signal is already aborted", async () => {
+    let calls = 0
+    const signal = AbortSignal.abort(new Error("stopped"))
+    for (const input of Object.values(files)) {
+      const work = redactFile(
+        input,
+        async (text) => {
+          calls++
+          return { text, redactions: [], map: {} }
+        },
+        { signal, ocrProvider: { recognize: async () => ({ text: "Anna", words: [word] }) } },
+      )
+      expect(await outcome(work)).toBe("stopped")
+      expect(await outcome(extractFileText(input, { signal }))).toBe("stopped")
+    }
+    expect(calls).toBe(0)
   })
 
   it("hands out no text after an abort during OCR", async () => {
@@ -250,5 +333,69 @@ describe("aborting and changing options for the other formats", () => {
     )
     expect(result.redactionBoxes).toHaveLength(1)
     expect(result.redactionBoxes?.[0]).toMatchObject({ x: 0.5, y: 0.5, manual: true })
+  })
+
+  it("covers recognized words where they were and with the style as given", async () => {
+    const words = [{ ...word, bbox: { ...word.bbox } }]
+    const precomputedOcr = { words, imageWidth: 200, imageHeight: 100 }
+    const imageStyle = { fillColor: "#ff0000", showLabels: false }
+    const work = redactFile(
+      files.image as Uint8Array,
+      async (text) => ({
+        text: "[NAMN_1]",
+        redactions: [
+          { start: 0, end: 4, label: "NAMN", value: text.slice(0, 4), replacement: "[NAMN_1]" },
+        ],
+        map: {},
+      }),
+      { verify: false, precomputedOcr, imageStyle: Object.create(imageStyle) },
+    )
+    Object.assign(words[0]?.bbox ?? {}, { x0: 150, x1: 160 })
+    words.length = 0
+    precomputedOcr.imageWidth = 2000
+    imageStyle.fillColor = "transparent"
+    const result = await work
+    expect(result.redactionBoxes).toHaveLength(1)
+    const { createCanvas, loadImage } = await import("@napi-rs/canvas")
+    const context = createCanvas(200, 100).getContext("2d")
+    context.drawImage(await loadImage(Buffer.from(result.bytes)), 0, 0)
+    expect([...context.getImageData(35, 20, 1, 1).data]).toEqual([255, 0, 0, 255])
+  })
+
+  it("takes manual boxes from any list and skips the empty ones", async () => {
+    const lists = [[null, box], new Set([box]), { length: 1, 0: box }, false, {}]
+    const counts: unknown[] = []
+    for (const manualRedactions of lists) {
+      const result = await redactFile(
+        files.image as Uint8Array,
+        async (text) => ({ text, redactions: [], map: {} }),
+        {
+          verify: false,
+          manualRedactions: manualRedactions as unknown as RedactFileOptions["manualRedactions"],
+          ocrProvider: { recognize: async () => ({ text: "Anna", words: [word] }) },
+        },
+      )
+      counts.push(result.redactionBoxes?.length)
+    }
+    expect(counts).toEqual([1, 1, 1, 0, 0])
+  })
+
+  it("says what is missing or impossible in full", async () => {
+    const image = files.image as Uint8Array
+    const same = async (text: string) => text
+    const need =
+      "requires a local ocrProvider (pass `createTesseractOcrProvider()` or a custom OcrProvider)."
+    expect(await outcome(extractFileText(image))).toBe(`Image OCR ${need}`)
+    expect(
+      await outcome(redactFile(image, async (text) => ({ text, redactions: [], map: {} }))),
+    ).toBe(`Image redaction ${need}`)
+    expect(await outcome(restoreFile(image, same))).toBe(
+      "Image redactions are irreversibly burned into pixels and cannot be restored in place.",
+    )
+    const doc = await PDFDocument.create()
+    doc.addPage()
+    expect(await outcome(restoreFile(new Uint8Array(await doc.save()), same))).toBe(
+      "PDF redactions are irreversibly burned into page pixels and cannot be restored in place.",
+    )
   })
 })

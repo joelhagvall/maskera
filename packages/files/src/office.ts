@@ -1,4 +1,5 @@
 import type { Redaction } from "@maskera/core"
+import { FORMAT_MIME } from "./detect"
 import { inspectArchive, type OfficeArchive } from "./officeArchive"
 import type { ExtractedFile, ExtractedSection, TextRedactor, TextRestorer } from "./types"
 import {
@@ -37,9 +38,6 @@ const CORE_META_TAGS = [
 ] as const
 const APP_META_TAGS = ["Company", "Manager", "vt:lpstr"] as const
 const CUSTOM_META_TAGS = ["vt:lpwstr", "vt:lpstr", "vt:bstr"] as const
-
-const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-const XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 const DOCX_TEXT_PART_RE =
   /^word\/(?:document|header\d+|footer\d+|footnotes|endnotes|comments|commentsextensible|glossary\/document|diagrams\/data\d+|charts\/chart\d+)\.xml$/i
@@ -660,7 +658,7 @@ export function extractDocx(bytes: Uint8Array | OfficeArchive): ExtractedFile {
   const { metadata } = extractOfficeMetadata(archive, true)
   return {
     format: "docx",
-    mimeType: DOCX_MIME,
+    mimeType: FORMAT_MIME.docx,
     text: sections.map((s) => s.text).join("\n\n"),
     sections,
     metadata,
@@ -926,7 +924,7 @@ export function extractXlsx(bytes: Uint8Array | OfficeArchive): ExtractedFile {
   const { metadata } = extractOfficeMetadata(archive, true)
   return {
     format: "xlsx",
-    mimeType: XLSX_MIME,
+    mimeType: FORMAT_MIME.xlsx,
     text: sections.map((s) => s.text).join("\n\n"),
     sections,
     metadata,
