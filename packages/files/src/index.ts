@@ -177,12 +177,13 @@ function detectInput(
 }
 
 /** Closing a PDF can leave pdf.js calls pending forever, so an abort must not wait for them. */
-function untilAborted<T>(signal: AbortSignal | undefined, work: Promise<T>): Promise<T> {
+function untilAborted<T>(signal: AbortSignal | undefined, start: () => Promise<T>): Promise<T> {
+  signal?.throwIfAborted()
+  const work = start()
   if (!signal) return work
   return new Promise<T>((resolve, reject) => {
     const stop = () => reject(signal.reason)
     signal.addEventListener("abort", stop, { once: true })
-    if (signal.aborted) stop()
     work.then(resolve, reject).finally(() => signal.removeEventListener("abort", stop))
   })
 }
@@ -203,7 +204,13 @@ export async function extractFileText(
   options: Omit<ExtractFileOptions, "leaveScannedPagesUnreported"> &
     Partial<UnreportedScanOptions> = {},
 ): Promise<ExtractedFile | UnreportedScanText> {
-  options.signal?.throwIfAborted()
+  return untilAborted(options.signal, () => extractInput(input, options))
+}
+
+async function extractInput(
+  input: Uint8Array,
+  options: Omit<ExtractFileOptions, "leaveScannedPagesUnreported"> & Partial<UnreportedScanOptions>,
+): Promise<ExtractedFile | UnreportedScanText> {
   const {
     bytes,
     detected,
@@ -236,7 +243,7 @@ export async function extractFileText(
     return extractImage(bytes, detected.mimeType, options)
   }
 
-  const extracted = await untilAborted(options.signal, extractPdf(bytes, options))
+  const extracted = await extractPdf(bytes, options)
   if (!options.leaveScannedPagesUnreported) return extracted
   // Dropped so untyped callers cannot read an empty scan list as "nothing was scanned".
   const { format, mimeType, text } = extracted
@@ -266,7 +273,15 @@ export async function redactFile(
   redactFn: TextRedactor,
   options: RedactFileOptions = {},
 ): Promise<RedactedFileResult> {
-  options.signal?.throwIfAborted()
+  // A copy, so a caller that changes its options meanwhile cannot turn off redaction.
+  return untilAborted(options.signal, () => redactInput(input, redactFn, { ...options }))
+}
+
+async function redactInput(
+  input: Uint8Array,
+  redactFn: TextRedactor,
+  options: RedactFileOptions,
+): Promise<RedactedFileResult> {
   const {
     bytes,
     detected,
@@ -320,7 +335,7 @@ export async function redactFile(
         ? await redactDocx(office ?? bytes, normalizedRedactFn)
         : detected.format === "xlsx"
           ? await redactXlsx(office ?? bytes, normalizedRedactFn)
-          : await untilAborted(options.signal, redactPdf(bytes, normalizedRedactFn, options))
+          : await redactPdf(bytes, normalizedRedactFn, options)
   const secrets = [...out.redactions.map((r) => r.value), ...out.metadataValues]
   const v = shouldVerify
     ? await verifyRedactedFile(

@@ -107,11 +107,24 @@ describe("diagnostic Office archive contract", () => {
     const restored = await restoreFile(input, async (value) => value)
     expect((await extractFileText(restored.bytes)).text).toContain("Åtgärd")
 
+    expect(() => unzipSafely(withExtra([...reserved, ...reserved], "local"))).not.toThrow()
+    const described = streaming(true)
+    const withDescriptor = new Uint8Array(described.length + 20)
+    const at = 30 + main.length
+    withDescriptor.set(described.subarray(0, at))
+    withDescriptor.set(reserved, at)
+    withDescriptor.set(described.subarray(at), at + 20)
+    view(withDescriptor).setUint16(28, 20, true)
+    view(withDescriptor).setUint32(withDescriptor.length - 6, directory(described) + 20, true)
+    expect(() => unzipSafely(withDescriptor)).toThrow()
+
     expect(() => unzipSafely(withExtra([9, 0, 1, 0, 0], "central"))).not.toThrow()
     expect(() => unzipSafely(withExtra(reserved, "central"))).toThrow()
     expect(() => unzipSafely(withExtra([1, 0, 16, 0, 5, ...zeros(15)], "local"))).toThrow()
     expect(() => unzipSafely(withExtra([1, 0, 8, 0, ...zeros(8)], "local"))).toThrow()
     expect(() => unzipSafely(withExtra([1, 0, 0, 0], "local"))).toThrow()
+    // Cut off: it says 16 bytes, but the record ends after 4.
+    expect(() => unzipSafely(withExtra([1, 0, 16, 0, ...zeros(4)], "local"))).toThrow()
   })
 
   it("rejects aliases and mixed roots even when the offending entry would be filtered", async () => {
