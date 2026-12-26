@@ -108,7 +108,7 @@ Or configure stdio manually:
 
 Tools:
 - `maskera_list_files`: List files inside allowed workspace roots without reading contents.
-- `maskera_search_files`: Search UTF-8, PDF, DOCX, and XLSX files locally and redact every matched line before returning (supports searching by an existing placeholder like `[NAMN_1]`).
+- `maskera_search_files`: Search UTF-8, PDF, DOCX, and XLSX files locally and redact every matched line before returning (supports searching by an existing placeholder like `[NAMN_1]`). Text inside images is not searched. PDFs with pages that have little or no text are listed in `possibly_unsearched_pdfs`, since those pages may be scans.
 - `maskera_read_file`: Read a local UTF-8, PDF, DOCX, XLSX, or image (local OCR) file already redacted, storing the restore map locally under `session_id`.
 - `maskera_redact_file` saves only a new local .txt draft after a nonempty check of known values. It returns `verified: false`. Do not share drafts. A scan can miss fragments and previously undetected values.
 - `maskera_write_file`: Restore placeholders from `session_id` and write directly to disk without exposing raw PII back to the LLM. Without `session_id` it uses the latest session that knows every placeholder in the text, and refuses when several sessions would restore it differently.
@@ -138,6 +138,8 @@ npx -y @maskera/mcp redact journal.txt -o journal.draft.txt
 # File checks always exit 2, even with no matches. File redaction requires a new .txt output.
 npx -y @maskera/mcp guard --file journal.pdf
 ```
+
+`install --with-hook` writes `npx -y --prefer-offline --no-audit @maskera/mcp guard`. It runs the version npm already has, so prompts are checked even when the npm registry is slow or down. A plain `npx -y @maskera/mcp` start (the stdio server, `proxy`, `wrap`, `doctor`) downloads new versions and the hook then uses them. If you only use the hook, it reminds you for three days in every 30 once its version is that old. `npx -y @maskera/mcp doctor` then updates it if there is a newer one (npm 9.6.7 or later). To speed up an older hook, change `npx -y` at the start of its command to `npx -y --prefer-offline --no-audit`.
 
 ## 4. Agent skill (`SKILL.md`)
 

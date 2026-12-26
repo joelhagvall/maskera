@@ -6,7 +6,8 @@ import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { zipSync } from "fflate"
 import { PDFDocument, rgb, StandardFonts } from "pdf-lib"
-import { afterEach, describe, expect, it } from "vitest"
+import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { createMaskeraEngine } from "../src/engine"
 import { startMaskeraProxy } from "../src/proxy"
 import { createMaskeraMcpServer } from "../src/server"
@@ -51,6 +52,28 @@ async function makeScannedPdf(): Promise<Uint8Array> {
   const page = doc.addPage([595, 842])
   page.drawImage(png, { x: 0, y: 0, width: 595, height: 842 })
   return new Uint8Array(await doc.save())
+}
+
+async function makeStampedScanPdf(): Promise<Uint8Array> {
+  const doc = await PDFDocument.create()
+  const font = await doc.embedFont(StandardFonts.Helvetica)
+  const png = await doc.embedPng(TINY_PNG)
+  for (const stamp of ["", `Inkom ${TEST_EMAIL}`]) {
+    const page = doc.addPage([595, 842])
+    page.drawImage(png, { x: 0, y: 0, width: 595, height: 842 })
+    if (stamp) page.drawText(stamp, { x: 50, y: 800, size: 10, font })
+  }
+  return new Uint8Array(await doc.save())
+}
+
+/** Counts the pdf.js call that decodes every image on a page. */
+async function spyOnPageDecoding() {
+  const task = getDocument({ data: await makeScannedPdf(), verbosity: 0 })
+  const page = await (await task.promise).getPage(1)
+  const spy = vi.spyOn(Object.getPrototypeOf(page) as typeof page, "getOperatorList")
+  await task.destroy()
+  cleanups.push(() => spy.mockRestore())
+  return spy
 }
 
 function makeTestDocx(): Uint8Array {
@@ -368,6 +391,51 @@ describe("@maskera/mcp PDF & Office documents", () => {
     expect(scannedRes.status).toBe(415)
     expect(receivedBodies).toHaveLength(0)
   })
+
+  it("searches scanned PDFs without decoding page images, while read and guard still flag them", async () => {
+    const root = mkdtempSync(join(tmpdir(), "maskera-mcp-scan-search-"))
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }))
+    writeFileSync(join(root, "skannad.pdf"), await makeStampedScanPdf())
+
+    const server = createMaskeraMcpServer({
+      engine: createMaskeraEngine({ defaultMode: "rules" }),
+      allowedRoots: [root],
+    })
+    const callTool = async (name: string, args: Record<string, unknown>) => {
+      const resp = await server.handleMessage({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name, arguments: args },
+      })
+      const result = resp?.result as { structuredContent?: Record<string, unknown> } | undefined
+      return result?.structuredContent
+    }
+    const decoding = await spyOnPageDecoding()
+
+    const read = await callTool("maskera_read_file", { path: "skannad.pdf" })
+    expect(read).toMatchObject({
+      scanned_pages: [1, 2],
+      warnings: [expect.stringMatching(/1, 2 appear to be scanned/)],
+    })
+    expect(decoding).toHaveBeenCalledTimes(2)
+
+    decoding.mockClear()
+    const search = await callTool("maskera_search_files", { query: "Inkom" })
+    expect(search).toMatchObject({
+      scanned_files: 1,
+      matches: [{ path: "skannad.pdf", line: 1, redacted_line: "Inkom [EPOST_1]" }],
+    })
+    expect(decoding).not.toHaveBeenCalled()
+
+    const guard = spawnSync(
+      process.execPath,
+      [distCli, "guard", "--rules-only", "--no-proxy", "--file", join(root, "skannad.pdf")],
+      { encoding: "utf8" },
+    )
+    expect(guard.status).toBe(2)
+    expect(guard.stderr).toMatch(/1, 2 appear to be scanned/)
+  }, 20_000)
 
   it("supports CLI redact and guard --file on real PDF files", async () => {
     const dir = mkdtempSync(join(tmpdir(), "maskera-cli-pdf-"))

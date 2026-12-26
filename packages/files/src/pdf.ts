@@ -65,6 +65,8 @@ interface ExtractedPdfPage {
   items: TrackedPdfItem[]
   annotations: PdfAnnotationInfo[]
   scanned: boolean
+  /** Length of the page's drawing list, when it was read. */
+  drawnOps?: number
   ocrPage?: {
     canvasWidth: number
     canvasHeight: number
@@ -789,73 +791,31 @@ function drawRedactionOverlay(
 
 function inspectRasterCoverage(
   opList: { fnArray: number[]; argsArray: unknown[] },
-  ops: PdfjsModule["OPS"],
+  { OPS: ops, Util }: PdfjsModule,
   pageArea: number,
 ): { maxSingleArea: number; totalArea: number } {
-  if (!(pageArea > 0)) return { maxSingleArea: 0, totalArea: 0 }
-  const {
-    save,
-    restore,
-    transform,
-    paintImageXObject: opI,
-    paintInlineImageXObject: opN,
-    paintImageMaskXObject: opM,
-  } = ops
-  let m0 = 1,
-    m1 = 0,
-    m2 = 0,
-    m3 = 1,
-    m4 = 0,
-    m5 = 0
-  const st: number[] = []
-  let maxSingleArea = 0,
-    totalArea = 0
-  const minArea = pageArea * 0.01
-  for (let i = 0; i < opList.fnArray.length; i++) {
-    const fn = opList.fnArray[i]
-    if (fn === save) st.push(m0, m1, m2, m3, m4, m5)
-    else if (fn === restore) {
-      if (st.length >= 6) {
-        m5 = st.pop()!
-        m4 = st.pop()!
-        m3 = st.pop()!
-        m2 = st.pop()!
-        m1 = st.pop()!
-        m0 = st.pop()!
-      } else {
-        m0 = 1
-        m1 = 0
-        m2 = 0
-        m3 = 1
-        m4 = 0
-        m5 = 0
-      }
-    } else if (fn === transform) {
-      const ar = opList.argsArray[i]
-      if (Array.isArray(ar) && ar.length >= 6) {
-        const a = Number(ar[0] ?? 1),
-          b = Number(ar[1] ?? 0),
-          c = Number(ar[2] ?? 0)
-        const d = Number(ar[3] ?? 1),
-          e = Number(ar[4] ?? 0),
-          f = Number(ar[5] ?? 0)
-        const n0 = m0 * a + m2 * b,
-          n1 = m1 * a + m3 * b
-        const n2 = m0 * c + m2 * d,
-          n3 = m1 * c + m3 * d
-        m4 = m0 * e + m2 * f + m4
-        m5 = m1 * e + m3 * f + m5
-        m0 = n0
-        m1 = n1
-        m2 = n2
-        m3 = n3
-      }
-    } else if (fn === opI || fn === opN || fn === opM) {
-      const area = Math.min(pageArea, Math.abs(m0 * m3 - m1 * m2))
+  let maxSingleArea = 0
+  let totalArea = 0
+  const identity = [1, 0, 0, 1, 0, 0]
+  let matrix = identity
+  const saved: number[][] = []
+  opList.fnArray.forEach((fn, i) => {
+    if (fn === ops.save) saved.push(matrix)
+    else if (fn === ops.restore) matrix = saved.pop() ?? identity
+    else if (fn === ops.transform) {
+      matrix = Util.transform(matrix, opList.argsArray[i] as number[])
+    } else if (
+      fn === ops.paintImageXObject ||
+      fn === ops.paintInlineImageXObject ||
+      fn === ops.paintImageMaskXObject
+    ) {
+      const [a = 0, b = 0, c = 0, d = 0] = matrix
+      const area = Math.min(pageArea, Math.abs(a * d - b * c))
+      // Not Math.max: a damaged matrix gives NaN, which must not hide the page's other images.
       if (area > maxSingleArea) maxSingleArea = area
-      if (area >= minArea) totalArea += area
+      if (area >= pageArea * 0.01) totalArea += area
     }
-  }
+  })
   return { maxSingleArea, totalArea }
 }
 
@@ -867,7 +827,7 @@ interface InspectPdfOptions {
   canvasProvider?: PdfCanvasProvider
   ocrScannedPdfPages?: boolean
   ocrScale?: number
-  skipScannedDetection?: boolean
+  leaveScannedPagesUnreported?: boolean
   retainRenderedCanvas?: boolean
   fillWhiteForOcr?: boolean
   signal?: AbortSignal
@@ -917,32 +877,35 @@ async function inspectPdfDocument(bytes: Uint8Array, options?: InspectPdfOptions
   if (!(Number.isFinite(scale) && scale > 0)) throw new Error("Invalid PDF render scale.")
   const pdfjs = await loadPdfjs(options?.pdfWorkerSrc)
   signal?.throwIfAborted()
-  const loadingTask = pdfjs.getDocument({
-    // pdf.js may transfer the buffer. A Buffer.slice would alias the source.
-    data: new Uint8Array(bytes),
-    useSystemFonts: true,
-    stopAtErrors: true,
-    maxImageSize: MAX_PAGE_PIXELS,
-    canvasMaxAreaInBytes: MAX_PAGE_PIXELS * 4,
-    verbosity: 0,
-  })
-  let closing: Promise<void> | undefined
-  function close() {
+  const tasks: ReturnType<PdfjsModule["getDocument"]>[] = []
+  function open(stopAtErrors: boolean) {
+    const task = pdfjs.getDocument({
+      // pdf.js may transfer the buffer. A Buffer.slice would alias the source.
+      data: new Uint8Array(bytes),
+      useSystemFonts: true,
+      stopAtErrors,
+      maxImageSize: MAX_PAGE_PIXELS,
+      canvasMaxAreaInBytes: MAX_PAGE_PIXELS * 4,
+      verbosity: 0,
+    })
+    tasks.push(task)
+    return task.promise
+  }
+  async function close() {
     signal?.removeEventListener("abort", cancel)
-    closing ??= loadingTask.destroy()
-    return closing
+    await Promise.all(tasks.map((task) => task.destroy()))
   }
   function cancel() {
     void close().catch(() => {})
   }
   signal?.addEventListener("abort", cancel, { once: true })
   try {
-    const doc = await loadingTask.promise
+    const doc = await open(true)
     signal?.throwIfAborted()
     if (!Number.isSafeInteger(doc.numPages) || doc.numPages < 1 || doc.numPages > 250) {
       throw new Error("PDF page limit exceeded.")
     }
-    const inspection = await readPdfPages(doc, pdfjs, options)
+    const inspection = await readPdfPages(doc, () => open(false), pdfjs, options)
     signal?.throwIfAborted()
     return { ...inspection, doc, close }
   } catch (error) {
@@ -951,7 +914,12 @@ async function inspectPdfDocument(bytes: Uint8Array, options?: InspectPdfOptions
   }
 }
 
-async function readPdfPages(doc: LoadedPdf, pdfjs: PdfjsModule, options?: InspectPdfOptions) {
+async function readPdfPages(
+  doc: LoadedPdf,
+  openLenient: () => Promise<LoadedPdf>,
+  pdfjs: PdfjsModule,
+  options?: InspectPdfOptions,
+) {
   const budget = new PdfBudget()
   const signal = options?.signal
   const meta = await doc.getMetadata()
@@ -959,7 +927,7 @@ async function readPdfPages(doc: LoadedPdf, pdfjs: PdfjsModule, options?: Inspec
   for (const value of Object.values(metadata)) budget.consume(1, value.length)
   const canOcrScanned = Boolean(options?.ocrProvider) && options?.ocrScannedPdfPages !== false
   const ocrScale = options?.ocrScale ?? 2.0
-  const skipScannedDetection = options?.skipScannedDetection === true && !canOcrScanned
+  const skipScannedDetection = options?.leaveScannedPagesUnreported === true && !canOcrScanned
   const preferPgm = supportsPgmOcr(options?.ocrProvider)
 
   const ops = pdfjs.OPS
@@ -967,20 +935,10 @@ async function readPdfPages(doc: LoadedPdf, pdfjs: PdfjsModule, options?: Inspec
     ops.paintImageXObject,
     ops.paintInlineImageXObject,
     ops.paintImageMaskXObject,
+    // Every stroke and fill arrives as this one.
     ops.constructPath,
-    ops.stroke,
-    ops.closeStroke,
-    ops.fill,
-    ops.eoFill,
-    ops.fillStroke,
-    ops.eoFillStroke,
-    ops.closeFillStroke,
-    ops.closeEOFillStroke,
   ])
 
-  let cpPromise: Promise<PdfCanvasProvider> | null = options?.canvasProvider
-    ? Promise.resolve(options.canvasProvider)
-    : null
   const pages: ExtractedPdfPage[] = new Array(doc.numPages)
   const ocrQueue: Array<{ idx: number; page: Awaited<ReturnType<typeof doc.getPage>> }> = []
 
@@ -1002,20 +960,23 @@ async function readPdfPages(doc: LoadedPdf, pdfjs: PdfjsModule, options?: Inspec
         )
         const annotations = extractAnnotationTexts(rawAnnots)
         for (const item of annotations) budget.consume(0, item.text.length)
-        let scanned = false
-        let needsOcr = false
         const tLen = text.trim().length
+        // Unchecked pages with little text may be scans.
+        let scanned = skipScannedDetection && tLen < 120
+        let needsOcr = false
+        let drawnOps: number | undefined
         if (!skipScannedDetection && (tLen < 120 || canOcrScanned)) {
           const opList = await page.getOperatorList()
           signal?.throwIfAborted()
-          budget.consume(0, 0, opList.fnArray.length)
+          drawnOps = opList.fnArray.length
+          budget.consume(0, 0, drawnOps)
           if (tLen < 10) {
             if (opList.fnArray.some((fn: number) => visualOps.has(fn))) scanned = needsOcr = true
           } else {
             const vp = page.getViewport({ scale: 1 })
             const area = vp.width * vp.height
-            const cov = inspectRasterCoverage(opList, ops, area)
-            if (tLen < 120 && (cov.maxSingleArea >= area * 0.45 || cov.totalArea >= area * 0.45)) {
+            const cov = inspectRasterCoverage(opList, pdfjs, area)
+            if (tLen < 120 && cov.totalArea >= area * 0.45) {
               scanned = needsOcr = true
             } else if (
               canOcrScanned &&
@@ -1025,7 +986,15 @@ async function readPdfPages(doc: LoadedPdf, pdfjs: PdfjsModule, options?: Inspec
             }
           }
         }
-        pages[pageNumber - 1] = { page, pageNumber, text, items, annotations, scanned }
+        pages[pageNumber - 1] = {
+          page,
+          pageNumber,
+          text,
+          items,
+          annotations,
+          scanned,
+          drawnOps,
+        }
         if (needsOcr && canOcrScanned) ocrQueue.push({ idx: pageNumber - 1, page })
       }),
     )
@@ -1038,8 +1007,7 @@ async function readPdfPages(doc: LoadedPdf, pdfjs: PdfjsModule, options?: Inspec
       const vp = page.getViewport({ scale: ocrScale })
       return { page, idx, vp, ...budget.reserve(vp) }
     })
-    if (!cpPromise) cpPromise = resolveDefaultCanvasProvider()
-    const cp = await cpPromise
+    const cp = options.canvasProvider ?? (await resolveDefaultCanvasProvider())
     const ocrProv = options.ocrProvider
     let firstErr: unknown
     let hasErr = false
@@ -1134,11 +1102,28 @@ async function readPdfPages(doc: LoadedPdf, pdfjs: PdfjsModule, options?: Inspec
     if (hasErr) throw firstErr
   }
 
+  // On an error, such as an image over maxImageSize, pdf.js cuts the drawing list short without
+  // saying so, and OCR gets a page without the image. Skipping errors gives a longer list.
+  let lenient: LoadedPdf | undefined
+  for (const entry of pages) {
+    if (entry.scanned || entry.drawnOps === undefined) continue
+    signal?.throwIfAborted()
+    lenient ??= await openLenient()
+    const page = await lenient.getPage(entry.pageNumber)
+    const missed = (await page.getOperatorList()).fnArray.length - entry.drawnOps
+    page.cleanup()
+    if (missed > 0) {
+      budget.consume(0, 0, missed)
+      entry.scanned = true
+    }
+  }
+  await lenient?.loadingTask.destroy()
+
   const scannedPages = pages.filter((p) => p?.scanned).map((p) => p.pageNumber)
   const warnings: string[] = []
   if (scannedPages.length > 0) {
     warnings.push(
-      `PDF page(s) ${scannedPages.join(", ")} appear to be scanned images without a text layer and cannot be inspected without OCR.`,
+      `PDF page(s) ${scannedPages.join(", ")} ${canOcrScanned ? "have content that could not be read, even with" : "appear to be scanned images without a text layer and cannot be inspected without"} OCR.`,
     )
   }
 
@@ -1152,7 +1137,7 @@ export async function extractPdf(
     ocrProvider?: OcrProvider
     canvasProvider?: PdfCanvasProvider
     ocrScannedPdfPages?: boolean
-    skipScannedDetection?: boolean
+    leaveScannedPagesUnreported?: boolean
     signal?: AbortSignal
   },
 ): Promise<ExtractedFile> {

@@ -940,7 +940,7 @@ export async function verifyRedactedFile(
     } else if (format === "pdf") {
       const ext = await extractPdf(bytes, {
         pdfWorkerSrc: options?.pdfWorkerSrc,
-        skipScannedDetection: true,
+        leaveScannedPagesUnreported: true,
       })
       const hay = normLeak(`${ext.text}\n${Object.values(ext.metadata).join("\n")}`)
       rem = scanner.scanString(hay, hit, rem)
