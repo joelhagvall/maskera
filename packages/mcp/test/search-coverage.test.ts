@@ -50,6 +50,20 @@ async function pdf(text: string, padding = 0): Promise<Uint8Array> {
   return new Uint8Array(await doc.save({ useObjectStreams: false }))
 }
 
+/** Without NUL and compressed parts, so it is also valid UTF-8. */
+function asciiPdf(text: string): string {
+  const content = `BT /F1 12 Tf 40 700 Td <${Buffer.from(text, "latin1").toString("hex")}> Tj ET`
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+    `<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+  ]
+  const body = objects.map((object, i) => `${i + 1} 0 obj\n${object}\nendobj\n`).join("")
+  return `%PDF-1.4\n${body}trailer\n<< /Root 1 0 R /Size 6 >>\n%%EOF`
+}
+
 /** Asks for a password: the stored check value matches no empty password. */
 async function lockedPdf(): Promise<Uint8Array> {
   const doc = await PDFDocument.create()
@@ -119,7 +133,9 @@ describe("maskera_search_files coverage", () => {
     ["a control character and a PDF header", "logg.txt", `\u0001 %PDF- ${NEEDLE}`],
   ])("still searches %s", async (_, name, text) => {
     writeFileSync(join(root, name), text)
-    expect((await search()).matches).toHaveLength(1)
+    const result = await search()
+    expect(result.matches).toHaveLength(1)
+    expect(result).not.toHaveProperty("unsearched_files")
   })
 
   it.each([370, 1010])(
@@ -134,6 +150,33 @@ describe("maskera_search_files coverage", () => {
       expect((await search()).matches).toHaveLength(1)
     },
   )
+
+  it("reads documents whose names look like Office and macOS helper files", async () => {
+    writeFileSync(join(root, "~$avtal.docx"), docx(NEEDLE))
+    writeFileSync(join(root, "._avtal.pdf"), await pdf(NEEDLE))
+    writeFileSync(join(root, "~$brev.pdf"), NEEDLE)
+    writeFileSync(join(root, "._lista.xlsx"), NEEDLE)
+    expect((await search()).matches).toHaveLength(4)
+  })
+
+  it.each([
+    ["before.pdf", `${NEEDLE}\n`, ""],
+    ["after.pdf", "", `\n${NEEDLE}\n`],
+    ["after.md", "", `\n${NEEDLE}\n`],
+    ["control.txt", `\u0001${NEEDLE}\n`, ""],
+  ])("finds text outside the PDF in %s", async (name, before, after) => {
+    writeFileSync(join(root, name), `${before}${asciiPdf("Inne i dokumentet")}${after}`)
+    expect((await search()).matches).toHaveLength(1)
+    expect((await search("Inne i")).matches).toHaveLength(1)
+  })
+
+  it.each([
+    ["\u00ff\u00fe", "bom.bin"],
+    ["\u00d0\u00cf\u0011\u00e0", "ole.pdf"],
+  ])("reads a PDF after the first bytes of another format (%j)", async (start, name) => {
+    writeFileSync(join(root, name), Buffer.from(`${start}${asciiPdf(NEEDLE)}`, "latin1"))
+    expect((await search()).matches).toHaveLength(1)
+  })
 
   it("reads a large DOCX under another name", async () => {
     writeFileSync(join(root, "avtal.docx.bak"), docx(NEEDLE, 100_000))
@@ -227,6 +270,15 @@ describe("maskera_search_files coverage", () => {
       "unreadable",
     ],
     ["Latin-1 text", "brev.txt", async () => Buffer.from("Handläggare", "latin1"), "not_utf8"],
+    [
+      "Latin-1 text with Ctrl-Z",
+      "a.txt",
+      async () => Buffer.from("Hö\u001a", "latin1"),
+      "not_utf8",
+    ],
+    ["Latin-1 text named PDF", "a.pdf", async () => Buffer.from("Hö", "latin1"), "not_utf8"],
+    ["UTF-16 text named XLSX", "a.xlsx", async () => Buffer.from("\ufeffH", "utf16le"), "not_utf8"],
+    ["a large CSV named XLSX", "b.xlsx", async () => strToU8("a;b\n".repeat(600_000)), "too_large"],
     ["UTF-16 text", "brev.csv", async () => Buffer.from("\ufeffHandl", "utf16le"), "not_utf8"],
   ] as const)("names %s it could not search", async (_, name, build, reason) => {
     writeFileSync(join(root, name), await build())
@@ -255,8 +307,9 @@ describe("maskera_search_files coverage", () => {
   })
 
   it("masks the paths and lists at most 20 files while counting all", async () => {
-    for (let i = 0; i < 24; i++) writeFileSync(join(root, `trasig-${i}.pdf`), "%PDF-1.7\n")
-    writeFileSync(join(root, `${TEST_EMAIL}.pdf`), "%PDF-1.7\n")
+    const broken = padded("%PDF-1.7\n", 2000)
+    for (let i = 0; i < 24; i++) writeFileSync(join(root, `trasig-${i}.pdf`), broken)
+    writeFileSync(join(root, `${TEST_EMAIL}.pdf`), broken)
     const result = await search()
     expect(result.unsearched_files).toHaveLength(20)
     expect(JSON.stringify(result)).not.toContain(TEST_EMAIL)
@@ -270,5 +323,7 @@ describe("maskera_search_files coverage", () => {
     mkdirSync(deep, { recursive: true })
     writeFileSync(join(deep, "djup.txt"), NEEDLE)
     expect(await search()).toMatchObject({ matches: [], truncated: true })
+    rmSync(join(deep, "djup.txt"))
+    expect(await search()).toMatchObject({ truncated: false })
   })
 })

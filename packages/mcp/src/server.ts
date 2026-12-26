@@ -423,7 +423,7 @@ const TOOLS: readonly ToolDefinition[] = [
   {
     name: "maskera_search_files",
     description:
-      "Search UTF-8 text, PDF, DOCX and XLSX files inside the allowed workspace roots and redact Swedish PII in every matched line BEFORE returning results. Accepts either a normal search term or a known placeholder from session_id (e.g. [NAMN_1]). Text inside images is not searched; possibly_unsearched_pdfs lists PDFs that may be scans, and unsearched_files lists text, PDF, DOCX and XLSX files the search could not read. truncated is true when there are more matches, more files or folders more than six levels down.",
+      "Search UTF-8 text, PDF, DOCX and XLSX files inside the allowed workspace roots and redact Swedish PII in every matched line BEFORE returning results. Accepts either a normal search term or a known placeholder from session_id (e.g. [NAMN_1]). Text inside images is not searched; possibly_unsearched_pdfs lists PDFs that may be scans, and unsearched_files lists text, PDF, DOCX and XLSX files the search could not read. Files that look binary are skipped. truncated is true when there are more matches, more files or folders more than six levels down.",
     annotations: {
       title: "Search local files with PII redaction",
       readOnlyHint: true,
@@ -516,7 +516,7 @@ const TOOLS: readonly ToolDefinition[] = [
                 type: "string",
                 enum: [...UNSEARCHED_REASONS],
                 description:
-                  "unreadable: damaged, or uses something in the format that Maskera does not support.",
+                  "unreadable: damaged, or not supported, such as a PDF with more than 250 pages.",
               },
             },
             required: ["path", "reason"],

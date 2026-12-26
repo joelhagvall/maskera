@@ -313,7 +313,7 @@ export function createFileGuard(roots: readonly string[] = [process.cwd()]): Fil
           if (item.kind === "dir") {
             if (visitedDirs.has(item.real)) continue
             if (depth >= maxDepth) {
-              depthLimited = true
+              depthLimited ||= (await readdir(item.real).catch(() => [""])).length > 0
               continue
             }
             visitedDirs.add(item.real)
