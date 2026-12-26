@@ -39,6 +39,8 @@ import type {
   RestoreFileOptions,
   TextRedactor,
   TextRestorer,
+  UnreportedScanOptions,
+  UnreportedScanText,
 } from "./types"
 import { skippedVerification, verifyRedactedFile } from "./verify"
 import { countByLabel, decodeUtf8, encodeUtf8 } from "./xml"
@@ -71,6 +73,8 @@ export type {
   RestoreFileOptions,
   TextRedactor,
   TextRestorer,
+  UnreportedScanOptions,
+  UnreportedScanText,
 } from "./types"
 export {
   buildOcrNormalizedText,
@@ -175,10 +179,19 @@ function detectInput(
 const SUPPORTED_EXTRACT_MSG =
   "appears to be an unsupported binary file. Supported formats: UTF-8 text, PDF, DOCX, XLSX, PNG/JPEG/WebP/GIF/BMP images"
 
+export function extractFileText(
+  input: Uint8Array,
+  options: UnreportedScanOptions,
+): Promise<UnreportedScanText>
+export function extractFileText(
+  input: Uint8Array,
+  options?: ExtractFileOptions,
+): Promise<ExtractedFile>
 export async function extractFileText(
   input: Uint8Array,
-  options: ExtractFileOptions = {},
-): Promise<ExtractedFile> {
+  options: Omit<ExtractFileOptions, "leaveScannedPagesUnreported"> &
+    Partial<UnreportedScanOptions> = {},
+): Promise<ExtractedFile | UnreportedScanText> {
   options.signal?.throwIfAborted()
   const {
     bytes,
@@ -215,13 +228,11 @@ export async function extractFileText(
     })
   }
 
-  return extractPdf(bytes, {
-    signal: options.signal,
-    pdfWorkerSrc: options.pdfWorkerSrc,
-    ocrProvider: options.ocrProvider,
-    canvasProvider: options.canvasProvider,
-    ocrScannedPdfPages: options.ocrScannedPdfPages,
-  })
+  const extracted = await extractPdf(bytes, options)
+  if (!options.leaveScannedPagesUnreported) return extracted
+  // Dropped so untyped callers cannot read an empty scan list as "nothing was scanned".
+  const { format, mimeType, text } = extracted
+  return { format, mimeType, text }
 }
 
 // Retain the checked immutable text, never trust caller-editable flags, bytes or deserialized results.

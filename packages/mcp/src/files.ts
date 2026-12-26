@@ -603,6 +603,7 @@ export function createFileGuard(roots: readonly string[] = [process.cwd()]): Fil
           const extracted = await extractFileText(bytes, {
             fileName: file.realPath,
             maxBytes: MAX_DOCUMENT_BYTES,
+            leaveScannedPagesUnreported: true,
           })
           return extracted.text
         } catch {
