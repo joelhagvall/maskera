@@ -16,6 +16,7 @@ export function CopyButton({
   title,
   label,
   copiedLabel,
+  disabled,
 }: {
   text: string
   className: string
@@ -26,6 +27,7 @@ export function CopyButton({
   title?: string
   label?: string
   copiedLabel?: string
+  disabled?: boolean
 }) {
   type CopyLifecycle = "idle" | "copied"
   const [status, setStatus] = useState<CopyLifecycle>("idle")
@@ -65,6 +67,7 @@ export function CopyButton({
       type="button"
       className={`${className}${copied ? " copied" : ""}`}
       onClick={copy}
+      disabled={disabled}
       aria-label={ariaLabel ? (copied ? doneText : ariaLabel) : undefined}
       title={title}
     >

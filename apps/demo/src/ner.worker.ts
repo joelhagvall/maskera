@@ -3,16 +3,20 @@ import { createNerRecognizer, redactWithNer } from "maskera"
 import { ruleDetectors } from "./detectors"
 import { createVerifiedFetch, loadVerifiedModelFiles } from "./model-integrity"
 import modelMeta from "./model-meta.json"
+import { createPartwiseAnalysis } from "./nerParts"
 import { createInferenceQueue, type WorkerJobPriority } from "./nerWorkerQueue"
 
 const TRANSFORMERS_CACHE_NAME = "transformers-cache"
 const PROGRESS_THROTTLE_MS = 50
+/** Analysis progress is reported this often, so a text answered sooner never shows a percentage. */
+const JOB_PROGRESS_INTERVAL_MS = 1_000
 
 /** Messages from the worker to the main thread. */
 export type NerWorkerMsg =
   | { type: "progress"; progress: number }
   | { type: "ready" }
   | { type: "error" }
+  | { type: "job-progress"; id: number; percent: number }
   | {
       type: "result"
       id: number
@@ -23,16 +27,14 @@ export type NerWorkerMsg =
     }
   | { type: "result"; id: number; ok: false }
 
-export interface NerWorkerRequest {
-  id: number
-  text: string
-  priority?: WorkerJobPriority
-}
+export type NerWorkerRequest =
+  | { type?: undefined; id: number; text: string; priority?: WorkerJobPriority }
+  | { type: "cancel"; id: number }
 
 // Everything heavy lives here: the Transformers.js import, the WASM runtime
 // and the model itself. The main thread only ever sees plain result objects.
 
-const recognizerPromise = (async () => {
+const modelPromise = (async () => {
   const baseFetch = globalThis.fetch.bind(globalThis)
   let lastPct = -1
   let lastProgressAt = 0
@@ -96,6 +98,8 @@ const recognizerPromise = (async () => {
     dtype: "q4",
     device: "auto",
     nativeLocalProgress: true,
+    // Every part of a long text must still be remembered when the last one is analyzed.
+    maxCacheEntries: 131_072,
   })
   try {
     await recognizer.ready
@@ -104,10 +108,10 @@ const recognizerPromise = (async () => {
     // its own session copy.
     verifiedFiles.clear()
   }
-  return recognizer
+  return { recognizer, analyzeParts: createPartwiseAnalysis(recognizer.detect) }
 })()
 
-recognizerPromise
+modelPromise
   .then(() => postMessage({ type: "ready" } satisfies NerWorkerMsg))
   .catch((err) => {
     // A failed model load is an expected, handled state: the UI shows an
@@ -119,10 +123,33 @@ recognizerPromise
     postMessage({ type: "error" } satisfies NerWorkerMsg)
   })
 
+/**
+ * WASM inference continues in microtasks, so a message sent to the worker is only
+ * delivered once the job hands control back to the event loop.
+ */
+const messageTurn = new MessageChannel()
+function letMessagesIn(): Promise<void> {
+  return new Promise((resolve) => {
+    messageTurn.port1.onmessage = () => resolve()
+    messageTurn.port2.postMessage(null)
+  })
+}
+
 const inferenceQueue = createInferenceQueue({
-  async run(job) {
+  async run(job, signal) {
     try {
-      const recognizer = await recognizerPromise
+      const { recognizer, analyzeParts } = await modelPromise
+      let reportedAt = performance.now()
+      await analyzeParts(job.text, async (analyzedChars) => {
+        const now = performance.now()
+        if (now - reportedAt >= JOB_PROGRESS_INTERVAL_MS) {
+          reportedAt = now
+          const percent = Math.floor((analyzedChars / job.text.length) * 100)
+          postMessage({ type: "job-progress", id: job.id, percent } satisfies NerWorkerMsg)
+        }
+        await letMessagesIn()
+        signal.throwIfAborted()
+      })
       const result = await redactWithNer(job.text, { recognizer, detectors: ruleDetectors })
       postMessage({
         type: "result",
@@ -142,6 +169,10 @@ const inferenceQueue = createInferenceQueue({
 })
 
 self.onmessage = (e: MessageEvent<NerWorkerRequest>) => {
+  if (e.data.type === "cancel") {
+    inferenceQueue.cancel(e.data.id)
+    return
+  }
   const { id, text } = e.data
   const priority: WorkerJobPriority = e.data.priority ?? (id < 0 ? "rpc" : "user")
   inferenceQueue.enqueue({ id, text, priority })

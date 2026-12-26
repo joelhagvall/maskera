@@ -2,7 +2,7 @@
 import { act, renderHook } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { NerWorkerMsg } from "../src/ner.worker"
-import { PREWARM_DELAY_MS, useSwedishNer, WORKER_JOB_TIMEOUT_MS } from "../src/useSwedishNer"
+import { PREWARM_DELAY_MS, useSwedishNer, WORKER_SILENCE_TIMEOUT_MS } from "../src/useSwedishNer"
 
 class FakeWorker {
   static instances: FakeWorker[] = []
@@ -38,7 +38,7 @@ afterEach(() => {
 
 describe("useSwedishNer model activation", () => {
   it("keeps rules active without constructing a worker while the model is disabled", () => {
-    const { result, unmount } = renderHook(() => useSwedishNer("19900101-2385", 0))
+    const { result, unmount } = renderHook(() => useSwedishNer("anna@example.com", 0))
 
     expect(result.current.status).toBe("idle")
     expect(result.current.result.redactions).toHaveLength(1)
@@ -106,7 +106,7 @@ describe("useSwedishNer model activation", () => {
     unmount()
   })
 
-  it("coalesces texts typed during a slow inference instead of queueing them", () => {
+  it("drops the running job for each edit typed during a slow inference", () => {
     vi.useFakeTimers()
     const { result, rerender, unmount } = renderHook(({ text }) => useSwedishNer(text, 1), {
       initialProps: { text: "Anna Karlsson" },
@@ -118,23 +118,116 @@ describe("useSwedishNer model activation", () => {
     act(() => vi.advanceTimersByTime(250))
     expect(worker.postMessage).toHaveBeenCalledTimes(1)
 
-    // Two edits while the first inference is still in flight: nothing queues.
-    rerender({ text: "Anna Karlsson bor i Stockholm" })
-    act(() => vi.advanceTimersByTime(250))
-    rerender({ text: "Anna Karlsson bor i Stockholm sedan 1990" })
-    act(() => vi.advanceTimersByTime(250))
-    expect(worker.postMessage).toHaveBeenCalledTimes(1)
+    const edits = ["Anna Karlsson bor i Stockholm", "Anna Karlsson bor i Stockholm sedan 1990"]
+    for (const text of edits) {
+      rerender({ text })
+      act(() => vi.advanceTimersByTime(250))
+    }
+    expect(worker.postMessage.mock.calls.map(([message]) => message)).toEqual([
+      { id: 1, text: "Anna Karlsson" },
+      { type: "cancel", id: 1 },
+      { id: 2, text: edits[0] },
+      { type: "cancel", id: 2 },
+      { id: 3, text: edits[1] },
+    ])
 
-    // The stale result frees the worker: exactly one follow-up, with the
-    // latest text only.
-    const firstId = (worker.postMessage.mock.calls[0][0] as { id: number }).id
-    act(() => worker.emit({ type: "result", id: firstId, ok: false }))
-    expect(worker.postMessage).toHaveBeenCalledTimes(2)
-    expect(worker.postMessage).toHaveBeenLastCalledWith({
-      id: expect.any(Number),
-      text: "Anna Karlsson bor i Stockholm sedan 1990",
-    })
+    // The dropped jobs answer late: the latest text is still being analyzed.
+    act(() => worker.emit({ type: "result", id: 1, ok: false }))
+    act(() => worker.emit({ type: "result", id: 2, ok: false }))
     expect(result.current.analyzing).toBe(true)
+    expect(result.current.pending).toBe(true)
+    act(() =>
+      worker.emit({
+        type: "result",
+        id: 3,
+        ok: true,
+        text: "[NAMN_1] bor i [PLATS_1] sedan 1990",
+        map: { "[NAMN_1]": "Anna Karlsson", "[PLATS_1]": "Stockholm" },
+        redactions: [],
+      }),
+    )
+    expect(result.current.pending).toBe(false)
+    expect(result.current.result.text).toBe("[NAMN_1] bor i [PLATS_1] sedan 1990")
+    unmount()
+  })
+
+  it("lets a long text run past the silence limit while the worker reports progress", async () => {
+    vi.useFakeTimers()
+    const { result, unmount } = renderHook(() => useSwedishNer("Ett långt möte i Boden.", 1))
+    act(() => vi.advanceTimersByTime(40))
+    const worker = FakeWorker.instances[0]
+    act(() => worker.emit({ type: "ready" }))
+    // A file part waits behind the long text; its wait is not silence either.
+    const part = result.current.redactText("Flik: Bo Ek")
+
+    const shown: (number | null)[] = []
+    for (const percent of [20, 40, 60, 80]) {
+      act(() => vi.advanceTimersByTime(WORKER_SILENCE_TIMEOUT_MS - 1))
+      act(() => worker.emit({ type: "job-progress", id: 1, percent }))
+      expect(result.current.status).toBe("ready")
+      expect(result.current.analyzing).toBe(true)
+      expect(result.current.pending).toBe(true)
+      shown.push(result.current.analyzedPercent)
+      // Nothing the model has found so far reaches the result before the whole text is done.
+      expect(result.current.result.map).toEqual({})
+    }
+    expect(shown).toEqual([20, 40, 60, 80])
+    expect(worker.terminate).not.toHaveBeenCalled()
+
+    act(() =>
+      worker.emit({
+        type: "result",
+        id: 1,
+        ok: true,
+        text: "Ett långt möte i [PLATS_1].",
+        map: { "[PLATS_1]": "Boden" },
+        redactions: [],
+      }),
+    )
+    expect(result.current.pending).toBe(false)
+    expect(result.current.analyzedPercent).toBeNull()
+
+    // The file part is still owed, so silence now is caught.
+    const rejected = expect(part).rejects.toThrow("AI model inference timed out")
+    act(() => vi.advanceTimersByTime(WORKER_SILENCE_TIMEOUT_MS))
+    await rejected
+    expect(worker.terminate).toHaveBeenCalledOnce()
+    expect(result.current.status).toBe("error")
+    unmount()
+  })
+
+  it("catches a worker that stops halfway, however much the user types meanwhile", () => {
+    vi.useFakeTimers()
+    const { result, rerender, unmount } = renderHook(({ text }) => useSwedishNer(text, 1), {
+      initialProps: { text: "Anna" },
+    })
+    act(() => vi.advanceTimersByTime(40))
+    const worker = FakeWorker.instances[0]
+    act(() => worker.emit({ type: "ready" }))
+    act(() => worker.emit({ type: "job-progress", id: 1, percent: 50 }))
+    for (let second = 1; second < WORKER_SILENCE_TIMEOUT_MS / 1000; second++) {
+      rerender({ text: `Anna ${second}` })
+      act(() => vi.advanceTimersByTime(1000))
+      expect(result.current.status).toBe("ready")
+    }
+    act(() => vi.advanceTimersByTime(1000))
+    expect(worker.terminate).toHaveBeenCalledOnce()
+    expect(result.current.status).toBe("error")
+    unmount()
+  })
+
+  it("has no clock running once nothing is owed", () => {
+    vi.useFakeTimers()
+    const { result, unmount } = renderHook(() => useSwedishNer("Anna", 1))
+    act(() => vi.advanceTimersByTime(40))
+    const worker = FakeWorker.instances[0]
+    act(() => worker.emit({ type: "ready" }))
+    act(() =>
+      worker.emit({ type: "result", id: 1, ok: true, text: "Anna", map: {}, redactions: [] }),
+    )
+    act(() => vi.advanceTimersByTime(WORKER_SILENCE_TIMEOUT_MS * 2))
+    expect(result.current.status).toBe("ready")
+    expect(worker.terminate).not.toHaveBeenCalled()
     unmount()
   })
 
@@ -168,13 +261,15 @@ describe("useSwedishNer model activation", () => {
     rerender({ text: "Liv jobbar på Karolinska." })
     expect(result.current.pending).toBe(true)
 
-    // A failed inference settles too: the rules stand and nothing stays pending.
+    // A failed inference is shown as an error with a retry, never as a finished text.
     act(() => vi.advanceTimersByTime(250))
     const lastCall = worker.postMessage.mock.calls.at(-1)
     if (!lastCall) throw new Error("Expected postMessage to have been called")
     const lastId = (lastCall[0] as { id: number }).id
     act(() => worker.emit({ type: "result", id: lastId, ok: false }))
     expect(result.current.pending).toBe(false)
+    expect(result.current.status).toBe("error")
+    expect(worker.terminate).toHaveBeenCalledOnce()
     unmount()
   })
 
@@ -293,7 +388,7 @@ describe("useSwedishNer model activation", () => {
     expect(result.current.pending).toBe(true)
 
     // Worker never responds: watchdog fires and restores liveness with error + retry path.
-    act(() => vi.advanceTimersByTime(WORKER_JOB_TIMEOUT_MS))
+    act(() => vi.advanceTimersByTime(WORKER_SILENCE_TIMEOUT_MS))
     expect(hungWorker.terminate).toHaveBeenCalledOnce()
     expect(result.current.status).toBe("error")
     expect(result.current.analyzing).toBe(false)

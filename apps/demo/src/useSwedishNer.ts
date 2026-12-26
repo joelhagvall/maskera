@@ -18,6 +18,8 @@ export interface InferenceJob {
   readonly id: number
   readonly kind: "user" | "prewarm"
   readonly text: string
+  /** Share analyzed, once a long text has run for a while. */
+  readonly percent?: number
 }
 
 export type SchedulerState =
@@ -26,14 +28,14 @@ export type SchedulerState =
   | {
       tag: "running"
       job: InferenceJob
-      queuedUser: { text: string; due: boolean } | null
+      /** An edit inside its typing pause. The running job is dropped when the pause ends. */
+      queuedUser: { text: string } | null
     }
 
 export interface NerMachineState {
   readonly phase: ModelPhase
   readonly scheduler: SchedulerState
   readonly answers: ReadonlyMap<string, RedactResult>
-  readonly failedText: string | null
   readonly prewarmQueue: readonly string[]
   readonly nextJobId: number
 }
@@ -43,7 +45,8 @@ export type NerMachineEvent =
   | { type: "WORKER_PROGRESS"; progress: number }
   | { type: "WORKER_READY"; prewarm: readonly string[]; currentText: string }
   | { type: "WORKER_ERROR" }
-  | { type: "JOB_TIMEOUT"; id: number }
+  | { type: "WORKER_STALLED" }
+  | { type: "JOB_PROGRESS"; id: number; percent: number }
   | { type: "TEXT_CHANGED"; text: string }
   | { type: "DEBOUNCE_FIRED"; text: string }
   | { type: "PREWARM_TICK" }
@@ -51,6 +54,7 @@ export type NerMachineEvent =
 
 export type NerMachineEffect =
   | { type: "post_job"; id: number; text: string; priority?: "prewarm" }
+  | { type: "cancel_job"; id: number }
   | { type: "schedule_debounce"; text: string }
   | { type: "cancel_debounce" }
   | { type: "schedule_prewarm" }
@@ -69,6 +73,8 @@ export interface SwedishNer {
   progress: number
   /** True while the model is (re)analyzing the current text. */
   analyzing: boolean
+  /** Share of a long text analyzed so far (0–100), or null when there is none to show. */
+  analyzedPercent: number | null
   /**
    * True from the moment the text changes until the model has answered for
    * it (derived during render, so it is already true on the first render of
@@ -92,8 +98,12 @@ const NO_PREWARM: readonly string[] = []
 const DEBOUNCE_MS = 80
 /** Idle pause before background example prewarming starts, so initial typing stays responsive. */
 export const PREWARM_DELAY_MS = 400
-/** Liveness bound for a single worker inference before terminating and surfacing retry. */
-export const WORKER_JOB_TIMEOUT_MS = 30_000
+/**
+ * How long a worker with work to do may stay silent before it is terminated and
+ * retry is shown. Every message restarts the clock, so a long text can take as
+ * long as it needs while a stuck worker is still caught.
+ */
+export const WORKER_SILENCE_TIMEOUT_MS = 30_000
 
 function normalizeActivation(activation: ModelActivation | number): ModelActivation {
   if (typeof activation === "number") {
@@ -107,7 +117,6 @@ export function createInitialNerState(active: boolean): NerMachineState {
     phase: active ? { tag: "downloading", progress: 0 } : { tag: "idle" },
     scheduler: { tag: "idle" },
     answers: new Map(),
-    failedText: null,
     prewarmQueue: [],
     nextJobId: 0,
   }
@@ -204,14 +213,16 @@ function scheduleUserText(
         effects.push({ type: "cancel_debounce" })
         return requestPrewarm({ ...state, scheduler: { tag: "idle" } }, effects)
       case "running":
-        if (state.scheduler.queuedUser !== null) {
-          effects.push({ type: "cancel_debounce" })
-          return {
-            state: { ...state, scheduler: { ...state.scheduler, queuedUser: null } },
-            effects,
-          }
+        if (state.scheduler.queuedUser !== null) effects.push({ type: "cancel_debounce" })
+        if (state.scheduler.job.kind === "user") {
+          effects.push({ type: "cancel_job", id: state.scheduler.job.id })
+          return requestPrewarm({ ...state, scheduler: { tag: "idle" } }, effects)
         }
-        return { state, effects }
+        if (state.scheduler.queuedUser === null) return { state, effects }
+        return {
+          state: { ...state, scheduler: { ...state.scheduler, queuedUser: null } },
+          effects,
+        }
     }
   }
 
@@ -224,8 +235,18 @@ function scheduleUserText(
       effects.push({ type: "schedule_debounce", text })
       return { state: { ...state, scheduler: { tag: "debouncing", text } }, effects }
     case "running":
-      if (state.scheduler.job.text === text && state.scheduler.queuedUser === null) {
-        return { state, effects }
+      if (state.scheduler.job.text === text) {
+        const { job, queuedUser } = state.scheduler
+        if (job.kind === "user" && queuedUser === null) return { state, effects }
+        if (queuedUser !== null) effects.push({ type: "cancel_debounce" })
+        // An example picked while it is prewarmed is now what the user waits for.
+        return {
+          state: {
+            ...state,
+            scheduler: { ...state.scheduler, job: { ...job, kind: "user" }, queuedUser: null },
+          },
+          effects,
+        }
       }
       if (state.scheduler.queuedUser?.text === text) {
         return { state, effects }
@@ -234,10 +255,27 @@ function scheduleUserText(
       return {
         state: {
           ...state,
-          scheduler: { ...state.scheduler, queuedUser: { text, due: false } },
+          scheduler: { ...state.scheduler, queuedUser: { text } },
         },
         effects,
       }
+  }
+}
+
+/** Ends in a visible error with a retry: the text on screen has no answer from the model. */
+function stopWorker(
+  state: NerMachineState,
+  effects: NerMachineEffect[],
+): { state: NerMachineState; effects: NerMachineEffect[] } {
+  effects.push({ type: "cancel_debounce" }, { type: "terminate_worker" })
+  return {
+    state: {
+      ...state,
+      phase: { tag: "error" },
+      scheduler: { tag: "idle" },
+      prewarmQueue: [],
+    },
+    effects,
   }
 }
 
@@ -261,7 +299,6 @@ export function transitionNerMachine(
           ...state,
           phase: { tag: "downloading", progress: 0 },
           scheduler: { tag: "idle" },
-          failedText: null,
           prewarmQueue: [],
         },
         effects,
@@ -324,25 +361,23 @@ export function transitionNerMachine(
         effects,
       }
 
-    case "JOB_TIMEOUT": {
-      if (state.phase.tag !== "ready" || state.scheduler.tag !== "running") {
+    case "JOB_PROGRESS": {
+      const { scheduler } = state
+      if (
+        scheduler.tag !== "running" ||
+        scheduler.job.kind !== "user" ||
+        scheduler.job.id !== event.id ||
+        scheduler.job.percent === event.percent
+      ) {
         return { state, effects }
       }
-      if (state.scheduler.job.id !== event.id) {
-        return { state, effects }
-      }
-      effects.push({ type: "cancel_debounce" })
-      effects.push({ type: "terminate_worker" })
-      return {
-        state: {
-          ...state,
-          phase: { tag: "error" },
-          scheduler: { tag: "idle" },
-          prewarmQueue: [],
-        },
-        effects,
-      }
+      const job = { ...scheduler.job, percent: event.percent }
+      return { state: { ...state, scheduler: { ...scheduler, job } }, effects }
     }
+
+    case "WORKER_STALLED":
+      if (state.phase.tag !== "ready") return { state, effects }
+      return stopWorker(state, effects)
 
     case "TEXT_CHANGED":
       return scheduleUserText(state, event.text, effects)
@@ -369,12 +404,20 @@ export function transitionNerMachine(
         }
       }
       if (state.scheduler.tag === "running" && state.scheduler.queuedUser?.text === event.text) {
+        const { job } = state.scheduler
+        const id = state.nextJobId + 1
+        effects.push({ type: "cancel_job", id: job.id })
+        effects.push({ type: "post_job", id, text: event.text })
         return {
           state: {
             ...state,
+            nextJobId: id,
+            prewarmQueue:
+              job.kind === "prewarm" ? [job.text, ...state.prewarmQueue] : state.prewarmQueue,
             scheduler: {
-              ...state.scheduler,
-              queuedUser: { text: event.text, due: true },
+              tag: "running",
+              job: { id, kind: "user", text: event.text },
+              queuedUser: null,
             },
           },
           effects,
@@ -395,6 +438,9 @@ export function transitionNerMachine(
       }
 
       const { job, queuedUser } = state.scheduler
+      if (!event.msg.ok && job.kind === "user" && queuedUser === null) {
+        return stopWorker(state, effects)
+      }
       let answers = state.answers
       if (event.msg.ok) {
         const map = event.msg.map
@@ -406,50 +452,21 @@ export function transitionNerMachine(
         })
       }
 
-      const failedText =
-        job.kind === "user" && queuedUser === null
-          ? event.msg.ok
-            ? null
-            : job.text
-          : state.failedText
-
       if (queuedUser !== null) {
         if (answers.has(queuedUser.text)) {
-          return requestPrewarm(
-            { ...state, answers, failedText, scheduler: { tag: "idle" } },
-            effects,
-          )
-        }
-        if (queuedUser.due) {
-          const id = state.nextJobId + 1
-          effects.push({ type: "post_job", id, text: queuedUser.text })
-          return {
-            state: {
-              ...state,
-              answers,
-              failedText,
-              nextJobId: id,
-              scheduler: {
-                tag: "running",
-                job: { id, kind: "user", text: queuedUser.text },
-                queuedUser: null,
-              },
-            },
-            effects,
-          }
+          return requestPrewarm({ ...state, answers, scheduler: { tag: "idle" } }, effects)
         }
         return {
           state: {
             ...state,
             answers,
-            failedText,
             scheduler: { tag: "debouncing", text: queuedUser.text },
           },
           effects,
         }
       }
 
-      return requestPrewarm({ ...state, answers, failedText, scheduler: { tag: "idle" } }, effects)
+      return requestPrewarm({ ...state, answers, scheduler: { tag: "idle" } }, effects)
     }
   }
 }
@@ -491,6 +508,12 @@ export function deriveIsAnalyzing(state: NerMachineState): boolean {
   }
 }
 
+function deriveAnalyzedPercent(state: NerMachineState): number | null {
+  const { scheduler } = state
+  if (scheduler.tag !== "running" || scheduler.queuedUser !== null) return null
+  return scheduler.job.percent ?? null
+}
+
 /**
  * Redacts `text` with the rule layer instantly, then upgrades to the
  * rules+model hybrid once maskera's model is ready.
@@ -529,7 +552,6 @@ export function useSwedishNer(
       {
         resolve: (result: RedactResult) => void
         reject: (err: Error) => void
-        timer: ReturnType<typeof setTimeout>
       }
     >
   >(new Map())
@@ -552,7 +574,6 @@ export function useSwedishNer(
 
   const rejectPendingRpcs = useCallback((reason: string) => {
     for (const entry of pendingRpcRef.current.values()) {
-      clearTimeout(entry.timer)
       entry.reject(new Error(reason))
     }
     pendingRpcRef.current.clear()
@@ -567,6 +588,21 @@ export function useSwedishNer(
       workerRef.current = null
     },
     [clearPrewarmTimer, clearWatchdog, rejectPendingRpcs],
+  )
+
+  /** Restarts the silence clock while the worker owes an answer, and stops it otherwise. */
+  const restartWatchdog = useCallback(
+    (onStalled: () => void) => {
+      clearWatchdog()
+      const owesAnswer =
+        machineRef.current.scheduler.tag === "running" || pendingRpcRef.current.size > 0
+      if (!owesAnswer) return
+      watchdogTimerRef.current = setTimeout(() => {
+        watchdogTimerRef.current = null
+        onStalled()
+      }, WORKER_SILENCE_TIMEOUT_MS)
+    },
+    [clearWatchdog],
   )
 
   useEffect(() => {
@@ -587,7 +623,6 @@ export function useSwedishNer(
         const isSilentPrewarmTransition =
           (event.type === "PREWARM_TICK" || event.type === "WORKER_RESULT") &&
           prev.phase === next.phase &&
-          prev.failedText === next.failedText &&
           deriveIsAnalyzing(prev) === deriveIsAnalyzing(next) &&
           prev.answers.get(curText) === next.answers.get(curText)
         if (!isSilentPrewarmTransition) {
@@ -598,9 +633,7 @@ export function useSwedishNer(
         // become visible as soon as the user selects that text.
         setMachine((rendered) => (rendered === next ? rendered : next))
       }
-      if (event.type === "WORKER_RESULT" && next !== prev) {
-        clearWatchdog()
-      } else if (event.type === "WORKER_ERROR" || event.type === "ACTIVATE") {
+      if (event.type === "WORKER_ERROR" || event.type === "ACTIVATE") {
         clearWatchdog()
         clearPrewarmTimer()
         rejectPendingRpcs("AI model worker unavailable")
@@ -637,21 +670,24 @@ export function useSwedishNer(
             break
           case "post_job":
             clearPrewarmTimer()
-            clearWatchdog()
-            watchdogTimerRef.current = setTimeout(() => {
-              watchdogTimerRef.current = null
-              dispatch({ type: "JOB_TIMEOUT", id: effect.id })
-            }, WORKER_JOB_TIMEOUT_MS)
+            // Only the worker's own messages restart a running clock: edits must not
+            // keep a stuck worker alive.
+            if (watchdogTimerRef.current === null) {
+              restartWatchdog(() => dispatch({ type: "WORKER_STALLED" }))
+            }
             workerRef.current?.postMessage(
               effect.priority
                 ? { id: effect.id, text: effect.text, priority: effect.priority }
                 : { id: effect.id, text: effect.text },
             )
             break
+          case "cancel_job":
+            workerRef.current?.postMessage({ type: "cancel", id: effect.id })
+            break
         }
       }
     },
-    [clearPrewarmTimer, clearWatchdog, rejectPendingRpcs, terminateActiveWorker],
+    [clearPrewarmTimer, clearWatchdog, rejectPendingRpcs, restartWatchdog, terminateActiveWorker],
   )
 
   const redactText = useCallback(
@@ -670,17 +706,14 @@ export function useSwedishNer(
       const id = nextRpcIdRef.current
       nextRpcIdRef.current -= 1
       return new Promise<RedactResult>((resolve, reject) => {
-        const timer = setTimeout(() => {
-          pendingRpcRef.current.delete(id)
-          reject(new Error("AI model inference timed out"))
-          terminateActiveWorker("AI model inference timed out")
-          dispatch({ type: "WORKER_ERROR" })
-        }, WORKER_JOB_TIMEOUT_MS)
-        pendingRpcRef.current.set(id, { resolve, reject, timer })
+        pendingRpcRef.current.set(id, { resolve, reject })
+        if (watchdogTimerRef.current === null) {
+          restartWatchdog(() => dispatch({ type: "WORKER_STALLED" }))
+        }
         worker.postMessage({ id, text: input })
       })
     },
-    [dispatch, terminateActiveWorker],
+    [dispatch, restartWatchdog],
   )
 
   // Spawn the worker after the first paint (double rAF fires after the
@@ -723,11 +756,13 @@ export function useSwedishNer(
             case "error":
               dispatch({ type: "WORKER_ERROR" })
               break
+            case "job-progress":
+              dispatch({ type: "JOB_PROGRESS", id: msg.id, percent: msg.percent })
+              break
             case "result": {
               const rpc = pendingRpcRef.current.get(msg.id)
               if (rpc) {
                 pendingRpcRef.current.delete(msg.id)
-                clearTimeout(rpc.timer)
                 if (msg.ok) {
                   const map = msg.map
                   rpc.resolve({
@@ -745,6 +780,7 @@ export function useSwedishNer(
               break
             }
           }
+          restartWatchdog(() => dispatch({ type: "WORKER_STALLED" }))
         }
       })
     })
@@ -757,7 +793,7 @@ export function useSwedishNer(
       }
       terminateActiveWorker("AI model worker restarted")
     }
-  }, [activationAttempt, dispatch, terminateActiveWorker])
+  }, [activationAttempt, dispatch, restartWatchdog, terminateActiveWorker])
 
   // Ask the worker to analyze (debounced) whenever the text changes while ready.
   useEffect(() => {
@@ -775,14 +811,23 @@ export function useSwedishNer(
   const status = deriveNerStatus(machine.phase)
   const progress = deriveNerProgress(machine.phase)
   const analyzing = deriveIsAnalyzing(machine)
+  const analyzedPercent = deriveAnalyzedPercent(machine)
 
   // Derive during render: the hybrid result when the model has answered for
   // this exact text, otherwise the rule result for the text as typed. This
   // keeps highlight offsets in sync while the worker is still analyzing,
   // instead of showing a stale result for the previous text.
   const result = cachedAnswer ?? ruleResult ?? redact(text, { detectors: demoDetectors })
-  const pending =
-    machine.phase.tag === "ready" && text !== "" && !cachedAnswer && machine.failedText !== text
+  const pending = machine.phase.tag === "ready" && text !== "" && !cachedAnswer
 
-  return { result, phase: machine.phase, status, progress, analyzing, pending, redactText }
+  return {
+    result,
+    phase: machine.phase,
+    status,
+    progress,
+    analyzing,
+    analyzedPercent,
+    pending,
+    redactText,
+  }
 }

@@ -59,7 +59,7 @@ describe("NER worker explicit state machine", () => {
     expect(deriveIsAnalyzing(errored.state)).toBe(false)
   })
 
-  it("ignores stale worker results and immediately dispatches a due queued user edit", () => {
+  it("drops the running job when an edit's typing pause ends, and ignores the dropped job's answer", () => {
     let state = createInitialNerState(true)
     state = transitionNerMachine(state, {
       type: "WORKER_READY",
@@ -67,38 +67,97 @@ describe("NER worker explicit state machine", () => {
       currentText: "Text A",
     }).state
     state = transitionNerMachine(state, { type: "TEXT_CHANGED", text: "Text B" }).state
-    state = transitionNerMachine(state, { type: "DEBOUNCE_FIRED", text: "Text B" }).state
-
-    // Wrong job id is ignored
-    const ignored = transitionNerMachine(state, {
-      type: "WORKER_RESULT",
-      msg: { type: "result", id: 999, ok: false },
-    })
-    expect(ignored.state).toBe(state)
-    expect(ignored.effects).toEqual([])
-
-    // Completing job 1 immediately dispatches queued due Text B as job 2
-    const next = transitionNerMachine(state, {
-      type: "WORKER_RESULT",
-      msg: { type: "result", id: 1, ok: false },
-    })
-    expect(next.effects).toEqual([{ type: "post_job", id: 2, text: "Text B" }])
-    expect(next.state.scheduler).toEqual({
+    const edited = transitionNerMachine(state, { type: "DEBOUNCE_FIRED", text: "Text B" })
+    expect(edited.effects).toEqual([
+      { type: "cancel_job", id: 1 },
+      { type: "post_job", id: 2, text: "Text B" },
+    ])
+    expect(edited.state.scheduler).toEqual({
       tag: "running",
       job: { id: 2, kind: "user", text: "Text B" },
       queuedUser: null,
     })
 
-    // Stale JOB_TIMEOUT for an older job id is a no-op
-    const staleTimeout = transitionNerMachine(next.state, { type: "JOB_TIMEOUT", id: 1 })
-    expect(staleTimeout.state).toBe(next.state)
-    expect(staleTimeout.effects).toEqual([])
+    // The dropped job neither settles as failed nor ends the new run, whatever it answers.
+    for (const msg of [
+      { type: "result", id: 1, ok: false },
+      { type: "result", id: 1, ok: true, text: "Text A", map: {}, redactions: [] },
+    ] as const) {
+      const late = transitionNerMachine(edited.state, { type: "WORKER_RESULT", msg })
+      expect(late.state).toBe(edited.state)
+      expect(late.effects).toEqual([])
+    }
 
-    // Matching JOB_TIMEOUT terminates the worker and moves to error/idle so liveness holds
-    const timedOut = transitionNerMachine(next.state, { type: "JOB_TIMEOUT", id: 2 })
-    expect(timedOut.state.phase).toEqual({ tag: "error" })
-    expect(timedOut.state.scheduler).toEqual({ tag: "idle" })
-    expect(timedOut.effects).toEqual([{ type: "cancel_debounce" }, { type: "terminate_worker" }])
+    // A stalled worker is terminated and the machine moves to error/idle so liveness holds.
+    const stalled = transitionNerMachine(edited.state, { type: "WORKER_STALLED" })
+    expect(stalled.state.phase).toEqual({ tag: "error" })
+    expect(stalled.state.scheduler).toEqual({ tag: "idle" })
+    expect(stalled.effects).toEqual([{ type: "cancel_debounce" }, { type: "terminate_worker" }])
+  })
+
+  it("keeps the running job when an edit is undone, and drops it when the text is cleared", () => {
+    let state = createInitialNerState(true)
+    state = transitionNerMachine(state, {
+      type: "WORKER_READY",
+      prewarm: [],
+      currentText: "Text A",
+    }).state
+    state = transitionNerMachine(state, { type: "JOB_PROGRESS", id: 1, percent: 40 }).state
+    state = transitionNerMachine(state, { type: "TEXT_CHANGED", text: "Text AB" }).state
+    const undone = transitionNerMachine(state, { type: "TEXT_CHANGED", text: "Text A" })
+    expect(undone.effects).toEqual([{ type: "cancel_debounce" }])
+    expect(undone.state.scheduler).toEqual({
+      tag: "running",
+      job: { id: 1, kind: "user", text: "Text A", percent: 40 },
+      queuedUser: null,
+    })
+
+    const cleared = transitionNerMachine(undone.state, { type: "TEXT_CHANGED", text: "" })
+    expect(cleared.effects).toEqual([{ type: "cancel_job", id: 1 }])
+    expect(deriveIsAnalyzing(cleared.state)).toBe(false)
+
+    // Back again before the worker has let go of the dropped job: the text runs from the start.
+    const back = transitionNerMachine(cleared.state, { type: "TEXT_CHANGED", text: "Text A" })
+    const late = transitionNerMachine(back.state, {
+      type: "WORKER_RESULT",
+      msg: { type: "result", id: 1, ok: false },
+    })
+    expect(late.state.phase).toEqual({ tag: "ready" })
+    expect(
+      transitionNerMachine(late.state, { type: "DEBOUNCE_FIRED", text: "Text A" }).effects,
+    ).toEqual([{ type: "post_job", id: 2, text: "Text A" }])
+  })
+
+  it("puts an interrupted example back first in the prewarm queue", () => {
+    let state = createInitialNerState(true)
+    state = transitionNerMachine(state, {
+      type: "WORKER_READY",
+      prewarm: ["Exempel 1", "Exempel 2"],
+      currentText: "",
+    }).state
+    state = transitionNerMachine(state, { type: "PREWARM_TICK" }).state
+    state = transitionNerMachine(state, { type: "TEXT_CHANGED", text: "Egen" }).state
+    state = transitionNerMachine(state, { type: "DEBOUNCE_FIRED", text: "Egen" }).state
+    expect(state.prewarmQueue).toEqual(["Exempel 1", "Exempel 2"])
+  })
+
+  it("waits for an example picked while it is prewarmed, and shows an error if it fails", () => {
+    let state = createInitialNerState(true)
+    state = transitionNerMachine(state, {
+      type: "WORKER_READY",
+      prewarm: ["Exempel 1"],
+      currentText: "",
+    }).state
+    state = transitionNerMachine(state, { type: "PREWARM_TICK" }).state
+    const picked = transitionNerMachine(state, { type: "TEXT_CHANGED", text: "Exempel 1" })
+    expect(picked.effects).toEqual([])
+    expect(deriveIsAnalyzing(picked.state)).toBe(true)
+
+    const failed = transitionNerMachine(picked.state, {
+      type: "WORKER_RESULT",
+      msg: { type: "result", id: 1, ok: false },
+    })
+    expect(failed.state.phase).toEqual({ tag: "error" })
   })
 })
 
@@ -284,6 +343,34 @@ describe("DemoWorkspace restore visibility and RestoreDemo mode state machines",
 })
 
 describe("nerWorkerQueue worker serialized priority state machine", () => {
+  it("aborts the running job, drops a queued one, and runs the next job after either", async () => {
+    const aborted: number[] = []
+    const dropped: number[] = []
+    const started: number[] = []
+    const queue = createInferenceQueue({
+      run: async (job, signal) => {
+        started.push(job.id)
+        await new Promise<void>((resolve) => {
+          signal.addEventListener("abort", () => {
+            aborted.push(job.id)
+            resolve()
+          })
+          if (job.id === 4) resolve()
+        })
+      },
+      onDropped: (job) => dropped.push(job.id),
+    })
+    queue.enqueue({ id: 1, text: "a", priority: "user" })
+    queue.enqueue({ id: 3, text: "c", priority: "prewarm" })
+    queue.enqueue({ id: 4, text: "d", priority: "prewarm" })
+    queue.cancel(3)
+    queue.cancel(99)
+    expect({ aborted, dropped, started }).toEqual({ aborted: [], dropped: [3], started: [1] })
+    queue.cancel(1)
+    await vi.waitFor(() => expect(queue.isActive()).toBe(false))
+    expect({ aborted, dropped, started }).toEqual({ aborted: [1], dropped: [3], started: [1, 4] })
+  })
+
   it("enforces max-1 concurrency, user > rpc > prewarm priority, and stale user coalescing", async () => {
     let inFlight = 0
     let maxInFlight = 0
