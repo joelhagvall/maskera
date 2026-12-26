@@ -1,5 +1,11 @@
 # @maskera/mcp
 
+## 0.6.7
+
+### Patch Changes
+
+- `maskera_search_files` now searches DOCX and XLSX files over 64 KiB and PDFs over 2 MiB, which it used to skip without saying so. Files it cannot read, such as those that are too large, password-protected or damaged, are listed in `unsearched_files` with a reason.
+
 ## 0.6.6
 
 ### Patch Changes
