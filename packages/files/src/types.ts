@@ -159,7 +159,30 @@ export interface ExtractFileOptions {
   ocrScannedPdfPages?: boolean
   /** Optional abort signal to cancel PDF/image inspection before allocation or rendering. */
   signal?: AbortSignal
+  /** Only through `UnreportedScanOptions`, whose result has no scan fields. */
+  leaveScannedPagesUnreported?: never
 }
+
+/**
+ * Text lookup only. Skips the check for scanned PDF pages, which decodes every page image.
+ * Reading, guarding and redacting must call without it.
+ */
+export interface UnreportedScanOptions
+  extends Pick<
+    ExtractFileOptions,
+    "fileName" | "mimeType" | "maxBytes" | "pdfWorkerSrc" | "signal"
+  > {
+  leaveScannedPagesUnreported: true
+  /**
+   * Gets the numbers of the PDF pages that may be images whose text nobody has read. Includes
+   * every page a full read without OCR reports in `scannedPages`, but also empty pages and pages with a few
+   * words, since telling them apart takes the skipped check.
+   */
+  onPagesWithLittleText?: (pageNumbers: number[]) => void
+}
+
+/** Has no `scannedPages`, `sections` or `warnings`, so it cannot pass for a complete read. */
+export type UnreportedScanText = Pick<ExtractedFile, "format" | "mimeType" | "text">
 
 export interface RedactFileOptions extends ExtractFileOptions {
   /** Styling and render scale for burned PDF redactions. */
