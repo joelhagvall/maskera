@@ -131,7 +131,7 @@ describe("demo model & ORT WASM integrity verification", () => {
     const files = { "config.json": await sha256Hex(goodCfg) }
 
     const fetchImpl: typeof fetch = async () =>
-      new Response(encode('{"id2label":{"0":"O"}}').buffer, { status: 200 })
+      new Response(new Uint8Array(encode('{"id2label":{"0":"O"}}')), { status: 200 })
 
     await expect(
       loadVerifiedModelFiles({
@@ -174,7 +174,7 @@ describe("demo model & ORT WASM integrity verification", () => {
     await expect(verifiedFetch("/ort/unexpected.wasm")).rejects.toThrow("unexpected ORT WASM asset")
 
     const tamperedFetch = createVerifiedFetch({
-      baseFetch: async () => new Response(encode("tampered-wasm").buffer, { status: 200 }),
+      baseFetch: async () => new Response(new Uint8Array(encode("tampered-wasm")), { status: 200 }),
       verifiedFiles: new Map(),
       ortWasmHashes,
       origin: "https://maskera.dev",

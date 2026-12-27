@@ -1,0 +1,80 @@
+name: Publish npm packages (OIDC provenance)
+
+# Opt-in manual workflow for publishing committed release tarballs from main
+# to npm with Sigstore provenance via GitHub OIDC Trusted Publishers.
+# Keep `workflow_dispatch` only until Trusted Publishers are registered on
+# npmjs.com for `@maskera/core`, `maskera`, and `@maskera/mcp`, and protect the
+# `npm-publish` GitHub Environment with required reviewer approval.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pack:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm test
+      - run: pnpm smoke
+      - name: Pack tarballs in dependency order
+        run: |
+          mkdir -p tmp/npm-tarballs
+          pnpm -C packages/core pack --out ../../tmp/npm-tarballs/01-core.tgz
+          pnpm -C packages/ner pack --out ../../tmp/npm-tarballs/02-ner.tgz
+          pnpm -C packages/mcp pack --out ../../tmp/npm-tarballs/03-mcp.tgz
+      - name: Upload packed tarballs
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: npm-tarballs-${{ github.run_id }}
+          path: tmp/npm-tarballs/*.tgz
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: pack
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: npm-publish
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: npm-tarballs-${{ github.run_id }}
+          path: tarballs
+      - name: Publish packed tarballs in dependency order with OIDC provenance
+        run: |
+          for tgz in ./tarballs/01-core.tgz ./tarballs/02-ner.tgz ./tarballs/03-mcp.tgz; do
+            pkg_meta=$(tar -xOf "$tgz" package/package.json)
+            name=$(printf '%s' "$pkg_meta" | jq -r '.name')
+            ver=$(printf '%s' "$pkg_meta" | jq -r '.version')
+            if npm view "${name}@${ver}" version >/dev/null 2>&1; then
+              echo "Skipping already published ${name}@${ver}"
+              continue
+            fi
+            npm publish "$tgz" --provenance --access public
+          done

@@ -97,11 +97,13 @@ export class LruMap<V> {
  */
 export class SpanLru<V> {
   private readonly entries = new LruMap<V>()
+  private readonly maxEntries: number
+  private readonly maxSpans: number
 
-  constructor(
-    private readonly maxEntries: number,
-    private readonly maxSpans: number,
-  ) {}
+  constructor(maxEntries: number, maxSpans: number) {
+    this.maxEntries = maxEntries
+    this.maxSpans = maxSpans
+  }
 
   get size(): number {
     return this.entries.size

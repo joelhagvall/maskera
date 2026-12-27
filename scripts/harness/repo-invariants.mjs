@@ -143,6 +143,50 @@ export function checkLayersSvgParity({ docsBytes, demoBytes }) {
   return []
 }
 
+/** Pure check: any biome-ignore / @ts-expect-error / @ts-ignore comment must explain why. */
+export function checkSuppressionReasons(files) {
+  const errors = []
+  const tsSuppressionRe = /\/\/\s*(?:@ts-expect-error|@ts-ignore)(.*)$/
+  const biomeSuppressionRe = /\/\/\s*biome-ignore(?:-all|-start|-end)?\s+([^:]*?)(?::(.*))?$/
+  for (const { path: relPath, content } of files) {
+    if (
+      relPath === "scripts/harness/repo-invariants.mjs" ||
+      relPath === "scripts/harness/repo-invariants.test.mjs"
+    ) {
+      continue
+    }
+    const lines = content.split("\n")
+    for (let i = 0; i < lines.length; i += 1) {
+      const line = lines[i] ?? ""
+      const prevLine = (lines[i - 1] ?? "").trim()
+      const prevIsDirective = tsSuppressionRe.test(prevLine) || biomeSuppressionRe.test(prevLine)
+      const hasPrevComment = !prevIsDirective && prevLine.startsWith("//") && prevLine.length > 6
+
+      const tsMatch = line.match(tsSuppressionRe)
+      if (tsMatch) {
+        const trailing = (tsMatch[1] ?? "").replace(/^[\s:,-]+/, "").trim()
+        if (trailing.length < 4 && !hasPrevComment) {
+          errors.push(
+            `${relPath}:${i + 1}: lint/type suppression lacks a reason (append "-- <why>" or add a comment line above)`,
+          )
+        }
+        continue
+      }
+
+      const biomeMatch = line.match(biomeSuppressionRe)
+      if (biomeMatch) {
+        const reason = (biomeMatch[2] ?? "").replace(/^[\s:,-]+/, "").trim()
+        if (reason.length < 4 && !hasPrevComment) {
+          errors.push(
+            `${relPath}:${i + 1}: biome-ignore suppression lacks a reason after ":" (or a comment line above)`,
+          )
+        }
+      }
+    }
+  }
+  return errors
+}
+
 /** Pure check: relative markdown links inside tracked docs must resolve to existing, non-ignored paths. */
 export function checkMarkdownRelativeLinks(files, rootDir = ROOT, { nonIgnoredPaths = null } = {}) {
   const errors = []
@@ -681,6 +725,10 @@ export function auditRepoInvariants(root = ROOT, env = process.env) {
     }),
     ...checkNoDormantGatewayCopy(gatewayFiles),
     ...checkNoEmDashes(collectProseFilesForEmDashCheck(root, gitIndex?.files ?? null)),
+    ...checkSuppressionReasons([
+      ...collectFilesRecursive(join(root, "packages"), root, (n) => /\.[cm]?[jt]sx?$/.test(n)),
+      ...collectFilesRecursive(join(root, "apps/demo/src"), root, (n) => /\.[cm]?[jt]sx?$/.test(n)),
+    ]),
     ...staleBenchmarkErrors,
     ...checkSecuritySurfaceFuzzCoverage({
       filesParserModules,

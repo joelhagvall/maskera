@@ -295,7 +295,7 @@ describe("demo file & PDF support", () => {
         {
           label: "NAMN" as const,
           value: "Anna Lindqvist",
-          placeholder: "[NAMN_1]",
+          replacement: "[NAMN_1]",
           start: 9,
           end: 23,
         },

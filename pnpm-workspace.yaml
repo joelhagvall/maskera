@@ -16,6 +16,11 @@ packages:
 #   decoding SVG images; same reason, no image is ever loaded.
 # Drop these when the next model/benchmark release moves the environment
 # checksum anyway; bump the adm-zip and sharp overrides at the same time.
+# Enforce a 7-day release-age cooldown (10080 min) matching global npm/Bun settings,
+# and fail resolution on unmet peer dependencies rather than printing warnings.
+minimumReleaseAge: 10080
+strictPeerDependencies: true
+
 # Dependabot gates the parent Biome release by age. Its exact-version native
 # children must remain installable when the parent passes that gate, even if
 # their publication timestamps differ. This does not exempt @biomejs/biome.

@@ -173,7 +173,7 @@ describe("live store link verification", () => {
   it("verifies Firefox AMO listings via v5 API public status and XPI availability", async () => {
     const amoUrl = "https://addons.mozilla.org/en-US/firefox/addon/maskera/"
     const xpiUrl = "https://addons.mozilla.org/firefox/downloads/file/1/maskera.xpi"
-    const publicFetch = async (url: string | URL) => {
+    const publicFetch = async (url: string | URL | Request) => {
       if (String(url).includes("/api/v5/")) {
         return new Response(
           JSON.stringify({

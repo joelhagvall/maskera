@@ -15,7 +15,9 @@ interface FakeResponse {
 }
 
 function ortPlugin(): Plugin {
-  const plugins = (viteConfig.plugins ?? []).flat(Number.POSITIVE_INFINITY) as PluginOption[]
+  const flattenPlugins = (items: readonly PluginOption[]): PluginOption[] =>
+    items.flatMap((item) => (Array.isArray(item) ? flattenPlugins(item) : [item]))
+  const plugins = flattenPlugins(viteConfig.plugins ?? [])
   const plugin = plugins.find(
     (p): p is Plugin =>
       typeof p === "object" && p !== null && "name" in p && p.name === "serve-ort-in-dev",

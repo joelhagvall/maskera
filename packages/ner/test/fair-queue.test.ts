@@ -5,11 +5,14 @@ const transformers = vi.hoisted(() => ({
   env: {} as Record<string, unknown>,
   pipeline: vi.fn(),
   Tensor: class {
-    constructor(
-      readonly type: string,
-      readonly data: BigInt64Array,
-      readonly dims: number[],
-    ) {}
+    readonly type: string
+    readonly data: BigInt64Array
+    readonly dims: number[]
+    constructor(type: string, data: BigInt64Array, dims: number[]) {
+      this.type = type
+      this.data = data
+      this.dims = dims
+    }
   },
 }))
 vi.mock("@huggingface/transformers", () => transformers)

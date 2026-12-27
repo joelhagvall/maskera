@@ -139,6 +139,7 @@ describe("MCP full tool-surface fuzzing & session state machine", () => {
           maskera_status: {},
           maskera_resume: { session_id: sid },
         }
+        if (!tool) continue
         const resp = await callTool(tool, argsByTool[tool], reqId++)
         expect(resp).toBeDefined()
         const raw = JSON.stringify(resp)

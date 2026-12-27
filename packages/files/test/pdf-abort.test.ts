@@ -98,6 +98,7 @@ describe("aborting work on a PDF", () => {
       text: text.replaceAll("Beslut", "[NAMN_1]"),
       redactions,
       map: { "[NAMN_1]": "Beslut" },
+      restore: (s: string) => s.replaceAll("[NAMN_1]", "Beslut"),
     }
   }
 
@@ -140,7 +141,7 @@ describe("aborting work on a PDF", () => {
       bytes,
       async (text) => {
         options.burnAllPdfPages = false
-        return { text, redactions: [], map: {} }
+        return { text, redactions: [], map: {}, restore: (s: string) => s }
       },
       options,
     )
@@ -157,7 +158,7 @@ describe("aborting work on a PDF", () => {
       new Uint8Array(await doc.save()),
       async (text) => {
         controller.abort(new Error("stopped"))
-        return { text, redactions: [], map: {} }
+        return { text, redactions: [], map: {}, restore: (s: string) => s }
       },
       {
         signal: controller.signal,
@@ -168,7 +169,7 @@ describe("aborting work on a PDF", () => {
             return createCanvas(width, height)
           },
           toPngBytes: async (canvas) =>
-            (canvas as { toBuffer(type: string): Buffer }).toBuffer("image/png"),
+            (canvas as unknown as { toBuffer(type: string): Buffer }).toBuffer("image/png"),
         },
       },
     )
@@ -197,7 +198,7 @@ describe("aborting work on a PDF", () => {
     for (const options of [Object.create(own), new Computed(), hidden] as RedactFileOptions[]) {
       const result = await redactFile(
         bytes,
-        async (text) => ({ text, redactions: [], map: {} }),
+        async (text) => ({ text, redactions: [], map: {}, restore: (s: string) => s }),
         options,
       )
       expect(result.redactedPages).toHaveLength(40)
@@ -299,7 +300,7 @@ describe("aborting work on a PDF", () => {
           toPngBytes: async (canvas) => {
             atAbort ||= canvases
             controller.abort(new Error("stopped"))
-            return (canvas as { toBuffer(type: string): Buffer }).toBuffer("image/png")
+            return (canvas as unknown as { toBuffer(type: string): Buffer }).toBuffer("image/png")
           },
         },
       })
@@ -334,7 +335,7 @@ describe("aborting work on a PDF", () => {
             for (let i = 0; i < data.length; i += 4) {
               if (data[i] === 255 && data[i + 1] === 0 && data[i + 2] === 0) red++
             }
-            return canvas.toBuffer("image/png")
+            return (canvas as unknown as { toBuffer(type: string): Buffer }).toBuffer("image/png")
           },
         },
       },
@@ -351,7 +352,7 @@ describe("aborting work on a PDF", () => {
     let recognized = 0
     const work = redactFile(
       new Uint8Array(await scan.save()),
-      async (text) => ({ text, redactions: [], map: {} }),
+      async (text) => ({ text, redactions: [], map: {}, restore: (s: string) => s }),
       {
         signal: controller.signal,
         canvasProvider: {
@@ -359,7 +360,7 @@ describe("aborting work on a PDF", () => {
           toPngBytes: async (canvas) => {
             prepared++
             controller.abort(new Error("stopped"))
-            return (canvas as { toBuffer(type: string): Buffer }).toBuffer("image/png")
+            return (canvas as unknown as { toBuffer(type: string): Buffer }).toBuffer("image/png")
           },
         },
         ocrProvider: {
@@ -404,7 +405,7 @@ describe("aborting and changing options for the other formats", () => {
           input,
           async (text) => {
             controller.abort(new Error("stopped"))
-            return { text, redactions: [], map: {} }
+            return { text, redactions: [], map: {}, restore: (s: string) => s }
           },
           {
             signal: controller.signal,
@@ -425,7 +426,7 @@ describe("aborting and changing options for the other formats", () => {
         input,
         async (text) => {
           calls++
-          return { text, redactions: [], map: {} }
+          return { text, redactions: [], map: {}, restore: (s: string) => s }
         },
         { signal, ocrProvider: { recognize: async () => ({ text: "Anna", words: [word] }) } },
       )
@@ -442,7 +443,7 @@ describe("aborting and changing options for the other formats", () => {
       files.image as Uint8Array,
       async (text) => {
         calls++
-        return { text, redactions: [], map: {} }
+        return { text, redactions: [], map: {}, restore: (s: string) => s }
       },
       {
         signal: controller.signal,
@@ -474,7 +475,7 @@ describe("aborting and changing options for the other formats", () => {
     })
     const result = await redactFile(
       files.image as Uint8Array,
-      async (text) => ({ text, redactions: [], map: {} }),
+      async (text) => ({ text, redactions: [], map: {}, restore: (s: string) => s }),
       options,
     )
     expect(result.redactionBoxes).toHaveLength(1)
@@ -493,6 +494,7 @@ describe("aborting and changing options for the other formats", () => {
           { start: 0, end: 4, label: "NAMN", value: text.slice(0, 4), replacement: "[NAMN_1]" },
         ],
         map: {},
+        restore: (s: string) => s,
       }),
       { verify: false, precomputedOcr, imageStyle: Object.create(imageStyle) },
     )
@@ -514,7 +516,7 @@ describe("aborting and changing options for the other formats", () => {
     for (const given of [false, 0, "", null, { words: holes, imageWidth: 200, imageHeight: 100 }]) {
       const result = await redactFile(
         files.image as Uint8Array,
-        async (text) => ({ text, redactions: [], map: {} }),
+        async (text) => ({ text, redactions: [], map: {}, restore: (s: string) => s }),
         {
           verify: false,
           precomputedOcr: given as RedactFileOptions["precomputedOcr"],
@@ -529,7 +531,7 @@ describe("aborting and changing options for the other formats", () => {
     const boxes = async (manualRedactions: unknown) => {
       const result = await redactFile(
         files.image as Uint8Array,
-        async (text) => ({ text, redactions: [], map: {} }),
+        async (text) => ({ text, redactions: [], map: {}, restore: (s: string) => s }),
         {
           verify: false,
           manualRedactions: manualRedactions as RedactFileOptions["manualRedactions"],
@@ -552,7 +554,14 @@ describe("aborting and changing options for the other formats", () => {
       "requires a local ocrProvider (pass `createTesseractOcrProvider()` or a custom OcrProvider)."
     expect(await outcome(extractFileText(image))).toBe(`Image OCR ${need}`)
     expect(
-      await outcome(redactFile(image, async (text) => ({ text, redactions: [], map: {} }))),
+      await outcome(
+        redactFile(image, async (text) => ({
+          text,
+          redactions: [],
+          map: {},
+          restore: (s: string) => s,
+        })),
+      ),
     ).toBe(`Image redaction ${need}`)
     expect(await outcome(restoreFile(image, same))).toBe(
       "Image redactions are irreversibly burned into pixels and cannot be restored in place.",

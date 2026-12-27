@@ -90,7 +90,7 @@ describe("@maskera/files adversarial and fail-closed regressions", () => {
   })
 
   it("installs a working Promise.withResolvers polyfill for Node 20 runtimes before pdfjs loads", async () => {
-    const ctor = Promise as PromiseConstructor & {
+    const ctor = Promise as unknown as {
       withResolvers?: <T>() => {
         promise: Promise<T>
         resolve: (value: T | PromiseLike<T>) => void
@@ -99,10 +99,10 @@ describe("@maskera/files adversarial and fail-closed regressions", () => {
     }
     const original = ctor.withResolvers
     try {
-      delete ctor.withResolvers
+      ctor.withResolvers = undefined
       expect(ctor.withResolvers).toBeUndefined()
       ensurePromiseWithResolvers()
-      const withResolvers = ctor.withResolvers
+      const withResolvers = Reflect.get(Promise, "withResolvers") as typeof original
       expect(typeof withResolvers).toBe("function")
       if (!withResolvers) throw new Error("expected Promise.withResolvers polyfill")
 
@@ -114,11 +114,7 @@ describe("@maskera/files adversarial and fail-closed regressions", () => {
       fail.reject(new Error("boom"))
       await expect(fail.promise).rejects.toThrow("boom")
     } finally {
-      if (original) {
-        ctor.withResolvers = original
-      } else {
-        delete ctor.withResolvers
-      }
+      ctor.withResolvers = original
     }
   })
 })

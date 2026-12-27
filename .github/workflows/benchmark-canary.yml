@@ -8,7 +8,6 @@ on:
 
 permissions:
   contents: read
-  issues: write
 
 concurrency:
   group: benchmark-canary-${{ github.event_name }}
@@ -22,12 +21,15 @@ jobs:
        github.event.deployment.environment == 'Production')
     runs-on: ubuntu-latest
     timeout-minutes: 8
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           ref: ${{ github.event.deployment.sha || github.sha }}
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v5
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 22
           cache: pnpm
@@ -39,17 +41,28 @@ jobs:
         env:
           MASKERA_GITHUB_REVISION: ${{ github.event.deployment.sha || github.sha }}
         run: node scripts/check-benchmark-live.mjs --all
+
+  report-failure:
+    needs: verify
+    if: failure() && github.event_name != 'deployment_status'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
       - name: Open or update a benchmark-drift issue
-        if: failure() && github.event_name != 'deployment_status'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           title="Benchmark sync canary failed"
           run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-          body="The benchmark contract no longer matches npm, Hugging Face, GitHub or one of the deployed sites. No benchmark claim should be released or deployed until this is resolved.\n\nRun: $run_url"
-          existing=$(gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[0].number // empty')
+          body="The benchmark contract no longer matches npm, Hugging Face, GitHub or one of the deployed sites. No benchmark claim should be released or deployed until this is resolved.
+
+          Run: $run_url"
+          existing=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$title\"" --json number --jq '.[0].number // empty')
           if [ -n "$existing" ]; then
-            gh issue comment "$existing" --body "$body"
+            gh issue comment "$existing" --repo "$GITHUB_REPOSITORY" --body "$body"
           else
-            gh issue create --title "$title" --body "$body"
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
           fi

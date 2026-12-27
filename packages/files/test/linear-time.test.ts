@@ -10,7 +10,12 @@ import {
   scrubXmlElementAttrs,
 } from "../src/xml"
 
-const passthrough = (text: string) => ({ text, redactions: [] })
+const passthrough = (text: string) => ({
+  text,
+  redactions: [],
+  map: {},
+  restore: (s: string) => s,
+})
 
 /** Quadratic scanners need 20 s at 400 KB, linear ones a few ms. */
 const SIZES = [25_000, 100_000, 400_000]

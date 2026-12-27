@@ -18,16 +18,14 @@ describe("ApprovalBroker explicit state machine", () => {
   it("reports executing on concurrent resume and never executes twice", async () => {
     const broker = new ApprovalBroker()
     let calls = 0
-    let resolveRun: ((value: Record<string, unknown>) => void) | null = null
+    const runGate = Promise.withResolvers<Record<string, unknown>>()
     const summary = broker.create({
       tool: "maskera_restore",
       reason: "test",
       placeholderCount: 1,
       execute: () => {
         calls += 1
-        return new Promise((resolve) => {
-          resolveRun = resolve
-        })
+        return runGate.promise
       },
     })
 
@@ -38,7 +36,7 @@ describe("ApprovalBroker explicit state machine", () => {
     expect(secondResume.status).toBe("executing")
     expect(calls).toBe(1)
 
-    resolveRun?.({ restored: "Anna" })
+    runGate.resolve({ restored: "Anna" })
     const completed = await firstResume
     expect(completed.status).toBe("completed")
     if (completed.status === "completed") {

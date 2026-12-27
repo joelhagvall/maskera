@@ -366,11 +366,14 @@ describe("Transformers runtime integration", () => {
 
   it("batches paragraphs via direct pipe.model, disposes logits, caches whole docs and edit tails", async () => {
     class MockTensor {
-      constructor(
-        public readonly type: string,
-        public readonly data: BigInt64Array | Float32Array | Int32Array,
-        public readonly dims: number[],
-      ) {}
+      public readonly type: string
+      public readonly data: BigInt64Array | Float32Array | Int32Array
+      public readonly dims: number[]
+      constructor(type: string, data: BigInt64Array | Float32Array | Int32Array, dims: number[]) {
+        this.type = type
+        this.data = data
+        this.dims = dims
+      }
     }
     const vocab = [
       "[PAD]",

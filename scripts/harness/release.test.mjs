@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs"
 import test from "node:test"
 import { AUDIT_FILES } from "../../packages/mcp/audit/summary.mjs"
 import {
+  assertCleanReleaseTree,
   assertInteractiveReleaseTty,
   assertNpmLogin,
   bumpClaudeDesktopMcpPin,
@@ -288,4 +289,41 @@ test("assertNpmLogin stops an expired npm login before the build and names the f
   assert.throws(() => assertNpmLogin({ status: 1, stdout: "" }), /npm login/)
   const source = readFileSync(new URL("./release.mjs", import.meta.url), "utf8")
   assert.ok(source.indexOf("    assertNpmLogin(spawnSync") < source.indexOf('step("build")'))
+})
+
+test("assertCleanReleaseTree blocks uncommitted release inputs and moved HEAD before build and publish", () => {
+  const head = "a".repeat(40)
+  assert.doesNotThrow(() =>
+    assertCleanReleaseTree({
+      dirtyOutput: "",
+      headBefore: head,
+      headAfter: head,
+      stage: "publish",
+    }),
+  )
+  assert.throws(
+    () =>
+      assertCleanReleaseTree({
+        dirtyOutput: " M packages/core/src/index.ts\n",
+        headBefore: head,
+        headAfter: head,
+        stage: "build",
+      }),
+    /uncommitted release inputs before build/,
+  )
+  assert.throws(
+    () =>
+      assertCleanReleaseTree({
+        dirtyOutput: "",
+        headBefore: head,
+        headAfter: "b".repeat(40),
+        stage: "publish",
+      }),
+    /HEAD moved during release/,
+  )
+  const source = readFileSync(new URL("./release.mjs", import.meta.url), "utf8")
+  const beforeBuild = source.indexOf('stage: "build"')
+  const beforePublish = source.indexOf('stage: "publish"')
+  const publishStep = source.indexOf('step("publish (npm 2FA)")')
+  assert.ok(beforeBuild > 0 && beforePublish > beforeBuild && publishStep > beforePublish)
 })

@@ -111,7 +111,7 @@ describe("aggregate", () => {
     const m = aggregate([a, b])
     expect(m.support).toBe(4)
     expect(m.predicted).toBe(4)
-    expect(m.spanTp ?? m.spanRecall).toBeDefined()
+    expect(m.spanRecall).toBeDefined()
     expect(m.spanRecall).toBeCloseTo(0.75) // 3 of 4 found
     expect(m.spanPrecision).toBeCloseTo(0.75) // 3 of 4 predictions right
     expect(m.spanF1).toBeCloseTo(0.75)

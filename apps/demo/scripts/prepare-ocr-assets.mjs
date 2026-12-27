@@ -4,7 +4,7 @@
  * into `apps/demo/public/ocr/` so screenshot and scanned-PDF OCR runs 100%
  * locally from same-origin with zero external network requests.
  */
-import { copyFileSync, mkdirSync, rmSync } from "node:fs"
+import { copyFileSync, existsSync, mkdirSync, rmSync } from "node:fs"
 import { createRequire } from "node:module"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -22,6 +22,10 @@ const ocrDest = join(demoRoot, "public/ocr")
 rmSync(ocrDest, { recursive: true, force: true })
 mkdirSync(ocrDest, { recursive: true })
 copyFileSync(join(tesseractPkgDir, "dist", "worker.min.js"), join(ocrDest, "worker.min.js"))
+const workerLicenseSrc = join(tesseractPkgDir, "dist", "worker.min.js.LICENSE.txt")
+if (existsSync(workerLicenseSrc)) {
+  copyFileSync(workerLicenseSrc, join(ocrDest, "worker.min.js.LICENSE.txt"))
+}
 copyFileSync(
   join(tesseractCoreDir, "tesseract-core-simd-lstm.wasm.js"),
   join(ocrDest, "tesseract-core-simd-lstm.wasm.js"),

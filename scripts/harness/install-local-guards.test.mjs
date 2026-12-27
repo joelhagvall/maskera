@@ -87,3 +87,23 @@ test("a shared hook that does not chain, or a foreign local hook, is reported an
     assert.match(readFileSync(foreign, "utf8"), /# mine/)
   })
 })
+
+test("a shared hook that already chains directly to .githooks does not create duplicate .git/hooks stubs", () => {
+  withRepo((repo) => {
+    for (const hook of ["pre-commit", "pre-push"]) {
+      writeFileSync(
+        join(repo.shared, hook),
+        `#!/bin/sh\nhook="$(git rev-parse --show-toplevel)/.githooks/${hook}"\n[ ! -x "$hook" ] || "$hook" "$@"\n`,
+        { mode: 0o755 },
+      )
+    }
+    repo.git("config", "core.hooksPath", repo.shared)
+    assert.equal(repo.install().status, 0)
+    assertGuarded(repo)
+    assert.equal(
+      spawnSync("test", ["-e", join(repo.repo, ".git/hooks/pre-commit")]).status,
+      1,
+      "should not create duplicate .git/hooks/pre-commit stub",
+    )
+  })
+})

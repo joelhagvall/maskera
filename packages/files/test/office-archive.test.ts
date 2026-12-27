@@ -47,8 +47,7 @@ describe("diagnostic Office archive contract", () => {
         text: value,
         redactions: [],
         map: {},
-        counts: {},
-        totalRedactions: 0,
+        restore: (s: string) => s,
       })
       const input = one(6)
       await extractFileText(input)

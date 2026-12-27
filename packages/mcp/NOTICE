@@ -1,0 +1,21 @@
+@maskera/mcp
+============
+
+This package's CODE is licensed under the MIT License (see LICENSE).
+
+THIRD-PARTY RUNTIME DEPENDENCIES
+--------------------------------
+This package depends on open-source packages including:
+- maskera & @maskera/core (MIT)
+- @huggingface/transformers (Apache-2.0) and onnxruntime-node / onnxruntime-web (MIT)
+- pdfjs-dist (Apache-2.0)
+- pdf-lib (MIT)
+- fflate (MIT)
+- tesseract.js & tesseract.js-core (Apache-2.0) and @tesseract.js-data/{swe,eng} (MIT / Apache-2.0 tessdata_best)
+
+DEFAULT MODEL
+-------------
+When NER mode is enabled, this server downloads and caches the MIT-licensed
+"maskera-sv-ner" model (https://huggingface.co/joelhagvall/maskera-sv-ner),
+derived from KB-BERT (CC0-1.0, National Library of Sweden) and distilled with
+AI-Sweden-Models/roberta-large-1160k (MIT, AI Sweden / RISE).

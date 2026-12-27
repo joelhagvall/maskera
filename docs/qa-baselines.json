@@ -55,9 +55,16 @@
     "packages/mcp/dist/cli.js": 280,
     "apps/demo/dist/entryJs": 450,
     "apps/demo/dist/entryCss": 90,
+    "apps/demo/dist/eagerJs": 260,
+    "apps/demo/dist/maxEagerChunks": 2,
     "maskera-extension/dist/background.js": 120,
     "maskera-extension/dist/content.js": 160,
-    "maskera-extension/dist/popup.js": 120
+    "maskera-extension/dist/popup.js": 120,
+    "maskera-extension/dist/offscreen.js": 4200
+  },
+  "mcpContextBudget": {
+    "toolsListMaxBytes": 15000,
+    "instructionsMaxBytes": 700
   },
   "security": {
     "maxAuditLevel": "high",

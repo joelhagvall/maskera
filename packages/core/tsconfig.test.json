@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2024", "DOM"],
+    "rootDir": ".",
+    "noEmit": true
+  },
+  "include": ["src", "test"]
+}

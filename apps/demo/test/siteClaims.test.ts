@@ -16,7 +16,9 @@ describe("site claims", () => {
       expect(
         claims.some((claim) => {
           if (!claim.masked.includes(token)) return false
-          if (claim.code) return label === "ARENDE" && claim.code.includes(original)
+          if ("code" in claim && typeof claim.code === "string") {
+            return label === "ARENDE" && claim.code.includes(original)
+          }
           return scenes.restoreMap(claim.input, claim.masked)[token] === original
         }),
         label,

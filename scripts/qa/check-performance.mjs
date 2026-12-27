@@ -302,10 +302,73 @@ async function main() {
         "KB",
       )
     }
+
+    // Eager startup JS chunk count and total KB (BFS from main entry in Vite manifest)
+    const manifestPath = join(ROOT, "apps/demo/dist/.vite/manifest.json")
+    if (!existsSync(manifestPath)) {
+      failures.push(
+        "Missing apps/demo/dist/.vite/manifest.json (enable build.manifest in apps/demo/vite.config.ts)",
+      )
+    } else {
+      const manifest = JSON.parse(readFileSync(manifestPath, "utf8"))
+      const entryKey =
+        (manifest["index.html"]?.file ? "index.html" : null) ??
+        Object.keys(manifest).find(
+          (k) =>
+            (entryJs && manifest[k]?.file === `assets/${entryJs}`) ||
+            (manifest[k]?.name === "main" && manifest[k]?.file?.endsWith(".js")),
+        )
+      if (!entryKey) {
+        failures.push("apps/demo/dist/.vite/manifest.json has no index.html or main JS entry chunk")
+      } else {
+        const visited = new Set()
+        const queue = [entryKey]
+        const eagerJsFiles = new Set()
+        while (queue.length > 0) {
+          const key = queue.shift()
+          if (visited.has(key)) continue
+          visited.add(key)
+          const node = manifest[key]
+          if (!node) {
+            failures.push(
+              `apps/demo/dist/.vite/manifest.json references missing manifest key "${key}"`,
+            )
+            continue
+          }
+          if (typeof node.file === "string" && node.file.endsWith(".js")) {
+            eagerJsFiles.add(node.file)
+          }
+          for (const imp of node.imports ?? []) {
+            if (!visited.has(imp)) queue.push(imp)
+          }
+        }
+        let totalEagerBytes = 0
+        for (const relFile of eagerJsFiles) {
+          const absFile = join(ROOT, "apps/demo/dist", relFile)
+          if (!existsSync(absFile)) {
+            failures.push(`apps/demo/dist/.vite/manifest.json references missing chunk ${relFile}`)
+          } else {
+            totalEagerBytes += statSync(absFile).size
+          }
+        }
+        record(
+          "bundle.apps/demo/dist/maxEagerChunks",
+          eagerJsFiles.size,
+          BASELINES.bundleBudgetsKb["apps/demo/dist/maxEagerChunks"],
+          "chunks",
+        )
+        record(
+          "bundle.apps/demo/dist/eagerJs",
+          kb(totalEagerBytes),
+          BASELINES.bundleBudgetsKb["apps/demo/dist/eagerJs"],
+          "KB",
+        )
+      }
+    }
   }
 
   // Sibling extension bundles (if present and built)
-  for (const file of ["background.js", "content.js", "popup.js"]) {
+  for (const file of ["background.js", "content.js", "popup.js", "offscreen.js"]) {
     const key = `maskera-extension/dist/${file}`
     const abs = join(SIBLING_EXT, "dist", file)
     if (existsSync(abs)) {

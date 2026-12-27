@@ -159,7 +159,7 @@ describe("@maskera/mcp Round-2 security & state-machine fuzzing (3,500+ cases)",
         writeStderr: (line) => stderr.push(line),
       })
 
-      let releaseHandler: (() => void) | null = null
+      const handlerGate = Promise.withResolvers<void>()
       const pendingElicit = transport.requestElicitation({
         message: "Approve?",
         requestedSchema: { type: "object" },
@@ -167,9 +167,7 @@ describe("@maskera/mcp Round-2 security & state-machine fuzzing (3,500+ cases)",
 
       // Queue one slow request + two hostile lines before stdin EOF (half-close).
       transport.handleLine('{"jsonrpc":"2.0","id":99,"method":"slow"}', async () => {
-        await new Promise<void>((resolve) => {
-          releaseHandler = resolve
-        })
+        await handlerGate.promise
         return { jsonrpc: "2.0", id: 99, result: { ok: true } }
       })
       transport.handleLine(rng.pick(hostileLines), async () => ({
@@ -197,7 +195,7 @@ describe("@maskera/mcp Round-2 security & state-machine fuzzing (3,500+ cases)",
         result: { shouldNotRun: true },
       }))
 
-      releaseHandler?.()
+      handlerGate.resolve()
       await transport.whenIdle()
 
       // Queued pre-EOF request 99 drained cleanly; post-close request 999 was never written.

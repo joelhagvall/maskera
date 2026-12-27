@@ -14,7 +14,7 @@ const makeTokens = (chunk: string): RawToken[] => {
   let m = re.exec(chunk)
   let index = 1
   while (m) {
-    const words = m[1].split(" ")
+    const words = (m[1] ?? "").split(" ")
     for (let w = 0; w < words.length; w++) {
       out.push({
         entity: w === 0 ? "B-PER" : "I-PER",

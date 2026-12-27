@@ -369,14 +369,17 @@ describe("SEO & AI SEO invariants", () => {
     expect(spec.openapi).toBe("3.1.0")
     expect(spec.info.version).toBe(productContract.packages.maskera)
     expect(spec.servers[0]?.url).toBe("https://maskera.dev")
-    const opIds = Object.values(spec.paths).map((p) => p.get.operationId)
+    const paths = Object.values(spec.paths) as Array<{
+      get: { operationId: string; description: string; responses: Record<string, unknown> }
+    }>
+    const opIds = paths.map((p) => p.get.operationId)
     expect(opIds).toEqual([
       "getMaskeraBenchmarksV1",
       "getMaskeraMcpCardV1",
       "getMaskeraAgentSkillsV1",
     ])
     expect(new Set(opIds).size).toBe(opIds.length)
-    for (const op of Object.values(spec.paths)) {
+    for (const op of paths) {
       expect(op.get.description.length).toBeGreaterThan(40)
       expect(op.get.responses["200"]).toBeDefined()
       expect(op.get.responses["405"]).toBeDefined()

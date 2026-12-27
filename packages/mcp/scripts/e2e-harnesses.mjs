@@ -18,6 +18,8 @@ import { existsSync } from "node:fs"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { createServer } from "node:http"
 import { dirname, join, resolve } from "node:path"
+import { Readable } from "node:stream"
+import { pipeline } from "node:stream/promises"
 import { fileURLToPath } from "node:url"
 import { brotliDecompressSync, gunzipSync, inflateSync } from "node:zlib"
 import { hasLocalNerModel, localModelId, localModelsDir } from "../audit/lib/harness.mjs"
@@ -27,6 +29,7 @@ import {
   extractClaudeCostUsd,
   parseMaxUsd,
 } from "../audit/lib/live-budget.mjs"
+import { gradeNaturalOutput, NATURAL_EVAL_CASES } from "./natural-eval-prompts.mjs"
 
 const here = dirname(fileURLToPath(import.meta.url))
 const pkgRoot = resolve(here, "..")
@@ -38,6 +41,7 @@ function parseCliFlags(argv) {
   let only = null
   let mode = hasLocalNerModel ? "both" : "rules"
   let live = false
+  let natural = false
   let maxUsd = DEFAULT_LIVE_MAX_USD
   let maxUsdExplicit = false
   let claudeModel = "haiku"
@@ -69,6 +73,8 @@ function parseCliFlags(argv) {
       mode = arg.slice("--mode=".length).trim().toLowerCase()
     } else if (arg === "--live") {
       live = true
+    } else if (arg === "--natural") {
+      natural = true
     } else if (arg === "--max-usd") {
       maxUsd = parseMaxUsd(argv[++i] ?? "")
       maxUsdExplicit = true
@@ -92,6 +98,7 @@ function parseCliFlags(argv) {
           "  --only <list>             Comma-separated harnesses: claude,codex,opencode",
           "  --mode <m>                rules | auto | both (offline mock lane; default: both if local ONNX exists)",
           "  --live                    Opt-in live subscription proof (Claude Max, Codex ChatGPT, OpenCode Go)",
+          "  --natural                 With --live, use natural prompts without naming Maskera tools",
           `  --max-usd <amount>        USD budget cap for --live runs (default: ${DEFAULT_LIVE_MAX_USD})`,
           "  --claude-model <m>        Model alias for --live claude (default: haiku)",
           "  --opencode-model <m>      Model id for --live opencode (default: opencode-go/glm-5.3-flash)",
@@ -118,6 +125,7 @@ function parseCliFlags(argv) {
     only,
     mode,
     live,
+    natural,
     maxUsd,
     claudeModel,
     opencodeModel,
@@ -243,6 +251,84 @@ function startMockUpstream(handler) {
     const entry = { method: req.method, url: req.url, headers: req.headers, body }
     seen.push(entry)
     await handler(entry, res, seen)
+  })
+  return new Promise((resolveListen, rejectListen) => {
+    server.once("error", rejectListen)
+    server.listen(0, "127.0.0.1", () => {
+      server.off("error", rejectListen)
+      const addr = server.address()
+      resolveListen({
+        url: `http://127.0.0.1:${addr.port}`,
+        seen,
+        close: () => new Promise((r) => server.close(r)),
+      })
+    })
+  })
+}
+
+function startUpstreamTap(realUpstreamUrl) {
+  const targetBase = realUpstreamUrl.replace(/\/+$/, "")
+  const seen = []
+  const server = createServer(async (req, res) => {
+    try {
+      const chunks = []
+      for await (const c of req) chunks.push(c)
+      const rawBuf = Buffer.concat(chunks)
+      let decodedBuf = rawBuf
+      const enc = String(req.headers["content-encoding"] ?? "").toLowerCase()
+      if (enc === "gzip") decodedBuf = gunzipSync(rawBuf)
+      else if (enc === "deflate") decodedBuf = inflateSync(rawBuf)
+      else if (enc === "br") decodedBuf = brotliDecompressSync(rawBuf)
+      seen.push({ method: req.method, url: req.url, body: decodedBuf.toString("utf8") })
+
+      const outHeaders = {}
+      const skipReq = new Set([
+        "host",
+        "connection",
+        "keep-alive",
+        "transfer-encoding",
+        "content-length",
+        "proxy-connection",
+        "te",
+        "trailer",
+        "upgrade",
+      ])
+      for (const [k, v] of Object.entries(req.headers)) {
+        if (!skipReq.has(k.toLowerCase()) && v !== undefined) {
+          outHeaders[k] = Array.isArray(v) ? v.join(", ") : v
+        }
+      }
+
+      const upstreamRes = await fetch(`${targetBase}${req.url}`, {
+        method: req.method,
+        headers: outHeaders,
+        body: req.method === "GET" || req.method === "HEAD" ? undefined : rawBuf,
+        redirect: "manual",
+      })
+      const respHeaders = {}
+      const skipResp = new Set([
+        "connection",
+        "transfer-encoding",
+        "content-encoding",
+        "content-length",
+      ])
+      for (const [k, v] of upstreamRes.headers.entries()) {
+        if (!skipResp.has(k.toLowerCase())) respHeaders[k] = v
+      }
+      res.writeHead(upstreamRes.status, respHeaders)
+      if (upstreamRes.body) {
+        await pipeline(Readable.fromWeb(upstreamRes.body), res)
+      } else {
+        res.end()
+      }
+    } catch (err) {
+      if (res.headersSent) {
+        res.destroy(err instanceof Error ? err : undefined)
+      } else {
+        res.writeHead(502, { "content-type": "text/plain" })
+        res.end(`upstream tap error: ${err instanceof Error ? err.message : String(err)}`)
+      }
+    }
   })
   return new Promise((resolveListen, rejectListen) => {
     server.once("error", rejectListen)
@@ -1352,13 +1438,17 @@ function assertRestoredAllEntities(text, label) {
 async function testClaudeLive(workRoot) {
   const dir = join(workRoot, "claude-live")
   await mkdir(dir, { recursive: true })
-  await writeFile(
-    join(dir, "klient.txt"),
-    "Patient Anna Lindqvist i Uppsala (19900101-2385), tel 070-174 06 58, epost anna@example.com.\n",
-    "utf8",
-  )
-  const proxy = await startProxy(null, [], NER_ENV)
+  const naturalCase = NATURAL_EVAL_CASES[0]
+  const inputFile = opts.natural ? naturalCase.inputFile : "klient.txt"
+  const outputFile = opts.natural ? naturalCase.outputFile : "svar.txt"
+  const inputContent = opts.natural
+    ? naturalCase.inputContent
+    : "Patient Anna Lindqvist i Uppsala (19900101-2385), tel 070-174 06 58, epost anna@example.com.\n"
+  await writeFile(join(dir, inputFile), inputContent, "utf8")
+  const tap = opts.natural ? await startUpstreamTap("https://api.anthropic.com") : null
+  let proxy = null
   try {
+    proxy = await startProxy(tap ? tap.url : null, [], NER_ENV)
     const mcpCfgPath = join(dir, "mcp.json")
     await writeFile(
       mcpCfgPath,
@@ -1394,7 +1484,9 @@ async function testClaudeLive(workRoot) {
         String(opts.maxUsd),
         "--output-format",
         "json",
-        'Använd verktyget maskera_read_file med path "klient.txt" och session_id "live-c1". Skriv sedan med maskera_write_file en kort svensk bekräftelse till "svar.txt" med session_id "live-c1" som inkluderar alla platshållare (namn, plats, personnummer, telefon, epost) exakt som de kom tillbaka. Svara kort på svenska.',
+        opts.natural
+          ? naturalCase.prompt
+          : 'Använd verktyget maskera_read_file med path "klient.txt" och session_id "live-c1". Skriv sedan med maskera_write_file en kort svensk bekräftelse till "svar.txt" med session_id "live-c1" som inkluderar alla platshållare (namn, plats, personnummer, telefon, epost) exakt som de kom tillbaka. Svara kort på svenska.',
       ],
       { cwd: dir, env, timeoutMs: 90_000 },
     )
@@ -1412,8 +1504,24 @@ async function testClaudeLive(workRoot) {
     if (costUsd !== null) {
       assertWithinBudget({ spentUsd: costUsd, maxUsd: opts.maxUsd, label: "claude-live" })
     }
-    const written = await readFile(join(dir, "svar.txt"), "utf8")
-    assertRestoredAllEntities(written, "claude-live")
+    const written = await readFile(join(dir, outputFile), "utf8")
+    let upstreamTrafficVerified
+    if (opts.natural) {
+      const graded = gradeNaturalOutput({
+        evalCase: naturalCase,
+        writtenText: written,
+        upstreamRequests: tap.seen.map((r) => r.body),
+      })
+      assert.equal(graded.ok, true, `[claude-live natural] ${graded.errors.join("; ")}`)
+      assert.equal(
+        graded.upstreamTrafficVerified,
+        true,
+        "[claude-live natural] expected verified outgoing proxy traffic",
+      )
+      upstreamTrafficVerified = graded.upstreamTrafficVerified
+    } else {
+      assertRestoredAllEntities(written, "claude-live")
+    }
     const st = await proxy.status()
     assert.equal(st.requests_proxied > 0, true, "expected proxied Anthropic requests")
     return {
@@ -1421,21 +1529,25 @@ async function testClaudeLive(workRoot) {
       requests: st.requests_proxied,
       cacheHits: st.engine.cacheHits,
       redactions: st.total_redactions,
+      ...(upstreamTrafficVerified !== undefined ? { upstreamTrafficVerified } : {}),
       ...(costUsd !== null ? { costUsd } : {}),
     }
   } finally {
-    await proxy.stop()
+    if (proxy) await proxy.stop()
+    if (tap) await tap.close()
   }
 }
 
 async function testCodexLive(workRoot) {
   const dir = join(workRoot, "codex-live")
   await mkdir(dir, { recursive: true })
-  await writeFile(
-    join(dir, "klient.txt"),
-    "Patient Anna Lindqvist i Uppsala (19900101-2385), tel 070-174 06 58, epost anna@example.com.\n",
-    "utf8",
-  )
+  const naturalCase = NATURAL_EVAL_CASES[0]
+  const inputFile = opts.natural ? naturalCase.inputFile : "klient.txt"
+  const outputFile = opts.natural ? naturalCase.outputFile : "svar.txt"
+  const inputContent = opts.natural
+    ? naturalCase.inputContent
+    : "Patient Anna Lindqvist i Uppsala (19900101-2385), tel 070-174 06 58, epost anna@example.com.\n"
+  await writeFile(join(dir, inputFile), inputContent, "utf8")
   const envTomlEntries = Object.entries(NER_ENV)
     .map(([k, v]) => `${k}=${JSON.stringify(v)}`)
     .join(", ")
@@ -1457,7 +1569,9 @@ async function testCodexLive(workRoot) {
       `mcp_servers.maskera.args=${JSON.stringify([cliPath, "--root", dir])}`,
       "-c",
       `mcp_servers.maskera.env={${envTomlEntries}}`,
-      'Använd verktyget maskera_read_file med path "klient.txt" och session_id "live-cx". Skriv sedan med maskera_write_file en kort svensk bekräftelse till "svar.txt" med session_id "live-cx" som inkluderar alla platshållare (namn, plats, personnummer, telefon, epost) exakt som de kom tillbaka. Svara kort på svenska.',
+      opts.natural
+        ? naturalCase.prompt
+        : 'Använd verktyget maskera_read_file med path "klient.txt" och session_id "live-cx". Skriv sedan med maskera_write_file en kort svensk bekräftelse till "svar.txt" med session_id "live-cx" som inkluderar alla platshållare (namn, plats, personnummer, telefon, epost) exakt som de kom tillbaka. Svara kort på svenska.',
     ],
     {
       cwd: dir,
@@ -1474,53 +1588,75 @@ async function testCodexLive(workRoot) {
       `[codex-live] raw PII "${secret}" appeared in Codex session events`,
     )
   }
-  const written = await readFile(join(dir, "svar.txt"), "utf8")
-  assertRestoredAllEntities(written, "codex-live")
-  return { ms: res.ms, cacheHits: 0, redactions: SECRETS_NER.length }
+  const written = await readFile(join(dir, outputFile), "utf8")
+  let upstreamTrafficVerified
+  if (opts.natural) {
+    // Codex live runs without a proxy, so pass null to explicitly report upstream HTTP traffic as unverified.
+    const graded = gradeNaturalOutput({
+      evalCase: naturalCase,
+      writtenText: written,
+      upstreamRequests: null,
+    })
+    assert.equal(graded.ok, true, `[codex-live natural] ${graded.errors.join("; ")}`)
+    upstreamTrafficVerified = graded.upstreamTrafficVerified
+  } else {
+    assertRestoredAllEntities(written, "codex-live")
+  }
+  return {
+    ms: res.ms,
+    cacheHits: 0,
+    redactions: SECRETS_NER.length,
+    ...(upstreamTrafficVerified !== undefined ? { upstreamTrafficVerified } : {}),
+  }
 }
 
 async function testOpenCodeLive(workRoot) {
   const dir = join(workRoot, "opencode-live")
   await mkdir(dir, { recursive: true })
   await runCmd("git", ["init", "-q"], { cwd: dir })
-  await writeFile(
-    join(dir, "klient.txt"),
-    "Patient Anna Lindqvist i Uppsala (19900101-2385), tel 070-174 06 58, epost anna@example.com.\n",
-    "utf8",
-  )
+  const naturalCase = NATURAL_EVAL_CASES[0]
+  const inputFile = opts.natural ? naturalCase.inputFile : "klient.txt"
+  const outputFile = opts.natural ? naturalCase.outputFile : "svar.txt"
+  const inputContent = opts.natural
+    ? naturalCase.inputContent
+    : "Patient Anna Lindqvist i Uppsala (19900101-2385), tel 070-174 06 58, epost anna@example.com.\n"
+  await writeFile(join(dir, inputFile), inputContent, "utf8")
   const providerId = opts.opencodeModel.split("/")[0] || "opencode-go"
-  const proxy = await startProxy(opts.opencodeUpstream, [], NER_ENV)
-  const ocConfig = join(dir, "opencode.json")
-  await writeFile(
-    ocConfig,
-    JSON.stringify(
-      {
-        $schema: "https://opencode.ai/config.json",
-        provider: {
-          [providerId]: { options: { baseURL: `${proxy.url}/v1` } },
-        },
-        mcp: {
-          servers: {
-            maskera: {
-              type: "local",
-              command: [process.execPath, cliPath, "--root", dir],
-              environment: NER_ENV,
-              disabled: false,
+  const tap = opts.natural ? await startUpstreamTap(opts.opencodeUpstream) : null
+  let proxy = null
+  let srv = null
+  try {
+    proxy = await startProxy(tap ? tap.url : opts.opencodeUpstream, [], NER_ENV)
+    const ocConfig = join(dir, "opencode.json")
+    await writeFile(
+      ocConfig,
+      JSON.stringify(
+        {
+          $schema: "https://opencode.ai/config.json",
+          provider: {
+            [providerId]: { options: { baseURL: `${proxy.url}/v1` } },
+          },
+          mcp: {
+            servers: {
+              maskera: {
+                type: "local",
+                command: [process.execPath, cliPath, "--root", dir],
+                environment: NER_ENV,
+                disabled: false,
+              },
             },
           },
         },
-      },
-      null,
-      2,
-    ),
-  )
-  const baseEnv = { OPENCODE_CONFIG: ocConfig, OPENCODE_DISABLE_AUTOUPDATE: "true" }
-  const srv = spawn("opencode", ["serve", "--port", "0"], {
-    cwd: dir,
-    env: { ...process.env, ...baseEnv },
-    stdio: ["ignore", "pipe", "pipe"],
-  })
-  try {
+        null,
+        2,
+      ),
+    )
+    const baseEnv = { OPENCODE_CONFIG: ocConfig, OPENCODE_DISABLE_AUTOUPDATE: "true" }
+    srv = spawn("opencode", ["serve", "--port", "0"], {
+      cwd: dir,
+      env: { ...process.env, ...baseEnv },
+      stdio: ["ignore", "pipe", "pipe"],
+    })
     let srvLogs = ""
     const { url: ocUrl, password } = await new Promise((res, rej) => {
       const timer = setTimeout(() => {
@@ -1566,7 +1702,9 @@ async function testOpenCodeLive(workRoot) {
         "json",
         "-m",
         opts.opencodeModel,
-        'Use the execute tool to call await tools.maskera.maskera_read_file({ path: "klient.txt", session_id: "live-oc" }) and then await tools.maskera.maskera_write_file({ path: "svar.txt", session_id: "live-oc", text: ... }) with a short confirmation that includes ALL FIVE placeholders verbatim from maskera_read_file (name, place, personnummer, phone, email). Reply briefly.',
+        opts.natural
+          ? naturalCase.prompt
+          : 'Use the execute tool to call await tools.maskera.maskera_read_file({ path: "klient.txt", session_id: "live-oc" }) and then await tools.maskera.maskera_write_file({ path: "svar.txt", session_id: "live-oc", text: ... }) with a short confirmation that includes ALL FIVE placeholders verbatim from maskera_read_file (name, place, personnummer, phone, email). Reply briefly.',
       ],
       { cwd: dir, env: ocEnv, timeoutMs: 90_000 },
     )
@@ -1580,8 +1718,24 @@ async function testOpenCodeLive(workRoot) {
       0,
       `opencode live exited ${runRes.code}:\n${runRes.stdout}\n${runRes.stderr}\nproxy logs:\n${proxy.getStderr()}`,
     )
-    const written = await readFile(join(dir, "svar.txt"), "utf8")
-    assertRestoredAllEntities(written, "opencode-live")
+    const written = await readFile(join(dir, outputFile), "utf8")
+    let upstreamTrafficVerified
+    if (opts.natural) {
+      const graded = gradeNaturalOutput({
+        evalCase: naturalCase,
+        writtenText: written,
+        upstreamRequests: tap.seen.map((r) => r.body),
+      })
+      assert.equal(graded.ok, true, `[opencode-live natural] ${graded.errors.join("; ")}`)
+      assert.equal(
+        graded.upstreamTrafficVerified,
+        true,
+        "[opencode-live natural] expected verified outgoing proxy traffic",
+      )
+      upstreamTrafficVerified = graded.upstreamTrafficVerified
+    } else {
+      assertRestoredAllEntities(written, "opencode-live")
+    }
     const st = await proxy.status()
     assert.equal(st.requests_proxied > 0, true, "expected proxied OpenCode requests")
     return {
@@ -1589,14 +1743,16 @@ async function testOpenCodeLive(workRoot) {
       requests: st.requests_proxied,
       cacheHits: st.engine.cacheHits,
       redactions: st.total_redactions,
+      ...(upstreamTrafficVerified !== undefined ? { upstreamTrafficVerified } : {}),
     }
   } finally {
-    if (srv.exitCode === null) {
+    if (srv && srv.exitCode === null) {
       const done = new Promise((r) => srv.once("close", r))
       srv.kill("SIGTERM")
       await done
     }
-    await proxy.stop()
+    if (proxy) await proxy.stop()
+    if (tap) await tap.close()
   }
 }
 
@@ -1657,8 +1813,12 @@ try {
         if (!opts.jsonOut) {
           const costNote =
             typeof metrics.costUsd === "number" ? `, cost=$${metrics.costUsd.toFixed(4)}` : ""
+          const upstreamNote =
+            typeof metrics.upstreamTrafficVerified === "boolean"
+              ? `, upstream=${metrics.upstreamTrafficVerified ? "verified" : "unverified"}`
+              : ""
           console.log(
-            `  ok    ${h.id} [${lane}] (${totalMs}ms, run=${metrics.ms}ms, cacheHits=${metrics.cacheHits}, redactions=${metrics.redactions}${costNote})`,
+            `  ok    ${h.id} [${lane}] (${totalMs}ms, run=${metrics.ms}ms, cacheHits=${metrics.cacheHits}, redactions=${metrics.redactions}${costNote}${upstreamNote})`,
           )
         }
       } catch (err) {

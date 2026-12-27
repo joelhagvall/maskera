@@ -424,6 +424,7 @@ export default defineConfig({
   // BENCH=1 also builds bench.html (the latency bench page, never deployed);
   // see scripts/bench-browser.mjs.
   build: {
+    manifest: true,
     rollupOptions: {
       input:
         process.env.BENCH === "1"

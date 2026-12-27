@@ -98,7 +98,7 @@ describe("Docs pages", () => {
 
   it("labels every table cell with its column name for the stacked phone layout", () => {
     for (const [name, Component, data] of pages) {
-      const { container } = render(<Component go={vi.fn()} />)
+      const { container } = render(<Component go={vi.fn()} onCoverage={vi.fn()} />)
       const tables = data.sections.flatMap((s) => ("table" in s && s.table ? [s.table] : []))
       const rendered = container.querySelectorAll(".data-table")
       expect(rendered.length, name).toBe(tables.length)
@@ -115,7 +115,7 @@ describe("Docs pages", () => {
   it("lets keyboard users reach every code block, since long lines scroll sideways", () => {
     // axe scrollable-region-focusable failed the CI a11y audit on /docs/mcp.
     for (const [name, Component] of pages) {
-      const { container } = render(<Component go={vi.fn()} />)
+      const { container } = render(<Component go={vi.fn()} onCoverage={vi.fn()} />)
       for (const pre of container.querySelectorAll("pre")) {
         expect(pre.getAttribute("tabindex"), name).toBe("0")
       }

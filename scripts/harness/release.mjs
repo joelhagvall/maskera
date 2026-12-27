@@ -79,6 +79,29 @@ export function assertNpmLogin(whoami) {
   }
 }
 
+/**
+ * Prevents publishing uncommitted source/config/lockfile changes or a moved HEAD
+ * so every published npm tarball matches its git tag byte-for-byte.
+ */
+export function assertCleanReleaseTree({
+  dirtyOutput,
+  headBefore,
+  headAfter = headBefore,
+  stage = "release",
+}) {
+  const dirty = (dirtyOutput ?? "").trim()
+  if (dirty) {
+    throw new Error(
+      `uncommitted release inputs before ${stage}; commit or revert before publishing:\n${dirty}`,
+    )
+  }
+  if (headBefore && headAfter && headBefore.trim() !== headAfter.trim()) {
+    throw new Error(
+      `HEAD moved during release (${headBefore.trim()} -> ${headAfter.trim()}); aborting before ${stage}`,
+    )
+  }
+}
+
 /** Rewrites `"maskera": "^x.y.z"` dependency ranges to the released version. */
 export function bumpMaskeraRange(packageJsonText, version) {
   return packageJsonText.replace(/("maskera":\s*")\^?[0-9][^"]*(")/g, `$1^${version}$2`)
@@ -516,6 +539,14 @@ async function main() {
     return
   }
 
+  const headBefore = git(ROOT, "rev-parse", "HEAD").trim()
+  if (!afterPublish) {
+    assertCleanReleaseTree({
+      dirtyOutput: git(ROOT, "status", "--porcelain"),
+      headBefore,
+      stage: "build",
+    })
+  }
   if (
     git(ROOT, "status", "--porcelain", "--", ...PACKAGES.map((pkg) => `${pkg.dir}/package.json`))
   ) {
@@ -579,6 +610,12 @@ async function main() {
     run("pnpm", ["test:performance"])
     step("@maskera/mcp release gates")
     run("pnpm", ["audit:full", "--", "--release", "--out", RELEASE_AUDIT_REPORT])
+    assertCleanReleaseTree({
+      dirtyOutput: git(ROOT, "status", "--porcelain"),
+      headBefore,
+      headAfter: git(ROOT, "rev-parse", "HEAD").trim(),
+      stage: "publish",
+    })
     step("publish (npm 2FA)")
     run("pnpm", ["exec", "changeset", "publish"])
   } else {

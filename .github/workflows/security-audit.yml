@@ -3,10 +3,8 @@ name: Security audit
 # Dependency audit in two shapes. On push/PR the audit step itself fails the
 # check when a new high-or-worse advisory appears (pnpm exits nonzero; the
 # accepted ignores live in auditConfig in pnpm-workspace.yaml). On a daily
-# schedule it instead opens (or updates) an issue, because advisories also
-# appear in old dependencies with no commit involved — which the push gate
-# can never catch. Daily is enough: advisories move slower than commits, and
-# the push gate already covers whatever a PR itself pulls in.
+# schedule a separate report-failure job opens or updates an issue so the
+# install/audit job never holds write permissions.
 
 on:
   push:
@@ -16,29 +14,39 @@ on:
     - cron: "37 5 * * *"
   workflow_dispatch:
 
-# The audit itself only reads; the scheduled run needs issue access for the
-# failure report below. Fork PRs never reach that step (schedule-only).
 permissions:
   contents: read
-  issues: write
 
 jobs:
   audit:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
       # pnpm version comes from the "packageManager" field in package.json
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v5
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Audit dependencies (high and above)
         run: pnpm audit --audit-level=high
+
+  report-failure:
+    needs: audit
+    if: failure() && github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
       - name: Open or update an issue on failure
-        if: failure() && github.event_name == 'schedule'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -49,9 +57,9 @@ jobs:
           Either bump the affected dependency (pnpm override if it is transitive) or, if the path is provably unreachable, add its GHSA to the ignore list with a comment saying why.
 
           Run: $run_url"
-          existing=$(gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[0].number // empty')
+          existing=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$title\"" --json number --jq '.[0].number // empty')
           if [ -n "$existing" ]; then
-            gh issue comment "$existing" --body "$body"
+            gh issue comment "$existing" --repo "$GITHUB_REPOSITORY" --body "$body"
           else
-            gh issue create --title "$title" --body "$body"
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
           fi

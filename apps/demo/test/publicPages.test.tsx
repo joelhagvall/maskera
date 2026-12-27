@@ -20,7 +20,7 @@ describe("public documentation pages", () => {
   })
 
   it("publishes test-data provenance on its own page", () => {
-    const { container } = render(<TestData go={vi.fn()} />)
+    const { container } = render(<TestData go={vi.fn()} onTryDemo={vi.fn()} />)
 
     expect(screen.getByRole("heading", { name: copy.testData.title })).toBeTruthy()
     const labels = [...container.querySelectorAll("article strong")].map((node) => node.textContent)

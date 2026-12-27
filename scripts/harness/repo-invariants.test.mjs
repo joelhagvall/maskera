@@ -14,6 +14,7 @@ import {
   checkNoStaleBenchmarkImports,
   checkPackageManagerLockfiles,
   checkSecuritySurfaceFuzzCoverage,
+  checkSuppressionReasons,
   checkTransformersPatch,
   parseLockfileHeader,
 } from "./repo-invariants.mjs"
@@ -304,6 +305,44 @@ test("parseLockfileHeader slices header before importers/packages and falls back
     "  undici: 7.30.1",
   ].join("\n")
   assert.deepEqual(parseLockfileHeader(lateOverrides).overrides, { undici: "7.30.1" })
+})
+
+test("checkSuppressionReasons rejects unexplained suppressions and accepts reasoned ones", () => {
+  const bad = checkSuppressionReasons([
+    { path: "packages/core/src/a.ts", content: "// @ts-expect-error\nconst x = 1\n" },
+    { path: "packages/core/src/b.ts", content: "// biome-ignore lint/suspicious/noExplicitAny\n" },
+    {
+      path: "packages/core/src/c.ts",
+      content: "// biome-ignore lint/suspicious/noExplicitAny:\n",
+    },
+    {
+      path: "packages/core/src/d.ts",
+      content: "// biome-ignore lint/a/one lint/b/two:   \n",
+    },
+    {
+      path: "packages/core/src/e.ts",
+      content: "// @ts-expect-error\n// biome-ignore lint/suspicious/noExplicitAny\nconst y = 2\n",
+    },
+  ])
+  assert.equal(bad.length, 6)
+
+  const ok = checkSuppressionReasons([
+    {
+      path: "packages/core/src/a.ts",
+      content: "// @ts-expect-error plain .mjs corpus without type declarations\nconst x = 1\n",
+    },
+    {
+      path: "packages/core/src/b.ts",
+      content:
+        "// biome-ignore lint/suspicious/noExplicitAny: upstream callback requires unknown payload\n",
+    },
+    {
+      path: "packages/core/src/c.ts",
+      content:
+        "// Required by upstream callback signature.\n// biome-ignore lint/suspicious/noExplicitAny\n",
+    },
+  ])
+  assert.deepEqual(ok, [])
 })
 
 test("current repository passes all repo invariants", () => {

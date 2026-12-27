@@ -477,7 +477,7 @@ describe("@maskera/mcp local image OCR redaction", () => {
 
     const server = createMaskeraMcpServer({
       engine: createMaskeraEngine({ defaultMode: "rules" }),
-      roots: [tmpdir()],
+      allowedRoots: [tmpdir()],
     })
     const listRes = await server.handleMessage({ jsonrpc: "2.0", id: 1, method: "tools/list" })
     const tools =

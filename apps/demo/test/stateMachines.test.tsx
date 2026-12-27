@@ -79,10 +79,18 @@ describe("NER worker explicit state machine", () => {
     })
 
     // The dropped job neither settles as failed nor ends the new run, whatever it answers.
-    for (const msg of [
-      { type: "result", id: 1, ok: false },
-      { type: "result", id: 1, ok: true, text: "Text A", map: {}, redactions: [] },
-    ] as const) {
+    const lateMessages = [
+      { type: "result" as const, id: 1, ok: false as const },
+      {
+        type: "result" as const,
+        id: 1,
+        ok: true as const,
+        text: "Text A",
+        map: {},
+        redactions: [],
+      },
+    ]
+    for (const msg of lateMessages) {
       const late = transitionNerMachine(edited.state, { type: "WORKER_RESULT", msg })
       expect(late.state).toBe(edited.state)
       expect(late.effects).toEqual([])
@@ -376,7 +384,7 @@ describe("nerWorkerQueue worker serialized priority state machine", () => {
     let maxInFlight = 0
     const started: Array<{ id: number; priority: WorkerJobPriority }> = []
     const dropped: number[] = []
-    let release: (() => void) | null = null
+    const releaseRef: { current: (() => void) | null } = { current: null }
 
     const queue = createInferenceQueue({
       run: async (job) => {
@@ -384,7 +392,7 @@ describe("nerWorkerQueue worker serialized priority state machine", () => {
         if (inFlight > maxInFlight) maxInFlight = inFlight
         started.push({ id: job.id, priority: job.priority })
         await new Promise<void>((resolve) => {
-          release = resolve
+          releaseRef.current = resolve
         })
         inFlight -= 1
       },
@@ -409,9 +417,9 @@ describe("nerWorkerQueue worker serialized priority state machine", () => {
         if (priority === "prewarm") prewarmCount += 1
         queue.enqueue({ id: nextId++, text: `job-${nextId}`, priority })
       }
-      while (release) {
-        const fn = release
-        release = null
+      while (releaseRef.current) {
+        const fn = releaseRef.current
+        releaseRef.current = null
         fn()
         await Promise.resolve()
         await Promise.resolve()

@@ -7,10 +7,6 @@ name: Model canary
 # Transformers.js change that breaks tokenization/span reconstruction, or a
 # registry/network regression. Failures open (or update) a GitHub issue so
 # they land in front of a human instead of dying in a log.
-#
-# Weekly is enough: every push/PR already runs the eval gate, so this only
-# needs to catch no-commit drift, which moves on the scale of upstream
-# releases, not days. Trigger it manually after publishing a new model.
 
 on:
   schedule:
@@ -35,18 +31,25 @@ jobs:
           - name: latest transformers
             latest-transformers: true
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v5
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Bump to latest @huggingface/transformers
         if: matrix.latest-transformers
-        run: pnpm --filter maskera add -D @huggingface/transformers@latest
+        run: |
+          latest=$(npm view @huggingface/transformers dist-tags.latest)
+          pnpm --filter maskera add -D "@huggingface/transformers@${latest}" --config.minimumReleaseAge=0
+          installed=$(node -p "require('./packages/ner/node_modules/@huggingface/transformers/package.json').version")
+          if [ "$installed" != "$latest" ]; then
+            echo "Expected latest @huggingface/transformers@$latest, got $installed" >&2
+            exit 1
+          fi
       # `exec tsup` instead of `build`: the prebuild benchmark-sync gate fails
       # by design once the latest-transformers leg rewrites the lockfile (the
       # frozen eval environment checksum no longer matches). CI enforces that

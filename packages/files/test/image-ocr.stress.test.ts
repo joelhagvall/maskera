@@ -124,7 +124,7 @@ describe("image & scanned-PDF OCR adversarial stress suite", () => {
       },
     }
     const stubOcr: OcrProvider = {
-      recognize: async () => ({ words: [] }),
+      recognize: async () => ({ text: "", words: [] }),
     }
 
     for (const bomb of bombs) {
@@ -155,6 +155,7 @@ describe("image & scanned-PDF OCR adversarial stress suite", () => {
     })
     const syntheticOcr: OcrProvider = {
       recognize: async () => ({
+        text: "",
         words: [
           {
             text: "19900101\u20142385",
@@ -240,7 +241,13 @@ describe("image & scanned-PDF OCR adversarial stress suite", () => {
     }
 
     // Trigger a real Tesseract failure on corrupt bytes, then prove the worker auto-heals.
-    await expect(sharedOcr.recognize(new Uint8Array([0x01, 0x02, 0x03]))).rejects.toThrow()
+    await expect(
+      sharedOcr.recognize(new Uint8Array([0x01, 0x02, 0x03]), {
+        width: 1,
+        height: 1,
+        mimeType: "image/png",
+      }),
+    ).rejects.toThrow()
     const firstInput = inputs[0]
     expect(firstInput).toBeDefined()
     const recovered = await redactFile(firstInput?.bytes ?? new Uint8Array(), (t) => redact(t), {
@@ -822,7 +829,7 @@ describe("image & scanned-PDF OCR adversarial stress suite", () => {
         return cv
       },
       toPngBytes(cv: unknown) {
-        return new Uint8Array((cv as ReturnType<typeof createCanvas>).toBuffer("image/png"))
+        return new Uint8Array((cv as { toBuffer(mime: string): Buffer }).toBuffer("image/png"))
       },
     }
     await redactFile(new Uint8Array(await glitchDoc.save()), (t) => redact(t), {
@@ -873,12 +880,15 @@ describe("image & scanned-PDF OCR adversarial stress suite", () => {
       },
       toPngBytes(cv: unknown) {
         pngEncodes += 1
-        return new Uint8Array((cv as ReturnType<typeof createCanvas>).toBuffer("image/png"))
+        return new Uint8Array((cv as { toBuffer(mime: string): Buffer }).toBuffer("image/png"))
       },
       toJpegBytes(cv: unknown, q = 0.92) {
         jpegEncodes += 1
         return new Uint8Array(
-          (cv as ReturnType<typeof createCanvas>).toBuffer("image/jpeg", Math.round(q * 100)),
+          (cv as { toBuffer(mime: string, quality?: number): Buffer }).toBuffer(
+            "image/jpeg",
+            Math.round(q * 100),
+          ),
         )
       },
     }

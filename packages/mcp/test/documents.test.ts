@@ -248,7 +248,7 @@ describe("@maskera/mcp PDF & Office documents", () => {
     const server = createMaskeraMcpServer({
       engine,
       allowedRoots: [root],
-      noRawRestore: true,
+      allowRawRestore: false,
     })
 
     const callTool = async (id: number, name: string, args: Record<string, unknown>) => {

@@ -1,8 +1,10 @@
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { describe, expect, it } from "vitest"
+import { createMaskeraEngine, createMaskeraMcpServer } from "../src/index.js"
 
 const MCP_ROOT = resolve(__dirname, "..")
+const REPO_ROOT = resolve(MCP_ROOT, "../..")
 
 interface PackageJson {
   name: string
@@ -46,5 +48,47 @@ describe("Official MCP Registry metadata", () => {
       version: pkg.version,
       transport: { type: "stdio" },
     })
+  })
+
+  it("keeps MCP tools/list schema and initialize instructions within docs/qa-baselines.json context budget", async () => {
+    const baselines = JSON.parse(
+      readFileSync(resolve(REPO_ROOT, "docs/qa-baselines.json"), "utf8"),
+    ) as {
+      mcpContextBudget: {
+        toolsListMaxBytes: number
+        instructionsMaxBytes: number
+      }
+    }
+    const server = createMaskeraMcpServer({
+      engine: createMaskeraEngine({ defaultMode: "rules" }),
+      allowedRoots: [MCP_ROOT],
+    })
+    const init = await server.handleMessage({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-03-26",
+        capabilities: {},
+        clientInfo: { name: "budget-check", version: "1.0.0" },
+      },
+    })
+    const list = await server.handleMessage({ jsonrpc: "2.0", id: 2, method: "tools/list" })
+    const tools = (list?.result as { tools?: unknown[] } | undefined)?.tools ?? []
+    const instructions = String(
+      (init?.result as { instructions?: string } | undefined)?.instructions ?? "",
+    )
+    const toolsBytes = Buffer.byteLength(JSON.stringify(tools), "utf8")
+    const instructionsBytes = Buffer.byteLength(instructions, "utf8")
+
+    expect(tools.length).toBeGreaterThan(0)
+    expect(
+      toolsBytes,
+      `MCP tools/list grew to ${toolsBytes} bytes (budget ${baselines.mcpContextBudget.toolsListMaxBytes}). Trim descriptions or intentionally update docs/qa-baselines.json.`,
+    ).toBeLessThanOrEqual(baselines.mcpContextBudget.toolsListMaxBytes)
+    expect(
+      instructionsBytes,
+      `MCP instructions grew to ${instructionsBytes} bytes (budget ${baselines.mcpContextBudget.instructionsMaxBytes}).`,
+    ).toBeLessThanOrEqual(baselines.mcpContextBudget.instructionsMaxBytes)
   })
 })

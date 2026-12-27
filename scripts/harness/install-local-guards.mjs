@@ -8,7 +8,7 @@
  * skipping CI, Vercel, and non-git directories.
  */
 import { execFileSync, spawnSync } from "node:child_process"
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
 const ifPossible = process.argv.includes("--if-possible")
@@ -38,12 +38,27 @@ if (hookPath && hookPath !== ".githooks") {
   const owner = git("--path-format=absolute", "--git-path", "hooks")
   const local = join(git("--path-format=absolute", "--git-common-dir"), "hooks")
   const marker = "# Installed by maskera scripts/harness/install-local-guards.mjs"
+  let chainedDirectly = true
   for (const hook of HOOKS) {
     const parent = join(owner, hook)
-    if (!existsSync(parent) || !readFileSync(parent, "utf8").includes(`hooks/${hook}`)) {
+    if (!existsSync(parent)) {
+      skip(`${parent} does not exist, so the guard cannot run`)
+    }
+    const parentBody = readFileSync(parent, "utf8")
+    const chainsGithooks = parentBody.includes(`.githooks/${hook}`)
+    const chainsLocalHooks = parentBody.includes(`hooks/${hook}`)
+    const target = join(local, hook)
+    if (chainsGithooks) {
+      // Avoid running `.githooks/<hook>` twice when the global hook already invokes it directly.
+      if (existsSync(target) && readFileSync(target, "utf8").includes(marker)) {
+        rmSync(target, { force: true })
+      }
+      continue
+    }
+    chainedDirectly = false
+    if (!chainsLocalHooks) {
       skip(`${parent} does not chain to .git/hooks/${hook}, so the guard cannot run`)
     }
-    const target = join(local, hook)
     if (existsSync(target) && !readFileSync(target, "utf8").includes(marker)) {
       skip(`${target} belongs to something else; call .githooks/${hook} from it`)
     }
@@ -55,7 +70,11 @@ if (hookPath && hookPath !== ".githooks") {
     )
     chmodSync(target, 0o755)
   }
-  console.log(`maskera Git hooks installed (${local}, chained from ${hookPath}).`)
+  console.log(
+    chainedDirectly
+      ? `maskera Git hooks active (.githooks, chained directly from ${hookPath}).`
+      : `maskera Git hooks installed (${local}, chained from ${hookPath}).`,
+  )
 } else {
   execFileSync("git", ["config", "--local", "core.hooksPath", ".githooks"])
   console.log("maskera Git hooks installed (.githooks).")
