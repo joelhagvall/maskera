@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process"
-import { existsSync } from "node:fs"
+import { existsSync, mkdtempSync, rmSync } from "node:fs"
 import { mkdtemp, readFile, rm } from "node:fs/promises"
 import { createServer, type Server } from "node:http"
 import { connect } from "node:net"
@@ -8,7 +8,7 @@ import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { brotliCompressSync, gzipSync } from "node:zlib"
 import type { NerRecognizer } from "maskera"
-import { afterEach, describe, expect, it } from "vitest"
+import { afterAll, afterEach, describe, expect, it } from "vitest"
 import {
   type C413EgressReceipt,
   CompiledRestorerTrie,
@@ -29,8 +29,17 @@ import {
 
 const pkgRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 const cliDistPath = join(pkgRoot, "dist", "cli.js")
+const isolatedProxySecretDir = mkdtempSync(join(tmpdir(), "maskera-proxy-test-secrets-"))
+const prevProxySecretDir = process.env.MASKERA_PROXY_SECRET_DIR
+process.env.MASKERA_PROXY_SECRET_DIR = isolatedProxySecretDir
 
 const cleanups: Array<() => Promise<void>> = []
+
+afterAll(() => {
+  if (prevProxySecretDir === undefined) delete process.env.MASKERA_PROXY_SECRET_DIR
+  else process.env.MASKERA_PROXY_SECRET_DIR = prevProxySecretDir
+  rmSync(isolatedProxySecretDir, { recursive: true, force: true })
+})
 
 afterEach(async () => {
   while (cleanups.length > 0) {

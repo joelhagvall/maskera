@@ -106,11 +106,16 @@
     "receiptNoteSuffix": "The @maskera/mcp proxy signs every request.",
     "receiptStatusLabel": "Status",
     "receiptStatusOk": "Ready to share",
+    "receiptStatusAnalyzing": "Analyzing…",
+    "receiptStatusRulesOnly": "Rules only (AI model not run)",
     "receiptKeyLabel": "Restore key",
     "receiptKeyValue": "Stays on device",
     "receiptDirectLabel": "Masked items",
     "receiptPayloadLabel": "Text fingerprint",
-    "receiptModelLabel": "AI model fingerprint"
+    "receiptModelLabel": "AI model fingerprint",
+    "receiptModelNotUsed": "Not used (rules only)",
+    "receiptComputing": "Computing…",
+    "receiptHashUnavailable": "Unavailable (requires Web Crypto)"
   },
   "copyButton": {
     "copy": "Copy",

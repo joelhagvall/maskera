@@ -41,6 +41,10 @@ export interface C413LedgerOptions {
   modelSha256?: string
   policyVersion?: string
   maxReceipts?: number
+  /** Optional starting sequence number when continuing an existing audit log chain. */
+  initialSeq?: number
+  /** Optional starting previous receipt SHA-256 hash when continuing an existing audit log chain. */
+  initialPrevHash?: string
 }
 
 export interface IssueC413ReceiptInput {
@@ -119,6 +123,19 @@ export class C413ReceiptLedger {
     this.modelSha256Json = JSON.stringify(this.modelSha256)
     this.policyVersionJson = JSON.stringify(this.policyVersion)
     this.maxReceipts = Math.max(1, options.maxReceipts ?? 500)
+    if (
+      typeof options.initialSeq === "number" &&
+      Number.isInteger(options.initialSeq) &&
+      options.initialSeq >= 0
+    ) {
+      this.seq = options.initialSeq
+    }
+    if (
+      typeof options.initialPrevHash === "string" &&
+      /^[0-9a-f]{64}$/i.test(options.initialPrevHash)
+    ) {
+      this.prevHash = options.initialPrevHash.toLowerCase()
+    }
     this.ring = new Array<C413EgressReceipt | undefined>(this.maxReceipts)
     this.jsonRowRing = new Array<string | undefined>(this.maxReceipts)
     this.csvRowRing = new Array<string | undefined>(this.maxReceipts)
@@ -239,7 +256,14 @@ export class C413ReceiptLedger {
       }
       parts[i] = row
     }
-    const buf = Buffer.from(`${this.jsonEnvelopePrefix}${parts.join(",")}]}`, "utf8")
+    const first = count > 0 ? (this.ring[this.ringHead] as C413EgressReceipt) : undefined
+    const anchorSeq = first ? first.body.seq - 1 : this.seq
+    const anchorPrevHash = first ? first.body.prevReceiptSha256 : this.prevHash
+    const anchorFields =
+      anchorSeq > 0 || anchorPrevHash !== GENESIS_HASH
+        ? `,"initialSeq":${anchorSeq},"initialPrevHash":${JSON.stringify(anchorPrevHash)}`
+        : ""
+    const buf = Buffer.from(`${this.jsonEnvelopePrefix}${parts.join(",")}]${anchorFields}}`, "utf8")
     this.cachedJsonBuffer = buf
     return buf
   }
@@ -281,11 +305,13 @@ export function verifyC413Receipt(receipt: C413EgressReceipt, publicKey: KeyObje
 export function verifyC413Ledger(
   receipts: readonly C413EgressReceipt[],
   publicKey: KeyObject,
+  options: { initialSeq?: number; initialPrevHash?: string } = {},
 ): { ok: true; count: number; tipHash: string } | { ok: false; reason: string } {
-  let expectedPrev = GENESIS_HASH
+  let expectedPrev = options.initialPrevHash ?? GENESIS_HASH
+  const startSeq = options.initialSeq ?? 0
   for (let i = 0; i < receipts.length; i++) {
     const receipt = receipts[i] as C413EgressReceipt
-    if (receipt.body.seq !== i + 1) {
+    if (receipt.body.seq !== startSeq + i + 1) {
       return { ok: false, reason: `sequence mismatch at index ${i}: got ${receipt.body.seq}` }
     }
     if (receipt.body.prevReceiptSha256 !== expectedPrev) {

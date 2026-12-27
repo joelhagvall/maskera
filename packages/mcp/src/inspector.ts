@@ -52,6 +52,9 @@ export interface AuditLogHydration {
 const MAX_EVENTS = 100
 const MAX_WARNINGS_PER_ENTRY = 16
 const MAX_WARNING_LENGTH = 300
+export const MAX_INSPECTOR_SUBSCRIBERS = 16
+export const MAX_SUBSCRIBER_BACKPRESSURE_BYTES = 64 * 1024
+export const DEFAULT_SUBSCRIBER_DRAIN_TIMEOUT_MS = 5_000
 const VALID_MODES = new Set<ProtectionMode>(["hybrid", "rules", "rules-fallback"])
 
 function isNonNegFiniteInt(value: unknown): value is number {
@@ -236,21 +239,106 @@ export function parseAuditLogContent(content: string): AuditLogHydration {
 export class ProxyInspector {
   private readonly items: InspectedRequest[] = []
   private readonly subscribers = new Set<ServerResponse>()
+  private readonly initQueuedBytes = new Map<ServerResponse, number>()
+  private readonly drainTimers = new Map<ServerResponse, ReturnType<typeof setTimeout>>()
+  private readonly maxSubscribers: number
+  private readonly maxBackpressureBytes: number
+  private readonly drainTimeoutMs: number
   private approvalsSnapshot: ApprovalSummary[] = []
   private seq = 0
 
-  private broadcast(payload: string): void {
-    for (const res of [...this.subscribers]) {
-      if (res.writableEnded || res.destroyed) {
-        this.subscribers.delete(res)
-        continue
-      }
+  constructor(
+    options: {
+      maxSubscribers?: number
+      maxBackpressureBytes?: number
+      drainTimeoutMs?: number
+    } = {},
+  ) {
+    this.maxSubscribers = Math.max(1, options.maxSubscribers ?? MAX_INSPECTOR_SUBSCRIBERS)
+    this.maxBackpressureBytes = Math.max(
+      1024,
+      options.maxBackpressureBytes ?? MAX_SUBSCRIBER_BACKPRESSURE_BYTES,
+    )
+    this.drainTimeoutMs = Math.max(
+      25,
+      options.drainTimeoutMs ?? DEFAULT_SUBSCRIBER_DRAIN_TIMEOUT_MS,
+    )
+  }
+
+  private clearDrainTimer(res: ServerResponse): void {
+    const timer = this.drainTimers.get(res)
+    if (timer !== undefined) {
+      clearTimeout(timer)
+      this.drainTimers.delete(res)
+    }
+  }
+
+  private armDrainTimeout(res: ServerResponse, initBytes = 0): void {
+    if (initBytes > 0) this.initQueuedBytes.set(res, initBytes)
+    if (this.drainTimers.has(res)) return
+    const timer = setTimeout(() => {
+      this.dropSubscriber(res, true)
+    }, this.drainTimeoutMs)
+    timer.unref?.()
+    this.drainTimers.set(res, timer)
+    res.once("drain", () => {
+      this.initQueuedBytes.delete(res)
+      this.clearDrainTimer(res)
+    })
+  }
+
+  private dropSubscriber(res: ServerResponse, destroy = false): void {
+    this.initQueuedBytes.delete(res)
+    this.clearDrainTimer(res)
+    this.subscribers.delete(res)
+    if (destroy) {
       try {
-        res.write(payload)
+        res.destroy()
       } catch {
-        this.subscribers.delete(res)
+        // Ignore already-destroyed streams.
       }
     }
+  }
+
+  private writeToSubscriber(res: ServerResponse, payload: string, isInit = false): boolean {
+    if (res.writableEnded || res.destroyed) {
+      this.dropSubscriber(res)
+      return false
+    }
+    const initExempt = this.initQueuedBytes.get(res) ?? 0
+    const steadyBacklog = Math.max(0, res.writableLength - initExempt)
+    // Exempt only the initial `init` bytes while they drain, but still enforce
+    // `maxBackpressureBytes` on subsequent broadcasts so a stalled reader cannot
+    // queue unbounded new events before `drainTimeoutMs` fires.
+    if (!isInit && steadyBacklog > this.maxBackpressureBytes) {
+      this.dropSubscriber(res, true)
+      return false
+    }
+    try {
+      const ok = res.write(payload)
+      const postBacklog = Math.max(0, res.writableLength - initExempt)
+      if (!isInit && postBacklog > this.maxBackpressureBytes) {
+        this.dropSubscriber(res, true)
+        return false
+      }
+      if (!ok) {
+        this.armDrainTimeout(res, isInit ? Buffer.byteLength(payload, "utf8") : 0)
+      }
+      return true
+    } catch {
+      this.dropSubscriber(res, true)
+      return false
+    }
+  }
+
+  private broadcast(payload: string): void {
+    for (const res of [...this.subscribers]) {
+      this.writeToSubscriber(res, payload)
+    }
+  }
+
+  get subscriberCount(): number {
+    return this.subscribers.size
   }
 
   record(entry: Omit<InspectedRequest, "id">): InspectedRequest {
@@ -294,24 +382,37 @@ export class ProxyInspector {
     }
   }
 
-  subscribe(res: ServerResponse, extraHeaders: Record<string, string> = {}): void {
+  subscribe(res: ServerResponse, extraHeaders: Record<string, string> = {}): boolean {
+    if (this.subscribers.size >= this.maxSubscribers) {
+      res.writeHead(503, {
+        ...extraHeaders,
+        "content-type": "application/json; charset=utf-8",
+        "retry-after": "5",
+      })
+      res.end(JSON.stringify({ error: "Too many active inspector SSE subscribers." }))
+      return false
+    }
     res.writeHead(200, {
       ...extraHeaders,
       "content-type": "text/event-stream; charset=utf-8",
       "cache-control": "no-cache, no-transform",
       connection: "keep-alive",
     })
-    res.write(
-      `event: init\ndata: ${JSON.stringify({ items: this.items, approvals: this.approvalsSnapshot })}\n\n`,
-    )
     this.subscribers.add(res)
     res.on("close", () => {
-      this.subscribers.delete(res)
+      this.dropSubscriber(res)
     })
+    res.on("error", () => {
+      this.dropSubscriber(res)
+    })
+    const initPayload = `event: init\ndata: ${JSON.stringify({ items: this.items, approvals: this.approvalsSnapshot })}\n\n`
+    return this.writeToSubscriber(res, initPayload, true)
   }
 
   closeAll(): void {
     for (const res of [...this.subscribers]) {
+      this.initQueuedBytes.delete(res)
+      this.clearDrainTimer(res)
       try {
         res.end()
       } catch {

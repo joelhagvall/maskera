@@ -1,6 +1,4 @@
 import { createHash, randomUUID } from "node:crypto"
-import { createReadStream } from "node:fs"
-import { type FileHandle, mkdir, open } from "node:fs/promises"
 import {
   type ClientRequest,
   createServer,
@@ -11,13 +9,13 @@ import {
   type ServerResponse,
 } from "node:http"
 import { Agent as HttpsAgent, request as httpsRequest } from "node:https"
-import { dirname, posix } from "node:path"
-import { createInterface } from "node:readline"
+import { posix } from "node:path"
 import { StringDecoder } from "node:string_decoder"
 import { promisify } from "node:util"
 import * as zlib from "node:zlib"
 import type { RedactionProfile } from "maskera"
 import { ApprovalBroker, type ApprovalMode } from "./approvals"
+import { hydrateAuditLogChain, RotatingAuditLogWriter } from "./audit-log"
 import { runDoctor } from "./doctor"
 import {
   createMaskeraEngine,
@@ -27,7 +25,6 @@ import {
 } from "./engine"
 import { runGuard } from "./guard"
 import {
-  createAuditLogHydrator,
   type InspectedRequest,
   type ProtectionMode,
   ProxyInspector,
@@ -35,8 +32,19 @@ import {
   renderInspectorHtml,
 } from "./inspector"
 import { SpanLru } from "./lru"
+import {
+  computeProxyProof,
+  generateProxySecret,
+  isValidNonce,
+  isValidProxySecret,
+  PROXY_NONCE_HEADER,
+  PROXY_PROOF_HEADER,
+  PROXY_VERSION_HEADER,
+  removeProxySecret,
+  writeProxySecret,
+} from "./proxy-proof"
 import { C413ReceiptLedger } from "./receipts"
-import { createMaskeraMcpServer, type MaskeraMcpPolicy } from "./server"
+import { createMaskeraMcpServer, type MaskeraMcpPolicy, SERVER_VERSION } from "./server"
 import { CompiledRestorerTrie, type CompiledTrieNode, SessionVault } from "./vault"
 
 export interface ProxyOptions {
@@ -80,6 +88,14 @@ export interface ProxyOptions {
   ocr?: boolean
   /** Optional local JSONL file for metadata-only audit logs (counts only, never raw PII). */
   auditLogPath?: string
+  /** Optional max byte size per audit log file before rotation (defaults to 10 MiB). */
+  auditLogMaxBytes?: number
+  /** Optional max rotated audit log archives to retain (defaults to 5). */
+  auditLogMaxFiles?: number
+  /** Optional override HMAC secret for local warm-proxy identity proof (testing). */
+  proxySecret?: string
+  /** Optional override directory for per-port proxy secret files (testing). */
+  proxySecretDir?: string
   /** Optional safe metadata logger (never receives raw PII). */
   onLog?: (message: string) => void
 }
@@ -4090,7 +4106,17 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
     approvals.clearOwner(owner)
     mcpServerInstance?.clearOwner(owner)
   })
-  const receiptLedger = new C413ReceiptLedger()
+  const rawConfiguredSecret = options.proxySecret ?? process.env.MASKERA_PROXY_SECRET?.trim()
+  if (
+    rawConfiguredSecret !== undefined &&
+    rawConfiguredSecret !== "" &&
+    !isValidProxySecret(rawConfiguredSecret)
+  ) {
+    throw new Error(
+      "Invalid MASKERA_PROXY_SECRET / proxySecret: expected 32 to 128 hexadecimal characters.",
+    )
+  }
+  const proxySecret = rawConfiguredSecret || generateProxySecret()
   const MAX_TRACKED_PROXY_SESSIONS = 200
   const messageTokensBySession = new Map<string, Set<string>>()
   const externalToolTokensBySession = new Map<string, Set<string>>()
@@ -4124,23 +4150,18 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
   let totalFallbacks = 0
   let boundPort = requestedPort
   let boundUrl = `http://${host}:${requestedPort}`
-  let auditChain = Promise.resolve()
-  let auditFileHandle: FileHandle | null = null
+  let auditWriter: RotatingAuditLogWriter | null = null
   let mcpServerInstance: ReturnType<typeof createMaskeraMcpServer> | null = null
+  let hydratedReceiptSeq: number | undefined
+  let hydratedReceiptHash: string | undefined
 
   if (auditLogPath) {
-    await mkdir(dirname(auditLogPath), { recursive: true })
-    auditFileHandle = await open(auditLogPath, "a", 0o600)
     try {
-      const hydrator = createAuditLogHydrator()
-      const rl = createInterface({
-        input: createReadStream(auditLogPath, { encoding: "utf8" }),
-        crlfDelay: Number.POSITIVE_INFINITY,
-      })
-      for await (const line of rl) {
-        hydrator.pushLine(line)
+      const hydrated = await hydrateAuditLogChain(auditLogPath)
+      if (hydrated.lastReceiptSeq !== null && hydrated.lastReceiptHash !== null) {
+        hydratedReceiptSeq = hydrated.lastReceiptSeq
+        hydratedReceiptHash = hydrated.lastReceiptHash
       }
-      const hydrated = hydrator.finish()
       if (hydrated.totals.requests > 0 || hydrated.skippedLines > 0) {
         totalRequests = hydrated.totals.requests
         totalRedactions = hydrated.totals.redactions
@@ -4151,13 +4172,42 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
         totalFallbacks = hydrated.totals.fallbacks
         inspector.hydrate(hydrated.entries)
         log(
-          `[maskera-proxy] hydrated ${hydrated.totals.requests} audit log entries (${hydrated.skippedLines} skipped)`,
+          `[maskera-proxy] hydrated ${hydrated.totals.requests} audit log entries from ${hydrated.filesRead} file(s) (${hydrated.skippedLines} skipped)`,
         )
       }
     } catch (err) {
       log(
         `[maskera-proxy] audit log read error: ${err instanceof Error ? err.message : String(err)}`,
       )
+    }
+    auditWriter = new RotatingAuditLogWriter({
+      filePath: auditLogPath,
+      maxBytes: options.auditLogMaxBytes,
+      maxFiles: options.auditLogMaxFiles,
+      initialTip:
+        hydratedReceiptSeq !== undefined && hydratedReceiptHash !== undefined
+          ? { seq: hydratedReceiptSeq, hash: hydratedReceiptHash }
+          : null,
+      onError: (err) => {
+        log(
+          `[maskera-proxy] audit log write error: ${err instanceof Error ? err.message : String(err)}`,
+        )
+      },
+    })
+    await auditWriter.open()
+  }
+
+  const receiptLedger = new C413ReceiptLedger({
+    initialSeq: hydratedReceiptSeq,
+    initialPrevHash: hydratedReceiptHash,
+  })
+
+  function buildProofHeaders(req: IncomingMessage, route: string): Record<string, string> {
+    const nonce = req.headers[PROXY_NONCE_HEADER]
+    if (!isValidNonce(nonce)) return {}
+    return {
+      [PROXY_VERSION_HEADER]: SERVER_VERSION,
+      [PROXY_PROOF_HEADER]: computeProxyProof(proxySecret, nonce, route),
     }
   }
 
@@ -4246,7 +4296,7 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
           countsByLabel: entry.counts,
         })
       : undefined
-    if (auditFileHandle) {
+    if (auditWriter) {
       // Strictly metadata, counts, and zero-PII signed receipt on disk (never raw text).
       const auditLine = JSON.stringify({
         timestamp: entry.timestamp,
@@ -4264,17 +4314,7 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
         ...(entry.warnings && entry.warnings.length > 0 ? { warnings: entry.warnings } : {}),
         c413Receipt: receipt,
       })
-      const handle = auditFileHandle
-      auditChain = auditChain.then(() =>
-        handle.write(`${auditLine}\n`, null, "utf8").then(
-          () => undefined,
-          (err) => {
-            log(
-              `[maskera-proxy] audit log write error: ${err instanceof Error ? err.message : String(err)}`,
-            )
-          },
-        ),
-      )
+      auditWriter.writeLine(auditLine)
     }
   }
 
@@ -4555,15 +4595,33 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
           : options.customTerms
         const includeRedacted =
           parsedGuard.includeRedacted === true || parsedGuard.preserveJsonStructure === true
-        const guardRes = await runGuard(parsedGuard.raw, engine, {
-          mode: guardMode,
-          profile: guardProfile,
-          customTerms: guardTerms,
-          preserveJsonStructure: parsedGuard.preserveJsonStructure === true,
-          includeRedacted,
-        })
+        let guardRes: Awaited<ReturnType<typeof runGuard>>
+        try {
+          guardRes = await runGuard(parsedGuard.raw, engine, {
+            mode: guardMode,
+            profile: guardProfile,
+            customTerms: guardTerms,
+            preserveJsonStructure: parsedGuard.preserveJsonStructure === true,
+            includeRedacted,
+          })
+        } catch (err) {
+          res.writeHead(502, {
+            ...INSPECTOR_SECURITY_HEADERS,
+            ...buildProofHeaders(req, "/_maskera/guard"),
+            "content-type": "application/json; charset=utf-8",
+          })
+          res.end(
+            JSON.stringify({
+              error: {
+                message: err instanceof Error ? err.message : String(err),
+              },
+            }),
+          )
+          return
+        }
         res.writeHead(200, {
           ...INSPECTOR_SECURITY_HEADERS,
+          ...buildProofHeaders(req, "/_maskera/guard"),
           "content-type": "application/json; charset=utf-8",
         })
         res.end(
@@ -4598,6 +4656,7 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
       }
       res.writeHead(200, {
         ...INSPECTOR_SECURITY_HEADERS,
+        ...buildProofHeaders(req, "/_maskera/status"),
         "content-type": "application/json; charset=utf-8",
       })
       res.end(JSON.stringify(payload, null, 2))
@@ -5532,6 +5591,12 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
   boundPort = actualPort
   boundUrl = `http://${host}:${actualPort}`
 
+  await writeProxySecret(actualPort, proxySecret, options.proxySecretDir).catch((err) => {
+    log(
+      `[maskera-proxy] could not persist proxy secret file: ${err instanceof Error ? err.message : String(err)}`,
+    )
+  })
+
   type ProxyLifecycleState =
     | { phase: "listening" }
     | { phase: "closing"; promise: Promise<void> }
@@ -5572,11 +5637,11 @@ export async function startMaskeraProxy(options: ProxyOptions = {}): Promise<Run
           await new Promise<void>((resolveClose, rejectClose) => {
             server.close((err) => (err ? rejectClose(err) : resolveClose()))
           })
-          await auditChain
-          if (auditFileHandle) {
-            const handle = auditFileHandle
-            auditFileHandle = null
-            await handle.close().catch(() => {})
+          await removeProxySecret(actualPort, proxySecret, options.proxySecretDir).catch(() => {})
+          if (auditWriter) {
+            const writer = auditWriter
+            auditWriter = null
+            await writer.close()
           }
         } finally {
           lifecycle = { phase: "closed" }

@@ -10,12 +10,30 @@ export {
   type ApprovalStatus,
   type ApprovalSummary,
 } from "./approvals"
+export { type AtomicWriteOptions, writeFileAtomically } from "./atomic-write"
+export {
+  type AuditLogSummary,
+  DEFAULT_AUDIT_MAX_BYTES,
+  DEFAULT_AUDIT_MAX_FILES,
+  formatAuditSummary,
+  type HydratedAuditLogChain,
+  hydrateAuditLogChain,
+  type LatencySummary,
+  listAuditLogFilesChronological,
+  parseDurationMs,
+  type RotatingAuditLogOptions,
+  RotatingAuditLogWriter,
+  summarizeAuditLog,
+} from "./audit-log"
 export {
   type DoctorCheck,
   type DoctorCheckStatus,
   type DoctorReport,
   type DoctorSampleProof,
   formatDoctorReport,
+  type HookCommandRunner,
+  type ParsedGuardHookCommand,
+  parseMaskeraGuardCommand,
   runDoctor,
   writeDoctorReceipt,
 } from "./doctor"
@@ -40,9 +58,18 @@ export {
   runGuardViaWarmProxy,
 } from "./guard"
 export {
+  type LoopbackTarget,
+  type ProxyProbeResult,
+  parseLoopbackOrigin,
+  probeVerifiedMaskeraProxy,
+} from "./guard-client"
+export {
   type AuditLogHydration,
   type AuditLogTotals,
+  DEFAULT_SUBSCRIBER_DRAIN_TIMEOUT_MS,
   type InspectedRequest,
+  MAX_INSPECTOR_SUBSCRIBERS,
+  MAX_SUBSCRIBER_BACKPRESSURE_BYTES,
   type ProtectionMode,
   ProxyInspector,
   parseAuditLogContent,
@@ -58,7 +85,11 @@ export {
   type InstallTransport,
   isInstallClient,
   runInstall,
+  runUninstall,
   SUPPORTED_CLIENTS,
+  type UninstallOptions,
+  type UninstallResult,
+  validateInstallTargets,
 } from "./install"
 export {
   createSseRestorer,
@@ -74,6 +105,22 @@ export {
   StreamingRestorer,
   startMaskeraProxy,
 } from "./proxy"
+export {
+  computeProxyProof,
+  generateProxyNonce,
+  generateProxySecret,
+  getProxySecretDir,
+  getProxySecretPath,
+  isValidNonce,
+  isValidProxySecret,
+  PROXY_NONCE_HEADER,
+  PROXY_PROOF_HEADER,
+  PROXY_VERSION_HEADER,
+  readProxySecret,
+  removeProxySecret,
+  verifyProxyProof,
+  writeProxySecret,
+} from "./proxy-proof"
 export {
   type C413DomainStatus,
   type C413EgressReceipt,

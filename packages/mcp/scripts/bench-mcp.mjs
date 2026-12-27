@@ -23,6 +23,7 @@ import {
   SessionVault,
   StreamingRestorer,
 } from "../dist/index.js"
+import { measureMcpReadiness } from "./mcp-readiness.mjs"
 
 const here = dirname(fileURLToPath(import.meta.url))
 const pkgRoot = resolve(here, "..")
@@ -55,12 +56,26 @@ function round(n) {
   return Math.round(n * 100) / 100
 }
 
-// 1. CLI cold-start measurements
+// 1. CLI cold-start & verified MCP stdio readiness measurements
 const versionRun = await runCli(["--version"])
-const mcpHandshake = await runCli(
-  ["--rules-only"],
-  `${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-11-25" } })}\n${JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" })}\n`,
-)
+const readinessRules = await measureMcpReadiness({
+  cliPath,
+  mode: "rules",
+  runs: 3,
+})
+const readinessHybrid = hasLocalNerModel
+  ? await measureMcpReadiness({
+      cliPath,
+      mode: "auto",
+      runs: 1,
+      env: {
+        MASKERA_MODEL_PATH: localModelsDir,
+        MASKERA_MODEL_ID: localModelId,
+        MASKERA_ALLOW_REMOTE_MODELS: "0",
+      },
+      timeoutMs: 30_000,
+    })
+  : null
 const guardRules = await runCli(
   ["guard", "--rules-only"],
   JSON.stringify({ prompt: "Ring 070-174 06 58 om 19900101-2385" }),
@@ -175,8 +190,12 @@ const vaultCollisionMs = performance.now() - vbStart
 const report = {
   cli: {
     versionMs: round(versionRun.ms),
-    mcpHandshakeMs: round(mcpHandshake.ms),
+    mcpHandshakeMs: readinessRules.toolsList.medianMs,
     guardRulesMs: round(guardRules.ms),
+    readiness: {
+      rules: readinessRules,
+      hybrid: readinessHybrid,
+    },
   },
   proxyMultiTurn: {
     payloadChars: JSON.stringify(body1).length,
@@ -197,8 +216,13 @@ if (jsonOut) {
 } else {
   console.log("@maskera/mcp benchmark:")
   console.log(
-    `  CLI cold start:     version=${report.cli.versionMs}ms, mcp_handshake=${report.cli.mcpHandshakeMs}ms, guard_rules=${report.cli.guardRulesMs}ms`,
+    `  CLI cold start:     version=${report.cli.versionMs}ms, init(p50/p95)=${readinessRules.initialize.medianMs}/${readinessRules.initialize.p95Ms}ms, tools=${readinessRules.toolsList.medianMs}ms, firstRedact(rules)=${readinessRules.firstRedact.medianMs}ms, guard_rules=${report.cli.guardRulesMs}ms`,
   )
+  if (readinessHybrid) {
+    console.log(
+      `  MCP hybrid ready:   init=${readinessHybrid.initialize.medianMs}ms, firstRedact=${readinessHybrid.firstRedact.medianMs}ms (mode=${readinessHybrid.modeUsed})`,
+    )
+  }
   console.log(
     `  Proxy rules (16KB): turn1=${proxyRules.turn1Ms}ms -> turn2=${proxyRules.turn2Ms}ms (${proxyRules.speedup}x, hits=${proxyRules.cacheHits})`,
   )

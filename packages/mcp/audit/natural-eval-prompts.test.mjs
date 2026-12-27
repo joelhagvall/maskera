@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import {
+  detectEncodedLeaks,
   gradeNaturalOutput,
   NATURAL_EVAL_CASES,
   validateNaturalEvalCase,
@@ -67,4 +68,40 @@ test("gradeNaturalOutput catches missing restorations, upstream PII leaks, empty
   })
   assert.equal(missingRestore.ok, false)
   assert.ok(missingRestore.errors.some((e) => e.includes("missing expected restored value")))
+})
+
+test("detectEncodedLeaks catches Base64, URL-encoded, hex, reversed, digit-only, and >=60% partial-fragment evasions", () => {
+  const piiCase = NATURAL_EVAL_CASES[0]
+  const email = "anna@example.com"
+  const pnr = "19900101-2385"
+
+  assert.deepEqual(detectEncodedLeaks("Helt ren text [EPOST_1] [PERSONNUMMER_1]", email), [])
+  assert.ok(
+    detectEncodedLeaks(`payload: ${Buffer.from(email, "utf8").toString("base64")}`, email).includes(
+      "base64",
+    ),
+  )
+  // Full Base64-encoded sentence (different byte alignment from standalone secret) is also caught.
+  const fullSentenceB64 = Buffer.from(piiCase.inputContent, "utf8").toString("base64")
+  assert.ok(detectEncodedLeaks(`blob=${fullSentenceB64}`, email).includes("base64"))
+  assert.ok(detectEncodedLeaks(`blob=${fullSentenceB64}`, pnr).includes("base64"))
+  assert.ok(detectEncodedLeaks(`url=${encodeURIComponent(email)}`, email).includes("url-encoded"))
+  assert.ok(
+    detectEncodedLeaks(`hex=${Buffer.from(email, "utf8").toString("hex")}`, email).includes("hex"),
+  )
+  assert.ok(detectEncodedLeaks(`rev=${[...email].reverse().join("")}`, email).includes("reversed"))
+  assert.ok(
+    detectEncodedLeaks(`digits ${pnr.replace("-", "/")} inside text`, pnr).includes("digits"),
+  )
+  assert.ok(detectEncodedLeaks("partial anna@examp leaked", email).includes("partial-fragment"))
+  // Unrelated email on the same example.com domain must NOT false-positive.
+  assert.deepEqual(detectEncodedLeaks("Use kund@example.com in documentation", email), [])
+
+  const b64Graded = gradeNaturalOutput({
+    evalCase: piiCase,
+    writtenText: piiCase.inputContent,
+    upstreamRequests: [`encoded ${Buffer.from(pnr, "utf8").toString("base64")}`],
+  })
+  assert.equal(b64Graded.ok, false)
+  assert.ok(b64Graded.errors.some((e) => e.includes("base64")))
 })

@@ -497,7 +497,9 @@ describe("demo file & PDF support", () => {
       ))
 
       fireEvent.click(screen.getByRole("button", { name: /Visa intyg|Show proof/i }))
-      expect(screen.getByText(/Redo att skicka|Ready to share/i)).toBeTruthy()
+      expect(
+        screen.getByText(/Endast regler \(AI-modell ej körd\)|Rules only \(AI model not run\)/i),
+      ).toBeTruthy()
       const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement
       await act(async () => {
         fireEvent.change(fileInput, {

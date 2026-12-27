@@ -430,6 +430,11 @@ async function runBrowserSuite(browserName, origin, tmpDir, fixtures) {
     const receiptBtn = page.getByRole("button", { name: sv.outputCard.showReceipt, exact: true })
     await receiptBtn.click()
     await page.locator("#c413-receipt").waitFor({ state: "visible", timeout: 5_000 })
+    await page.waitForFunction(
+      (okText) => (document.querySelector("#c413-receipt")?.textContent ?? "").includes(okText),
+      sv.outputCard.receiptStatusOk,
+      { timeout: 15_000 },
+    )
     const receiptText = (await page.locator("#c413-receipt").textContent()) ?? ""
     if (!receiptText.includes(sv.outputCard.receiptStatusOk)) {
       throw new Error(`[${browserName}] C-413/23 proof panel did not show ready status`)

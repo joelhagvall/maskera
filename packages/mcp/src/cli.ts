@@ -5,7 +5,7 @@ import { format } from "node:util"
 import type { RedactionProfile } from "maskera"
 import type { ApprovalMode } from "./approvals"
 import type { MaskeraEngine, MaskMode } from "./engine"
-import type { InstallClient, InstallResult, InstallTransport } from "./install"
+import type { InstallClient, InstallResult, InstallTransport, UninstallResult } from "./install"
 import type { ServiceAction } from "./service"
 import { updateNotice } from "./update-notice"
 
@@ -32,7 +32,17 @@ async function resolveCliVersion(): Promise<string> {
   return (createRequire(import.meta.url)("../package.json") as { version: string }).version
 }
 
-type Subcommand = "mcp" | "proxy" | "wrap" | "guard" | "redact" | "install" | "doctor" | "service"
+type Subcommand =
+  | "mcp"
+  | "proxy"
+  | "wrap"
+  | "guard"
+  | "redact"
+  | "install"
+  | "uninstall"
+  | "audit"
+  | "doctor"
+  | "service"
 
 interface ParsedCli {
   command: Subcommand
@@ -77,6 +87,9 @@ interface ParsedCli {
   verify: boolean
   // service flags
   serviceAction?: ServiceAction
+  // audit flags
+  auditAction?: "summary"
+  since?: string
   // doctor / receipt flags
   proxyUrl?: string
   receiptPath?: string
@@ -103,6 +116,8 @@ function parseArgs(argv: readonly string[]): ParsedCli {
     argv[0] === "redact" ||
     argv[0] === "mcp" ||
     argv[0] === "install" ||
+    argv[0] === "uninstall" ||
+    argv[0] === "audit" ||
     argv[0] === "doctor" ||
     argv[0] === "service"
   ) {
@@ -148,6 +163,8 @@ function parseArgs(argv: readonly string[]): ParsedCli {
   let dryRun = false
   let verify = true
   let serviceAction: ServiceAction | undefined
+  let auditAction: "summary" | undefined
+  let since: string | undefined
   let proxyUrl: string | undefined
   let receiptPath: string | undefined
   let json = false
@@ -286,7 +303,13 @@ function parseArgs(argv: readonly string[]): ParsedCli {
       proxyUrl = nextVal().trim()
     } else if (flag === "--receipt") {
       receiptPath = nextVal(true)
-    } else if (command === "install" && !arg.startsWith("-") && !client) {
+    } else if (flag === "--since") {
+      since = nextVal().trim()
+    } else if (
+      (command === "install" || command === "uninstall") &&
+      !arg.startsWith("-") &&
+      !client
+    ) {
       if (arg === "all") {
         client = "all"
       } else if (isInstallClient(arg)) {
@@ -296,6 +319,11 @@ function parseArgs(argv: readonly string[]): ParsedCli {
           `Unknown client "${arg}". Expected one of: ${SUPPORTED_CLIENTS.join(", ")}, or all.`,
         )
       }
+    } else if (command === "audit" && !arg.startsWith("-") && !auditAction) {
+      if (arg !== "summary") {
+        throw new Error(`Unknown audit action "${arg}". Expected: summary.`)
+      }
+      auditAction = "summary"
     } else if (command === "redact" && !arg.startsWith("-") && !file) {
       file = arg
     } else if (command === "service" && !arg.startsWith("-") && !serviceAction) {
@@ -351,6 +379,8 @@ function parseArgs(argv: readonly string[]): ParsedCli {
     dryRun,
     verify,
     serviceAction,
+    auditAction,
+    since,
     proxyUrl,
     receiptPath,
     json,
@@ -370,6 +400,8 @@ function printHelp(version: string): void {
       "  maskera-mcp guard              [--redact] [--file <path>] [--out <path>] [--proxy-url <url>] [--no-proxy] [--rules-only]",
       "  maskera-mcp redact <file>      [-o|--out <new.txt>] [--profile general|clinical] [--rules-only] [--json]",
       `  maskera-mcp install [client|all] [--transport stdio|http] [--url <http://127.0.0.1:8787/mcp>] [--root <dir>] [--apply] [--project] [--with-hook] [--no-raw-restore] [--read-only] [--config <path>] [--receipt <file.json>] [--no-verify] [--dry-run]`,
+      `  maskera-mcp uninstall [client|all] [--apply] [--project] [--config <path>] [--dry-run] [--json]`,
+      "  maskera-mcp audit summary      [--file <file.jsonl>] [--since 24h] [--json]",
       "  maskera-mcp doctor             [--root <dir>] [--proxy-url <url>] [--receipt <file.json>] [--rules-only] [--json]",
       "  maskera-mcp service <install|status|uninstall> [--port 8787] [--root <dir>] [--no-raw-restore] [--rules-only] [--dry-run] [--json]",
       "",
@@ -380,6 +412,8 @@ function printHelp(version: string): void {
       "  guard     Check stdin (exit 2 on detection). File checks always exit 2. Use --file with --redact --out <new.txt> for a private text draft.",
       "  redact    Save an unverified local UTF-8 draft (.txt only). Do not share.",
       `  install   Auto-detect or configure an MCP client (${SUPPORTED_CLIENTS.join(", ")}, or all) + optional guard hook (--with-hook) + setup receipt`,
+      `  uninstall Remove only Maskera's MCP entry and guard hook from a client (${SUPPORTED_CLIENTS.join(", ")}, or all)`,
+      "  audit     Summarize local zero-PII proxy audit logs across rotated archives (maskera-mcp audit summary)",
       "  doctor    Verify Node runtime, workspace roots, local Swedish PII roundtrip, and running proxy + /mcp",
       "  service   Install, inspect, or remove a local launchd (macOS) or systemd --user (Linux) background proxy service",
       "",
@@ -481,7 +515,45 @@ function formatSingleInstallHuman(installed: InstallResult): string {
   return `${lines.join("\n")}\n`
 }
 
+function formatSingleUninstallHuman(removed: UninstallResult): string {
+  const lines: string[] = []
+  if (removed.applied && removed.command) {
+    lines.push(`Removed Maskera from ${removed.client}:`)
+    lines.push(`  ${removed.command}`)
+    if (removed.applyOutput) lines.push(`  ${removed.applyOutput}`)
+  } else if (removed.written && removed.configPath) {
+    lines.push(`Removed Maskera from ${removed.configPath} (${removed.client}).`)
+  } else if (removed.command) {
+    lines.push(
+      `Run this command to remove Maskera from ${removed.client} (or pass --apply to run it automatically):`,
+    )
+    lines.push(`  ${removed.command}`)
+  } else if (removed.removed && removed.configPath) {
+    lines.push(`Dry run: would remove Maskera from ${removed.configPath} (${removed.client}).`)
+  } else {
+    lines.push(`No Maskera MCP entry found for ${removed.client}.`)
+  }
+  if (removed.hookRemoved && removed.hookPath) {
+    lines.push(
+      removed.hookWritten
+        ? `Removed Maskera PII guard hook from ${removed.hookPath}.`
+        : `Dry run: would remove Maskera PII guard hook from ${removed.hookPath}.`,
+    )
+  }
+  return `${lines.join("\n")}\n`
+}
+
 async function main(): Promise<void> {
+  // Never let a closed stderr pipe turn a guard block (exit 2) into exit 0.
+  process.stderr.on("error", (err: NodeJS.ErrnoException) => {
+    if (err.code === "EPIPE") return
+    throw err
+  })
+  process.stdout.on("error", (err: NodeJS.ErrnoException) => {
+    if (err.code === "EPIPE") process.exit(isGuardCommand ? 2 : 0)
+    throw err
+  })
+
   const args = parseArgs(process.argv.slice(2))
 
   if (args.version) {
@@ -537,8 +609,101 @@ async function main(): Promise<void> {
     return
   }
 
+  if (args.command === "audit") {
+    const filePath = args.file ?? args.auditLogPath
+    if (!filePath) {
+      throw new Error("Missing audit log path. Pass --file <path.jsonl> or set MASKERA_AUDIT_LOG.")
+    }
+    const { formatAuditSummary, parseDurationMs, summarizeAuditLog } = await import("./audit-log")
+    const sinceMs = args.since ? parseDurationMs(args.since) : undefined
+    const summary = await summarizeAuditLog({ filePath, sinceMs })
+    if (args.json) {
+      process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`)
+    } else {
+      process.stdout.write(formatAuditSummary(summary))
+    }
+    return
+  }
+
+  if (args.command === "uninstall") {
+    const { detectInstalledClients, runUninstall } = await import("./install")
+    let targets: InstallClient[] = []
+    if (!args.client) {
+      const detected = await detectInstalledClients()
+      if (detected.length === 1 && detected[0]) {
+        targets = [detected[0]]
+      } else if (detected.length > 1) {
+        if (args.json) {
+          process.stdout.write(`${JSON.stringify({ detected }, null, 2)}\n`)
+          return
+        }
+        process.stdout.write(
+          [
+            `Detected clients: ${detected.join(", ")}`,
+            "",
+            "Run uninstall for one client, or pass 'all' to remove Maskera from all detected clients:",
+            ...detected.map((c) => `  npx -y @maskera/mcp uninstall ${c}`),
+            "  npx -y @maskera/mcp uninstall all",
+            "",
+          ].join("\n"),
+        )
+        return
+      } else {
+        throw new Error(
+          `No supported AI client detected. Specify one explicitly: maskera-mcp uninstall <${SUPPORTED_CLIENTS.join("|")}>`,
+        )
+      }
+    } else if (args.client === "all") {
+      const detected = await detectInstalledClients()
+      if (detected.length === 0) {
+        throw new Error(
+          `No supported AI client detected for "uninstall all". Specify one explicitly: maskera-mcp uninstall <${SUPPORTED_CLIENTS.join("|")}>`,
+        )
+      }
+      targets = detected
+    } else {
+      targets = [args.client]
+    }
+    const results: Array<UninstallResult | { client: InstallClient; error: string }> = []
+    let hadError = false
+    for (const targetClient of targets) {
+      try {
+        results.push(
+          await runUninstall({
+            client: targetClient,
+            configPath: targets.length === 1 ? args.configPath : undefined,
+            apply: args.apply,
+            project: args.project,
+            dryRun: args.dryRun,
+          }),
+        )
+      } catch (err) {
+        hadError = true
+        results.push({
+          client: targetClient,
+          error: err instanceof Error ? err.message : String(err),
+        })
+      }
+    }
+    if (args.json) {
+      process.stdout.write(
+        `${JSON.stringify(results.length === 1 ? results[0] : { clients: results }, null, 2)}\n`,
+      )
+    } else {
+      for (const item of results) {
+        if ("error" in item) {
+          process.stderr.write(`Failed to uninstall ${item.client}: ${item.error}\n`)
+        } else {
+          process.stdout.write(formatSingleUninstallHuman(item))
+        }
+      }
+    }
+    if (hadError) process.exit(1)
+    return
+  }
+
   if (args.command === "install") {
-    const { detectInstalledClients, runInstall } = await import("./install")
+    const { detectInstalledClients, runInstall, validateInstallTargets } = await import("./install")
     let targets: InstallClient[] = []
     if (!args.client) {
       const detected = await detectInstalledClients()
@@ -580,6 +745,12 @@ async function main(): Promise<void> {
       targets = [args.client]
     }
 
+    await validateInstallTargets(targets, {
+      configPath: targets.length === 1 ? args.configPath : undefined,
+      project: args.project,
+      withHook: args.withHook,
+    })
+
     const results: InstallResult[] = []
     for (const targetClient of targets) {
       results.push(
@@ -616,6 +787,8 @@ async function main(): Promise<void> {
       receipt = await runDoctor({
         engine: verifyEngine,
         roots: args.roots,
+        cwd: process.cwd(),
+        checkHooks: !args.dryRun && Boolean(args.withHook),
         mode: args.defaultMode,
         profile: args.profile,
         customTerms: args.customTerms.length > 0 ? args.customTerms : undefined,
@@ -808,16 +981,15 @@ async function main(): Promise<void> {
         raw = await readStdinAll()
       }
 
-      // Reuse a warm local proxy's already-loaded ONNX model when running in hybrid
-      // mode (or when --proxy-url was explicitly passed) so hooks finish in ~10ms
-      // instead of cold-loading 68 MB per invocation. Falls back locally if offline.
-      const { runGuard, runGuardViaWarmProxy } = await import("./guard")
+      // Reuse a verified warm local proxy's already-loaded ONNX model via the
+      // zero-dependency guard-client BEFORE loading `maskera` or the engine so
+      // hooks finish in ~10ms instead of cold-loading 68 MB per invocation.
       const shouldTryWarmProxy =
         !args.noProxy && (args.defaultMode !== "rules" || Boolean(args.proxyUrl))
       const warmProxyUrl = args.proxyUrl ?? process.env.MASKERA_PROXY_URL ?? "http://127.0.0.1:8787"
 
       const warmResult = shouldTryWarmProxy
-        ? await runGuardViaWarmProxy(raw, {
+        ? await (await import("./guard-client")).runGuardViaWarmProxy(raw, {
             proxyUrl: warmProxyUrl,
             mode: args.defaultMode,
             profile: args.profile,
@@ -829,7 +1001,9 @@ async function main(): Promise<void> {
 
       const result =
         warmResult ??
-        (await runGuard(raw, await buildEngine(args), {
+        (await (
+          await import("./guard")
+        ).runGuard(raw, await buildEngine(args), {
           mode: args.defaultMode,
           profile: args.profile,
           customTerms: args.customTerms.length > 0 ? args.customTerms : undefined,
@@ -909,6 +1083,8 @@ async function main(): Promise<void> {
     const report = await runDoctor({
       engine,
       roots: args.roots,
+      cwd: process.cwd(),
+      checkHooks: true,
       mode: args.defaultMode,
       profile: args.profile,
       customTerms: args.customTerms.length > 0 ? args.customTerms : undefined,
@@ -978,6 +1154,7 @@ async function main(): Promise<void> {
     }
     process.on("SIGINT", shutdown)
     process.on("SIGTERM", shutdown)
+    process.on("SIGHUP", shutdown)
     return
   }
 

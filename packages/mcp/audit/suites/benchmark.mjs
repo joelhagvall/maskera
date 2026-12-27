@@ -24,6 +24,7 @@ import {
   StreamingRestorer,
   startMaskeraProxy,
 } from "../../dist/index.js"
+import { measureMcpReadiness } from "../../scripts/mcp-readiness.mjs"
 import { startEgressAuditor } from "../lib/canary.mjs"
 import {
   createSuiteCollector,
@@ -81,16 +82,24 @@ export async function runBenchmarkAudit() {
   }
 
   try {
-    // 1. CLI cold start
+    // 1. CLI cold start & verified MCP stdio readiness
     await suite.check(
       "cli-cold-start",
-      "Measures CLI cold start (--version and MCP handshake)",
+      "Measures CLI cold start (--version) and verified MCP stdio initialize/tools/first-redact readiness",
       async () => {
         const t0 = performance.now()
         const ver = await runProcess(process.execPath, [distCliPath, "--version"])
         assert.equal(ver.code, 0)
         metrics.cliColdStartMs = round(performance.now() - t0)
-        return `CLI cold start: ${metrics.cliColdStartMs}ms`
+        const readiness = await measureMcpReadiness({
+          cliPath: distCliPath,
+          mode: "rules",
+          runs: 3,
+        })
+        metrics.mcpInitializeMedianMs = readiness.initialize.medianMs
+        metrics.mcpInitializeP95Ms = readiness.initialize.p95Ms
+        metrics.mcpFirstRedactMedianMs = readiness.firstRedact.medianMs
+        return `CLI --version=${metrics.cliColdStartMs}ms, MCP init p50=${readiness.initialize.medianMs}ms (p95=${readiness.initialize.p95Ms}ms), firstRedact p50=${readiness.firstRedact.medianMs}ms`
       },
     )
 

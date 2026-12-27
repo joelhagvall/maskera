@@ -11,6 +11,7 @@ describe("bench-perf helpers", () => {
       dtypes: ["q4", "q8"],
       baseline: null,
       save: null,
+      rounds: 1,
     })
 
     assert.deepEqual(
@@ -18,6 +19,7 @@ describe("bench-perf helpers", () => {
         "--browser",
         "--json",
         "--dtypes=q4",
+        "--rounds=3",
         "--baseline",
         ".tmp/a.json",
         "--save=.tmp/b.json",
@@ -28,10 +30,12 @@ describe("bench-perf helpers", () => {
         dtypes: ["q4"],
         baseline: ".tmp/a.json",
         save: ".tmp/b.json",
+        rounds: 3,
       },
     )
 
     assert.throws(() => parseBenchPerfArgs(["--only=bogus"]), /Unsupported suite/)
+    assert.throws(() => parseBenchPerfArgs(["--rounds=0"]), /Invalid --rounds/)
   })
 
   it("builds deterministic synthetic corpora sized for throughput and edit-tail checks", () => {
@@ -43,10 +47,22 @@ describe("bench-perf helpers", () => {
     assert.equal(corpus.nerLong.split("\n\n").length, corpus.nerEditTail.split("\n\n").length)
   })
 
-  it("formats baseline speedup comparisons cleanly", () => {
+  it("formats baseline speedup comparisons, bootstrap CIs, and load warnings cleanly", () => {
     const current = {
-      host: { cpu: "Test CPU", cores: 8, node: "v24.0.0" },
-      core: { dense100kMs: 4.5, clean100kMs: 0.9, denseMbPerSec: 22, cleanMbPerSec: 110 },
+      host: {
+        cpu: "Test CPU",
+        cores: 8,
+        node: "v24.0.0",
+        load: { load1: 7.2, load5: 5.0, load15: 3.0, cores: 8, loadPerCore: 0.9 },
+      },
+      warnings: ["Elevated host load during benchmark"],
+      core: {
+        dense100kMs: 4.5,
+        clean100kMs: 0.9,
+        denseMbPerSec: 22,
+        cleanMbPerSec: 110,
+        samples: { dense100kMs: [4.4, 4.5, 4.6], clean100kMs: [0.85, 0.9, 0.95] },
+      },
       ner: {
         q4: {
           loadMs: 120,
@@ -60,12 +76,18 @@ describe("bench-perf helpers", () => {
       },
     }
     const baseline = {
-      core: { dense100kMs: 9.0, clean100kMs: 1.8 },
+      core: {
+        dense100kMs: 9.0,
+        clean100kMs: 1.8,
+        samples: { dense100kMs: [8.9, 9.0, 9.1], clean100kMs: [1.75, 1.8, 1.85] },
+      },
       ner: { q4: { shortMs: 20, mediumMs: 80, longMs: 300, editTailMs: 240 } },
     }
     const out = formatPerfReport(current, baseline)
     assert.match(out, /2\.00x faster/)
     assert.match(out, /20\.00x faster/)
+    assert.match(out, /95% CI/)
+    assert.match(out, /Elevated host load/)
   })
 })
 

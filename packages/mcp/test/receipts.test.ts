@@ -99,17 +99,30 @@ describe("C413ReceiptLedger (Ed25519 hash-chained zero-PII egress receipts)", ()
   it("keeps lazy per-slot JSON and CSV buffer caches byte-identical across interleaved reads and ring wrap-around", () => {
     const ledger = new C413ReceiptLedger({ maxReceipts: 3 })
     const assertParity = () => {
+      const list = ledger.list()
+      const first = list[0]
       const expectedJson = JSON.stringify({
         keyId: ledger.keyId,
         publicKeyPem: ledger.publicKeyPem,
-        receipts: ledger.list(),
+        receipts: list,
+        ...(first && first.body.seq > 1
+          ? { initialSeq: first.body.seq - 1, initialPrevHash: first.body.prevReceiptSha256 }
+          : {}),
       })
-      const expectedCsv = formatReceiptsCsv(ledger.list())
+      const expectedCsv = formatReceiptsCsv(list)
       expect(ledger.toJsonBuffer().toString("utf8")).toBe(expectedJson)
       expect(ledger.toCsvBuffer().toString("utf8")).toBe(expectedCsv)
       // Second call hits cached buffers cleanly with identical bytes
       expect(ledger.toJsonBuffer().toString("utf8")).toBe(expectedJson)
       expect(ledger.toCsvBuffer().toString("utf8")).toBe(expectedCsv)
+      if (first) {
+        expect(
+          verifyC413Ledger(list, ledger.publicKey, {
+            initialSeq: first.body.seq - 1,
+            initialPrevHash: first.body.prevReceiptSha256,
+          }).ok,
+        ).toBe(true)
+      }
     }
 
     assertParity()

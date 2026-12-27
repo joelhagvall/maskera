@@ -108,4 +108,47 @@ describe("OutputCard coverage link", () => {
     rerender(card(false))
     expect(copyButton()?.disabled).toBe(false)
   })
+
+  it("shows honest rules-only, analyzing, and Web Crypto unavailable states in C-413 receipt", async () => {
+    const { sha256HexLocal } = await import("../src/receiptCrypto")
+
+    const { getByText, container, rerender } = render(
+      <OutputCard
+        result={{ ...empty, text: "Ring [TELEFON_1]" }}
+        analyzing={true}
+        modelUsed={false}
+        invalidPnrs={[]}
+        showMap={false}
+        onToggleMap={vi.fn()}
+        onCoverage={vi.fn()}
+      />,
+    )
+    fireEvent.click(getByText(copy.outputCard.showReceipt))
+    const receipt = () => container.querySelector("#c413-receipt")?.textContent ?? ""
+    expect(receipt()).toContain(copy.outputCard.receiptStatusAnalyzing)
+    expect(receipt()).not.toContain(copy.outputCard.receiptStatusOk)
+
+    rerender(
+      <OutputCard
+        result={{ ...empty, text: "Ring [TELEFON_1]" }}
+        analyzing={false}
+        modelUsed={false}
+        invalidPnrs={[]}
+        showMap={false}
+        onToggleMap={vi.fn()}
+        onCoverage={vi.fn()}
+      />,
+    )
+    expect(receipt()).toContain(copy.outputCard.receiptStatusRulesOnly)
+    expect(receipt()).toContain(copy.outputCard.receiptModelNotUsed)
+
+    // Without SubtleCrypto, sha256HexLocal returns null instead of a weak fallback hash.
+    const origCrypto = globalThis.crypto
+    Object.defineProperty(globalThis, "crypto", { value: {}, configurable: true })
+    try {
+      await expect(sha256HexLocal("Maskerad text")).resolves.toBeNull()
+    } finally {
+      Object.defineProperty(globalThis, "crypto", { value: origCrypto, configurable: true })
+    }
+  })
 })

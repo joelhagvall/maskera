@@ -4,6 +4,7 @@ import { homedir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import type { RedactionProfile } from "maskera"
 import type { ApprovalMode } from "./approvals"
+import { probeVerifiedMaskeraProxy } from "./guard-client"
 import type { CommandRunner } from "./install"
 
 export type ServiceAction = "install" | "status" | "uninstall"
@@ -181,14 +182,11 @@ async function fileExists(path: string): Promise<boolean> {
 }
 
 async function probeProxyHealth(proxyUrl: string): Promise<boolean> {
-  try {
-    const res = await fetch(`${proxyUrl}/_maskera/status`, {
-      signal: AbortSignal.timeout(800),
-    })
-    return res.ok
-  } catch {
-    return false
-  }
+  const probe = await probeVerifiedMaskeraProxy(proxyUrl, {
+    timeoutMs: 800,
+    requireAuth: true,
+  })
+  return probe.ok && probe.authenticated
 }
 
 export async function runService(options: ServiceOptions): Promise<ServiceResult> {

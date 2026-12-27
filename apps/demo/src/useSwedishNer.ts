@@ -76,6 +76,11 @@ export interface SwedishNer {
   /** Share of a long text analyzed so far (0–100), or null when there is none to show. */
   analyzedPercent: number | null
   /**
+   * True when the current `result` was produced by the hybrid AI NER model
+   * rather than synchronous rules alone.
+   */
+  modelUsed: boolean
+  /**
    * True from the moment the text changes until the model has answered for
    * it (derived during render, so it is already true on the first render of
    * a new text, before `analyzing` flips). Callers use it to hold layout
@@ -818,6 +823,7 @@ export function useSwedishNer(
   // keeps highlight offsets in sync while the worker is still analyzing,
   // instead of showing a stale result for the previous text.
   const result = cachedAnswer ?? ruleResult ?? redact(text, { detectors: demoDetectors })
+  const modelUsed = cachedAnswer !== undefined
   const pending = machine.phase.tag === "ready" && text !== "" && !cachedAnswer
 
   return {
@@ -827,6 +833,7 @@ export function useSwedishNer(
     progress,
     analyzing,
     analyzedPercent,
+    modelUsed,
     pending,
     redactText,
   }

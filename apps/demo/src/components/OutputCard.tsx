@@ -38,12 +38,31 @@ function RestoreMap({ map }: { map: Record<string, string> }) {
 function C413ReceiptPanel({
   redactedCount,
   payloadHash,
+  analyzing,
+  modelUsed,
 }: {
   redactedCount: number
-  payloadHash: string
+  /** `undefined` while computing, `null` if Web Crypto SHA-256 is unavailable, else 64-char hex. */
+  payloadHash: string | null | undefined
+  analyzing: boolean
+  modelUsed: boolean
 }) {
-  const shortModel = `${C413_MODEL_SHA256.slice(0, 12)}…${C413_MODEL_SHA256.slice(-8)}`
-  const shortPayload = payloadHash ? `${payloadHash.slice(0, 12)}…${payloadHash.slice(-8)}` : "…"
+  const statusText = analyzing
+    ? copy.outputCard.receiptStatusAnalyzing
+    : modelUsed
+      ? copy.outputCard.receiptStatusOk
+      : copy.outputCard.receiptStatusRulesOnly
+  const modelText = analyzing
+    ? copy.outputCard.receiptComputing
+    : modelUsed
+      ? `${C413_MODEL_SHA256.slice(0, 12)}…${C413_MODEL_SHA256.slice(-8)}`
+      : copy.outputCard.receiptModelNotUsed
+  const shortPayload =
+    analyzing || payloadHash === undefined
+      ? copy.outputCard.receiptComputing
+      : payloadHash === null
+        ? copy.outputCard.receiptHashUnavailable
+        : `${payloadHash.slice(0, 12)}…${payloadHash.slice(-8)}`
 
   return (
     <div className="map receipt-panel" id="c413-receipt">
@@ -59,7 +78,7 @@ function C413ReceiptPanel({
         <tbody>
           <tr>
             <td className="map-token">{copy.outputCard.receiptStatusLabel}</td>
-            <td>{copy.outputCard.receiptStatusOk}</td>
+            <td>{statusText}</td>
           </tr>
           <tr>
             <td className="map-token">{copy.outputCard.receiptKeyLabel}</td>
@@ -75,7 +94,7 @@ function C413ReceiptPanel({
           </tr>
           <tr>
             <td className="map-token">{copy.outputCard.receiptModelLabel}</td>
-            <td translate="no">{shortModel}</td>
+            <td translate="no">{modelText}</td>
           </tr>
         </tbody>
       </table>
@@ -87,6 +106,7 @@ export const OutputCard = memo(function OutputCard({
   result,
   analyzing,
   analyzedPercent = null,
+  modelUsed = true,
   invalidPnrs,
   showMap,
   onToggleMap,
@@ -107,6 +127,7 @@ export const OutputCard = memo(function OutputCard({
   result: RedactResult
   analyzing: boolean
   analyzedPercent?: number | null
+  modelUsed?: boolean
   invalidPnrs: string[]
   /** Owned by App so the toggle survives scenario switches. */
   showMap: boolean
@@ -135,24 +156,29 @@ export const OutputCard = memo(function OutputCard({
   } | null
 }) {
   const [showReceipt, setShowReceipt] = useState(false)
-  const [payloadHash, setPayloadHash] = useState("")
+  const [payloadHashState, setPayloadHashState] = useState<{
+    text: string
+    hash: string | null
+  } | null>(null)
 
   const useSurrogates = outputMode === "surrogates" && surrogateResult !== null
   const displayText = useSurrogates ? surrogateResult.text : result.text
   const fileResult = canDownloadFile || previewOnly || imagePreview
   const showActions = displayText && !fileResult && !textPending
   const activeMap = useSurrogates ? surrogateResult.map : result.map
+  const currentPayloadHash =
+    payloadHashState?.text === displayText ? payloadHashState.hash : undefined
 
   useEffect(() => {
-    if (!showReceipt || !showActions) return
+    if (!showReceipt || !showActions || analyzing) return
     let cancelled = false
     void sha256HexLocal(displayText).then((hash) => {
-      if (!cancelled) setPayloadHash(hash)
+      if (!cancelled) setPayloadHashState({ text: displayText, hash })
     })
     return () => {
       cancelled = true
     }
-  }, [showReceipt, displayText, showActions])
+  }, [showReceipt, displayText, showActions, analyzing])
 
   const unique = Object.keys(activeMap).length
   const count = result.redactions.length + (imagePreview?.manualBoxes.length ?? 0)
@@ -307,7 +333,12 @@ export const OutputCard = memo(function OutputCard({
       {unique > 0 && (showMap ? <RestoreMap map={activeMap} /> : <div id="restore-map" hidden />)}
       {showActions &&
         (showReceipt ? (
-          <C413ReceiptPanel redactedCount={count} payloadHash={payloadHash} />
+          <C413ReceiptPanel
+            redactedCount={count}
+            payloadHash={currentPayloadHash}
+            analyzing={analyzing}
+            modelUsed={modelUsed}
+          />
         ) : (
           <div id="c413-receipt" hidden />
         ))}

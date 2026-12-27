@@ -1,9 +1,11 @@
 import { spawnSync } from "node:child_process"
-import { access, mkdir, readFile, writeFile } from "node:fs/promises"
+import { access, readFile } from "node:fs/promises"
 import { homedir } from "node:os"
-import { delimiter, dirname, join, resolve } from "node:path"
+import { delimiter, join, resolve } from "node:path"
 import type { RedactionProfile } from "maskera"
 import type { ApprovalMode } from "./approvals"
+import { writeFileAtomically } from "./atomic-write"
+import { parseMaskeraGuardCommand } from "./hook-command"
 
 export const SUPPORTED_CLIENTS = [
   "claude-code",
@@ -227,19 +229,29 @@ function buildServerEntry(transport: InstallTransport, stdioArgs: string[], http
 }
 
 async function readJsonObjectOrEmpty(filePath: string): Promise<Record<string, unknown>> {
+  let existingRaw: string
   try {
-    const existingRaw = await readFile(filePath, "utf8")
-    const parsed = JSON.parse(existingRaw) as unknown
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      throw new Error(`Existing config "${filePath}" is not a JSON object.`)
-    }
-    return parsed as Record<string, unknown>
+    existingRaw = await readFile(filePath, "utf8")
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") {
       return {}
     }
     throw err
   }
+  const cleanRaw = existingRaw.replace(/^\uFEFF/, "")
+  if (!cleanRaw.trim()) return {}
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(cleanRaw)
+  } catch (err) {
+    throw new Error(
+      `Failed to parse JSON in "${filePath}": ${err instanceof Error ? err.message : String(err)}`,
+    )
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error(`Existing config "${filePath}" is not a JSON object.`)
+  }
+  return parsed as Record<string, unknown>
 }
 
 async function mergeJsonConfig(
@@ -249,6 +261,7 @@ async function mergeJsonConfig(
   dryRun: boolean,
 ): Promise<{ snippet: string; written: boolean }> {
   const rootObj = await readJsonObjectOrEmpty(filePath)
+  let maskeraOnly: Record<string, unknown>
 
   if (keyPath[0] === "mcpServers") {
     const current =
@@ -258,6 +271,7 @@ async function mergeJsonConfig(
         ? (rootObj.mcpServers as Record<string, unknown>)
         : {}
     rootObj.mcpServers = { ...current, maskera: entry }
+    maskeraOnly = { mcpServers: { maskera: entry } }
   } else {
     const mcpObj =
       rootObj.mcp && typeof rootObj.mcp === "object" && !Array.isArray(rootObj.mcp)
@@ -268,14 +282,58 @@ async function mergeJsonConfig(
         ? (mcpObj.servers as Record<string, unknown>)
         : {}
     rootObj.mcp = { ...mcpObj, servers: { ...serversObj, maskera: entry } }
+    maskeraOnly = { mcp: { servers: { maskera: entry } } }
   }
 
-  const snippet = `${JSON.stringify(rootObj, null, 2)}\n`
+  // Return ONLY Maskera's own entry in `snippet` so sibling MCP servers' tokens,
+  // environment variables, or headers are never printed to stdout/stderr/JSON.
+  const snippet = `${JSON.stringify(maskeraOnly, null, 2)}\n`
   if (!dryRun) {
-    await mkdir(dirname(filePath), { recursive: true })
-    await writeFile(filePath, snippet, "utf8")
+    await writeFileAtomically(filePath, `${JSON.stringify(rootObj, null, 2)}\n`, {
+      defaultMode: 0o600,
+    })
   }
   return { snippet, written: !dryRun }
+}
+
+/**
+ * Validates all JSON target files (config + optional hook files) for a batch of
+ * clients BEFORE any file is modified, preventing partial multi-client installs.
+ */
+export async function validateInstallTargets(
+  clients: readonly InstallClient[],
+  options: {
+    cwd?: string
+    homeDir?: string
+    platform?: NodeJS.Platform
+    configPath?: string
+    project?: boolean
+    withHook?: boolean
+  } = {},
+): Promise<void> {
+  const cwd = options.cwd ?? process.cwd()
+  const home = options.homeDir ?? homedir()
+  const platform = options.platform ?? process.platform
+  const files = new Set<string>()
+
+  for (const client of clients) {
+    if (clients.length === 1 && options.configPath) {
+      files.add(resolve(options.configPath))
+    } else if (client === "claude-code" && options.project) {
+      files.add(join(cwd, ".mcp.json"))
+    } else {
+      const target = defaultConfigPath(client, cwd, home, platform)
+      if (target) files.add(target)
+    }
+    if (options.withHook) {
+      if (client === "claude-code") files.add(join(cwd, ".claude", "settings.json"))
+      if (client === "cursor") files.add(join(cwd, ".cursor", "hooks.json"))
+    }
+  }
+
+  for (const filePath of files) {
+    await readJsonObjectOrEmpty(filePath)
+  }
 }
 
 /** Adds the guard hook once. An existing one keeps its flags and gets the cached command. */
@@ -310,8 +368,9 @@ async function installGuardHook(
     })
     rootObj.hooks = hooksObj
     if (!dryRun) {
-      await mkdir(dirname(hookPath), { recursive: true })
-      await writeFile(hookPath, `${JSON.stringify(rootObj, null, 2)}\n`, "utf8")
+      await writeFileAtomically(hookPath, `${JSON.stringify(rootObj, null, 2)}\n`, {
+        defaultMode: 0o600,
+      })
     }
     return { hookPath, hookWritten: !dryRun }
   }
@@ -329,8 +388,9 @@ async function installGuardHook(
     rootObj.version = typeof rootObj.version === "number" ? rootObj.version : 1
     rootObj.hooks = hooksObj
     if (!dryRun) {
-      await mkdir(dirname(hookPath), { recursive: true })
-      await writeFile(hookPath, `${JSON.stringify(rootObj, null, 2)}\n`, "utf8")
+      await writeFileAtomically(hookPath, `${JSON.stringify(rootObj, null, 2)}\n`, {
+        defaultMode: 0o600,
+      })
     }
     return { hookPath, hookWritten: !dryRun }
   }
@@ -526,5 +586,304 @@ export async function runInstall(options: InstallOptions): Promise<InstallResult
     written: merged.written,
     ...hookFields,
     verifyStep,
+  }
+}
+
+export interface UninstallOptions {
+  client: InstallClient
+  configPath?: string
+  apply?: boolean
+  project?: boolean
+  dryRun?: boolean
+  cwd?: string
+  homeDir?: string
+  platform?: NodeJS.Platform
+  execCommand?: CommandRunner
+}
+
+export interface UninstallResult {
+  client: InstallClient
+  configPath: string | null
+  command: string | null
+  removed: boolean
+  written: boolean
+  applied?: boolean
+  applyOutput?: string
+  hookPath: string | null
+  hookRemoved: boolean
+  hookWritten: boolean
+}
+
+async function removeFromJsonConfig(
+  filePath: string,
+  keyPath: ["mcpServers"] | ["mcp", "servers"],
+  dryRun: boolean,
+): Promise<{ removed: boolean; written: boolean }> {
+  if (!(await pathExists(filePath))) return { removed: false, written: false }
+  const rootObj = await readJsonObjectOrEmpty(filePath)
+  let removed = false
+
+  if (keyPath[0] === "mcpServers") {
+    if (
+      rootObj.mcpServers &&
+      typeof rootObj.mcpServers === "object" &&
+      !Array.isArray(rootObj.mcpServers) &&
+      "maskera" in (rootObj.mcpServers as Record<string, unknown>)
+    ) {
+      const nextServers = { ...(rootObj.mcpServers as Record<string, unknown>) }
+      delete nextServers.maskera
+      rootObj.mcpServers = nextServers
+      removed = true
+    }
+  } else if (rootObj.mcp && typeof rootObj.mcp === "object" && !Array.isArray(rootObj.mcp)) {
+    const mcpObj = rootObj.mcp as Record<string, unknown>
+    if (
+      mcpObj.servers &&
+      typeof mcpObj.servers === "object" &&
+      !Array.isArray(mcpObj.servers) &&
+      "maskera" in (mcpObj.servers as Record<string, unknown>)
+    ) {
+      const nextServers = { ...(mcpObj.servers as Record<string, unknown>) }
+      delete nextServers.maskera
+      rootObj.mcp = { ...mcpObj, servers: nextServers }
+      removed = true
+    }
+  }
+
+  if (removed && !dryRun) {
+    await writeFileAtomically(filePath, `${JSON.stringify(rootObj, null, 2)}\n`, {
+      defaultMode: 0o600,
+    })
+  }
+  return { removed, written: removed && !dryRun }
+}
+
+function isMaskeraHookLeaf(entry: unknown): boolean {
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) return false
+  const cmd = (entry as Record<string, unknown>).command
+  return typeof cmd === "string" && parseMaskeraGuardCommand(cmd) !== null
+}
+
+function stripGuardHooks(existing: unknown): { next: unknown[]; removed: boolean } {
+  if (!Array.isArray(existing)) return { next: [], removed: false }
+  const next: unknown[] = []
+  let removed = false
+  for (const item of existing) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      next.push(item)
+      continue
+    }
+    const obj = item as Record<string, unknown>
+    // Claude Code matcher group shape: `{ matcher?, hooks: [{ type: "command", command: "..." }, ...] }`
+    if (Array.isArray(obj.hooks)) {
+      const kept = obj.hooks.filter((sub) => {
+        if (isMaskeraHookLeaf(sub)) {
+          removed = true
+          return false
+        }
+        return true
+      })
+      if (kept.length > 0) {
+        next.push(kept.length === obj.hooks.length ? item : { ...obj, hooks: kept })
+      }
+      continue
+    }
+    // Cursor flat hook entry shape: `{ command: "..." }`
+    if (isMaskeraHookLeaf(obj)) {
+      removed = true
+      continue
+    }
+    next.push(item)
+  }
+  return { next, removed }
+}
+
+async function uninstallGuardHook(
+  client: InstallClient,
+  cwd: string,
+  dryRun: boolean,
+): Promise<{ hookPath: string | null; hookRemoved: boolean; hookWritten: boolean }> {
+  if (client === "claude-code") {
+    const hookPath = join(cwd, ".claude", "settings.json")
+    if (!(await pathExists(hookPath))) {
+      return { hookPath, hookRemoved: false, hookWritten: false }
+    }
+    const rootObj = await readJsonObjectOrEmpty(hookPath)
+    if (rootObj.hooks && typeof rootObj.hooks === "object" && !Array.isArray(rootObj.hooks)) {
+      const hooksObj = { ...(rootObj.hooks as Record<string, unknown>) }
+      const stripped = stripGuardHooks(hooksObj.UserPromptSubmit)
+      if (stripped.removed) {
+        hooksObj.UserPromptSubmit = stripped.next
+        rootObj.hooks = hooksObj
+        if (!dryRun) {
+          await writeFileAtomically(hookPath, `${JSON.stringify(rootObj, null, 2)}\n`, {
+            defaultMode: 0o600,
+          })
+        }
+        return { hookPath, hookRemoved: true, hookWritten: !dryRun }
+      }
+    }
+    return { hookPath, hookRemoved: false, hookWritten: false }
+  }
+
+  if (client === "cursor") {
+    const hookPath = join(cwd, ".cursor", "hooks.json")
+    if (!(await pathExists(hookPath))) {
+      return { hookPath, hookRemoved: false, hookWritten: false }
+    }
+    const rootObj = await readJsonObjectOrEmpty(hookPath)
+    if (rootObj.hooks && typeof rootObj.hooks === "object" && !Array.isArray(rootObj.hooks)) {
+      const hooksObj = { ...(rootObj.hooks as Record<string, unknown>) }
+      const stripped = stripGuardHooks(hooksObj.beforeSubmitPrompt)
+      if (stripped.removed) {
+        hooksObj.beforeSubmitPrompt = stripped.next
+        rootObj.hooks = hooksObj
+        if (!dryRun) {
+          await writeFileAtomically(hookPath, `${JSON.stringify(rootObj, null, 2)}\n`, {
+            defaultMode: 0o600,
+          })
+        }
+        return { hookPath, hookRemoved: true, hookWritten: !dryRun }
+      }
+    }
+    return { hookPath, hookRemoved: false, hookWritten: false }
+  }
+
+  return { hookPath: null, hookRemoved: false, hookWritten: false }
+}
+
+/**
+ * Cleanly removes only Maskera's MCP server entry and optional guard hook for
+ * a client while leaving all other MCP servers and hooks untouched.
+ */
+export async function runUninstall(options: UninstallOptions): Promise<UninstallResult> {
+  const cwd = options.cwd ?? process.cwd()
+  const home = options.homeDir ?? homedir()
+  const platform = options.platform ?? process.platform
+  const dryRun = options.dryRun === true
+  const execCommand = options.execCommand ?? defaultCommandRunner
+  const hookRes = await uninstallGuardHook(options.client, cwd, dryRun)
+
+  if (options.client === "claude-code") {
+    const cliArgs = ["mcp", "remove", "maskera"]
+    const command = `claude ${cliArgs.join(" ")}`
+    if (options.configPath || options.project) {
+      const targetPath = options.configPath ? resolve(options.configPath) : join(cwd, ".mcp.json")
+      const res = await removeFromJsonConfig(targetPath, ["mcpServers"], dryRun)
+      return {
+        client: options.client,
+        configPath: targetPath,
+        command,
+        removed: res.removed,
+        written: res.written,
+        ...hookRes,
+      }
+    }
+    if (options.apply && !dryRun) {
+      const run = execCommand("claude", cliArgs, cwd)
+      if (run.error) {
+        throw new Error(`Failed to execute "claude": ${run.error.message}`)
+      }
+      if (run.status !== 0) {
+        throw new Error(
+          `Command "${command}" exited with status ${String(run.status)}: ${(run.stderr || run.stdout).trim()}`,
+        )
+      }
+      return {
+        client: options.client,
+        configPath: null,
+        command,
+        removed: true,
+        written: false,
+        applied: true,
+        applyOutput: (run.stdout || run.stderr).trim(),
+        ...hookRes,
+      }
+    }
+    return {
+      client: options.client,
+      configPath: null,
+      command,
+      removed: false,
+      written: false,
+      ...hookRes,
+    }
+  }
+
+  if (options.client === "codex") {
+    const cliArgs = ["mcp", "remove", "maskera"]
+    const command = `codex ${cliArgs.join(" ")}`
+    if (options.apply && !dryRun) {
+      const run = execCommand("codex", cliArgs, cwd)
+      if (run.error) {
+        throw new Error(`Failed to execute "codex": ${run.error.message}`)
+      }
+      if (run.status !== 0) {
+        throw new Error(
+          `Command "${command}" exited with status ${String(run.status)}: ${(run.stderr || run.stdout).trim()}`,
+        )
+      }
+      return {
+        client: options.client,
+        configPath: null,
+        command,
+        removed: true,
+        written: false,
+        applied: true,
+        applyOutput: (run.stdout || run.stderr).trim(),
+        ...hookRes,
+      }
+    }
+    return {
+      client: options.client,
+      configPath: null,
+      command,
+      removed: false,
+      written: false,
+      ...hookRes,
+    }
+  }
+
+  if (options.client === "t3-code") {
+    if (options.configPath) {
+      const targetPath = resolve(options.configPath)
+      const res = await removeFromJsonConfig(targetPath, ["mcpServers"], dryRun)
+      return {
+        client: options.client,
+        configPath: targetPath,
+        command: null,
+        removed: res.removed,
+        written: res.written,
+        ...hookRes,
+      }
+    }
+    return {
+      client: options.client,
+      configPath: null,
+      command: null,
+      removed: false,
+      written: false,
+      ...hookRes,
+    }
+  }
+
+  const targetPath = options.configPath
+    ? resolve(options.configPath)
+    : defaultConfigPath(options.client, cwd, home, platform)
+  if (!targetPath) {
+    throw new Error(
+      `Unable to determine config path for "${options.client}". Pass --config <path>.`,
+    )
+  }
+  const keyPath: ["mcpServers"] | ["mcp", "servers"] =
+    options.client === "opencode" ? ["mcp", "servers"] : ["mcpServers"]
+  const res = await removeFromJsonConfig(targetPath, keyPath, dryRun)
+  return {
+    client: options.client,
+    configPath: targetPath,
+    command: null,
+    removed: res.removed,
+    written: res.written,
+    ...hookRes,
   }
 }

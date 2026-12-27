@@ -22,6 +22,12 @@ import os from "node:os"
 import { dirname, resolve } from "node:path"
 import { performance } from "node:perf_hooks"
 import { fileURLToPath } from "node:url"
+import {
+  bootstrapMedianDifference,
+  evaluateLoadWarnings,
+  median,
+  sampleMachineLoad,
+} from "./bench-stats.mjs"
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = resolve(HERE, "..")
@@ -35,6 +41,7 @@ export function parseBenchPerfArgs(argv) {
   let dtypes = ["q4", "q8"]
   let baseline = null
   let save = null
+  let rounds = 1
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]
@@ -54,6 +61,10 @@ export function parseBenchPerfArgs(argv) {
         .split(",")
         .map((s) => s.trim())
         .filter(Boolean)
+    } else if (arg === "--rounds" && argv[i + 1]) {
+      rounds = Number(argv[++i])
+    } else if (arg.startsWith("--rounds=")) {
+      rounds = Number(arg.slice("--rounds=".length))
     } else if (arg === "--baseline" && argv[i + 1]) {
       baseline = argv[++i]
     } else if (arg.startsWith("--baseline=")) {
@@ -65,13 +76,16 @@ export function parseBenchPerfArgs(argv) {
     }
   }
 
+  if (!Number.isInteger(rounds) || rounds < 1 || rounds > 50) {
+    throw new Error(`Invalid --rounds "${rounds}": expected integer 1..50`)
+  }
   const suites = only ?? (includeBrowser ? [...ALL_SUITES] : ["core", "ner", "mcp"])
   for (const s of suites) {
     if (!ALL_SUITES.includes(s)) {
       throw new Error(`Unsupported suite "${s}". Expected one of: ${ALL_SUITES.join(", ")}`)
     }
   }
-  return { json, suites, dtypes, baseline, save }
+  return { json, suites, dtypes, baseline, save, rounds }
 }
 
 /**
@@ -112,22 +126,38 @@ function round(n) {
   return Math.round(n * 100) / 100
 }
 
-function formatDelta(current, before) {
+function formatDelta(current, before, currentSamples = null, beforeSamples = null) {
   if (typeof current !== "number" || typeof before !== "number" || before <= 0) return ""
   const ratio = before / Math.max(current, 0.001)
   const label = ratio >= 1 ? `${ratio.toFixed(2)}x faster` : `${(1 / ratio).toFixed(2)}x slower`
+  if (
+    Array.isArray(currentSamples) &&
+    Array.isArray(beforeSamples) &&
+    currentSamples.length >= 2 &&
+    beforeSamples.length >= 2
+  ) {
+    const ci = bootstrapMedianDifference(beforeSamples, currentSamples)
+    const sigTag = ci.significant ? `95% CI [${ci.ciLowMs}, ${ci.ciHighMs}]ms` : "within noise"
+    return ` (was ${before}ms, ${label}, ${sigTag})`
+  }
   return ` (was ${before}ms, ${label})`
 }
 
 export function formatPerfReport(report, baseline = null) {
+  const loadNote = report.host.load
+    ? `, load1m=${report.host.load.load1} (${report.host.load.loadPerCore}/core)`
+    : ""
   const lines = [
-    `Maskera performance benchmark (${report.host.cpu}, ${report.host.cores} cores, node ${report.host.node}):`,
+    `Maskera performance benchmark (${report.host.cpu}, ${report.host.cores} cores, node ${report.host.node}${loadNote}):`,
   ]
+  for (const warning of report.warnings ?? []) {
+    lines.push(`  [warn] ${warning}`)
+  }
 
   if (report.core) {
     const b = baseline?.core
     lines.push(
-      `  core (100 KB):      dense=${report.core.dense100kMs}ms (${report.core.denseMbPerSec} MB/s)${formatDelta(report.core.dense100kMs, b?.dense100kMs)} | clean=${report.core.clean100kMs}ms (${report.core.cleanMbPerSec} MB/s)${formatDelta(report.core.clean100kMs, b?.clean100kMs)}`,
+      `  core (100 KB):      dense=${report.core.dense100kMs}ms (${report.core.denseMbPerSec} MB/s)${formatDelta(report.core.dense100kMs, b?.dense100kMs, report.core.samples?.dense100kMs, b?.samples?.dense100kMs)} | clean=${report.core.clean100kMs}ms (${report.core.cleanMbPerSec} MB/s)${formatDelta(report.core.clean100kMs, b?.clean100kMs, report.core.samples?.clean100kMs, b?.samples?.clean100kMs)}`,
     )
   }
 
@@ -171,7 +201,7 @@ export function formatPerfReport(report, baseline = null) {
   return lines.join("\n")
 }
 
-async function benchCore(corpus) {
+async function benchCore(corpus, rounds = 1) {
   const coreEntry = resolve(REPO_ROOT, "packages/core/dist/index.js")
   if (!existsSync(coreEntry)) {
     throw new Error(`Built @maskera/core not found at ${coreEntry}. Run "pnpm build" first.`)
@@ -187,19 +217,26 @@ async function benchCore(corpus) {
   }
 
   const runs = 10
-  const tDense = performance.now()
+  const denseSamples = []
+  const cleanSamples = []
   let denseCount = 0
-  for (let i = 0; i < runs; i++) {
-    denseCount = redact(corpus.coreDense100k, { detectors }).redactions.length
-  }
-  const denseMs = (performance.now() - tDense) / runs
 
-  const tClean = performance.now()
-  for (let i = 0; i < runs; i++) {
-    redact(corpus.coreClean100k, { detectors })
-  }
-  const cleanMs = (performance.now() - tClean) / runs
+  for (let r = 0; r < rounds; r++) {
+    const tDense = performance.now()
+    for (let i = 0; i < runs; i++) {
+      denseCount = redact(corpus.coreDense100k, { detectors }).redactions.length
+    }
+    denseSamples.push(round((performance.now() - tDense) / runs))
 
+    const tClean = performance.now()
+    for (let i = 0; i < runs; i++) {
+      redact(corpus.coreClean100k, { detectors })
+    }
+    cleanSamples.push(round((performance.now() - tClean) / runs))
+  }
+
+  const denseMs = median(denseSamples)
+  const cleanMs = median(cleanSamples)
   const denseMb = Buffer.byteLength(corpus.coreDense100k, "utf8") / (1024 * 1024)
   const cleanMb = Buffer.byteLength(corpus.coreClean100k, "utf8") / (1024 * 1024)
 
@@ -211,6 +248,7 @@ async function benchCore(corpus) {
     clean100kMs: round(cleanMs),
     denseMbPerSec: round(denseMb / (denseMs / 1000)),
     cleanMbPerSec: round(cleanMb / (cleanMs / 1000)),
+    ...(rounds > 1 ? { samples: { dense100kMs: denseSamples, clean100kMs: cleanSamples } } : {}),
   }
 }
 
@@ -313,17 +351,22 @@ async function main() {
   const args = parseBenchPerfArgs(process.argv.slice(2))
   const corpus = buildBenchCorpus()
   const cpus = os.cpus()
+  const load = sampleMachineLoad({ cores: cpus.length })
+  const warnings = evaluateLoadWarnings(load)
   const report = {
     measuredAt: new Date().toISOString(),
+    rounds: args.rounds,
     host: {
       cpu: cpus[0]?.model ?? "unknown",
       cores: cpus.length,
       node: process.version,
+      load,
     },
+    warnings,
   }
 
   if (args.suites.includes("core")) {
-    report.core = await benchCore(corpus)
+    report.core = await benchCore(corpus, args.rounds)
   }
   if (args.suites.includes("ner")) {
     report.ner = await benchNer(corpus, args.dtypes)

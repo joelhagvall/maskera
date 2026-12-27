@@ -106,11 +106,16 @@
     "receiptNoteSuffix": "Proxyn i @maskera/mcp signerar varje anrop.",
     "receiptStatusLabel": "Status",
     "receiptStatusOk": "Redo att skicka",
+    "receiptStatusAnalyzing": "Analyserar…",
+    "receiptStatusRulesOnly": "Endast regler (AI-modell ej körd)",
     "receiptKeyLabel": "Återställningsnyckel",
     "receiptKeyValue": "Stannar på enheten",
     "receiptDirectLabel": "Maskerade uppgifter",
     "receiptPayloadLabel": "Textens fingeravtryck",
-    "receiptModelLabel": "AI-modellens fingeravtryck"
+    "receiptModelLabel": "AI-modellens fingeravtryck",
+    "receiptModelNotUsed": "Ej använd (endast regler)",
+    "receiptComputing": "Beräknar…",
+    "receiptHashUnavailable": "Ej tillgänglig (kräver Web Crypto)"
   },
   "copyButton": {
     "copy": "Kopiera",
