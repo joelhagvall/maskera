@@ -17,5 +17,7 @@ DEFAULT MODEL
 -------------
 When NER mode is enabled, this server downloads and caches the MIT-licensed
 "maskera-sv-ner" model (https://huggingface.co/joelhagvall/maskera-sv-ner),
-derived from KB-BERT (CC0-1.0, National Library of Sweden) and distilled with
-AI-Sweden-Models/roberta-large-1160k (MIT, AI Sweden / RISE).
+derived from KB-BERT (KBLab/bert-base-swedish-cased, CC0-1.0, National Library
+of Sweden) and distilled with AI-Sweden-Models/roberta-large-1160k (MIT,
+AI Sweden / RISE), AI-Sweden-Models/ModernBERT-large (Apache-2.0, AI Sweden),
+and jonasaise/scandmmBERT-base-scandinavian (Apache-2.0).

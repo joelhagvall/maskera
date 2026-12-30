@@ -13,6 +13,7 @@
  *  10. Mandatory fuzz/state-machine test coverage for every @maskera/files parser,
  *      apps/demo worker handler, and @maskera/mcp registered tool.
  *  11. pnpm-lock.yaml overrides and patchedDependencies parity with root package.json.
+ *  12. NOTICE attribution parity with docs/TRANSPARENCY.md teachers and live model revision.
  */
 import { execFileSync } from "node:child_process"
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
@@ -143,7 +144,7 @@ export function checkLayersSvgParity({ docsBytes, demoBytes }) {
   return []
 }
 
-/** Pure check: any biome-ignore / @ts-expect-error / @ts-ignore comment must explain why. */
+/** Pure check: any biome-ignore / @ts-expect-error / @ts-expect-error comment must explain why. */
 export function checkSuppressionReasons(files) {
   const errors = []
   const tsSuppressionRe = /\/\/\s*(?:@ts-expect-error|@ts-ignore)(.*)$/
@@ -419,6 +420,49 @@ export function checkSecuritySurfaceFuzzCoverage({
   return errors
 }
 
+/** Extract `org/model` ids declared on the `Base model boundary:` line of docs/TRANSPARENCY.md. */
+export function extractTransparencyModelIds(transparencyMarkdown) {
+  const line = transparencyMarkdown
+    .split(/\r?\n/)
+    .find((entry) => entry.includes("Base model boundary:"))
+  if (!line) return []
+  return [...new Set([...line.matchAll(/`([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)`/g)].map((m) => m[1]))]
+}
+
+/**
+ * Pure check: shipped NOTICE files must list every base/teacher model declared in
+ * docs/TRANSPARENCY.md, and packages/ner/NOTICE must state the pinned live model revision.
+ */
+export function checkNoticeAttributionParity({
+  expectedModelIds,
+  expectedModelRevision,
+  noticeFiles,
+}) {
+  const errors = []
+  if (!Array.isArray(expectedModelIds) || expectedModelIds.length === 0) {
+    return ["docs/TRANSPARENCY.md is missing Base model boundary model ids"]
+  }
+  for (const { path, content, requireModelRevision = false } of noticeFiles) {
+    if (content === null) {
+      errors.push(`missing ${path}`)
+      continue
+    }
+    for (const modelId of expectedModelIds) {
+      if (!content.includes(modelId)) {
+        errors.push(
+          `${path} is missing base/teacher attribution "${modelId}" from docs/TRANSPARENCY.md`,
+        )
+      }
+    }
+    if (requireModelRevision && expectedModelRevision && !content.includes(expectedModelRevision)) {
+      errors.push(
+        `${path} is missing pinned model revision "${expectedModelRevision}" from docs/benchmark-release.json`,
+      )
+    }
+  }
+  return errors
+}
+
 function collectFilesRecursive(dir, root, filterFn, out = []) {
   if (!existsSync(dir)) return out
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -675,6 +719,21 @@ export function auditRepoInvariants(root = ROOT, env = process.env) {
     return { path: rel, content: existsSync(full) ? readFileSync(full, "utf8") : null }
   })
 
+  const transparencyPath = join(root, "docs", "TRANSPARENCY.md")
+  const transparencyMd = existsSync(transparencyPath) ? readFileSync(transparencyPath, "utf8") : ""
+  const noticeFiles = [
+    { path: "packages/ner/NOTICE", requireModelRevision: true },
+    { path: "packages/mcp/NOTICE", requireModelRevision: false },
+    { path: "training/maskera-sv-ner-card/NOTICE", requireModelRevision: false },
+  ].map(({ path: rel, requireModelRevision }) => {
+    const full = join(root, rel)
+    return {
+      path: rel,
+      requireModelRevision,
+      content: existsSync(full) ? readFileSync(full, "utf8") : null,
+    }
+  })
+
   const gitIndex = collectGitFileIndex(root)
   const nonIgnoredPaths = gitIndex?.paths ?? null
   const mdLinkFiles = [
@@ -737,6 +796,11 @@ export function auditRepoInvariants(root = ROOT, env = process.env) {
       demoFuzzCorpus,
       mcpTools,
       mcpFuzzCorpus,
+    }),
+    ...checkNoticeAttributionParity({
+      expectedModelIds: extractTransparencyModelIds(transparencyMd),
+      expectedModelRevision: releaseBench?.artifact?.revision ?? null,
+      noticeFiles,
     }),
   ]
 }

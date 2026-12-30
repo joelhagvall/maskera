@@ -10,13 +10,19 @@ The default NER model loaded by this package is "maskera-sv-ner"
 MIT-licensed. It is a derivative of KB-BERT (KBLab/bert-base-swedish-cased),
 released CC0-1.0 (public domain) by the National Library of Sweden
 (Kungliga biblioteket), distilled using a cross-architecture teacher ensemble
-combining KB-BERT (CC0-1.0) and AI-Sweden-Models/roberta-large-1160k (MIT,
-AI Sweden / RISE), both acknowledged gratefully.
+combining KB-BERT (CC0-1.0), AI-Sweden-Models/roberta-large-1160k (MIT,
+AI Sweden / RISE), AI-Sweden-Models/ModernBERT-large (Apache-2.0, AI Sweden),
+and jonasaise/scandmmBERT-base-scandinavian (Apache-2.0), all acknowledged
+gratefully.
 
-  Model:   https://huggingface.co/joelhagvall/maskera-sv-ner
-  Base:    https://huggingface.co/KBLab/bert-base-swedish-cased
-  Revision: ce7c3424687f042f1320e0528293d492c82918c4
-  Teacher: https://huggingface.co/AI-Sweden-Models/roberta-large-1160k (MIT)
+  Model:          https://huggingface.co/joelhagvall/maskera-sv-ner
+  Model revision: 1cadac20252626c5b1f786b84c2f5cdb624de5ba
+  Base:           https://huggingface.co/KBLab/bert-base-swedish-cased (CC0-1.0)
+  Base revision:  ce7c3424687f042f1320e0528293d492c82918c4
+  Teachers:
+    - https://huggingface.co/AI-Sweden-Models/roberta-large-1160k (MIT)
+    - https://huggingface.co/AI-Sweden-Models/ModernBERT-large (Apache-2.0)
+    - https://huggingface.co/jonasaise/scandmmBERT-base-scandinavian (Apache-2.0)
 
 Note: this package does not bundle any weights; they are downloaded at
 runtime from the Hugging Face Hub (or served from your own origin via

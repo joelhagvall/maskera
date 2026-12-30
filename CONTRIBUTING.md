@@ -13,6 +13,10 @@ pnpm lint
 pnpm smoke
 ```
 
+## Contributor License Agreement
+
+First-time contributors agree to the lightweight [CLA.md](CLA.md) so you keep ownership of your work while allowing Joel Hägvall and Hägvall Labs AB to maintain and license Maskera cleanly. Add the confirmation line from [CLA.md](CLA.md) on your first pull request.
+
 ## Pull requests
 
 - Add a release note with `pnpm changeset` (English prose, published verbatim into changelogs).

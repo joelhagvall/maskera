@@ -12,10 +12,12 @@ import {
   checkNoDormantGatewayCopy,
   checkNoEmDashes,
   checkNoStaleBenchmarkImports,
+  checkNoticeAttributionParity,
   checkPackageManagerLockfiles,
   checkSecuritySurfaceFuzzCoverage,
   checkSuppressionReasons,
   checkTransformersPatch,
+  extractTransparencyModelIds,
   parseLockfileHeader,
 } from "./repo-invariants.mjs"
 
@@ -343,6 +345,46 @@ test("checkSuppressionReasons rejects unexplained suppressions and accepts reaso
     },
   ])
   assert.deepEqual(ok, [])
+})
+
+test("checkNoticeAttributionParity catches missing teacher models and stale model revisions", () => {
+  const transparency =
+    "- **Base model boundary:** `KBLab/bert-base-swedish-cased` and teachers `AI-Sweden-Models/ModernBERT-large`.\n"
+  const ids = extractTransparencyModelIds(transparency)
+  assert.deepEqual(ids, ["KBLab/bert-base-swedish-cased", "AI-Sweden-Models/ModernBERT-large"])
+
+  assert.deepEqual(
+    checkNoticeAttributionParity({
+      expectedModelIds: ids,
+      expectedModelRevision: "rev123",
+      noticeFiles: [
+        {
+          path: "packages/ner/NOTICE",
+          requireModelRevision: true,
+          content:
+            "Model revision: rev123\nKBLab/bert-base-swedish-cased\nAI-Sweden-Models/ModernBERT-large\n",
+        },
+      ],
+    }),
+    [],
+  )
+
+  const drift = checkNoticeAttributionParity({
+    expectedModelIds: ids,
+    expectedModelRevision: "rev123",
+    noticeFiles: [
+      {
+        path: "packages/ner/NOTICE",
+        requireModelRevision: true,
+        content: "Revision: oldbase\nKBLab/bert-base-swedish-cased\n",
+      },
+      { path: "packages/mcp/NOTICE", requireModelRevision: false, content: null },
+    ],
+  })
+  assert.equal(drift.length, 3)
+  assert.match(drift[0], /ModernBERT-large/)
+  assert.match(drift[1], /rev123/)
+  assert.match(drift[2], /missing packages\/mcp\/NOTICE/)
 })
 
 test("current repository passes all repo invariants", () => {
