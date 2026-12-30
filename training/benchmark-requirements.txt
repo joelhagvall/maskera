@@ -44,7 +44,7 @@ pandas==3.0.3
 propcache==0.5.2
 protobuf==7.35.1
 psutil==7.2.2
-pyarrow==24.0.0
+pyarrow==26.0.1
 pygments==2.20.0
 python-dateutil==2.9.0.post0
 pyyaml==6.0.3
